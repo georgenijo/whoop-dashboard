@@ -24,10 +24,18 @@ enum ChatLayoutRules {
     /// (about 60 pt) is the system side rail on iPhone Duo.
     static let sideRailMinimumInset: CGFloat = 80
 
+    /// A bottom inset this tall means a bar, such as the floating tab bar, sits
+    /// along the bottom edge. The Duo cover display reports about 43 pt with its
+    /// bars on the rail; a tab bar alone is taller than this.
+    static let bottomBarMinimumInset: CGFloat = 56
+
     /// True when the system bars sit on a side rail rather than along the
     /// bottom edge, so the bottom safe area has no home indicator to clear.
+    /// A bottom inset that holds a bar is never dropped: the composer would
+    /// slide under the tab bar.
     static func hasSideRail(insets: EdgeInsets, regularWidth: Bool) -> Bool {
-        regularWidth || max(insets.leading, insets.trailing) >= sideRailMinimumInset
+        guard insets.bottom < bottomBarMinimumInset else { return false }
+        return regularWidth || max(insets.leading, insets.trailing) >= sideRailMinimumInset
     }
 }
 
