@@ -112,6 +112,9 @@ final class CoachRefineTests: XCTestCase {
         XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0), regularWidth: false))
         XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59), regularWidth: false))
         XCTAssertTrue(ChatLayoutRules.hasSideRail(insets: EdgeInsets(), regularWidth: true))
+        // A floating tab bar along the bottom keeps its inset so the composer sits above it.
+        XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: EdgeInsets(top: 24, leading: 0, bottom: 83, trailing: 0), regularWidth: true))
+        XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: EdgeInsets(top: 0, leading: 0, bottom: 70, trailing: 104), regularWidth: false))
     }
 
     // MARK: Plans
