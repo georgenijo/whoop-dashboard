@@ -157,6 +157,24 @@ export function saveInsight(userId: number, date: string, insight: string): void
   }
 }
 
+/**
+ * Mark today's cached brief stale (backdate created_at) without deleting it,
+ * so needsRegeneration() regenerates it on next open while the old text
+ * remains the fallback. No-op when there is no row for today.
+ */
+export function invalidateTodaysInsight(userId: number): void {
+  const db = openWrite();
+  if (!db) return;
+  try {
+    if (!hasTable(db, "insights")) return;
+    db.prepare(
+      "UPDATE insights SET created_at = ? WHERE user_id = ? AND date = ?",
+    ).run("1970-01-01T00:00:00.000Z", userId, getInsightToday(userId));
+  } finally {
+    db.close();
+  }
+}
+
 export function getInsightToday(userId: number): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: getInsightTimezone(userId), year: "numeric", month: "2-digit", day: "2-digit",

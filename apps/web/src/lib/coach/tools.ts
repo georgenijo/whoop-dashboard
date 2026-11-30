@@ -409,7 +409,7 @@ function buildWorkoutsPayload(
     distance_in_unit:
       r.distance_m == null
         ? null
-        : Math.round(metersToUnit(r.distance_m, unit) * 100) / 100,
+        : Math.round(metersToUnit(r.distance_m, unit) * 10_000) / 10_000,
   }));
   const _meta: {
     truncated: boolean;

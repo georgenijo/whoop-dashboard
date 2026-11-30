@@ -341,6 +341,7 @@ describe("query_workouts tool — timestamps", () => {
       rows: [
         { id: "w-1", date: "2026-05-13", distance_m: 16093.44, start_utc: null, end_utc: null },
         { id: "w-2", date: "2026-05-13", distance_m: null, start_utc: null, end_utc: null },
+        { id: "w-3", date: "2026-05-13", distance_m: 100, start_utc: null, end_utc: null },
       ] as never,
       truncated: false,
       total_count: 2,
@@ -356,6 +357,9 @@ describe("query_workouts tool — timestamps", () => {
     expect(result.rows[0].distance_in_unit).toBe(10);
     expect(result.rows[0].distance_m).toBe(16093.44);
     expect(result.rows[1].distance_in_unit).toBeNull();
+    // Enough precision that a pace computed from it stays accurate: 100 m is
+    // 0.0621 mi (2-decimal rounding would give 0.06 and a ~3% pace error).
+    expect(result.rows[2].distance_in_unit).toBe(0.0621);
   });
 
   it("falls back to UTC when the user has no tz captured yet", async () => {

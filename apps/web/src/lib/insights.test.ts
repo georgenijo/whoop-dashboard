@@ -35,7 +35,8 @@ const defaultCatalog = [
 ];
 
 import { openWrite } from "./db/connection";
-import { getLatestInsight, saveInsight } from "./db/summary";
+import { getLatestInsight, invalidateTodaysInsight, saveInsight } from "./db/summary";
+import { upsertUserSettings } from "./db/user_settings";
 import { getGenerationFailure } from "./db/ai-generation";
 import {
   INSIGHT_PREGENERATE_DELAY_MS,
@@ -297,6 +298,27 @@ describe("insight reliability", () => {
     });
     expect(getLatestInsight(2)?.insight).toBe("Fallback advice");
     expect(getInsightStatus(2, true).errorClass).toBeNull();
+  });
+
+  it("appends the user's distance unit directive and regenerates after a unit change", async () => {
+    bootstrap();
+    sdk.create.mockResolvedValue({ content: [{ type: "text", text: "Brief in km" }] });
+    await pageLoad();
+    expect(sdk.create.mock.calls[0][0].system).toContain("The user's distance unit is kilometers");
+    expect(getInsightStatus(2, true).isStale).toBe(false);
+
+    upsertUserSettings({ user_id: 2, distance_unit: "mi" });
+    invalidateTodaysInsight(2);
+    expect(getInsightStatus(2, true).isStale).toBe(true);
+    expect(getLatestInsight(2)?.insight).toBe("Brief in km"); // fallback until regenerated
+
+    sdk.create.mockResolvedValue({ content: [{ type: "text", text: "Brief in mi" }] });
+    await pageLoad();
+    const system = sdk.create.mock.calls[1][0].system as string;
+    expect(system).toContain("The user's distance unit is miles");
+    expect(system).not.toContain("distance unit is kilometers");
+    expect(getLatestInsight(2)?.insight).toBe("Brief in mi");
+    expect(getInsightStatus(2, true).isStale).toBe(false);
   });
 
   it("sends the configured insight model unverified when the catalog probe fails", async () => {

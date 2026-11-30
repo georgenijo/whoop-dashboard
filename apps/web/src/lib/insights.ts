@@ -5,8 +5,10 @@ import {
   getHealthContext,
   getLatestInsight,
   getLatestWhoopDataTimestamp,
+  getUserSettings,
   type InsightRow,
 } from "@/lib/db";
+import { distanceUnitDirective, resolveDistanceUnit } from "@/lib/coach/distance-unit";
 import { getInsightToday as insightToday, saveInsight } from "@/lib/db/summary";
 import { getGenerationFailure, type GenerationErrorClass } from "@/lib/db/ai-generation";
 import { isSettingLockActive, releaseSettingLock, type SettingLock } from "@/lib/db/settings";
@@ -227,7 +229,9 @@ export async function regenerateInsight(
     const response = await client.messages.create({
       model,
       max_tokens: INSIGHT_MAX_TOKENS,
-      system: SYSTEM_PROMPT,
+      system: `${SYSTEM_PROMPT}\n\n${distanceUnitDirective(
+        resolveDistanceUnit(getUserSettings(userId)?.distance_unit),
+      )}`,
       messages: [
         {
           role: "user",

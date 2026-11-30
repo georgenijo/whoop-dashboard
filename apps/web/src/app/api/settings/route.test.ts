@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   setSetting: vi.fn(),
   getUserSettings: vi.fn(),
   upsertUserSettings: vi.fn(),
+  invalidateTodaysInsight: vi.fn(),
 }));
 const resolveCursorKeyMock = vi.fn();
 const listCursorModelsForKeyMock = vi.fn();
@@ -361,6 +362,42 @@ describe("/api/settings distance_unit", () => {
       distance_unit: unit,
     });
     expect(await response.json()).toMatchObject({ distance_unit: unit });
+  });
+
+  it("a rejected coach_effort does not persist a valid distance_unit sent with it", async () => {
+    db.getUserSettings.mockReturnValue({ distance_unit: "km" });
+
+    const response = await POST(
+      post({ distance_unit: "mi", coach_effort: "ultra" }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(db.upsertUserSettings).not.toHaveBeenCalled();
+    expect(db.invalidateTodaysInsight).not.toHaveBeenCalled();
+  });
+
+  it("an oversized system_prompt does not persist a valid distance_unit sent with it", async () => {
+    db.getUserSettings.mockReturnValue({ distance_unit: "km" });
+
+    const response = await POST(
+      post({
+        distance_unit: "mi",
+        system_prompt: "x".repeat(MAX_SYSTEM_PROMPT_LENGTH + 1),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(db.upsertUserSettings).not.toHaveBeenCalled();
+    expect(db.invalidateTodaysInsight).not.toHaveBeenCalled();
+  });
+
+  it("invalidates today's cached brief only when the unit actually changes", async () => {
+    db.getUserSettings.mockReturnValue({ distance_unit: "km" });
+    await POST(post({ distance_unit: "km" }));
+    expect(db.invalidateTodaysInsight).not.toHaveBeenCalled();
+
+    await POST(post({ distance_unit: "mi" }));
+    expect(db.invalidateTodaysInsight).toHaveBeenCalledWith(7);
   });
 
   it.each(["furlongs", "", "MI", null, 5, ["km"]])(

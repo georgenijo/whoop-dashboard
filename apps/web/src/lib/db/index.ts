@@ -111,6 +111,7 @@ export {
   getDailySummaryForDates,
   getLatestInsight,
   saveInsight,
+  invalidateTodaysInsight,
   getLatestWhoopDataTimestamp,
   getOverview,
   getOverviewSnapshot,

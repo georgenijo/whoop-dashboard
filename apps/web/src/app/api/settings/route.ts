@@ -1,4 +1,8 @@
-import { getUserSettings, upsertUserSettings } from "@/lib/db";
+import {
+  getUserSettings,
+  invalidateTodaysInsight,
+  upsertUserSettings,
+} from "@/lib/db";
 import {
   MAX_SYSTEM_PROMPT_LENGTH,
   normalizeCustomInstructions,
@@ -123,15 +127,25 @@ export async function POST(req: Request) {
       distance_unit?: unknown;
     };
 
-    // Validate before any write so a bad value can't leave a partial update.
-    if (body.distance_unit !== undefined && !isDistanceUnit(body.distance_unit)) {
-      return Response.json(
-        { error: 'distance_unit must be "km" or "mi"' },
-        { status: 400 },
-      );
-    }
+    // Every supplied field is validated first; writes are queued and only run
+    // once the whole request is known good, so a 400 never leaves a partial
+    // update behind.
+    const writes: Array<() => void> = [];
+    let distanceUnitChanged = false;
+
     if (body.distance_unit !== undefined) {
-      upsertUserSettings({ user_id: user.id, distance_unit: body.distance_unit });
+      if (!isDistanceUnit(body.distance_unit)) {
+        return Response.json(
+          { error: 'distance_unit must be "km" or "mi"' },
+          { status: 400 },
+        );
+      }
+      const nextUnit = body.distance_unit;
+      distanceUnitChanged =
+        resolveDistanceUnit(getUserSettings(user.id)?.distance_unit) !== nextUnit;
+      writes.push(() =>
+        upsertUserSettings({ user_id: user.id, distance_unit: nextUnit }),
+      );
     }
 
     if (typeof body.system_prompt === "string") {
@@ -149,10 +163,12 @@ export async function POST(req: Request) {
       }
       // Empty string clears the per-user override to NULL — no custom
       // instructions block is added — rather than pinning an empty prompt.
-      upsertUserSettings({
-        user_id: user.id,
-        system_prompt: trimmedSystemPrompt.length > 0 ? trimmedSystemPrompt : null,
-      });
+      writes.push(() =>
+        upsertUserSettings({
+          user_id: user.id,
+          system_prompt: trimmedSystemPrompt.length > 0 ? trimmedSystemPrompt : null,
+        }),
+      );
     }
 
     if (typeof body.model_pref === "string") {
@@ -178,7 +194,10 @@ export async function POST(req: Request) {
           }
           throw error;
         }
-        upsertUserSettings({ user_id: user.id, model_pref: body.model_pref });
+        const anthropicPref = body.model_pref;
+        writes.push(() =>
+          upsertUserSettings({ user_id: user.id, model_pref: anthropicPref }),
+        );
       } else {
         const cursorModel = cursorModelFromPref(body.model_pref);
         if (!cursorModel) {
@@ -210,10 +229,12 @@ export async function POST(req: Request) {
           throw error;
         }
 
-        upsertUserSettings({
-          user_id: user.id,
-          model_pref: `cursor:${cursorModel}`,
-        });
+        writes.push(() =>
+          upsertUserSettings({
+            user_id: user.id,
+            model_pref: `cursor:${cursorModel}`,
+          }),
+        );
       }
     }
 
@@ -224,10 +245,10 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-      upsertUserSettings({
-        user_id: user.id,
-        coach_effort: body.coach_effort,
-      });
+      const effort = body.coach_effort;
+      writes.push(() =>
+        upsertUserSettings({ user_id: user.id, coach_effort: effort }),
+      );
     }
 
     if (body.cursor_model_params !== undefined) {
@@ -274,15 +295,22 @@ export async function POST(req: Request) {
         throw error;
       }
 
-      const settings = getUserSettings(user.id);
-      upsertUserSettings({
-        user_id: user.id,
-        cursor_model_params: {
-          ...(settings?.cursor_model_params ?? {}),
-          [update.model_id]: update.params,
-        },
+      writes.push(() => {
+        const settings = getUserSettings(user.id);
+        upsertUserSettings({
+          user_id: user.id,
+          cursor_model_params: {
+            ...(settings?.cursor_model_params ?? {}),
+            [update.model_id]: update.params,
+          },
+        });
       });
     }
+
+    for (const write of writes) write();
+    // The cached daily brief was written in the old unit; mark it stale so the
+    // next open regenerates it (shared lock/backoff applies as usual).
+    if (distanceUnitChanged) invalidateTodaysInsight(user.id);
 
     return Response.json(settingsPayload(user.id));
   } catch (err) {

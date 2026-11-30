@@ -208,6 +208,9 @@ export default function SettingsPage() {
   );
   const [distanceUnit, setDistanceUnit] = useState<"" | "km" | "mi">("");
   const [distanceUnitSaving, setDistanceUnitSaving] = useState(false);
+  // Bumped when a unit save starts and again when it settles; a settings load
+  // that straddles a save drops its (possibly older) unit, like promptSaveSeqRef.
+  const distanceSaveSeqRef = useRef(0);
   const [distanceUnitError, setDistanceUnitError] = useState<string | null>(null);
   const [modelPref, setModelPref] = useState("");
   // False until the effective selection (saved preference or the server-side
@@ -300,6 +303,7 @@ export default function SettingsPage() {
   const loadSettings = useCallback(async (): Promise<void> => {
     setModelPrefReloading(true);
     const promptSaveSeqAtIssue = promptSaveSeqRef.current;
+    const distanceSaveSeqAtIssue = distanceSaveSeqRef.current;
     try {
       const response = await fetch("/api/settings");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -328,7 +332,11 @@ export default function SettingsPage() {
         setSavedSystemPrompt(data.system_prompt);
       }
       setModelPref(data.model_pref);
-      setDistanceUnit(data.distance_unit === "mi" ? "mi" : "km");
+      // A unit save that started or finished after this load was issued owns
+      // the picker; this response may predate it.
+      if (distanceSaveSeqRef.current === distanceSaveSeqAtIssue) {
+        setDistanceUnit(data.distance_unit === "mi" ? "mi" : "km");
+      }
       setModelPrefLoaded(true);
       setModelPrefLoadFailed(false);
     } catch {
@@ -656,6 +664,7 @@ export default function SettingsPage() {
     if (next !== "km" && next !== "mi") return;
     if (next === distanceUnit || distanceUnitSaving) return;
     const previous = distanceUnit;
+    distanceSaveSeqRef.current += 1;
     setDistanceUnit(next);
     setDistanceUnitSaving(true);
     setDistanceUnitError(null);
@@ -679,6 +688,7 @@ export default function SettingsPage() {
         error instanceof Error ? error.message : "Couldn't save units.",
       );
     } finally {
+      distanceSaveSeqRef.current += 1;
       setDistanceUnitSaving(false);
     }
   }
