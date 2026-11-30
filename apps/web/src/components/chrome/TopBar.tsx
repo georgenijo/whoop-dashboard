@@ -43,6 +43,7 @@ const TITLES: Record<string, string> = {
   "/report": "Health report",
   "/settings": "Settings",
   "/alerts": "Alerts",
+  "/environment": "Environment",
 };
 
 // Nested routes (`/stats/Running`, `/workouts/<id>`) inherit their section's

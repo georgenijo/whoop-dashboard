@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { headers } from "next/headers";
 import KPIStrip from "@/components/overview/KPIStrip";
 import TrendChart from "@/components/charts/TrendChart";
@@ -44,6 +45,7 @@ import {
 } from "@/lib/analytics/recoveryOutlook";
 import { resolveRangeWindow, rowsInWindow, shiftDate } from "@/lib/range";
 import { localToday } from "@/lib/date";
+import { isEnvironmentPageEnabled } from "@/lib/environment-flag";
 
 export const dynamic = "force-dynamic";
 
@@ -182,6 +184,22 @@ export default async function RecoveryPage({
 
   return (
     <>
+      {isEnvironmentPageEnabled() && (
+        <Link
+          href="/environment"
+          className="card"
+          data-testid="environment-link"
+          style={{ display: "block", marginBottom: 24, textDecoration: "none", color: "inherit" }}
+        >
+          <div className="card-title">
+            <span className="dot" style={{ background: "#5aa9ff", color: "#5aa9ff" }} />
+            Environment →
+          </div>
+          <div className="card-sub" style={{ marginTop: 4 }}>
+            Weather, daylight and air quality next to your recovery, HRV and sleep
+          </div>
+        </Link>
+      )}
       <KPIStrip
         latestRecovery={data.latestRecovery}
         previousRecovery={data.previousRecovery}

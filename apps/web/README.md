@@ -465,6 +465,56 @@ Server-side env flag, off by default, read per request
 To enable it in production, add `Environment=SLEEP_REGULARITY=1` to the
 `whoop-web` service environment and restart the service.
 
+## Feature flag: `ENVIRONMENT_PAGE=1` — Environment page (`/environment`)
+
+Server-side env flag, off by default, read per request
+(`src/lib/environment-flag.ts`); only the exact value `1` enables it.
+
+- **Off (default, any other value):** `/environment` returns 404 before any
+  auth, DB read or network request; the Recovery page renders no link to it;
+  nothing is fetched from Open-Meteo and the `environment_daily` table stays
+  empty (it is created by `openWrite()` like every other lazy table).
+- **On:** an "Environment →" card at the top of `/recovery` opens a
+  server-rendered page (no client JS) that puts daily weather, daylight and
+  air quality for **Norwood, MA** next to the user's recovery, HRV, resting HR
+  and sleep performance. Window `?window=90|180|365|all` (default 365).
+  - **Charts:** daily low–high temperature with the overnight low above 7-day
+    sleep performance; daylight hours above 7-day recovery; daily PM2.5 above
+    7-day HRV (when air-quality data exists). Inline SVG.
+  - **Correlations:** six pairs — overnight low vs sleep performance and vs
+    resting HR, prior-day daylight vs recovery and vs HRV, prior-day high vs
+    recovery, prior-day PM2.5 vs HRV. Each shows Pearson r, the sample size
+    n, an approximate 95% interval (Fisher z), a lowest-third vs highest-third
+    comparison in plain words, and "could easily be chance" when the
+    interval spans zero. Fewer than 20 matched days → "not enough data".
+    A "Correlation isn't causation" card explains seasonal confounding and
+    that the weather is for the town, not the bedroom.
+  - **Pairing:** recovery and sleep are dated by wake day. The overnight low
+    is the wake day's daily minimum at the location; daylight, the day's high
+    and PM2.5 come from the day before.
+- **Data source:** [Open-Meteo](https://open-meteo.com/) — keyless public
+  API, no account, no env var. Archive (reanalysis) for anything older than
+  6 days, the forecast endpoint (`past_days=7`) for the last week, and the
+  air-quality endpoint (CAMS, hourly PM2.5 + US AQI → daily mean PM2.5 and
+  worst-hour AQI). Older years have no air-quality coverage and stay blank.
+- **Cache:** `environment_daily`, keyed by `(location_key, date)` — public
+  place data, no `user_id`; the join to Whoop rows is done at read time over
+  the usual `forUser` reads. The page never waits on the network: when the
+  cache is due it schedules `refreshEnvironmentInBackground()` in `after()`
+  and renders what is cached. The first run backfills from the user's first
+  recovery date (capped at ~5 years; 90 days with no Whoop history) in at
+  most six 366-day requests per endpoint. Later runs fetch the forecast, any
+  archive dates still on forecast values, and the last 3 days of air
+  quality. Cooldown in `app_settings` (`environment_refresh:norwood-ma`): 6 h
+  after success, 1 h after a failure, 10 min while backfill is incomplete;
+  a cross-process setting lock prevents overlapping runs. Logic:
+  `src/lib/environment/{open-meteo,refresh}.ts`,
+  `src/lib/analytics/environment.ts` (pure, unit-tested with fixtures).
+
+To enable it in production, add `Environment=ENVIRONMENT_PAGE=1` to the
+`whoop-web` service environment and restart the service. The host needs
+outbound HTTPS to `*.open-meteo.com`.
+
 ## Feature flag: `BASELINES_PAGE=1` — Your baselines page (`/baselines`)
 
 Server-side env flag, off by default, read per request

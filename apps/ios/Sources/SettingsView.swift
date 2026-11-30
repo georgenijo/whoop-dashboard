@@ -67,14 +67,19 @@ enum SettingsFormat {
 struct SettingsView: View {
     var onSignOut: () -> Void
 
+<<<<<<< Updated upstream
     @Environment(\.dismiss) private var dismiss
     @Environment(\.api) private var api
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+=======
+    @Environment(\.api) private var api
+>>>>>>> Stashed changes
 
     @State private var confirmingSignOut = false
     @State private var isSyncing = false
     @State private var syncStatus: SyncStatus?
+<<<<<<< Updated upstream
     @State private var lastSyncAt: Date?
     @State private var instructions: String?
     @State private var modelText: String?
@@ -82,6 +87,12 @@ struct SettingsView: View {
 
     enum SyncStatus {
         case ok(r: Int, s: Int, w: Int, ms: Int, at: Date)
+=======
+    @State private var clearTask: Task<Void, Never>?
+
+    enum SyncStatus {
+        case ok(r: Int, s: Int, w: Int, ms: Int)
+>>>>>>> Stashed changes
         case skipped(at: Date)
         case error
     }
@@ -97,6 +108,7 @@ struct SettingsView: View {
                     section("Notifications") { notificationsGroup }
                     aboutGroup
                 }
+<<<<<<< Updated upstream
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.bottom, Theme.Spacing.xxl)
             }
@@ -107,6 +119,64 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
+=======
+
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            triggerSync()
+                        } label: {
+                            HStack {
+                                Text("Sync Whoop now")
+                                    .font(Theme.FontStyle.sans(13, weight: .medium))
+                                    .foregroundStyle(Theme.Palette.fg1)
+                                Spacer()
+                                if isSyncing {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(Theme.Palette.fg2)
+                                }
+                            }
+                        }
+                        .disabled(isSyncing)
+
+                        if let line = statusLine {
+                            Text(line.text)
+                                .font(Theme.FontStyle.sans(11))
+                                .foregroundStyle(line.color)
+                        }
+                    }
+                    .listRowBackground(rowBackground)
+                } header: {
+                    Text("DATA")
+                        .font(Theme.FontStyle.sans(10, weight: .semibold))
+                        .tracking(1.4)
+                        .foregroundStyle(Theme.Palette.fg2)
+                }
+
+                Section {
+                    HStack {
+                        Text("Version")
+                            .font(Theme.FontStyle.sans(13))
+                            .foregroundStyle(Theme.Palette.fg1)
+                        Spacer()
+                        Text(versionString)
+                            .font(Theme.FontStyle.mono(11))
+                            .foregroundStyle(Theme.Palette.fg3)
+                    }
+                    .listRowBackground(rowBackground)
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        confirmingSignOut = true
+                    } label: {
+                        Text("Sign out")
+                            .font(Theme.FontStyle.sans(13, weight: .medium))
+                            .foregroundStyle(Theme.Palette.brandStrain)
+                    }
+                    .listRowBackground(rowBackground)
+>>>>>>> Stashed changes
                 }
             }
             .task { await loadSummaries() }
@@ -134,6 +204,7 @@ struct SettingsView: View {
         .presentationDragIndicator(.visible)
     }
 
+<<<<<<< Updated upstream
     // MARK: Groups
 
     private var connections: some View {
@@ -309,6 +380,11 @@ struct SettingsView: View {
     }
 
     private func triggerSync() {
+=======
+    private func triggerSync() {
+        clearTask?.cancel()
+        clearTask = nil
+>>>>>>> Stashed changes
         syncStatus = nil
         isSyncing = true
 
@@ -325,8 +401,12 @@ struct SettingsView: View {
                         r: resp.recovery ?? 0,
                         s: resp.sleep ?? 0,
                         w: resp.workouts ?? 0,
+<<<<<<< Updated upstream
                         ms: resp.durationMs ?? 0,
                         at: Date()
+=======
+                        ms: resp.durationMs ?? 0
+>>>>>>> Stashed changes
                     )
                     logStatus = "ok"
                 } else {
@@ -336,22 +416,31 @@ struct SettingsView: View {
                 await MainActor.run {
                     syncStatus = status
                     isSyncing = false
+<<<<<<< Updated upstream
                     if resp.ok && resp.skipped != true {
                         lastSyncAt = Date()
                         NotificationCenter.default.post(name: .coachDataDidSync, object: nil)
                     }
+=======
+                    scheduleClear()
+>>>>>>> Stashed changes
                 }
                 ClientLogger.shared.lifecycle("sync_manual_ios", details: ["status": logStatus])
             } catch {
                 await MainActor.run {
                     syncStatus = .error
                     isSyncing = false
+<<<<<<< Updated upstream
+=======
+                    scheduleClear()
+>>>>>>> Stashed changes
                 }
                 ClientLogger.shared.lifecycle("sync_manual_ios", details: ["status": "error"])
             }
         }
     }
 
+<<<<<<< Updated upstream
     // MARK: Summaries
 
     @MainActor
@@ -378,6 +467,45 @@ struct SettingsView: View {
     private func refreshNotifications() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         notifications = SettingsFormat.NotificationState(settings.authorizationStatus)
+=======
+    private func scheduleClear() {
+        clearTask = Task {
+            try? await Task.sleep(for: .seconds(8))
+            if Task.isCancelled { return }
+            await MainActor.run {
+                syncStatus = nil
+            }
+        }
+    }
+
+    private var statusLine: (text: String, color: Color)? {
+        guard let status = syncStatus else { return nil }
+        switch status {
+        case let .ok(r, s, w, ms):
+            let seconds = String(format: "%.1f", Double(ms) / 1000)
+            return ("Synced \u{2022} R\(r) S\(s) W\(w) \u{2022} \(seconds)s", Theme.Palette.fg3)
+        case let .skipped(at):
+            return ("Already synced \(Self.timeFormatter.string(from: at))", Theme.Palette.fg3)
+        case .error:
+            return ("Sync failed", Theme.Palette.brandStrain)
+        }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    @ViewBuilder
+    private var rowBackground: some View {
+        LinearGradient(
+            colors: [Color.white.opacity(0.04), Color.white.opacity(0.01)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+>>>>>>> Stashed changes
     }
 
     private var versionString: String {

@@ -25,8 +25,11 @@ extension Notification.Name {
     static let apiUnauthorized = Notification.Name("com.georgenijo.coach.apiUnauthorized")
 }
 
+<<<<<<< Updated upstream
 struct APIEmptyResponse: Decodable {}
 
+=======
+>>>>>>> Stashed changes
 struct SyncResponse: Decodable {
     let ok: Bool
     let skipped: Bool?
@@ -38,6 +41,7 @@ struct SyncResponse: Decodable {
     let error: String?
 }
 
+<<<<<<< Updated upstream
 struct MultipartFile: Equatable {
     let fieldName: String
     let filename: String
@@ -109,6 +113,8 @@ private extension Data {
     }
 }
 
+=======
+>>>>>>> Stashed changes
 final class APIClient {
     static let productionBaseURL = URL(string: "https://coach-api.georgenijo.com")!
     static var defaultBaseURL: URL { DebugSession.apiBase ?? productionBaseURL }
@@ -155,17 +161,21 @@ final class APIClient {
         return try await execute(request, path: path)
     }
 
+<<<<<<< Updated upstream
     func delete<T: Decodable>(_ path: String) async throws -> T {
         let request = makeRequest(path: path, query: nil, method: "DELETE", bodyData: nil)
         return try await execute(request, path: path)
     }
 
+=======
+>>>>>>> Stashed changes
     func postSync() async throws -> SyncResponse {
         var request = makeRequest(path: "/api/sync", query: nil, method: "POST", bodyData: nil)
         request.timeoutInterval = 130
         return try await execute(request, path: "/api/sync")
     }
 
+<<<<<<< Updated upstream
     func openSSE<U: Encodable>(
         _ path: String,
         query: [URLQueryItem]? = nil,
@@ -297,6 +307,8 @@ final class APIClient {
         }
     }
 
+=======
+>>>>>>> Stashed changes
     private func makeRequest(
         path: String,
         query: [URLQueryItem]?,
