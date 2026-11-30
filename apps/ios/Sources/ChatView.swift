@@ -31,6 +31,9 @@ struct ChatView: View {
     /// without touching rows or in-flight state.
     @State private var recoveryGeneration = 0
     @State private var isSending = false
+    /// History reloads still running. The queue waits for them so a follow-up
+    /// never starts against stale message IDs.
+    @State private var reloadsInFlight = 0
     /// Messages sent while a reply was running. Per ChatView instance; each
     /// thread gets its own view, so leaving the thread discards the queue.
     @State private var queue = ChatSendQueue<ChatDraft>()
@@ -153,7 +156,7 @@ struct ChatView: View {
                 }
                 .background(Theme.Palette.bg0.ignoresSafeArea())
                 .overlay(alignment: .top) {
-                    JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty) {
+                    JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty && queue.isEmpty) {
                         jumpRequest += 1
                     }
                     .offset(y: -54)
@@ -206,7 +209,21 @@ struct ChatView: View {
         .onReceive(NotificationCenter.default.publisher(for: .chatThreadNeedsRefresh)) { note in
             guard let id = note.object as? Int, id == threadId, !isSending else { return }
             endRecovery()
-            Task { await loadHistory() }
+            // Counted synchronously so the queue cannot start in the gap before
+            // the reload task begins; the marker is already gone by now.
+            reloadsInFlight += 1
+            Task {
+                let applied = await loadHistory()
+                reloadsInFlight -= 1
+                if !applied { queue.halt() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // A stream that dropped in the background has no local recovery;
+            // restart it so queued messages are not blocked behind the marker.
+            guard phase == .active, !queue.isEmpty, hasUnresolvedTurn,
+                  recoveryStatus == nil, !isSending else { return }
+            Task { await reconcileDroppedTurn(baselineMessageId: recoveryBaselineMessageId) }
         }
         .onChange(of: drainReady) { _, ready in
             if ready { Task { await sendNextQueued() } }
@@ -333,7 +350,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private var messagesList: some View {
-        if rows.isEmpty, let loadError {
+        if rows.isEmpty, queue.isEmpty, let loadError {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Couldn’t load this conversation", systemImage: "exclamationmark.bubble")
                     .font(Theme.FontStyle.sans(15, weight: .semibold))
@@ -359,12 +376,12 @@ struct ChatView: View {
             .glassCard()
             .padding(Theme.Spacing.md)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if rows.isEmpty && threadId != nil {
+        } else if rows.isEmpty && queue.isEmpty && threadId != nil {
             ChatLoadingPlaceholder()
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.top, Theme.Spacing.lg)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        } else if rows.isEmpty {
+        } else if rows.isEmpty && queue.isEmpty {
             ScrollView {
                 emptyAsk
             }
@@ -714,7 +731,7 @@ struct ChatView: View {
     }
 
     private var drainReady: Bool {
-        !hasUnresolvedTurn && queue.shouldDrain(
+        !hasUnresolvedTurn && reloadsInFlight == 0 && queue.shouldDrain(
             isSending: isSending,
             isRecovering: recoveryStatus != nil,
             isPreparingImages: isPreparingImages
@@ -797,9 +814,13 @@ struct ChatView: View {
         return turn.baselineMessageId
     }
 
+    /// Returns true only when the refreshed transcript was applied.
     @MainActor
-    private func loadHistory() async {
-        guard let threadId else { return }
+    @discardableResult
+    private func loadHistory() async -> Bool {
+        guard let threadId else { return false }
+        reloadsInFlight += 1
+        defer { reloadsInFlight -= 1 }
         loadError = nil
         do {
             let detail = try await ChatService(api: api).threadDetail(id: threadId)
@@ -810,18 +831,20 @@ struct ChatView: View {
             // cleared by CoachApp.reconcileInFlight once it is terminal. A bare
             // history fetch must not drop the marker — the turn may still be
             // running server-side, and clearing early would lose the reply.
+            return true
         } catch APIError.unauthorized {
             loadError = "Session expired. Sign in again."
         } catch APIError.network(let err) {
             // A cancelled fetch (view went away mid-load) is not a failure.
-            if Task.isCancelled || (err as? URLError)?.code == .cancelled { return }
+            if Task.isCancelled || (err as? URLError)?.code == .cancelled { return false }
             loadError = "Network error: \(err.localizedDescription)"
         } catch APIError.serverError(let code) {
             loadError = "Server error (\(code))"
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled { return false }
             loadError = "Could not load thread"
         }
+        return false
     }
 
     @MainActor
