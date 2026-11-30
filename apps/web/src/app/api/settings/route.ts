@@ -1,8 +1,4 @@
-import {
-  getUserSettings,
-  invalidateTodaysInsight,
-  upsertUserSettings,
-} from "@/lib/db";
+import { getUserSettings, upsertUserSettings } from "@/lib/db";
 import {
   MAX_SYSTEM_PROMPT_LENGTH,
   normalizeCustomInstructions,
@@ -131,7 +127,6 @@ export async function POST(req: Request) {
     // once the whole request is known good, so a 400 never leaves a partial
     // update behind.
     const writes: Array<() => void> = [];
-    let distanceUnitChanged = false;
 
     if (body.distance_unit !== undefined) {
       if (!isDistanceUnit(body.distance_unit)) {
@@ -141,8 +136,6 @@ export async function POST(req: Request) {
         );
       }
       const nextUnit = body.distance_unit;
-      distanceUnitChanged =
-        resolveDistanceUnit(getUserSettings(user.id)?.distance_unit) !== nextUnit;
       writes.push(() =>
         upsertUserSettings({ user_id: user.id, distance_unit: nextUnit }),
       );
@@ -308,9 +301,6 @@ export async function POST(req: Request) {
     }
 
     for (const write of writes) write();
-    // The cached daily brief was written in the old unit; mark it stale so the
-    // next open regenerates it (shared lock/backoff applies as usual).
-    if (distanceUnitChanged) invalidateTodaysInsight(user.id);
 
     return Response.json(settingsPayload(user.id));
   } catch (err) {

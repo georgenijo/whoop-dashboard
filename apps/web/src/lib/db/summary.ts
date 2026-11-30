@@ -47,6 +47,9 @@ export type InsightRow = {
   date: string;
   insight: string;
   created_at: string | null;
+  // Unit the brief was written in; null/absent = legacy (km). Internal to the
+  // staleness check, not part of any API payload.
+  distance_unit?: string | null;
 };
 
 /** Convenience: 30-day sparklines for each KPI. Missing values become nulls. */
@@ -138,38 +141,29 @@ export function getLatestInsight(userId: number, today?: string): InsightRow | n
     if (!hasTable(db, "insights") || !hasColumn(db, "insights", "user_id")) return null;
     // Legacy rows used UTC dates. Exclude future local days so they cannot
     // outrank a newly generated insight for today; keep older advice as fallback.
+    // distance_unit is added lazily by openWrite(); tolerate its absence.
+    const unitCol = hasColumn(db, "insights", "distance_unit") ? "distance_unit" : "NULL AS distance_unit";
     return db.prepare(
-      "SELECT date, insight, created_at FROM insights WHERE date <= ? AND user_id = ? ORDER BY date DESC LIMIT 1",
+      `SELECT date, insight, created_at, ${unitCol} FROM insights WHERE date <= ? AND user_id = ? ORDER BY date DESC LIMIT 1`,
     ).get(today ?? getInsightToday(uid), uid) as InsightRow | undefined ?? null;
   });
 }
 
-export function saveInsight(userId: number, date: string, insight: string): void {
+/** `distanceUnit` is the unit the brief was generated in (see needsRegeneration). */
+export function saveInsight(
+  userId: number,
+  date: string,
+  insight: string,
+  distanceUnit: "km" | "mi" | null = null,
+): void {
   const db = openWrite();
   if (!db) throw new Error("Database unavailable");
   try {
     db.prepare(
-      `INSERT INTO insights (user_id, date, insight, created_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(user_id, date) DO UPDATE SET insight = excluded.insight, created_at = excluded.created_at`,
-    ).run(userId, date, insight, new Date().toISOString());
-  } finally {
-    db.close();
-  }
-}
-
-/**
- * Mark today's cached brief stale (backdate created_at) without deleting it,
- * so needsRegeneration() regenerates it on next open while the old text
- * remains the fallback. No-op when there is no row for today.
- */
-export function invalidateTodaysInsight(userId: number): void {
-  const db = openWrite();
-  if (!db) return;
-  try {
-    if (!hasTable(db, "insights")) return;
-    db.prepare(
-      "UPDATE insights SET created_at = ? WHERE user_id = ? AND date = ?",
-    ).run("1970-01-01T00:00:00.000Z", userId, getInsightToday(userId));
+      `INSERT INTO insights (user_id, date, insight, created_at, distance_unit) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, date) DO UPDATE SET insight = excluded.insight, created_at = excluded.created_at,
+         distance_unit = excluded.distance_unit`,
+    ).run(userId, date, insight, new Date().toISOString(), distanceUnit);
   } finally {
     db.close();
   }

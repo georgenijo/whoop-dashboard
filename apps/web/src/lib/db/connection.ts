@@ -646,6 +646,12 @@ function migrateSchema(db: DB): void {
         db!.exec("DROP TABLE insights; ALTER TABLE insights_scoped RENAME TO insights");
       }).immediate();
     }
+    // Unit the brief was written in ("km" | "mi"); NULL = legacy, read as km.
+    // Re-read the columns: the rebuild above may have replaced the table.
+    const insightColsNow = db.prepare("PRAGMA table_info(insights)").all() as { name: string }[];
+    if (!insightColsNow.some((c) => c.name === "distance_unit")) {
+      db.exec("ALTER TABLE insights ADD COLUMN distance_unit TEXT");
+    }
     db.exec(`
       CREATE TABLE IF NOT EXISTS ai_generation_state (
         user_id INTEGER NOT NULL REFERENCES users(id),
