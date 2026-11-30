@@ -133,7 +133,7 @@ function quantile(sorted: number[], q: number): number {
 
 const DOW_UTC = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
-function parseBedtimeHour(startLocal: string | null): number | null {
+export function parseBedtimeHour(startLocal: string | null): number | null {
   if (!startLocal) return null;
   const m = startLocal.match(/^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2})/);
   if (!m) return null;

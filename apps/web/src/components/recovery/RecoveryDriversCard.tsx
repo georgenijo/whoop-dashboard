@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { isRecoveryDriversPageEnabled } from "@/lib/recovery-drivers-page-flag";
 import type {
   DriverFinding,
   DriverResult,
@@ -66,6 +68,20 @@ function OtherRow({ d }: { d: DriverResult }) {
   );
 }
 
+/** RECOVERY_DRIVERS_PAGE=1 only: a link to the full per-factor page. */
+function FullPageLink() {
+  if (!isRecoveryDriversPageEnabled()) return null;
+  return (
+    <Link
+      href="/recovery/drivers"
+      data-testid="recovery-drivers-page-link"
+      style={{ display: "inline-block", marginTop: 12, fontSize: 12, color: ACCENT, textDecoration: "none" }}
+    >
+      See every factor, by window →
+    </Link>
+  );
+}
+
 const CAVEAT =
   "Associations in your own data, not causes — other things (illness, travel, stress) can drive both.";
 
@@ -80,6 +96,7 @@ export default function RecoveryDriversCard({ result }: { result: RecoveryDriver
             {result.pairedDays} of {result.minDays} scored recovery days — keep wearing your strap and check back
           </div>
         </div>
+        <FullPageLink />
       </div>
     );
   }
@@ -110,6 +127,7 @@ export default function RecoveryDriversCard({ result }: { result: RecoveryDriver
         <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--fg-3)", marginTop: 12 }}>
           {CAVEAT}
         </div>
+        <FullPageLink />
       </div>
     </div>
   );

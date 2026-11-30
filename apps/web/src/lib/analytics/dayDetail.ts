@@ -5,6 +5,8 @@
 // is done on calendar dates via Date.UTC, never on local wall-clock
 // instants, so a DST transition can't make "previous day" skip or repeat.
 
+import { parseJournalTags } from "./journalTags";
+
 /** Structural copies of the reader row shapes this model consumes. Kept
  *  local (not imported from `@/lib/db`, which is server-only) so this
  *  module stays importable from plain unit tests. */
@@ -359,20 +361,6 @@ function buildStrain(c: DayCycleInput | null): DayDetail["strain"] {
   return allNull([out.strain, out.kcal, out.avgHr, out.maxHr]) ? null : out;
 }
 
-function parseTags(tags: string | null): string[] {
-  if (!tags) return [];
-  const trimmed = tags.trim();
-  if (trimmed.startsWith("[")) {
-    try {
-      const arr = JSON.parse(trimmed);
-      if (Array.isArray(arr)) return arr.map(String).map((t) => t.trim()).filter(Boolean);
-    } catch {
-      // fall through to comma split
-    }
-  }
-  return trimmed.split(",").map((t) => t.trim()).filter(Boolean);
-}
-
 function listJoin(items: string[]): string {
   if (items.length <= 1) return items.join("");
   if (items.length === 2) return `${items[0]} and ${items[1]}`;
@@ -450,7 +438,7 @@ export function buildDayDetail(input: DayDetailInput): DayDetail {
       title: j.title?.trim() || null,
       content: j.content?.trim() || null,
       mood: j.mood?.trim() || null,
-      tags: parseTags(j.tags),
+      tags: parseJournalTags(j.tags),
     }));
 
   const hasAnyData =
