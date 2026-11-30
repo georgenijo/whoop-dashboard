@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-11-30: Open-Meteo is the first non-health data source; cached per location, not per user
+
+**Decision:** The Environment page (`ENVIRONMENT_PAGE=1`) pulls weather, daylight and air quality from Open-Meteo, a keyless public API, into a new `environment_daily` table keyed by `(location_key, date)` with no `user_id`. The joins to Whoop data happen at read time over the usual `forUser` reads. The only location is Norwood, MA, fixed in code (`NORWOOD_MA`). Refreshes run in `after()` behind an `app_settings` cooldown and a setting lock, so a page view never waits on a third-party request.
+
+**Rationale:** It is public data about a place, so a tenant column would only duplicate rows. A keyless API adds no secrets, accounts or vault entries. Reanalysis history lets the backfill cover the whole Whoop history in a handful of requests. Per-user locations are deferred: other tenants would currently see Norwood weather, and the page names the location so this is visible.
+
+**Status:** active
+
+**References:** `apps/web/src/lib/environment/`, `apps/web/src/lib/analytics/environment.ts`, `apps/web/README.md` (ENVIRONMENT_PAGE)
+
+---
+
 ## 2026-11-28: Coach adds no second agent runtime; Anthropic stays on the Messages SDK loop
 
 **Decision:** Do not add or migrate to a second native agent runtime. That covers the Claude Agent SDK, the Claude ACP adapter, Codex app-server, an OpenAI provider, and a generic ACP wrapper. Anthropic keeps its in-process Messages SDK loop. Cursor ACP remains the only agent-runtime provider and the route to GPT models. Reopen this decision only on a named trigger: (1) direct OpenAI BYOK is requested or Cursor stops serving GPT models, in which case add an in-process OpenAI Responses API provider, not Codex or ACP; (2) Anthropic ships a needed capability reachable only through the Agent SDK; (3) Cursor ACP is retired or fails its soak.

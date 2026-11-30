@@ -63,6 +63,14 @@ export function getRecoveryRange(
   );
 }
 
+/** Earliest recovery date on file for the user, or null when they have none. */
+export function getEarliestRecoveryDate(userId: number): string | null {
+  const row = forUser(userId).get<{ first: string | null }>(
+    `SELECT MIN(date) AS first FROM recovery WHERE user_id = ?`,
+  );
+  return row?.first ?? null;
+}
+
 export type DayOfWeekRecoveryRow = {
   dow: number;
   avg: number;

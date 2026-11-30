@@ -18,6 +18,7 @@ export {
   getRecoveryTrendSampled,
   getRecoveryRange,
   getRecoveryByDayOfWeek,
+  getEarliestRecoveryDate,
 } from "./recovery";
 
 export type { CycleRow } from "./strain";
@@ -188,3 +189,11 @@ export {
   getWebhookEvent,
   listFailedWebhookEvents,
 } from "./webhook";
+
+export type { EnvironmentDayRow, WeatherSource } from "./environment";
+export {
+  getEnvironmentRange,
+  upsertEnvironmentWeather,
+  upsertEnvironmentAirQuality,
+  markEnvironmentArchiveChecked,
+} from "./environment";

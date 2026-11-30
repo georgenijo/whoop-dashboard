@@ -465,6 +465,83 @@ Server-side env flag, off by default, read per request
 To enable it in production, add `Environment=SLEEP_REGULARITY=1` to the
 `whoop-web` service environment and restart the service.
 
+## Feature flag: `ENVIRONMENT_PAGE=1` — Environment page (`/environment`)
+
+Server-side env flag, off by default, read per request
+(`src/lib/environment-flag.ts`); only the exact value `1` enables it.
+
+- **Off (default, any other value):** `/environment` returns 404 before the
+  page's own auth, DB reads or any network request (as for every page in the
+  dashboard group, the shared layout still requires a signed-in session); the
+  Recovery page renders no link to it; nothing is fetched from Open-Meteo and
+  the `environment_daily` table stays empty (it is created by `openWrite()`
+  like every other lazy table).
+- **On:** an "Environment →" card at the top of `/recovery` opens a
+  server-rendered page (no client JS) that puts daily weather, daylight and
+  air quality for **Norwood, MA** next to the user's recovery, HRV, resting HR
+  and sleep performance. Window `?window=90|180|365|all` (default 365).
+  - **Charts:** daily low–high temperature with the overnight low above 7-day
+    sleep performance; daylight hours above 7-day recovery; daily PM2.5 above
+    7-day HRV (when air-quality data exists). Inline SVG.
+  - **Correlations:** six pairs — overnight low vs sleep performance and vs
+    resting HR, prior-day daylight vs recovery and vs HRV, prior-day high vs
+    recovery, prior-day PM2.5 vs HRV. Each shows Pearson r (centered sums)
+    and the sample size n, plus an approximate 95% interval (Fisher z)
+    computed from an **effective** sample size: consecutive days are not
+    independent, so n is shrunk by the lag-1 autocorrelation of both series
+    (n·(1 − ρx·ρy)/(1 + ρx·ρy), capped at n; no range at all when there are
+    too few back-to-back days to estimate the carryover). When that interval spans zero
+    the card says "could easily be chance" — which is what a smooth seasonal
+    trend gets, however high its r. A lowest-third vs highest-third comparison
+    is shown in plain words unless tied values make the thirds overlap.
+    Fewer than 20 matched days, or no spread in either series → no r. A
+    **"Correlation isn't causation"** card explains seasonal confounding and
+    that the weather is for the town, not the bedroom.
+  - **Pairing:** recovery and sleep are dated by wake day. The overnight low
+    is the wake day's daily minimum at the location; daylight, the day's high
+    and PM2.5 come from the day before. Days are matched as calendar dates,
+    which assumes the user lives in the location's time zone.
+- **Data source:** [Open-Meteo](https://open-meteo.com/) — keyless public
+  API, no account, no env var. Archive (reanalysis) for anything older than
+  6 days, the forecast endpoint (`past_days=7`) for the last week, and the
+  air-quality endpoint (CAMS, hourly PM2.5 + US AQI → daily mean PM2.5 and
+  worst-hour AQI). Older years have no air-quality coverage and stay blank.
+  Open-Meteo applies the request-time UTC offset to the whole range, so
+  sunrise/sunset are stored as UTC instants with that offset undone.
+- **Cache:** `environment_daily`, keyed by `(location_key, date)` — public
+  place data, no `user_id`; the join to Whoop rows is done at read time over
+  the usual `forUser` reads. A null in a response never overwrites a cached
+  value, a day without both temperatures and daylight is not cached as final, and a
+  forecast never overwrites an archive value.
+- **Refresh:** the page never waits on the network: when the cache is due it
+  schedules `refreshEnvironmentInBackground()` in `after()` and renders what
+  is cached. The first run backfills from the day before the user's first
+  recovery date (capped at ~5 years; 90 days with no Whoop history), at most
+  six 366-day requests per endpoint per run. Each date is asked of the
+  archive once (`archive_checked_at`), or until supplied if it is within the
+  last 30 days, so dates the archive does not cover cannot be re-asked
+  forever; air quality is asked newest-first and every date in an answered
+  span is marked asked, so old gaps cannot crowd out the recent days. A span
+  that fails permanently (4xx, a complete non-JSON or malformed body) is
+  marked asked, while a transient failure (network, an aborted body, 429,
+  5xx — each retried once) is retried next run; when more spans are needed
+  than fit in one run, each run resumes a date-ordered sweep where the last
+  one stopped (a per-endpoint cursor in the refresh state: the day after the
+  last span actually started), so failing spans cannot starve the rest and a
+  span the run budget skipped goes first next time. An archive row counts as final only when it has
+  both temperatures and daylight. Cooldown in
+  `app_settings` (`environment_refresh:norwood-ma`): 6 h after success, 1 h
+  after a failure, 10 min while any historical date is still unasked. A
+  cross-process setting lock (10-min lease) guards each run, the cooldown is
+  re-checked under it, and a run starts no new request after 4 minutes, so
+  it always finishes inside its lease. Logic:
+  `src/lib/environment/{open-meteo,refresh}.ts`,
+  `src/lib/analytics/environment.ts` (pure, unit-tested with fixtures).
+
+To enable it in production, add `Environment=ENVIRONMENT_PAGE=1` to the
+`whoop-web` service environment and restart the service. The host needs
+outbound HTTPS to `*.open-meteo.com`.
+
 ## Feature flag: `BASELINES_PAGE=1` — Your baselines page (`/baselines`)
 
 Server-side env flag, off by default, read per request

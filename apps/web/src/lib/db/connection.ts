@@ -668,7 +668,39 @@ function migrateSchema(db: DB): void {
         incident_open INTEGER NOT NULL DEFAULT 0,
         detail TEXT
       );
+      -- Environment page (ENVIRONMENT_PAGE=1): cached daily weather, daylight
+      -- and air quality from Open-Meteo (keyless public API), written by
+      -- lib/environment/refresh.ts. Keyed by LOCATION, not user: it is public
+      -- data about a place, and joins to a user's Whoop rows by date at read
+      -- time. weather_source is 'archive' (final) or 'forecast' (recent,
+      -- replaced by archive values once available). aq_fetched_at is set
+      -- whenever air quality was asked for that date, even if it came back
+      -- null, and archive_checked_at whenever the archive was asked, so old
+      -- dates with no coverage are not re-asked forever. Upserts never let a
+      -- null replace a value already cached.
+      CREATE TABLE IF NOT EXISTS environment_daily (
+        location_key TEXT NOT NULL,
+        date TEXT NOT NULL,
+        temp_min_c REAL,
+        temp_max_c REAL,
+        precip_mm REAL,
+        sunrise TEXT,
+        sunset TEXT,
+        daylight_h REAL,
+        weather_source TEXT,
+        weather_fetched_at TEXT,
+        archive_checked_at TEXT,
+        pm25_mean REAL,
+        us_aqi_max REAL,
+        aq_fetched_at TEXT,
+        PRIMARY KEY (location_key, date)
+      );
     `);
+    // environment_daily gained archive_checked_at after the table was first
+    // created on dev databases; CREATE TABLE IF NOT EXISTS won't add it.
+    if (!hasColumn(db, "environment_daily", "archive_checked_at")) {
+      db.exec("ALTER TABLE environment_daily ADD COLUMN archive_checked_at TEXT");
+    }
     const chatCols = db.prepare("PRAGMA table_info(chat_messages)").all() as {
       name: string;
     }[];
