@@ -92,9 +92,17 @@ export type RefreshState = {
   last_ok: string | null;
   status: "ok" | "error";
   error: string | null;
-  /** Runs so far; drives span rotation (one step per run). */
-  runs: number;
+  /**
+   * Where the next run resumes each backfill sweep: the day after the last
+   * span a run actually started (null = from the oldest). Spans a run had to
+   * skip — over budget — come first next time.
+   */
+  archive_cursor: string | null;
+  aq_cursor: string | null;
 };
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const cursorOf = (v: unknown): string | null => (typeof v === "string" && DATE_RE.test(v) ? v : null);
 
 export function refreshStateKey(loc: EnvironmentLocation): string {
   return `environment_refresh:${loc.key}`;
@@ -115,7 +123,8 @@ export function readRefreshState(loc: EnvironmentLocation): RefreshState | null 
       last_ok: typeof v.last_ok === "string" ? v.last_ok : null,
       status: v.status === "error" ? "error" : "ok",
       error: typeof v.error === "string" ? v.error : null,
-      runs: typeof v.runs === "number" && Number.isInteger(v.runs) && v.runs >= 0 ? v.runs : 0,
+      archive_cursor: cursorOf(v.archive_cursor),
+      aq_cursor: cursorOf(v.aq_cursor),
     };
   } catch {
     return null;
@@ -205,42 +214,47 @@ function neededDates(rows: EnvironmentDayRow[], backfillStart: string, today: st
 
 export type RefreshPlan = { archive: Span[]; airQuality: Span[]; forecast: boolean };
 
-/** Rotate a list left by `k` (mod length). */
-function rotate<T>(list: T[], k: number): T[] {
-  if (list.length === 0) return list;
-  const i = ((k % list.length) + list.length) % list.length;
-  return [...list.slice(i), ...list.slice(0, i)];
+export type RefreshCursors = { archive?: string | null; airQuality?: string | null };
+
+/**
+ * Resume a date-ordered sweep at `cursor`: start at the first span that ends
+ * on or after it, wrapping to the oldest when none does (or no cursor).
+ */
+function resumeAt(spans: Span[], cursor: string | null | undefined): Span[] {
+  const i = cursor ? spans.findIndex((sp) => sp.end >= cursor) : 0;
+  return i <= 0 ? spans : [...spans.slice(i), ...spans.slice(0, i)];
 }
 
 /**
  * Pure: what to fetch, given what is cached. Spans are capped per step.
- * When more spans are needed than the cap allows, which ones go first
- * rotates with `rotation` — a persisted run counter that advances by one per
- * run (not the wall clock, which would alias with the retry cadence) — so
- * spans that keep failing transiently cannot starve the rest: every span is
- * tried within ceil(spans / slots) runs.
+ * When more spans are needed than the cap allows, each run resumes a
+ * date-ordered sweep where the previous one stopped — the cursor is the day
+ * after the last span a run actually *started*, persisted in the refresh
+ * state. Keyed by date, not by run count or wall clock, it cannot alias with
+ * the retry cadence, cannot skip a span when earlier ones fill in and leave
+ * the list, and a span the run budget deferred comes first next run. So
+ * spans that keep failing transiently cannot starve the rest.
  */
 export function planRefresh(
   rows: EnvironmentDayRow[],
   backfillStart: string,
   today: string,
-  rotation = 0,
+  cursors: RefreshCursors = {},
 ): RefreshPlan {
   const needed = neededDates(rows, backfillStart, today);
   const archive = datesToSpans(needed.archive);
-  // Newest first, so the recent days that are re-asked every run always
-  // fit inside the per-step cap; the older gaps rotate behind them.
-  const [newestAq, ...olderAq] = datesToSpans(needed.airQuality).reverse();
-  // Advance by a whole window per run: consecutive runs take disjoint
-  // windows, so every span is tried within ceil(spans / slots) runs.
-  const aqSlots = MAX_CHUNKS_PER_STEP - 1;
+  // The newest air-quality span (the recent days re-asked every run) always
+  // goes first; the older gaps sweep behind it in the remaining slots.
+  const aqSpans = datesToSpans(needed.airQuality);
+  const newestAq = aqSpans.pop();
   return {
-    archive: rotate(archive, rotation * MAX_CHUNKS_PER_STEP).slice(0, MAX_CHUNKS_PER_STEP),
-    airQuality: newestAq ? [newestAq, ...rotate(olderAq, rotation * aqSlots).slice(0, aqSlots)] : [],
+    archive: resumeAt(archive, cursors.archive).slice(0, MAX_CHUNKS_PER_STEP),
+    airQuality: newestAq
+      ? [newestAq, ...resumeAt(aqSpans, cursors.airQuality).slice(0, MAX_CHUNKS_PER_STEP - 1)]
+      : [],
     forecast: true,
   };
 }
-
 
 
 /**
@@ -327,7 +341,9 @@ export async function runEnvironmentRefresh(opts: {
     }
     result.ran = true;
     const fetchedAt = now.toISOString();
-    const runIndex = readRefreshState(loc)?.runs ?? 0;
+    const prevState = readRefreshState(loc);
+    let archiveCursor = prevState?.archive_cursor ?? null;
+    let aqCursor = prevState?.aq_cursor ?? null;
     const startedMs = clock();
     const get = (url: string) => fetchOpenMeteoJson(url, fetchImpl, FETCH_TIMEOUT_MS, opts.retryDelayMs);
     const overBudget = () => {
@@ -337,10 +353,11 @@ export async function runEnvironmentRefresh(opts: {
     };
 
     try {
-      const plan = planRefresh(rows, backfillStart, today, runIndex);
+      const plan = planRefresh(rows, backfillStart, today, { archive: archiveCursor, airQuality: aqCursor });
 
       for (const span of plan.archive) {
         if (overBudget()) continue;
+        archiveCursor = shiftDate(span.end, 1);
         const dates = eachDate(span.start, span.end);
         try {
           const days = parseWeatherDaily(await get(buildArchiveUrl(loc, span.start, span.end)));
@@ -367,8 +384,10 @@ export async function runEnvironmentRefresh(opts: {
         }
       }
 
-      for (const span of plan.airQuality) {
+      for (const [i, span] of plan.airQuality.entries()) {
         if (overBudget()) continue;
+        // Index 0 is the reserved recent span; only the older gaps sweep.
+        if (i > 0) aqCursor = shiftDate(span.end, 1);
         try {
           const days = parseAirQualityHourly(
             await get(buildAirQualityUrl(loc, span.start, span.end)),
@@ -398,13 +417,13 @@ export async function runEnvironmentRefresh(opts: {
     }
 
     const ok = result.errors.length === 0;
-    const prev = readRefreshState(loc);
     const state: RefreshState = {
       last_attempt: fetchedAt,
-      last_ok: ok ? fetchedAt : prev?.last_ok ?? null,
+      last_ok: ok ? fetchedAt : prevState?.last_ok ?? null,
       status: ok ? "ok" : "error",
       error: ok ? null : result.errors[0],
-      runs: runIndex + 1,
+      archive_cursor: archiveCursor,
+      aq_cursor: aqCursor,
     };
     setSetting(refreshStateKey(loc), JSON.stringify(state));
   } finally {

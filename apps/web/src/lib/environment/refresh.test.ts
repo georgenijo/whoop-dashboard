@@ -150,7 +150,7 @@ describe("planning helpers (pure)", () => {
   it("isRefreshDue: 6h after success, 1h after failure, 10 min while a backfill gap remains", async () => {
     const { isRefreshDue } = await load();
     const at = "2026-11-30T12:00:00.000Z";
-    const ok = { last_attempt: at, last_ok: at, status: "ok" as const, error: null, runs: 3 };
+    const ok = { last_attempt: at, last_ok: at, status: "ok" as const, error: null, archive_cursor: null, aq_cursor: null };
     const err = { ...ok, status: "error" as const, error: "x" };
     const t = (mins: number) => new Date(Date.parse(at) + mins * 60_000);
     expect(isRefreshDue(null, t(0), false)).toBe(true);
@@ -188,26 +188,37 @@ describe("planning helpers (pure)", () => {
     ]);
   });
 
-  it("planRefresh: one rotation step per run covers every span within a few runs", async () => {
+  it("planRefresh resumes the sweep at the cursor and covers every span within a few runs", async () => {
     const { planRefresh } = await load();
-    // Eight old AQ gaps 40 days apart + the recent span: 1 reserved + 5 rotating slots.
+    // Eight old AQ gaps 40 days apart + the recent span: 1 reserved + 5 sweeping slots.
     const cached = dates("2026-01-01", "2026-11-30").map((d, i) => row(d, i % 40 === 0 ? { aq_fetched_at: null } : {}));
-    const all = new Set<string>();
+    const first = planRefresh(cached, "2026-01-01", "2026-11-30").airQuality;
+    expect(first).toHaveLength(6);
+    // Older gaps sweep oldest-first behind the reserved recent span.
+    expect(first[1].start).toBe("2026-01-01");
+    // Resuming the day after the third older span starts at the fourth.
+    const resumed = planRefresh(cached, "2026-01-01", "2026-11-30", { airQuality: "2026-03-23" }).airQuality;
+    expect(resumed[1].start).toBe(first[4].start);
+    // Two runs that start everything they plan cover every gap, wrapping round.
     const seen = new Set<string>();
-    for (let k = 0; k < 20; k += 1) planRefresh(cached, "2026-01-01", "2026-11-30", k).airQuality.forEach((sp) => all.add(sp.start));
-    const olderCount = all.size - 1; // minus the reserved recent span
-    const runsNeeded = Math.ceil(olderCount / 5);
-    for (let k = 0; k < runsNeeded; k += 1) planRefresh(cached, "2026-01-01", "2026-11-30", k).airQuality.forEach((sp) => seen.add(sp.start));
-    expect(all.size).toBeGreaterThan(6);
-    expect(seen).toEqual(all);
+    let cursor: string | null = null;
+    for (let run = 0; run < 2; run += 1) {
+      const aq: { start: string; end: string }[] = planRefresh(cached, "2026-01-01", "2026-11-30", { airQuality: cursor }).airQuality;
+      aq.forEach((sp) => seen.add(sp.start));
+      cursor = aq[aq.length - 1].end; // a later date resumes after it
+    }
+    const gaps = dates("2026-01-01", "2026-11-30").filter((_, i) => i % 40 === 0 && i < 330);
+    for (const g of gaps) expect(seen).toContain(g);
   });
 
-  it("planRefresh keeps the newest air-quality span first whatever the rotation", async () => {
+  it("planRefresh keeps the newest air-quality span first wherever the sweep is", async () => {
     const { planRefresh } = await load();
     const cached = dates("2026-01-01", "2026-11-30").map((d, i) => row(d, i % 40 === 0 ? { aq_fetched_at: null } : {}));
-    for (const k of [0, 1, 2, 3, 7]) {
-      const aq = planRefresh(cached, "2026-01-01", "2026-11-30", k).airQuality;
+    for (const c of [null, "2026-02-10", "2026-07-01", "2026-11-29", "2030-01-01"]) {
+      const aq = planRefresh(cached, "2026-01-01", "2026-11-30", { airQuality: c }).airQuality;
       expect(aq[0].end).toBe("2026-11-30");
+      // A cursor past every gap wraps back to the oldest.
+      if (c === "2030-01-01") expect(aq[1].start).toBe("2026-01-01");
     }
   });
 
@@ -257,7 +268,10 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
       last_ok: now.toISOString(),
       status: "ok",
       error: null,
-      runs: 1,
+      // The sweep resumes after the last span this run started; the only AQ
+      // span was the reserved recent one, so the older-gap sweep is untouched.
+      archive_cursor: "2026-11-25",
+      aq_cursor: null,
     });
   });
 
@@ -353,6 +367,53 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
     expect([...reached].some((d) => d >= "2026-01-01")).toBe(true);
     const rows = m.db.getEnvironmentRange("norwood-ma", "2025-01-01", "2026-11-24");
     expect(rows.filter((r) => r.weather_source === "archive").length).toBeGreaterThan(600);
+  });
+
+  it("a gap the run budget deferred goes first next run, so failing gaps cannot strand it", async () => {
+    const m = await load();
+    const backfill = "2025-09-01";
+    // Weather is complete; ten separated (unmergeable) historical AQ gaps that always 503.
+    const gapDays = dates(backfill, "2026-10-31").filter((_, i) => i % 40 === 0).slice(0, 10);
+    const all = dates(backfill, today);
+    m.db.upsertEnvironmentWeather(
+      "norwood-ma",
+      all.map((date) => ({ date, temp_min_c: 1, temp_max_c: 9, precip_mm: 0, sunrise: null, sunset: null, daylight_h: 10 })),
+      "archive",
+      "2026-11-29T00:00:00.000Z",
+    );
+    m.db.upsertEnvironmentAirQuality(
+      "norwood-ma",
+      all.filter((d) => !gapDays.includes(d)).map((date) => ({ date, pm25_mean: 4, us_aqi_max: 15 })),
+      "2026-11-29T00:00:00.000Z",
+    );
+    let t = 0;
+    const started = new Set<string>();
+    // Each fetch costs a quarter budget: forecast + recent span + one failing
+    // (retried) gap use it all, so every run defers the other planned gaps.
+    for (let run = 0; run < 10; run += 1) {
+      const { impl } = fakeOpenMeteo({ today });
+      const fetchImpl = vi.fn(async (url: string) => {
+        t += m.RUN_BUDGET_MS / 4;
+        const u = new URL(url);
+        if (u.hostname === "air-quality-api.open-meteo.com" && u.searchParams.get("start_date")! < "2026-11-01") {
+          started.add(u.searchParams.get("start_date")!);
+          return new Response("upstream", { status: 503 });
+        }
+        return impl(url);
+      });
+      const res = await m.runEnvironmentRefresh({
+        loc: m.NORWOOD_MA,
+        backfillStart: backfill,
+        now: new Date(now.getTime() + run * 60 * 60_000),
+        fetchImpl,
+        clock: () => t,
+        retryDelayMs: 0,
+      });
+      expect(res.deferred).toBe(4);
+      t += m.RUN_BUDGET_MS; // next run gets a fresh budget
+    }
+    // One gap per run, each a different one: all ten were tried in ten runs.
+    expect([...started].sort()).toEqual(gapDays);
   });
 
   it("a transient archive failure is retried on the next run", async () => {
