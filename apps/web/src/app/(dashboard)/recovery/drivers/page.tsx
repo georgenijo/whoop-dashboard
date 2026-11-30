@@ -39,8 +39,8 @@ export default async function RecoveryDriversPage({
 }) {
   // Gate first: with RECOVERY_DRIVERS_PAGE unset this page does no auth or DB
   // work of its own and 404s. (The proxy's cookie check and the dashboard
-  // layout's sign-in check and route logging still run first, as for every
-  // dashboard page.)
+  // layout's sign-in check still apply, and the layout schedules its usual
+  // route log, as for every dashboard page.)
   if (!isRecoveryDriversPageEnabled()) notFound();
 
   const headerList = await headers();

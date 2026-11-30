@@ -30,8 +30,21 @@ function shortDate(date: string): string {
   });
 }
 
-/** Signed, one decimal; the sign comes from the raw value, so +0.04 reads "+0.0". */
-const signed1 = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)}`;
+/**
+ * Signed interval bound. One decimal normally; a nonzero value that would
+ * round to zero gets more decimals (up to 3, then "<0.001"), so a bound is
+ * never displayed as zero unless it is zero.
+ */
+export function signedBound(v: number): string {
+  const sign = v > 0 ? "+" : v < 0 ? "−" : "±";
+  const abs = Math.abs(v);
+  if (abs === 0) return "±0";
+  for (let d = 1; d <= 3; d++) {
+    const text = abs.toFixed(d);
+    if (Number(text) !== 0) return `${sign}${text}`;
+  }
+  return `${sign}<0.001`;
+}
 
 const pts = (v: number) => {
   const r = Math.round(v);
@@ -49,7 +62,7 @@ function EffectBar({ f }: { f: FactorReady }) {
     <div
       className={styles.track}
       role="img"
-      aria-label={`Effect ${pts(f.effect)} recovery points, 95% range ${signed1(f.ciLow)} to ${signed1(f.ciHigh)}`}
+      aria-label={`Effect ${pts(f.effect)} recovery points, 95% range ${signedBound(f.ciLow)} to ${signedBound(f.ciHigh)}`}
       data-testid={`bar-${f.key}`}
     >
       <span className={styles.zero} />
@@ -99,7 +112,7 @@ function ReadyRow({ f }: { f: FactorReady }) {
         ) : (
           <span className={`${styles.pill} ${styles.muted}`}>no clear pattern</span>
         )}{" "}
-        95% range <span data-testid={`ci-${f.key}`}>{signed1(f.ciLow)} to {signed1(f.ciHigh)}</span> (from {f.high.n} vs {f.low.n} days) · r{" "}
+        95% range <span data-testid={`ci-${f.key}`}>{signedBound(f.ciLow)} to {signedBound(f.ciHigh)}</span> (from {f.high.n} vs {f.low.n} days) · r{" "}
         {f.r >= 0 ? "+" : "−"}
         {Math.abs(f.r).toFixed(2)} (over all {f.n} days)
       </div>

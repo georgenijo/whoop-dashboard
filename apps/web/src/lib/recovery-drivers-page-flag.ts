@@ -4,7 +4,8 @@
  * a changed env) see the current value. Flag off = the page 404s before any
  * auth or DB read of its own, and the `/recovery` drivers card renders no
  * link to it. The proxy's cookie check and the (dashboard) layout's sign-in
- * check and route logging still run first, as for every dashboard page.
+ * check still apply, and the layout schedules its usual route log, as for
+ * every dashboard page.
  */
 export function isRecoveryDriversPageEnabled(): boolean {
   return process.env.RECOVERY_DRIVERS_PAGE === "1";

@@ -511,10 +511,11 @@ Server-side env flag, off by default, read per request
 
 - **Off (default, any other value):** the page returns 404 before it does any
   auth or DB read of its own, and nothing links to it. Because the route
-  exists, the shared request handling of every dashboard page still runs
-  first: the proxy's session-cookie check (no cookie → `/signin`) and the
-  `(dashboard)` layout's sign-in check and route logging (an invalid or
-  expired session → `/signin`). A signed-in user gets the 404 page. This is
+  exists, the shared hooks of every dashboard page still apply: the proxy's
+  session-cookie check (no cookie → `/signin`), the `(dashboard)` layout's
+  sign-in check (an invalid or expired session → `/signin`), and the
+  layout's usual route log, which it schedules with `after()`. A signed-in
+  user gets the 404 page. This is
   the same gate placement as the other flagged pages (`/baselines`,
   `/sleep/regularity`).
 - **On:** the page (server-rendered, no client JS) shows, for each of the
@@ -543,8 +544,9 @@ Server-side env flag, off by default, read per request
     actual value span, e.g. `7.4–8.6 h asleep`. Yes/no factors split into
     yes vs no. Each shows mean recovery per group with
     its day count, the effect (high minus low, in points) with a 95% range
-    (Welch SE, normal approximation; bounds shown signed to one decimal so a
-    bound just above zero never reads as zero), and r over every paired day. A "clear
+    (Welch SE, normal approximation; bounds shown signed, to one decimal or
+    more when needed so a nonzero bound never reads as zero), and r over
+    every paired day. A "clear
     pattern" needs the `/recovery` card's correlation gates (|r| ≥ 0.2,
     t ≥ 2, sign agrees, `recoveryDrivers.ts`) **and** a gap of ≥ 3 points
     whose 95% range excludes zero.

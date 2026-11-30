@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import RecoveryDriversView from "./RecoveryDriversView";
+import RecoveryDriversView, { signedBound } from "./RecoveryDriversView";
 import type { FactorReady, RecoveryDriversViewResult } from "@/lib/analytics/recoveryDriversView";
 
 // Synthetic result objects only.
@@ -36,17 +36,30 @@ const result = (f: FactorReady): RecoveryDriversViewResult => ({
 
 const html = (f: FactorReady) => renderToString(<RecoveryDriversView result={result(f)} />).replace(/<!-- -->/g, "");
 
+describe("signedBound", () => {
+  it("never shows a nonzero bound as zero", () => {
+    expect(signedBound(12.34)).toBe("+12.3");
+    expect(signedBound(-3.06)).toBe("−3.1");
+    expect(signedBound(0.04)).toBe("+0.04");
+    expect(signedBound(-0.004)).toBe("−0.004");
+    expect(signedBound(0.0004)).toBe("+<0.001");
+    expect(signedBound(0)).toBe("±0");
+  });
+});
+
 describe("RecoveryDriversView", () => {
   it("a clear badge always sits next to an interval whose displayed bounds share a sign", () => {
     const out = html(factor());
     expect(out).toContain("moderate pattern");
-    expect(out).toMatch(/data-testid="ci-sleep_duration">\+0\.0 to \+20\.0</);
-    expect(out).not.toMatch(/data-testid="ci-sleep_duration">±/);
+    expect(out).toMatch(/data-testid="ci-sleep_duration">\+0\.04 to \+20\.0</);
+    expect(out).not.toMatch(/data-testid="ci-sleep_duration">[+−±]0\.0 /);
+    // The bar's accessible label uses the same formatting.
+    expect(out).toContain("95% range +0.04 to +20.0");
   });
 
   it("a negative interval keeps its minus signs", () => {
     const out = html(factor({ effect: -9, ciLow: -17.2, ciHigh: -0.04, r: -0.4 }));
-    expect(out).toMatch(/data-testid="ci-sleep_duration">−17\.2 to −0\.0</);
+    expect(out).toMatch(/data-testid="ci-sleep_duration">−17\.2 to −0\.04</);
   });
 
   it("an unclear factor says so and shows group spans and separate day counts", () => {
