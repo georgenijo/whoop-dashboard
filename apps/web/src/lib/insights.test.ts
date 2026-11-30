@@ -321,6 +321,20 @@ describe("insight reliability", () => {
     expect(getInsightStatus(2, true).isStale).toBe(false);
   });
 
+  it("re-marks the brief stale when the unit changes while generation is in flight", async () => {
+    bootstrap();
+    sdk.create.mockImplementation(async () => {
+      // The user switches to miles (route writes + invalidates) mid-call.
+      upsertUserSettings({ user_id: 2, distance_unit: "mi" });
+      invalidateTodaysInsight(2);
+      return { content: [{ type: "text", text: "Brief in km" }] };
+    });
+    await pageLoad();
+    expect(sdk.create.mock.calls[0][0].system).toContain("distance unit is kilometers");
+    expect(getLatestInsight(2)?.insight).toBe("Brief in km");
+    expect(getInsightStatus(2, true).isStale).toBe(true);
+  });
+
   it("sends the configured insight model unverified when the catalog probe fails", async () => {
     bootstrap();
     catalog.list.mockRejectedValue(new Error("catalog unreachable"));

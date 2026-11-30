@@ -9,7 +9,7 @@ import {
   type InsightRow,
 } from "@/lib/db";
 import { distanceUnitDirective, resolveDistanceUnit } from "@/lib/coach/distance-unit";
-import { getInsightToday as insightToday, saveInsight } from "@/lib/db/summary";
+import { getInsightToday as insightToday, invalidateTodaysInsight, saveInsight } from "@/lib/db/summary";
 import { getGenerationFailure, type GenerationErrorClass } from "@/lib/db/ai-generation";
 import { isSettingLockActive, releaseSettingLock, type SettingLock } from "@/lib/db/settings";
 import { resolveCatalogModel } from "@/lib/coach/model-resolution";
@@ -219,6 +219,7 @@ export async function regenerateInsight(
 ): Promise<void> {
   try {
     const date = insightToday(userId);
+    const unit = resolveDistanceUnit(getUserSettings(userId)?.distance_unit);
     const context = getHealthContext(userId, INSIGHT_DAYS);
     const client = new Anthropic({ apiKey, ...GENERATION_CLIENT_OPTIONS });
     // Issue #587 — resolve the configured insight model against the account
@@ -229,9 +230,7 @@ export async function regenerateInsight(
     const response = await client.messages.create({
       model,
       max_tokens: INSIGHT_MAX_TOKENS,
-      system: `${SYSTEM_PROMPT}\n\n${distanceUnitDirective(
-        resolveDistanceUnit(getUserSettings(userId)?.distance_unit),
-      )}`,
+      system: `${SYSTEM_PROMPT}\n\n${distanceUnitDirective(unit)}`,
       messages: [
         {
           role: "user",
@@ -248,6 +247,12 @@ export async function regenerateInsight(
 
     if (!insight) throw new Error("Empty insight response");
     saveInsight(userId, date, insight);
+    // The user may have switched units while this call was in flight; the
+    // settings route's invalidation ran before this save, so re-mark the
+    // brief stale and let the next open regenerate it in the new unit.
+    if (resolveDistanceUnit(getUserSettings(userId)?.distance_unit) !== unit) {
+      invalidateTodaysInsight(userId);
+    }
     clearGenerationFailure(userId, "insight");
   } catch (err) {
     recordGenerationFailure(userId, "insight", classifyGenerationError(err), apiKey);
