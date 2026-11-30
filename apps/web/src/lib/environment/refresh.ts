@@ -92,6 +92,8 @@ export type RefreshState = {
   last_ok: string | null;
   status: "ok" | "error";
   error: string | null;
+  /** Runs so far; drives span rotation (one step per run). */
+  runs: number;
 };
 
 export function refreshStateKey(loc: EnvironmentLocation): string {
@@ -113,6 +115,7 @@ export function readRefreshState(loc: EnvironmentLocation): RefreshState | null 
       last_ok: typeof v.last_ok === "string" ? v.last_ok : null,
       status: v.status === "error" ? "error" : "ok",
       error: typeof v.error === "string" ? v.error : null,
+      runs: typeof v.runs === "number" && Number.isInteger(v.runs) && v.runs >= 0 ? v.runs : 0,
     };
   } catch {
     return null;
@@ -212,8 +215,10 @@ function rotate<T>(list: T[], k: number): T[] {
 /**
  * Pure: what to fetch, given what is cached. Spans are capped per step.
  * When more spans are needed than the cap allows, which ones go first
- * rotates with `rotation` (the run number), so spans that keep failing
- * transiently cannot starve the rest forever.
+ * rotates with `rotation` — a persisted run counter that advances by one per
+ * run (not the wall clock, which would alias with the retry cadence) — so
+ * spans that keep failing transiently cannot starve the rest: every span is
+ * tried within ceil(spans / slots) runs.
  */
 export function planRefresh(
   rows: EnvironmentDayRow[],
@@ -226,19 +231,17 @@ export function planRefresh(
   // Newest first, so the recent days that are re-asked every run always
   // fit inside the per-step cap; the older gaps rotate behind them.
   const [newestAq, ...olderAq] = datesToSpans(needed.airQuality).reverse();
+  // Advance by a whole window per run: consecutive runs take disjoint
+  // windows, so every span is tried within ceil(spans / slots) runs.
+  const aqSlots = MAX_CHUNKS_PER_STEP - 1;
   return {
-    archive: rotate(archive, rotation).slice(0, MAX_CHUNKS_PER_STEP),
-    airQuality: newestAq
-      ? [newestAq, ...rotate(olderAq, rotation)].slice(0, MAX_CHUNKS_PER_STEP)
-      : [],
+    archive: rotate(archive, rotation * MAX_CHUNKS_PER_STEP).slice(0, MAX_CHUNKS_PER_STEP),
+    airQuality: newestAq ? [newestAq, ...rotate(olderAq, rotation * aqSlots).slice(0, aqSlots)] : [],
     forecast: true,
   };
 }
 
-/** Changes every gap-cooldown window, so consecutive runs rotate spans. */
-export function rotationFor(now: Date): number {
-  return Math.floor(now.getTime() / REFRESH_GAP_COOLDOWN_MS);
-}
+
 
 /**
  * True while any historical date (older than the recheck / recent windows)
@@ -324,6 +327,7 @@ export async function runEnvironmentRefresh(opts: {
     }
     result.ran = true;
     const fetchedAt = now.toISOString();
+    const runIndex = readRefreshState(loc)?.runs ?? 0;
     const startedMs = clock();
     const get = (url: string) => fetchOpenMeteoJson(url, fetchImpl, FETCH_TIMEOUT_MS, opts.retryDelayMs);
     const overBudget = () => {
@@ -333,7 +337,7 @@ export async function runEnvironmentRefresh(opts: {
     };
 
     try {
-      const plan = planRefresh(rows, backfillStart, today, rotationFor(now));
+      const plan = planRefresh(rows, backfillStart, today, runIndex);
 
       for (const span of plan.archive) {
         if (overBudget()) continue;
@@ -400,6 +404,7 @@ export async function runEnvironmentRefresh(opts: {
       last_ok: ok ? fetchedAt : prev?.last_ok ?? null,
       status: ok ? "ok" : "error",
       error: ok ? null : result.errors[0],
+      runs: runIndex + 1,
     };
     setSetting(refreshStateKey(loc), JSON.stringify(state));
   } finally {

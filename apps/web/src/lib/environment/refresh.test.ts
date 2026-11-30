@@ -150,7 +150,7 @@ describe("planning helpers (pure)", () => {
   it("isRefreshDue: 6h after success, 1h after failure, 10 min while a backfill gap remains", async () => {
     const { isRefreshDue } = await load();
     const at = "2026-11-30T12:00:00.000Z";
-    const ok = { last_attempt: at, last_ok: at, status: "ok" as const, error: null };
+    const ok = { last_attempt: at, last_ok: at, status: "ok" as const, error: null, runs: 3 };
     const err = { ...ok, status: "error" as const, error: "x" };
     const t = (mins: number) => new Date(Date.parse(at) + mins * 60_000);
     expect(isRefreshDue(null, t(0), false)).toBe(true);
@@ -186,6 +186,20 @@ describe("planning helpers (pure)", () => {
     expect(planRefresh(cached, "2026-09-01", "2026-11-30").archive).toEqual([
       { start: "2026-11-20", end: "2026-11-20" },
     ]);
+  });
+
+  it("planRefresh: one rotation step per run covers every span within a few runs", async () => {
+    const { planRefresh } = await load();
+    // Eight old AQ gaps 40 days apart + the recent span: 1 reserved + 5 rotating slots.
+    const cached = dates("2026-01-01", "2026-11-30").map((d, i) => row(d, i % 40 === 0 ? { aq_fetched_at: null } : {}));
+    const all = new Set<string>();
+    const seen = new Set<string>();
+    for (let k = 0; k < 20; k += 1) planRefresh(cached, "2026-01-01", "2026-11-30", k).airQuality.forEach((sp) => all.add(sp.start));
+    const olderCount = all.size - 1; // minus the reserved recent span
+    const runsNeeded = Math.ceil(olderCount / 5);
+    for (let k = 0; k < runsNeeded; k += 1) planRefresh(cached, "2026-01-01", "2026-11-30", k).airQuality.forEach((sp) => seen.add(sp.start));
+    expect(all.size).toBeGreaterThan(6);
+    expect(seen).toEqual(all);
   });
 
   it("planRefresh keeps the newest air-quality span first whatever the rotation", async () => {
@@ -243,6 +257,7 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
       last_ok: now.toISOString(),
       status: "ok",
       error: null,
+      runs: 1,
     });
   });
 
@@ -315,21 +330,27 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
     expect(secondStarts.filter((d) => failedFirst.includes(d))).toEqual([]);
   });
 
-  it("spans that keep failing transiently cannot starve the rest: order rotates between runs", async () => {
+  it.each([
+    ["every gap cooldown", 10 * 60_000],
+    ["hourly (failure cooldown)", 60 * 60_000],
+    ["daily visits", 24 * 60 * 60_000],
+  ])("spans that keep failing transiently cannot starve the rest — runs %s", async (_label, stepMs) => {
     const m = await load();
     const backfill = "2019-01-01"; // eight archive spans, six per run
     const failing = (u: URL) => (u.searchParams.get("start_date")! < "2025-01-01" ? 503 : 200);
     const reached = new Set<string>();
-    for (let run = 0; run < 8; run += 1) {
-      const runNow = new Date(now.getTime() + run * m.REFRESH_GAP_COOLDOWN_MS);
+    // The rotation is a run counter, so the visit cadence cannot alias with it.
+    for (let run = 0; run < 4; run += 1) {
+      const runNow = new Date(now.getTime() + run * stepMs);
       const f = fakeOpenMeteo({ today, archiveStatus: failing });
       await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now: runNow, fetchImpl: f.impl, retryDelayMs: 0 });
       for (const u of f.calls) {
         if (u.hostname === "archive-api.open-meteo.com" && failing(u) === 200) reached.add(u.searchParams.get("start_date")!);
       }
     }
-    // Both healthy spans (2025 and 2026) were eventually fetched and cached.
-    expect(reached.size).toBe(2);
+    // The healthy spans (2025 and 2026) were eventually fetched and cached.
+    expect([...reached].some((d) => d < "2026-01-01")).toBe(true);
+    expect([...reached].some((d) => d >= "2026-01-01")).toBe(true);
     const rows = m.db.getEnvironmentRange("norwood-ma", "2025-01-01", "2026-11-24");
     expect(rows.filter((r) => r.weather_source === "archive").length).toBeGreaterThan(600);
   });

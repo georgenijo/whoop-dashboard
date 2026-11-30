@@ -525,8 +525,8 @@ Server-side env flag, off by default, read per request
   that fails permanently (4xx, a complete non-JSON or malformed body) is
   marked asked, while a transient failure (network, an aborted body, 429,
   5xx — each retried once) is retried next run; when more spans are needed
-  than fit in one run, their order rotates between runs so failing spans
-  cannot starve the rest. An archive row counts as final only when it has
+  than fit in one run, a run counter in the refresh state moves each run to
+  the next window of spans, so failing spans cannot starve the rest. An archive row counts as final only when it has
   both temperatures and daylight. Cooldown in
   `app_settings` (`environment_refresh:norwood-ma`): 6 h after success, 1 h
   after a failure, 10 min while any historical date is still unasked. A
