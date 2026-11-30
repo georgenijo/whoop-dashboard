@@ -295,11 +295,19 @@ async function fetchOnce(url: string, fetchImpl: FetchLike, timeoutMs: number): 
     const message = `open-meteo HTTP ${resp.status}${reason}`;
     throw resp.status === 429 || resp.status >= 500 ? new RetryableError(message) : new Error(message);
   }
+  let text: string;
   try {
-    return await resp.json();
+    text = await resp.text();
   } catch (err) {
     // The headers arrived but the body did not (stream aborted, timeout, cut
-    // connection) or was not JSON: worth another try, not a permanent answer.
+    // connection): worth another try, not a permanent answer.
     throw new RetryableError(`open-meteo body: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // A complete body that is not JSON (e.g. a proxy's HTML error page) is
+    // an answer, just a useless one — treated like a malformed response.
+    throw new Error(`open-meteo: response is not JSON (${text.slice(0, 60).replace(/\s+/g, " ")})`);
   }
 }

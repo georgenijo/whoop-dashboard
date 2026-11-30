@@ -182,7 +182,14 @@ function neededDates(rows: EnvironmentDayRow[], backfillStart: string, today: st
     backfillStart <= archiveEnd
       ? eachDate(backfillStart, archiveEnd).filter((d) => {
           const r = byDate.get(d);
-          if (r?.weather_source === "archive") return false;
+          // Final only when it holds everything the page uses; an older,
+          // incomplete archive row is asked again (once, if historical).
+          const complete =
+            r?.weather_source === "archive" &&
+            r.temp_min_c != null &&
+            r.temp_max_c != null &&
+            r.daylight_h != null;
+          if (complete) return false;
           return !r?.archive_checked_at || d >= recheckFrom;
         })
       : [];
@@ -195,20 +202,42 @@ function neededDates(rows: EnvironmentDayRow[], backfillStart: string, today: st
 
 export type RefreshPlan = { archive: Span[]; airQuality: Span[]; forecast: boolean };
 
-/** Pure: what to fetch, given what is cached. Spans are capped per step. */
+/** Rotate a list left by `k` (mod length). */
+function rotate<T>(list: T[], k: number): T[] {
+  if (list.length === 0) return list;
+  const i = ((k % list.length) + list.length) % list.length;
+  return [...list.slice(i), ...list.slice(0, i)];
+}
+
+/**
+ * Pure: what to fetch, given what is cached. Spans are capped per step.
+ * When more spans are needed than the cap allows, which ones go first
+ * rotates with `rotation` (the run number), so spans that keep failing
+ * transiently cannot starve the rest forever.
+ */
 export function planRefresh(
   rows: EnvironmentDayRow[],
   backfillStart: string,
   today: string,
+  rotation = 0,
 ): RefreshPlan {
   const needed = neededDates(rows, backfillStart, today);
+  const archive = datesToSpans(needed.archive);
+  // Newest first, so the recent days that are re-asked every run always
+  // fit inside the per-step cap; the older gaps rotate behind them.
+  const [newestAq, ...olderAq] = datesToSpans(needed.airQuality).reverse();
   return {
-    archive: datesToSpans(needed.archive).slice(0, MAX_CHUNKS_PER_STEP),
-    // Newest first, so the recent days that are re-asked every run always
-    // fit inside the per-step cap, however many old gaps remain.
-    airQuality: datesToSpans(needed.airQuality).reverse().slice(0, MAX_CHUNKS_PER_STEP),
+    archive: rotate(archive, rotation).slice(0, MAX_CHUNKS_PER_STEP),
+    airQuality: newestAq
+      ? [newestAq, ...rotate(olderAq, rotation)].slice(0, MAX_CHUNKS_PER_STEP)
+      : [],
     forecast: true,
   };
+}
+
+/** Changes every gap-cooldown window, so consecutive runs rotate spans. */
+export function rotationFor(now: Date): number {
+  return Math.floor(now.getTime() / REFRESH_GAP_COOLDOWN_MS);
 }
 
 /**
@@ -304,7 +333,7 @@ export async function runEnvironmentRefresh(opts: {
     };
 
     try {
-      const plan = planRefresh(rows, backfillStart, today);
+      const plan = planRefresh(rows, backfillStart, today, rotationFor(now));
 
       for (const span of plan.archive) {
         if (overBudget()) continue;

@@ -522,9 +522,12 @@ Server-side env flag, off by default, read per request
   last 30 days, so dates the archive does not cover cannot be re-asked
   forever; air quality is asked newest-first and every date in an answered
   span is marked asked, so old gaps cannot crowd out the recent days. A span
-  that fails permanently (4xx, malformed JSON) is marked asked so it cannot
-  starve later spans, while a transient failure (network, an aborted body,
-  429, 5xx — each retried once) is retried next run. Cooldown in
+  that fails permanently (4xx, a complete non-JSON or malformed body) is
+  marked asked, while a transient failure (network, an aborted body, 429,
+  5xx — each retried once) is retried next run; when more spans are needed
+  than fit in one run, their order rotates between runs so failing spans
+  cannot starve the rest. An archive row counts as final only when it has
+  both temperatures and daylight. Cooldown in
   `app_settings` (`environment_refresh:norwood-ma`): 6 h after success, 1 h
   after a failure, 10 min while any historical date is still unasked. A
   cross-process setting lock (10-min lease) guards each run, the cooldown is

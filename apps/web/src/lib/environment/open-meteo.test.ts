@@ -202,6 +202,14 @@ describe("fetchOpenMeteoJson", () => {
     expect(isTransientOpenMeteoError(err)).toBe(true);
   });
 
+  it("a complete non-JSON body (proxy HTML page) is permanent, not transient", async () => {
+    const fetchImpl = vi.fn(async () => new Response("<html>Bad gateway</html>", { status: 200 }));
+    const err = await fetchOpenMeteoJson("https://example.test/x", fetchImpl, 1000, 0).catch((e: unknown) => e);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect((err as Error).message).toMatch(/^open-meteo: response is not JSON \(<html>Bad gateway/);
+    expect(isTransientOpenMeteoError(err)).toBe(false);
+  });
+
   it("retries a transport error once, then gives up with a plain message", async () => {
     const fetchImpl = vi.fn(async () => {
       throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });

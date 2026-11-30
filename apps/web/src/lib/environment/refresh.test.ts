@@ -178,6 +178,25 @@ describe("planning helpers (pure)", () => {
     expect(hasBackfillGap([], "2026-11-28", "2026-11-30")).toBe(false);
   });
 
+  it("planRefresh re-asks an archive row that is missing daylight", async () => {
+    const { planRefresh } = await load();
+    const cached = dates("2026-09-01", "2026-11-30").map((d) =>
+      d === "2026-11-20" ? row(d, { daylight_h: null }) : row(d),
+    );
+    expect(planRefresh(cached, "2026-09-01", "2026-11-30").archive).toEqual([
+      { start: "2026-11-20", end: "2026-11-20" },
+    ]);
+  });
+
+  it("planRefresh keeps the newest air-quality span first whatever the rotation", async () => {
+    const { planRefresh } = await load();
+    const cached = dates("2026-01-01", "2026-11-30").map((d, i) => row(d, i % 40 === 0 ? { aq_fetched_at: null } : {}));
+    for (const k of [0, 1, 2, 3, 7]) {
+      const aq = planRefresh(cached, "2026-01-01", "2026-11-30", k).airQuality;
+      expect(aq[0].end).toBe("2026-11-30");
+    }
+  });
+
   it("planRefresh asks old archive dates once, recent ones until the archive supplies them", async () => {
     const { planRefresh } = await load();
     const cached = dates("2026-09-01", "2026-11-30").map((d) =>
@@ -277,21 +296,42 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
     expect(state.last_ok).toBeNull();
   });
 
-  it("a permanent (4xx) archive failure marks the span checked so later spans are not starved", async () => {
+  it("a permanent (4xx) archive failure marks the span checked so it is never re-asked", async () => {
     const m = await load();
     const backfill = "2019-01-01";
     // Eight 366-day spans are needed but only six are tried per run.
-    const first = fakeOpenMeteo({ today, archiveStatus: (u) => (u.searchParams.get("start_date")! < "2025-01-01" ? 400 : 200) });
-    const r1 = await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now, fetchImpl: first.impl, retryDelayMs: 0 });
-    expect(r1.errors.filter((e) => e.startsWith("archive"))).toHaveLength(6);
-    const second = fakeOpenMeteo({ today });
+    const failing = (u: URL) => (u.searchParams.get("start_date")! < "2025-01-01" ? 400 : 200);
+    const first = fakeOpenMeteo({ today, archiveStatus: failing });
+    await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now, fetchImpl: first.impl, retryDelayMs: 0 });
+    const failedFirst = first.calls
+      .filter((u) => u.hostname === "archive-api.open-meteo.com" && failing(u) === 400)
+      .map((u) => u.searchParams.get("start_date"));
+    expect(failedFirst.length).toBeGreaterThan(0);
+    const second = fakeOpenMeteo({ today, archiveStatus: failing });
     await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now, fetchImpl: second.impl, retryDelayMs: 0 });
-    const archiveStarts = second.calls
+    const secondStarts = second.calls
       .filter((u) => u.hostname === "archive-api.open-meteo.com")
       .map((u) => u.searchParams.get("start_date"));
-    // The six failed spans are not retried; the later ones finally run.
-    expect(archiveStarts.length).toBeGreaterThan(0);
-    expect(archiveStarts.every((d) => d! >= "2025-01-01")).toBe(true);
+    expect(secondStarts.filter((d) => failedFirst.includes(d))).toEqual([]);
+  });
+
+  it("spans that keep failing transiently cannot starve the rest: order rotates between runs", async () => {
+    const m = await load();
+    const backfill = "2019-01-01"; // eight archive spans, six per run
+    const failing = (u: URL) => (u.searchParams.get("start_date")! < "2025-01-01" ? 503 : 200);
+    const reached = new Set<string>();
+    for (let run = 0; run < 8; run += 1) {
+      const runNow = new Date(now.getTime() + run * m.REFRESH_GAP_COOLDOWN_MS);
+      const f = fakeOpenMeteo({ today, archiveStatus: failing });
+      await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now: runNow, fetchImpl: f.impl, retryDelayMs: 0 });
+      for (const u of f.calls) {
+        if (u.hostname === "archive-api.open-meteo.com" && failing(u) === 200) reached.add(u.searchParams.get("start_date")!);
+      }
+    }
+    // Both healthy spans (2025 and 2026) were eventually fetched and cached.
+    expect(reached.size).toBe(2);
+    const rows = m.db.getEnvironmentRange("norwood-ma", "2025-01-01", "2026-11-24");
+    expect(rows.filter((r) => r.weather_source === "archive").length).toBeGreaterThan(600);
   });
 
   it("a transient archive failure is retried on the next run", async () => {
