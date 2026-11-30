@@ -3,6 +3,7 @@ import {
   MAX_SYSTEM_PROMPT_LENGTH,
   normalizeCustomInstructions,
 } from "@/lib/coach/prompts";
+import { isDistanceUnit, resolveDistanceUnit } from "@/lib/coach/distance-unit";
 import { requireAuth } from "@/lib/auth";
 import {
   CursorModelCatalogError,
@@ -35,6 +36,7 @@ function settingsPayload(userId: number) {
   );
   return {
     system_prompt: normalizeCustomInstructions(settings?.system_prompt) ?? "",
+    distance_unit: resolveDistanceUnit(settings?.distance_unit),
     model_pref: modelPrefForSelection(selection),
     coach_effort: parseCoachEffort(settings?.coach_effort),
     cursor_model_params: settings?.cursor_model_params ?? {},
@@ -118,7 +120,19 @@ export async function POST(req: Request) {
       model_pref?: string;
       coach_effort?: unknown;
       cursor_model_params?: unknown;
+      distance_unit?: unknown;
     };
+
+    // Validate before any write so a bad value can't leave a partial update.
+    if (body.distance_unit !== undefined && !isDistanceUnit(body.distance_unit)) {
+      return Response.json(
+        { error: 'distance_unit must be "km" or "mi"' },
+        { status: 400 },
+      );
+    }
+    if (body.distance_unit !== undefined) {
+      upsertUserSettings({ user_id: user.id, distance_unit: body.distance_unit });
+    }
 
     if (typeof body.system_prompt === "string") {
       // Trim first so a whitespace-only value clears to NULL below instead

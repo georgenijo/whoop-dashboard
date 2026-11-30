@@ -339,6 +339,43 @@ describe("/api/settings model preferences", () => {
   });
 });
 
+describe("/api/settings distance_unit", () => {
+  it("GET defaults to km when unset and reflects a stored mi", async () => {
+    db.getUserSettings.mockReturnValue(null);
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json())
+      .toMatchObject({ distance_unit: "km" });
+
+    db.getUserSettings.mockReturnValue({ distance_unit: "mi" });
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json())
+      .toMatchObject({ distance_unit: "mi" });
+  });
+
+  it.each(["km", "mi"])("POST persists %s for the authenticated user", async (unit) => {
+    db.getUserSettings.mockReturnValue({ distance_unit: unit });
+
+    const response = await POST(post({ distance_unit: unit }));
+
+    expect(response.status).toBe(200);
+    expect(db.upsertUserSettings).toHaveBeenCalledWith({
+      user_id: 7,
+      distance_unit: unit,
+    });
+    expect(await response.json()).toMatchObject({ distance_unit: unit });
+  });
+
+  it.each(["furlongs", "", "MI", null, 5, ["km"]])(
+    "POST rejects invalid distance_unit %j with 400 and persists nothing",
+    async (value) => {
+      const response = await POST(
+        post({ distance_unit: value, system_prompt: "should not be written" }),
+      );
+
+      expect(response.status).toBe(400);
+      expect(db.upsertUserSettings).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("/api/settings system_prompt (issue #493 — per-user, not app-global)", () => {
   it("writes system_prompt scoped to the authenticated user, not the global setting", async () => {
     db.getUserSettings.mockReturnValue({

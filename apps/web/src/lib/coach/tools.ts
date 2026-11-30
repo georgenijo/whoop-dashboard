@@ -28,6 +28,7 @@ import type {
   WorkoutRow,
 } from "@/lib/db";
 import { createHash } from "node:crypto";
+import { metersToUnit, resolveDistanceUnit } from "./distance-unit";
 import {
   runWhoopSync,
   SYNC_COOLDOWN_MS,
@@ -229,7 +230,7 @@ export const TOOLS: ToolSchema[] = [
   {
     name: "query_workouts",
     description:
-      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (meters), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known).",
+      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known).",
     input_schema: DATE_RANGE_SCHEMA,
     strict: true,
   },
@@ -395,11 +396,20 @@ function buildWorkoutsPayload(
   // Resolve the user's IANA tz once per call; fall back to UTC if unset
   // (new users pre-/welcome haven't captured a tz). UTC keeps the field
   // populated and parseable instead of silently dropping it.
-  const tz = getUserSettings(userId)?.tz ?? "UTC";
+  const settings = getUserSettings(userId);
+  const tz = settings?.tz ?? "UTC";
+  const unit = resolveDistanceUnit(settings?.distance_unit);
   const rows: WorkoutRow[] = result.rows.map((r) => ({
     ...r,
     start_local: formatLocalIso(r.start_utc, tz),
     end_local: formatLocalIso(r.end_utc, tz),
+    // Pre-converted so the model reports the user's unit without doing the
+    // arithmetic (and pace) itself. distance_m stays for exactness.
+    distance_unit: unit,
+    distance_in_unit:
+      r.distance_m == null
+        ? null
+        : Math.round(metersToUnit(r.distance_m, unit) * 100) / 100,
   }));
   const _meta: {
     truncated: boolean;
