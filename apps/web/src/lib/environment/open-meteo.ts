@@ -67,7 +67,7 @@ export type WeatherDay = {
   temp_min_c: number | null;
   temp_max_c: number | null;
   precip_mm: number | null;
-  /** Local wall-clock `YYYY-MM-DDTHH:MM` at the location. */
+  /** True instant as UTC ISO (`YYYY-MM-DDTHH:MM:SSZ`). */
   sunrise: string | null;
   sunset: string | null;
   daylight_h: number | null;
@@ -129,10 +129,27 @@ function arrayAt(obj: Record<string, unknown>, key: string): unknown[] {
 }
 
 /**
+ * Open-Meteo applies the REQUEST-time UTC offset (`utc_offset_seconds`) to
+ * every timestamp in the range, so a summer sunrise fetched in winter comes
+ * back an hour early as a local wall time. Undo that offset to get the true
+ * instant, stored as UTC ISO (`…Z`). Date boundaries of the daily
+ * aggregates use the same offset; an hour's shift in a daily min/max is
+ * within the approximation the page already states.
+ */
+function toUtcIso(local: unknown, offsetSec: number): string | null {
+  const s = str(local);
+  if (!s || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) return null;
+  const ms = Date.parse(`${s}:00Z`) - offsetSec * 1000;
+  return Number.isFinite(ms) ? new Date(ms).toISOString().replace(".000Z", "Z") : null;
+}
+
+/**
  * Parse an archive or forecast `daily` response. Throws on a response that
- * is not shaped like one (an API error body, a proxy page); returns only
- * days with at least one non-null weather value, so a not-yet-available
- * archive day is not cached as an empty row.
+ * is not shaped like one (an API error body, a proxy page). A day is kept
+ * only when BOTH temperatures are present: a partial day (e.g. precipitation
+ * but no temperatures, as the archive returns while it catches up) is
+ * dropped, so it is neither cached as final nor allowed to blank out values
+ * already cached for that date.
  */
 export function parseWeatherDaily(json: unknown): WeatherDay[] {
   if (!json || typeof json !== "object") throw new Error("open-meteo: response is not an object");
@@ -140,6 +157,7 @@ export function parseWeatherDaily(json: unknown): WeatherDay[] {
   if (body.error) throw new Error(`open-meteo: ${String(body.reason ?? "error")}`);
   const daily = body.daily;
   if (!daily || typeof daily !== "object") throw new Error("open-meteo: response has no daily block");
+  const offsetSec = num(body.utc_offset_seconds) ?? 0;
   const d = daily as Record<string, unknown>;
   const time = arrayAt(d, "time");
   const tmax = arrayAt(d, "temperature_2m_max");
@@ -157,11 +175,11 @@ export function parseWeatherDaily(json: unknown): WeatherDay[] {
       temp_min_c: num(tmin[i]),
       temp_max_c: num(tmax[i]),
       precip_mm: num(precip[i]),
-      sunrise: str(sunrise[i]),
-      sunset: str(sunset[i]),
+      sunrise: toUtcIso(sunrise[i], offsetSec),
+      sunset: toUtcIso(sunset[i], offsetSec),
       daylight_h: daylightSec == null ? null : daylightSec / 3600,
     };
-    if (day.temp_min_c == null && day.temp_max_c == null && day.precip_mm == null) return;
+    if (day.temp_min_c == null || day.temp_max_c == null) return;
     out.push(day);
   });
   return out;
@@ -170,7 +188,8 @@ export function parseWeatherDaily(json: unknown): WeatherDay[] {
 /**
  * Parse an hourly air-quality response into one row per local date. Dates
  * whose hours are all null are still returned (with null values) so the
- * caller can record that they were checked and not re-ask every refresh.
+ * caller can record that they were checked and not re-ask every refresh;
+ * the upsert never lets a null replace a reading already cached.
  */
 export function parseAirQualityHourly(json: unknown): AirQualityDay[] {
   if (!json || typeof json !== "object") throw new Error("open-meteo-aq: response is not an object");
@@ -217,6 +236,17 @@ export const RETRY_DELAY_MS = 1_000;
 class RetryableError extends Error {}
 
 /**
+ * A failure that may succeed on a later run (transport error, 429, 5xx after
+ * the retry). Anything else — a 4xx, or a 200 whose body is not what we
+ * asked for — will fail the same way next time.
+ */
+export class TransientOpenMeteoError extends Error {}
+
+export function isTransientOpenMeteoError(err: unknown): boolean {
+  return err instanceof TransientOpenMeteoError;
+}
+
+/**
  * GET one Open-Meteo URL as JSON with a timeout. Throws on non-2xx. A
  * transport error, 429 or 5xx is retried once after `retryDelayMs`; a 4xx
  * (bad request) is not.
@@ -235,7 +265,7 @@ export async function fetchOpenMeteoJson(
     try {
       return await fetchOnce(url, fetchImpl, timeoutMs);
     } catch (second) {
-      throw second instanceof RetryableError ? new Error(second.message) : second;
+      throw second instanceof RetryableError ? new TransientOpenMeteoError(second.message) : second;
     }
   }
 }

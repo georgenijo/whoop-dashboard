@@ -675,7 +675,9 @@ function migrateSchema(db: DB): void {
       -- time. weather_source is 'archive' (final) or 'forecast' (recent,
       -- replaced by archive values once available). aq_fetched_at is set
       -- whenever air quality was asked for that date, even if it came back
-      -- null, so old dates with no model coverage are not re-asked forever.
+      -- null, and archive_checked_at whenever the archive was asked, so old
+      -- dates with no coverage are not re-asked forever. Upserts never let a
+      -- null replace a value already cached.
       CREATE TABLE IF NOT EXISTS environment_daily (
         location_key TEXT NOT NULL,
         date TEXT NOT NULL,
@@ -687,6 +689,7 @@ function migrateSchema(db: DB): void {
         daylight_h REAL,
         weather_source TEXT,
         weather_fetched_at TEXT,
+        archive_checked_at TEXT,
         pm25_mean REAL,
         us_aqi_max REAL,
         aq_fetched_at TEXT,

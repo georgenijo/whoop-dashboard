@@ -20,6 +20,8 @@ export type EnvironmentDayRow = {
   daylight_h: number | null;
   weather_source: WeatherSource | null;
   weather_fetched_at: string | null;
+  /** Last time the archive was asked for this date (even if it had no data). */
+  archive_checked_at: string | null;
   pm25_mean: number | null;
   us_aqi_max: number | null;
   aq_fetched_at: string | null;
@@ -27,7 +29,7 @@ export type EnvironmentDayRow = {
 
 const COLUMNS =
   "date, temp_min_c, temp_max_c, precip_mm, sunrise, sunset, daylight_h, " +
-  "weather_source, weather_fetched_at, pm25_mean, us_aqi_max, aq_fetched_at";
+  "weather_source, weather_fetched_at, archive_checked_at, pm25_mean, us_aqi_max, aq_fetched_at";
 
 export function getEnvironmentRange(
   locationKey: string,
@@ -52,7 +54,8 @@ export function getEnvironmentRange(
 /**
  * Upsert weather columns only (air-quality columns are left as they are).
  * A `forecast` row never overwrites an `archive` row: the archive is the
- * final value for a date.
+ * final value for a date. A null in the incoming row never replaces a value
+ * already cached (COALESCE), so a partial response cannot erase good data.
  */
 export function upsertEnvironmentWeather(
   locationKey: string,
@@ -70,12 +73,12 @@ export function upsertEnvironmentWeather(
           daylight_h, weather_source, weather_fetched_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(location_key, date) DO UPDATE SET
-         temp_min_c = excluded.temp_min_c,
-         temp_max_c = excluded.temp_max_c,
-         precip_mm = excluded.precip_mm,
-         sunrise = excluded.sunrise,
-         sunset = excluded.sunset,
-         daylight_h = excluded.daylight_h,
+         temp_min_c = COALESCE(excluded.temp_min_c, environment_daily.temp_min_c),
+         temp_max_c = COALESCE(excluded.temp_max_c, environment_daily.temp_max_c),
+         precip_mm = COALESCE(excluded.precip_mm, environment_daily.precip_mm),
+         sunrise = COALESCE(excluded.sunrise, environment_daily.sunrise),
+         sunset = COALESCE(excluded.sunset, environment_daily.sunset),
+         daylight_h = COALESCE(excluded.daylight_h, environment_daily.daylight_h),
          weather_source = excluded.weather_source,
          weather_fetched_at = excluded.weather_fetched_at
        -- IS NOT, not "<>": a row created by the air-quality upsert has a NULL
@@ -107,7 +110,38 @@ export function upsertEnvironmentWeather(
   }
 }
 
-/** Upsert air-quality columns only (weather columns are left as they are). */
+/**
+ * Record that the archive was asked for every date in `dates` (whether or
+ * not it returned data), so the planner does not re-ask old dates that the
+ * archive simply does not cover.
+ */
+export function markEnvironmentArchiveChecked(
+  locationKey: string,
+  dates: string[],
+  checkedAt: string,
+): void {
+  if (dates.length === 0) return;
+  const db = openWrite();
+  if (!db) return;
+  try {
+    const stmt = db.prepare(
+      `INSERT INTO environment_daily (location_key, date, archive_checked_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(location_key, date) DO UPDATE SET
+         archive_checked_at = excluded.archive_checked_at`,
+    );
+    db.transaction(() => {
+      for (const d of dates) stmt.run(locationKey, d, checkedAt);
+    })();
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Upsert air-quality columns only (weather columns are left as they are).
+ * A null reading never replaces a cached one; `aq_fetched_at` always moves.
+ */
 export function upsertEnvironmentAirQuality(
   locationKey: string,
   days: AirQualityDay[],
@@ -121,8 +155,8 @@ export function upsertEnvironmentAirQuality(
       `INSERT INTO environment_daily (location_key, date, pm25_mean, us_aqi_max, aq_fetched_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(location_key, date) DO UPDATE SET
-         pm25_mean = excluded.pm25_mean,
-         us_aqi_max = excluded.us_aqi_max,
+         pm25_mean = COALESCE(excluded.pm25_mean, environment_daily.pm25_mean),
+         us_aqi_max = COALESCE(excluded.us_aqi_max, environment_daily.us_aqi_max),
          aq_fetched_at = excluded.aq_fetched_at`,
     );
     let changed = 0;

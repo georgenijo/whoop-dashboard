@@ -39,6 +39,7 @@ function row(date: string, over: Partial<EnvironmentDayRow> = {}): EnvironmentDa
     daylight_h: 10,
     weather_source: "archive",
     weather_fetched_at: "2026-11-01T00:00:00.000Z",
+    archive_checked_at: "2026-11-01T00:00:00.000Z",
     pm25_mean: 5,
     us_aqi_max: 20,
     aq_fetched_at: "2026-11-01T00:00:00.000Z",
@@ -59,7 +60,7 @@ function dates(start: string, end: string): string[] {
  * deterministic values (archive low = 0 °C, forecast low = 5 °C so the two
  * sources are distinguishable). `failAq` makes air quality 500.
  */
-function fakeOpenMeteo(opts: { today: string; failAq?: boolean }) {
+function fakeOpenMeteo(opts: { today: string; failAq?: boolean; archiveStatus?: (u: URL) => number }) {
   const calls: URL[] = [];
   const impl = vi.fn(async (input: string) => {
     const u = new URL(input);
@@ -73,6 +74,8 @@ function fakeOpenMeteo(opts: { today: string; failAq?: boolean }) {
       return Response.json({ hourly: { time, pm2_5: time.map(() => 8), us_aqi: time.map((_, i) => 30 + (i % 2)) } });
     }
     const isForecast = u.hostname === "api.open-meteo.com";
+    const status = isForecast ? 200 : opts.archiveStatus?.(u) ?? 200;
+    if (status !== 200) return new Response(JSON.stringify({ error: true, reason: "bad span" }), { status });
     const ds = isForecast
       ? dates(new Date(Date.parse(`${opts.today}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10), opts.today)
       : dates(u.searchParams.get("start_date")!, u.searchParams.get("end_date")!);
@@ -92,9 +95,10 @@ function fakeOpenMeteo(opts: { today: string; failAq?: boolean }) {
 }
 
 describe("planning helpers (pure)", () => {
-  it("backfillStartFor uses the first Whoop day, capped at ~5 years, 90 days with none", async () => {
+  it("backfillStartFor starts the day before the first Whoop day, capped at ~5 years, 90 days with none", async () => {
     const { backfillStartFor, MAX_BACKFILL_DAYS } = await load();
-    expect(backfillStartFor("2026-06-01", "2026-11-30")).toBe("2026-06-01");
+    // One day early so the first recovery day can pair with its prior-day daylight.
+    expect(backfillStartFor("2026-06-01", "2026-11-30")).toBe("2026-05-31");
     expect(backfillStartFor("2001-01-01", "2026-11-30")).toBe(
       new Date(Date.parse("2026-11-30T00:00:00Z") - (MAX_BACKFILL_DAYS - 1) * 86_400_000).toISOString().slice(0, 10),
     );
@@ -148,13 +152,31 @@ describe("planning helpers (pure)", () => {
     expect(isRefreshDue(ok, t(10), true)).toBe(true);
   });
 
-  it("hasBackfillGap is true until an archive row reaches the backfill start", async () => {
+  it("hasBackfillGap is true while any historical date (incl. interior gaps) was never asked", async () => {
     const { hasBackfillGap } = await load();
+    const full = dates("2026-09-01", "2026-11-30").map((d) => row(d));
     expect(hasBackfillGap([], "2026-09-01", "2026-11-30")).toBe(true);
-    expect(hasBackfillGap([row("2026-09-05")], "2026-09-01", "2026-11-30")).toBe(true);
-    expect(hasBackfillGap([row("2026-09-01")], "2026-09-01", "2026-11-30")).toBe(false);
-    // Backfill start inside the archive lag: nothing to backfill from the archive.
+    expect(hasBackfillGap(full, "2026-09-01", "2026-11-30")).toBe(false);
+    // Interior gap, not just the first date.
+    expect(hasBackfillGap(full.filter((r) => r.date !== "2026-10-10"), "2026-09-01", "2026-11-30")).toBe(true);
+    // Asked once and the archive had nothing: not a gap any more.
+    const askedEmpty = full.map((r) =>
+      r.date === "2026-10-10" ? row(r.date, { weather_source: null, temp_min_c: null }) : r,
+    );
+    expect(hasBackfillGap(askedEmpty, "2026-09-01", "2026-11-30")).toBe(false);
+    // Backfill start inside the archive lag: nothing historical to backfill.
     expect(hasBackfillGap([], "2026-11-28", "2026-11-30")).toBe(false);
+  });
+
+  it("planRefresh asks old archive dates once, recent ones until the archive supplies them", async () => {
+    const { planRefresh } = await load();
+    const cached = dates("2026-09-01", "2026-11-30").map((d) =>
+      // Asked before, archive had nothing: an old date and a recent one.
+      d === "2026-09-15" || d === "2026-11-20" ? row(d, { weather_source: null }) : row(d),
+    );
+    expect(planRefresh(cached, "2026-09-01", "2026-11-30").archive).toEqual([
+      { start: "2026-11-20", end: "2026-11-20" },
+    ]);
   });
 });
 
@@ -234,7 +256,7 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
   it("an air-quality failure keeps the weather and records an error state", async () => {
     const m = await load();
     const { impl } = fakeOpenMeteo({ today, failAq: true });
-    const res = await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: "2026-11-01", now, fetchImpl: impl });
+    const res = await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: "2026-11-01", now, fetchImpl: impl, retryDelayMs: 0 });
     expect(res.errors).toHaveLength(1);
     expect(res.errors[0]).toMatch(/^air-quality 2026-11-01\.\.2026-11-30: open-meteo HTTP 500: boom/);
     const rows = m.db.getEnvironmentRange("norwood-ma", "2026-11-01", today);
@@ -243,6 +265,84 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
     const state = m.readRefreshState(m.NORWOOD_MA)!;
     expect(state.status).toBe("error");
     expect(state.last_ok).toBeNull();
+  });
+
+  it("a permanent (4xx) archive failure marks the span checked so later spans are not starved", async () => {
+    const m = await load();
+    const backfill = "2019-01-01";
+    // Eight 366-day spans are needed but only six are tried per run.
+    const first = fakeOpenMeteo({ today, archiveStatus: (u) => (u.searchParams.get("start_date")! < "2025-01-01" ? 400 : 200) });
+    const r1 = await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now, fetchImpl: first.impl, retryDelayMs: 0 });
+    expect(r1.errors.filter((e) => e.startsWith("archive"))).toHaveLength(6);
+    const second = fakeOpenMeteo({ today });
+    await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now, fetchImpl: second.impl, retryDelayMs: 0 });
+    const archiveStarts = second.calls
+      .filter((u) => u.hostname === "archive-api.open-meteo.com")
+      .map((u) => u.searchParams.get("start_date"));
+    // The six failed spans are not retried; the later ones finally run.
+    expect(archiveStarts.length).toBeGreaterThan(0);
+    expect(archiveStarts.every((d) => d! >= "2025-01-01")).toBe(true);
+  });
+
+  it("a transient archive failure is retried on the next run", async () => {
+    const m = await load();
+    const first = fakeOpenMeteo({ today, archiveStatus: () => 503 });
+    await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: "2026-09-01", now, fetchImpl: first.impl, retryDelayMs: 0 });
+    const second = fakeOpenMeteo({ today });
+    await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: "2026-09-01", now, fetchImpl: second.impl, retryDelayMs: 0 });
+    expect(second.calls[0].hostname).toBe("archive-api.open-meteo.com");
+    expect(second.calls[0].searchParams.get("start_date")).toBe("2026-09-01");
+  });
+
+  it("a null air-quality reading never erases a cached one", async () => {
+    const m = await load();
+    m.db.upsertEnvironmentAirQuality("norwood-ma", [{ date: today, pm25_mean: 9, us_aqi_max: 40 }], now.toISOString());
+    m.db.upsertEnvironmentAirQuality("norwood-ma", [{ date: today, pm25_mean: null, us_aqi_max: null }], "2026-11-30T18:00:00.000Z");
+    expect(m.db.getEnvironmentRange("norwood-ma", today, today)[0]).toMatchObject({
+      pm25_mean: 9,
+      us_aqi_max: 40,
+      aq_fetched_at: "2026-11-30T18:00:00.000Z",
+    });
+  });
+
+  it("stops starting requests once the run budget is spent, well inside the lock lease", async () => {
+    const m = await load();
+    expect(m.RUN_BUDGET_MS + 2 * 15_000 + 5_000).toBeLessThan(m.REFRESH_LOCK_TTL_MS);
+    let t = 0;
+    const { impl } = fakeOpenMeteo({ today });
+    const slow = vi.fn(async (url: string) => {
+      t += m.RUN_BUDGET_MS; // every request "takes" the whole budget
+      return impl(url);
+    });
+    const res = await m.runEnvironmentRefresh({
+      loc: m.NORWOOD_MA,
+      backfillStart: "2026-09-01",
+      now,
+      fetchImpl: slow,
+      clock: () => t,
+    });
+    expect(slow).toHaveBeenCalledTimes(1);
+    expect(res.deferred).toBe(2); // forecast + air quality wait for the next run
+    expect(res.errors).toEqual([]);
+  });
+
+  it("onlyIfDue re-checks the cooldown under the lock (a queued callback does not re-run)", async () => {
+    const m = await load();
+    const first = fakeOpenMeteo({ today });
+    await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: "2026-09-01", now, fetchImpl: first.impl });
+    const second = fakeOpenMeteo({ today });
+    const res = await m.runEnvironmentRefresh({
+      loc: m.NORWOOD_MA,
+      backfillStart: "2026-09-01",
+      now: new Date(now.getTime() + 60_000),
+      fetchImpl: second.impl,
+      onlyIfDue: true,
+    });
+    expect(res.ran).toBe(false);
+    expect(second.impl).not.toHaveBeenCalled();
+    // The lock was released: a forced run can take it.
+    const third = await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: "2026-09-01", now, fetchImpl: second.impl });
+    expect(third.ran).toBe(true);
   });
 
   it("skips (ran: false, no requests) while another run holds the lock", async () => {

@@ -24,6 +24,7 @@ import {
   refreshEnvironmentInBackground,
 } from "@/lib/environment/refresh";
 import { isEnvironmentPageEnabled } from "@/lib/environment-flag";
+import { shiftDate } from "@/lib/range";
 
 export const dynamic = "force-dynamic";
 
@@ -44,9 +45,11 @@ export default async function EnvironmentPage({
   const now = new Date();
   // Weather days are calendar days at the location, so "today" is too.
   const today = locationToday(loc, now);
+  // The cache starts one day before the first Whoop day so that day can
+  // pair with its prior-day exposures; the displayed window starts on it.
   const backfillStart = backfillStartFor(getEarliestRecoveryDate(user.id), today);
   const window = parseEnvironmentWindow((await searchParams).window);
-  const start = environmentWindowStart(window, today, backfillStart);
+  const start = environmentWindowStart(window, today, shiftDate(backfillStart, 1));
 
   // One read of the location-keyed cache covers both the backfill-gap check
   // and the window (plus the day before it, for prior-day pairing).

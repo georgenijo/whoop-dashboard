@@ -60,6 +60,13 @@ type Series = {
 
 type Panel = { title: string; unit: string; series: Series[]; band?: { lo: (number | null)[]; hi: (number | null)[]; color: string } };
 
+/** Indices of values with no non-null neighbour: a path would not draw them. */
+function isolatedIndices(values: (number | null)[]): number[] {
+  return values.flatMap((v, i) =>
+    v != null && values[i - 1] == null && values[i + 1] == null ? [i] : [],
+  );
+}
+
 /** Path through non-null values; a null breaks the line. */
 function linePath(values: (number | null)[], x: (i: number) => number, y: (v: number) => number): string {
   let d = "";
@@ -102,7 +109,7 @@ function Timeline({
   const x = (i: number) => PAD_L + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW);
   const barW = Math.max(1, innerW / Math.max(1, n) - 0.5);
   const totalH = panels.length * PANEL_H + PAD_B;
-  const tickIdx = n > 1 ? [0, Math.floor((n - 1) / 2), n - 1] : [0];
+  const tickIdx = [...new Set(n > 1 ? [0, Math.floor((n - 1) / 2), n - 1] : [0])];
   return (
     <svg
       className={styles.chart}
@@ -166,14 +173,18 @@ function Timeline({
                   )}
                 </g>
               ) : (
-                <path
-                  key={s.label}
-                  d={linePath(s.values, x, y)}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth={1.5}
-                  strokeLinejoin="round"
-                />
+                <g key={s.label}>
+                  <path
+                    d={linePath(s.values, x, y)}
+                    fill="none"
+                    stroke={s.color}
+                    strokeWidth={1.5}
+                    strokeLinejoin="round"
+                  />
+                  {isolatedIndices(s.values).map((i) => (
+                    <circle key={i} cx={x(i)} cy={y(s.values[i]!)} r={2} fill={s.color} data-isolated />
+                  ))}
+                </g>
               ),
             )}
           </g>
@@ -284,10 +295,13 @@ function PairCard({ p }: { p: PairResult }) {
       <p className={styles.verdict}>{describePair(p)}</p>
       {p.status === "ok" && (
         <>
-          <p className={styles.detail}>
-            95% range for r: {p.interval[0].toFixed(2)} to {p.interval[1].toFixed(2)}.
+          <p className={styles.detail} data-testid={`interval-${p.key}`}>
+            {p.interval
+              ? `95% range for r: ${p.interval[0].toFixed(2)} to ${p.interval[1].toFixed(2)}, ` +
+                `treating the ${p.n} days as about ${Math.round(p.nEff)} independent ones (weather and readings carry over day to day).`
+              : `Too few independent days (about ${Math.round(p.nEff)}) to put a range on r.`}
           </p>
-          <p className={styles.detail}>{p.sentence}</p>
+          {p.sentence && <p className={styles.detail}>{p.sentence}</p>}
         </>
       )}
       <p className={styles.detail}>{p.pairing}</p>
@@ -525,8 +539,10 @@ export default function EnvironmentView({
             </p>
             <p className={styles.caveat}>
               The weather is for {locationName}, not where you actually slept, and the overnight low is the outdoor
-              low for the day you woke, not your bedroom temperature. With a few dozen days, an r under about 0.3 is
-              easily noise; the 95% range shows how wide the uncertainty is.
+              low for the day you woke, not your bedroom temperature. Days are matched as calendar dates, which
+              assumes you live in {locationName}&apos;s time zone. The 95% range is computed from an effective
+              number of days, because one day&apos;s weather and readings are a lot like the next day&apos;s; an r under about
+              0.3 is easily noise.
             </p>
           </div>
         </>

@@ -5,19 +5,24 @@ import "server-only";
  * page view never waits on Open-Meteo; the page renders whatever is cached.
  *
  * Each run:
- *   1. Archive: every date in [backfillStart, today - ARCHIVE_LAG_DAYS] that
- *      has no archive row yet, grouped into spans of at most CHUNK_DAYS.
- *      The first run after the flag is turned on backfills the user's whole
- *      Whoop history (capped at MAX_BACKFILL_DAYS) in a handful of requests.
+ *   1. Archive: dates in [backfillStart, today - ARCHIVE_LAG_DAYS] with no
+ *      archive values that the archive has not been asked for yet (or, for
+ *      the last ARCHIVE_RECHECK_DAYS, not supplied yet), grouped into spans
+ *      of at most CHUNK_DAYS. The first run after the flag is turned on
+ *      backfills the user's Whoop history (capped at MAX_BACKFILL_DAYS).
  *   2. Forecast: one request for the last week plus today, so recent nights
  *      have values before the archive catches up. Never overwrites archive.
  *   3. Air quality: every date never asked before, plus the last
  *      AQ_REFRESH_RECENT_DAYS (hours still filling in).
  *
- * A step that fails is logged and recorded; the others still run.
- * Frequency is bounded by a cooldown in `app_settings` (6h after success,
- * 1h after a failure, 10 min while a backfill gap remains) and a cross-
- * process setting lock, so concurrent page views make at most one run.
+ * A span that fails permanently (4xx, or a malformed body) is marked as
+ * checked so it cannot block later spans; a transient failure is retried on
+ * the next run. A step that fails is logged and recorded; the others still
+ * run. Frequency is bounded by a cooldown in `app_settings` (6h after
+ * success, 1h after a failure, 10 min while historical dates are still
+ * unasked). A cross-process setting lock (lease REFRESH_LOCK_TTL_MS) guards
+ * each run, the cooldown is rechecked under it, and a run stops starting new
+ * requests after RUN_BUDGET_MS so it always finishes inside its lease.
  */
 import { shiftDate } from "@/lib/range";
 import { parseDate } from "@/lib/whoop/upsert";
@@ -26,6 +31,7 @@ import {
   acquireSettingLock,
   getEnvironmentRange,
   getSetting,
+  markEnvironmentArchiveChecked,
   releaseSettingLock,
   setSetting,
   upsertEnvironmentAirQuality,
@@ -34,11 +40,13 @@ import {
 } from "@/lib/db";
 import {
   ARCHIVE_LAG_DAYS,
+  FETCH_TIMEOUT_MS,
   FORECAST_PAST_DAYS,
   buildAirQualityUrl,
   buildArchiveUrl,
   buildForecastUrl,
   fetchOpenMeteoJson,
+  isTransientOpenMeteoError,
   parseAirQualityHourly,
   parseWeatherDaily,
   type EnvironmentLocation,
@@ -49,9 +57,12 @@ const log = forModule("environment");
 
 export const REFRESH_OK_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 export const REFRESH_FAIL_COOLDOWN_MS = 60 * 60 * 1000;
-/** While cached history does not yet reach the backfill start. */
+/** While historical dates have never been asked for. */
 export const REFRESH_GAP_COOLDOWN_MS = 10 * 60 * 1000;
-export const REFRESH_LOCK_TTL_MS = 3 * 60 * 1000;
+/** Lock lease. Must exceed RUN_BUDGET_MS plus one worst-case request. */
+export const REFRESH_LOCK_TTL_MS = 10 * 60 * 1000;
+/** No new request starts after this long; the rest waits for the next run. */
+export const RUN_BUDGET_MS = 4 * 60 * 1000;
 /** ~5 years: the most history a backfill will ask for. */
 export const MAX_BACKFILL_DAYS = 1827;
 /** With no Whoop history yet, still show the last quarter's weather. */
@@ -62,8 +73,19 @@ export const CHUNK_DAYS = 366;
 export const MAX_CHUNKS_PER_STEP = 6;
 /** Re-ask air quality for this many most-recent days on every run. */
 export const AQ_REFRESH_RECENT_DAYS = 3;
+/**
+ * Archive dates this recent are re-asked until the archive supplies them;
+ * older dates are asked once (the archive does not fill in years later).
+ */
+export const ARCHIVE_RECHECK_DAYS = 30;
 /** Gaps of up to this many cached days are fetched through, not split. */
 const MERGE_GAP_DAYS = 30;
+
+// Worst case for one request is two timed-out attempts plus the retry pause.
+const WORST_REQUEST_MS = 2 * FETCH_TIMEOUT_MS + 5_000;
+if (RUN_BUDGET_MS + WORST_REQUEST_MS >= REFRESH_LOCK_TTL_MS) {
+  throw new Error("environment refresh: run budget does not fit inside the lock lease");
+}
 
 export type RefreshState = {
   last_attempt: string;
@@ -76,7 +98,7 @@ export function refreshStateKey(loc: EnvironmentLocation): string {
   return `environment_refresh:${loc.key}`;
 }
 
-function lockKey(loc: EnvironmentLocation): string {
+export function refreshLockKey(loc: EnvironmentLocation): string {
   return `environment_refresh_lock:${loc.key}`;
 }
 
@@ -102,11 +124,15 @@ export function locationToday(loc: EnvironmentLocation, now: Date): string {
   return parseDate(now.toISOString(), loc.timezone);
 }
 
-/** Where the cache should start: the user's first Whoop day, capped. */
+/**
+ * Where the cache should start: the day BEFORE the user's first Whoop day
+ * (so that day can pair with its prior-day exposures), capped.
+ */
 export function backfillStartFor(earliestWhoopDate: string | null, today: string): string {
   const floor = shiftDate(today, -(MAX_BACKFILL_DAYS - 1));
   if (!earliestWhoopDate) return shiftDate(today, -(DEFAULT_BACKFILL_DAYS - 1));
-  return earliestWhoopDate < floor ? floor : earliestWhoopDate;
+  const start = shiftDate(earliestWhoopDate, -1);
+  return start < floor ? floor : start;
 }
 
 export type Span = { start: string; end: string };
@@ -139,10 +165,31 @@ export function datesToSpans(dates: string[]): Span[] {
   return out;
 }
 
-function eachDate(start: string, end: string): string[] {
+export function eachDate(start: string, end: string): string[] {
   const out: string[] = [];
   for (let d = start; d <= end; d = shiftDate(d, 1)) out.push(d);
   return out;
+}
+
+type Needed = { archive: string[]; airQuality: string[] };
+
+function neededDates(rows: EnvironmentDayRow[], backfillStart: string, today: string): Needed {
+  const byDate = new Map(rows.map((r) => [r.date, r]));
+  const archiveEnd = shiftDate(today, -ARCHIVE_LAG_DAYS);
+  const recheckFrom = shiftDate(today, -ARCHIVE_RECHECK_DAYS);
+  const archive =
+    backfillStart <= archiveEnd
+      ? eachDate(backfillStart, archiveEnd).filter((d) => {
+          const r = byDate.get(d);
+          if (r?.weather_source === "archive") return false;
+          return !r?.archive_checked_at || d >= recheckFrom;
+        })
+      : [];
+  const aqRecentStart = shiftDate(today, -(AQ_REFRESH_RECENT_DAYS - 1));
+  const airQuality = eachDate(backfillStart, today).filter(
+    (d) => d >= aqRecentStart || !byDate.get(d)?.aq_fetched_at,
+  );
+  return { archive, airQuality };
 }
 
 export type RefreshPlan = { archive: Span[]; airQuality: Span[]; forecast: boolean };
@@ -153,29 +200,26 @@ export function planRefresh(
   backfillStart: string,
   today: string,
 ): RefreshPlan {
-  const byDate = new Map(rows.map((r) => [r.date, r]));
-  const archiveEnd = shiftDate(today, -ARCHIVE_LAG_DAYS);
-  const archiveNeeded =
-    backfillStart <= archiveEnd
-      ? eachDate(backfillStart, archiveEnd).filter((d) => byDate.get(d)?.weather_source !== "archive")
-      : [];
-  const aqRecentStart = shiftDate(today, -(AQ_REFRESH_RECENT_DAYS - 1));
-  const aqNeeded = eachDate(backfillStart, today).filter(
-    (d) => d >= aqRecentStart || !byDate.get(d)?.aq_fetched_at,
-  );
+  const needed = neededDates(rows, backfillStart, today);
   return {
-    archive: datesToSpans(archiveNeeded).slice(0, MAX_CHUNKS_PER_STEP),
-    airQuality: datesToSpans(aqNeeded).slice(0, MAX_CHUNKS_PER_STEP),
+    archive: datesToSpans(needed.archive).slice(0, MAX_CHUNKS_PER_STEP),
+    airQuality: datesToSpans(needed.airQuality).slice(0, MAX_CHUNKS_PER_STEP),
     forecast: true,
   };
 }
 
-/** True when the cache has no archive row at or before the backfill start. */
+/**
+ * True while any historical date (older than the recheck / recent windows)
+ * has never been asked of the archive or the air-quality API — i.e. the
+ * backfill is not finished. Interior gaps count, not just the first date.
+ */
 export function hasBackfillGap(rows: EnvironmentDayRow[], backfillStart: string, today: string): boolean {
-  const archiveEnd = shiftDate(today, -ARCHIVE_LAG_DAYS);
-  if (backfillStart > archiveEnd) return false;
-  const first = rows.find((r) => r.weather_source === "archive");
-  return !first || first.date > backfillStart;
+  const needed = neededDates(rows, backfillStart, today);
+  const archiveHistoric = shiftDate(today, -ARCHIVE_RECHECK_DAYS);
+  const aqHistoric = shiftDate(today, -AQ_REFRESH_RECENT_DAYS);
+  return (
+    needed.archive.some((d) => d < archiveHistoric) || needed.airQuality.some((d) => d < aqHistoric)
+  );
 }
 
 /** Pure cooldown decision. */
@@ -198,6 +242,8 @@ export type RefreshResult = {
   archiveDays: number;
   forecastDays: number;
   airQualityDays: number;
+  /** Requests not started because the run budget ran out. */
+  deferred: number;
   errors: string[];
 };
 
@@ -207,71 +253,109 @@ function errText(err: unknown): string {
 }
 
 /**
- * Run one refresh now (no cooldown check). Holds a cross-process setting
- * lock; returns `ran: false` if another run holds it.
+ * Run one refresh now. Holds a cross-process setting lock; returns
+ * `ran: false` if another run holds it, or — with `onlyIfDue` — if the
+ * cooldown (re-read under the lock) says a run already happened.
  */
 export async function runEnvironmentRefresh(opts: {
   loc: EnvironmentLocation;
   backfillStart: string;
   now?: Date;
   fetchImpl?: FetchLike;
+  onlyIfDue?: boolean;
+  /** Test seam: wall clock used for the run budget. */
+  clock?: () => number;
+  retryDelayMs?: number;
 }): Promise<RefreshResult> {
   const { loc, backfillStart } = opts;
   const now = opts.now ?? new Date();
   const fetchImpl = opts.fetchImpl ?? fetch;
-  const result: RefreshResult = { ran: false, archiveDays: 0, forecastDays: 0, airQualityDays: 0, errors: [] };
-  const lock = acquireSettingLock(lockKey(loc), REFRESH_LOCK_TTL_MS);
+  const clock = opts.clock ?? Date.now;
+  const result: RefreshResult = {
+    ran: false,
+    archiveDays: 0,
+    forecastDays: 0,
+    airQualityDays: 0,
+    deferred: 0,
+    errors: [],
+  };
+  const lock = acquireSettingLock(refreshLockKey(loc), REFRESH_LOCK_TTL_MS);
   if (!lock) return result;
-  result.ran = true;
-  const today = locationToday(loc, now);
-  const fetchedAt = now.toISOString();
   try {
+    const today = locationToday(loc, now);
     const rows = getEnvironmentRange(loc.key, backfillStart, today);
-    const plan = planRefresh(rows, backfillStart, today);
+    if (
+      opts.onlyIfDue &&
+      !isRefreshDue(readRefreshState(loc), now, hasBackfillGap(rows, backfillStart, today))
+    ) {
+      return result;
+    }
+    result.ran = true;
+    const fetchedAt = now.toISOString();
+    const startedMs = clock();
+    const get = (url: string) => fetchOpenMeteoJson(url, fetchImpl, FETCH_TIMEOUT_MS, opts.retryDelayMs);
+    const overBudget = () => {
+      if (clock() - startedMs < RUN_BUDGET_MS) return false;
+      result.deferred += 1;
+      return true;
+    };
 
-    for (const span of plan.archive) {
-      try {
-        const days = parseWeatherDaily(
-          await fetchOpenMeteoJson(buildArchiveUrl(loc, span.start, span.end), fetchImpl),
-        );
-        upsertEnvironmentWeather(loc.key, days, "archive", fetchedAt);
-        result.archiveDays += days.length;
-      } catch (err) {
-        result.errors.push(`archive ${span.start}..${span.end}: ${errText(err)}`);
+    try {
+      const plan = planRefresh(rows, backfillStart, today);
+
+      for (const span of plan.archive) {
+        if (overBudget()) continue;
+        const dates = eachDate(span.start, span.end);
+        try {
+          const days = parseWeatherDaily(await get(buildArchiveUrl(loc, span.start, span.end)));
+          upsertEnvironmentWeather(loc.key, days, "archive", fetchedAt);
+          markEnvironmentArchiveChecked(loc.key, dates, fetchedAt);
+          result.archiveDays += days.length;
+        } catch (err) {
+          // A permanent failure would repeat every run and starve later spans.
+          if (!isTransientOpenMeteoError(err)) markEnvironmentArchiveChecked(loc.key, dates, fetchedAt);
+          result.errors.push(`archive ${span.start}..${span.end}: ${errText(err)}`);
+        }
       }
+
+      if (plan.forecast && !overBudget()) {
+        try {
+          const forecastStart = shiftDate(today, -FORECAST_PAST_DAYS);
+          const days = parseWeatherDaily(await get(buildForecastUrl(loc))).filter(
+            (d) => d.date >= forecastStart && d.date <= today,
+          );
+          upsertEnvironmentWeather(loc.key, days, "forecast", fetchedAt);
+          result.forecastDays += days.length;
+        } catch (err) {
+          result.errors.push(`forecast: ${errText(err)}`);
+        }
+      }
+
+      for (const span of plan.airQuality) {
+        if (overBudget()) continue;
+        try {
+          const days = parseAirQualityHourly(
+            await get(buildAirQualityUrl(loc, span.start, span.end)),
+          ).filter((d) => d.date >= span.start && d.date <= span.end);
+          upsertEnvironmentAirQuality(loc.key, days, fetchedAt);
+          result.airQualityDays += days.length;
+        } catch (err) {
+          if (!isTransientOpenMeteoError(err)) {
+            upsertEnvironmentAirQuality(
+              loc.key,
+              eachDate(span.start, span.end).map((date) => ({ date, pm25_mean: null, us_aqi_max: null })),
+              fetchedAt,
+            );
+          }
+          result.errors.push(`air-quality ${span.start}..${span.end}: ${errText(err)}`);
+        }
+      }
+    } catch (err) {
+      result.errors.push(errText(err));
     }
 
-    if (plan.forecast) {
-      try {
-        const forecastStart = shiftDate(today, -FORECAST_PAST_DAYS);
-        // The forecast response also carries tomorrow onward on some
-        // settings; keep only past days and today.
-        const days = parseWeatherDaily(
-          await fetchOpenMeteoJson(buildForecastUrl(loc), fetchImpl),
-        ).filter((d) => d.date >= forecastStart && d.date <= today);
-        upsertEnvironmentWeather(loc.key, days, "forecast", fetchedAt);
-        result.forecastDays += days.length;
-      } catch (err) {
-        result.errors.push(`forecast: ${errText(err)}`);
-      }
-    }
-
-    for (const span of plan.airQuality) {
-      try {
-        const days = parseAirQualityHourly(
-          await fetchOpenMeteoJson(buildAirQualityUrl(loc, span.start, span.end), fetchImpl),
-        ).filter((d) => d.date >= span.start && d.date <= span.end);
-        upsertEnvironmentAirQuality(loc.key, days, fetchedAt);
-        result.airQualityDays += days.length;
-      } catch (err) {
-        result.errors.push(`air-quality ${span.start}..${span.end}: ${errText(err)}`);
-      }
-    }
-  } catch (err) {
-    result.errors.push(errText(err));
-  } finally {
-    const prev = readRefreshState(loc);
     const ok = result.errors.length === 0;
+    const prev = readRefreshState(loc);
     const state: RefreshState = {
       last_attempt: fetchedAt,
       last_ok: ok ? fetchedAt : prev?.last_ok ?? null,
@@ -279,8 +363,11 @@ export async function runEnvironmentRefresh(opts: {
       error: ok ? null : result.errors[0],
     };
     setSetting(refreshStateKey(loc), JSON.stringify(state));
+  } finally {
     releaseSettingLock(lock);
   }
+
+  if (!result.ran) return result;
   if (result.errors.length > 0) {
     log.warn({ location: loc.key, errors: result.errors.slice(0, 3) }, "environment_refresh_partial_failure");
   } else {
@@ -290,6 +377,7 @@ export async function runEnvironmentRefresh(opts: {
         archive_days: result.archiveDays,
         forecast_days: result.forecastDays,
         aq_days: result.airQualityDays,
+        deferred: result.deferred,
       },
       "environment_refresh_ok",
     );
@@ -299,13 +387,17 @@ export async function runEnvironmentRefresh(opts: {
 
 let inFlight: Promise<RefreshResult> | null = null;
 
-/** In-process de-dup around `runEnvironmentRefresh`; never throws. */
+/**
+ * In-process de-dup around `runEnvironmentRefresh`; never throws. The
+ * cooldown is re-checked under the lock, so a callback queued by an earlier
+ * page view does not re-run right after another run finished.
+ */
 export function refreshEnvironmentInBackground(opts: {
   loc: EnvironmentLocation;
   backfillStart: string;
 }): Promise<RefreshResult | null> {
   if (!inFlight) {
-    inFlight = runEnvironmentRefresh(opts).finally(() => {
+    inFlight = runEnvironmentRefresh({ ...opts, onlyIfDue: true }).finally(() => {
       inFlight = null;
     });
   }

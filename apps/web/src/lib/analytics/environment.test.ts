@@ -9,7 +9,10 @@ import {
   computeEnvironment,
   correlationInterval,
   describePair,
+  effectiveSampleSize,
   environmentWindowStart,
+  lag1Autocorrelation,
+  pearson,
   parseEnvironmentWindow,
   rollingMean,
   strengthOf,
@@ -28,6 +31,7 @@ function env(date: string, over: Partial<EnvironmentDayRow> = {}): EnvironmentDa
     daylight_h: 10,
     weather_source: "archive",
     weather_fetched_at: null,
+    archive_checked_at: null,
     pm25_mean: 5,
     us_aqi_max: 20,
     aq_fetched_at: null,
@@ -67,6 +71,15 @@ const START = "2026-09-01";
 const N = 30;
 const END = shiftDate(START, N - 1);
 const range = Array.from({ length: N }, (_, i) => shiftDate(START, i));
+
+/** Deterministic pseudo-random values in [0, 1): no day-to-day carryover. */
+function lcg(seed: number) {
+  let state = seed;
+  return () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+}
 
 function pair(result: ReturnType<typeof computeEnvironment>, key: PairResult["key"]): PairResult {
   return result.pairs.find((p) => p.key === key)!;
@@ -178,7 +191,8 @@ describe("computeEnvironment — correlations", () => {
     expect(describePair(p)).toBe(`Not enough matched days yet (${MIN_PAIRED_DAYS - 1} of ${MIN_PAIRED_DAYS} needed).`);
   });
 
-  it("perfect linear link → r = 1, strong, not chance, tertile sentence in °F", () => {
+  it("a smooth shared trend → r = 1 but few independent days, so it is flagged as possibly chance", () => {
+    // Both series climb steadily day after day — the seasonal-trend case.
     const result = computeEnvironment({
       start: START,
       end: END,
@@ -192,19 +206,42 @@ describe("computeEnvironment — correlations", () => {
     expect(p.n).toBe(30);
     expect(p.r).toBeCloseTo(1, 10);
     expect(p.strength).toBe("strong");
-    expect(p.couldBeChance).toBe(false);
+    expect(p.nEff).toBeLessThan(3);
+    expect(p.interval).toBeNull();
+    expect(p.couldBeChance).toBe(true);
+    expect(describePair(p)).toBe("A strong positive pattern, but it could easily be chance with this much data.");
+    // The plain comparison is still shown.
     expect(p.low.n).toBe(10);
     expect(p.high.n).toBe(10);
-    expect(p.low.yMean).toBeCloseTo(64.5, 10); // perf 60..69
-    expect(p.high.yMean).toBeCloseTo(84.5, 10); // perf 80..89
     expect(p.sentence).toBe(
       "On your coldest third of nights (overnight low ≤ 48°F), sleep performance averaged 65%; " +
         "on the warmest third (≥ 68°F) it averaged 85%.",
     );
+  });
+
+  it("independent day-to-day values with a real link → strong, not chance, nEff ≈ n", () => {
+    const rand = lcg(42);
+    const days = Array.from({ length: 60 }, (_, i) => shiftDate(START, i));
+    const lows = days.map(() => rand() * 20 - 5);
+    const result = computeEnvironment({
+      start: START,
+      end: days[days.length - 1],
+      environment: days.map((d, i) => env(d, { temp_min_c: lows[i] })),
+      recovery: [],
+      sleep: days.map((d, i) => slp(d, 60 + lows[i] + (rand() - 0.5) * 4)),
+    });
+    const p = pair(result, "low_vs_sleep");
+    expect(p.status).toBe("ok");
+    if (p.status !== "ok") return;
+    expect(p.r).toBeGreaterThan(0.9);
+    expect(p.nEff).toBeGreaterThan(40);
+    expect(p.nEff).toBeLessThanOrEqual(60);
+    expect(p.interval![0]).toBeGreaterThan(0);
+    expect(p.couldBeChance).toBe(false);
     expect(describePair(p)).toBe("A strong pattern: overnight low going up tends to come with higher sleep performance.");
   });
 
-  it("negative link reads as 'lower'; prior-day daylight pairs to recovery", () => {
+  it("negative link pairs prior-day daylight to recovery and reads 'negative'", () => {
     const result = computeEnvironment({
       start: START,
       end: END,
@@ -218,7 +255,8 @@ describe("computeEnvironment — correlations", () => {
     if (p.status !== "ok") return;
     expect(p.n).toBe(30);
     expect(p.r).toBeCloseTo(-1, 10);
-    expect(describePair(p)).toMatch(/strong pattern: daylight going up tends to come with lower recovery/);
+    // Daylight changes smoothly, so 30 days carry little independent evidence.
+    expect(describePair(p)).toMatch(/strong negative pattern, but it could easily be chance/);
   });
 
   it("a weak link over few days is flagged as possibly chance", () => {
@@ -235,11 +273,13 @@ describe("computeEnvironment — correlations", () => {
     if (p.status !== "ok") return;
     expect(Math.abs(p.r)).toBeGreaterThan(0.1);
     expect(Math.abs(p.r)).toBeLessThan(0.3);
+    // Opposite-signed autocorrelations: nEff is capped at n, not inflated.
+    expect(p.nEff).toBeLessThanOrEqual(30);
     expect(p.couldBeChance).toBe(true);
     expect(describePair(p)).toMatch(/could easily be chance/);
   });
 
-  it("no variance in the environment value → insufficient, not NaN", () => {
+  it("no variance in the environment value → no_variation, not NaN", () => {
     const result = computeEnvironment({
       start: START,
       end: END,
@@ -247,7 +287,73 @@ describe("computeEnvironment — correlations", () => {
       recovery: range.map((d, i) => rec(d, { hrv: 40 + i })),
       sleep: [],
     });
-    expect(pair(result, "pm25_vs_hrv").status).toBe("insufficient");
+    const p = pair(result, "pm25_vs_hrv");
+    expect(p.status).toBe("insufficient");
+    expect(describePair(p)).toBe("No variation to compare: every matched day has the same PM2.5 or HRV.");
+  });
+
+  it("a constant exposure carrying float noise is still 'no variation' (no fabricated thirds)", () => {
+    // 11.1 built two ways differs in the last bit; the old uncentered sums
+    // reported a tiny non-zero variance and a fake 68% vs 82% comparison.
+    const result = computeEnvironment({
+      start: START,
+      end: END,
+      environment: range.map((d, i) => env(d, { daylight_h: i % 2 ? 11.1 : 3.7 * 3 })),
+      recovery: range.map((d, i) => rec(d, { recovery_score: 60 + i })),
+      sleep: [],
+    });
+    expect(3.7 * 3).not.toBe(11.1);
+    expect(pair(result, "daylight_vs_recovery").status).toBe("insufficient");
+  });
+
+  it("drops the thirds sentence when tied values make the thirds overlap", () => {
+    // 25 days at 10 h, 5 at 14 h: the 'longest third' still starts at 10 h.
+    const result = computeEnvironment({
+      start: START,
+      end: END,
+      environment: [env(shiftDate(START, -1), { daylight_h: 10 }), ...range.map((d, i) => env(d, { daylight_h: i >= 24 && i < 29 ? 14 : 10 }))],
+      recovery: range.map((d, i) => rec(d, { recovery_score: 50 + (i % 7) })),
+      sleep: [],
+    });
+    const p = pair(result, "daylight_vs_recovery");
+    expect(p.status).toBe("ok");
+    if (p.status !== "ok") return;
+    expect(p.sentence).toBeNull();
+  });
+});
+
+describe("stat primitives", () => {
+  it("pearson uses centered sums and matches a hand calculation", () => {
+    const fit = pearson([
+      { x: 1, y: 2 },
+      { x: 2, y: 4 },
+      { x: 3, y: 5 },
+      { x: 4, y: 4 },
+      { x: 5, y: 5 },
+    ])!;
+    expect(fit.r).toBeCloseTo(0.7745966692, 9);
+    expect(fit.slope).toBeCloseTo(0.6, 10);
+    expect(fit.intercept).toBeCloseTo(2.2, 10);
+    // Large offsets do not cancel away the signal.
+    const big = pearson([1, 2, 3, 4, 5].map((v, i) => ({ x: 1e9 + v, y: [2, 4, 5, 4, 5][i] })))!;
+    expect(big.r).toBeCloseTo(0.7745966692, 6);
+    expect(pearson([{ x: 1, y: 1 }, { x: 1, y: 2 }])).toBeNull();
+  });
+
+  it("lag-1 autocorrelation needs consecutive days and 10 pairs", () => {
+    const series = Array.from({ length: 20 }, (_, i) => ({ date: shiftDate(START, i), v: i }));
+    expect(lag1Autocorrelation(series)).toBeCloseTo(1, 10);
+    // Every other day only: no consecutive pairs.
+    expect(lag1Autocorrelation(series.filter((_, i) => i % 2 === 0))).toBe(0);
+  });
+
+  it("effective sample size shrinks for trending series and stays ≈ n for independent ones", () => {
+    const rand = lcg(7);
+    const dates = Array.from({ length: 100 }, (_, i) => shiftDate(START, i));
+    const indep = dates.map((date) => ({ date, x: rand(), y: rand() }));
+    const trend = dates.map((date, i) => ({ date, x: i + rand(), y: i + rand() }));
+    expect(effectiveSampleSize(indep)).toBeGreaterThan(70);
+    expect(effectiveSampleSize(trend)).toBeLessThan(5);
   });
 });
 

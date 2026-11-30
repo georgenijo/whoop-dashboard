@@ -18,11 +18,18 @@
  *
  * Statistics are deliberately simple:
  *   - Pearson r over every day that has both values, with its sample size.
- *   - An approximate 95% interval for r (Fisher z). If it spans zero the
- *     card says the pattern could easily be chance.
+ *   - An approximate 95% interval for r (Fisher z) computed from an
+ *     EFFECTIVE sample size: consecutive days are not independent (weather
+ *     and HRV both carry over day to day), so n is shrunk by the lag-1
+ *     autocorrelation of both series. If the interval spans zero the card
+ *     says the pattern could easily be chance.
  *   - A plain comparison: the average outcome on the lowest third of days
  *     vs the highest third, by the environment value.
- *   - Fewer than MIN_PAIRED_DAYS matched days → "not enough data", no r.
+ *   - Fewer than MIN_PAIRED_DAYS matched days, or no spread in either
+ *     series → no r.
+ *   Dates are matched as calendar dates: Whoop days are in the user's zone
+ *   and weather days in the location's. For a user living at the location
+ *   (the intended case) they are the same calendar.
  *   Weather, daylight and fitness all move with the seasons, so a seasonal
  *   trend can show up here as a correlation without either causing the
  *   other. The page says so; correlation isn't causation.
@@ -30,7 +37,6 @@
 import type { EnvironmentDayRow } from "@/lib/db/environment";
 import type { RecoveryRow } from "@/lib/db/recovery";
 import type { SleepRow } from "@/lib/db/sleep";
-import { linearRegression } from "./bedtime";
 import { shiftDate } from "@/lib/range";
 
 export const ENVIRONMENT_WINDOWS = ["90", "180", "365", "all"] as const;
@@ -233,6 +239,72 @@ export function correlationInterval(r: number, n: number): [number, number] | nu
 
 export type Point = { date: string; x: number; y: number };
 
+export type Fit = { r: number; slope: number; intercept: number };
+
+/** True when a series has no real spread (guards float noise, not just 0). */
+function isConstant(values: number[]): boolean {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of values) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return hi - lo <= 1e-9 * Math.max(1, Math.abs(hi), Math.abs(lo));
+}
+
+/**
+ * Pearson r and least-squares line from CENTERED sums (no catastrophic
+ * cancellation on near-constant series). Null when either side is constant.
+ */
+export function pearson(points: { x: number; y: number }[]): Fit | null {
+  const n = points.length;
+  if (n < 2) return null;
+  if (isConstant(points.map((p) => p.x)) || isConstant(points.map((p) => p.y))) return null;
+  const mx = points.reduce((a, p) => a + p.x, 0) / n;
+  const my = points.reduce((a, p) => a + p.y, 0) / n;
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of points) {
+    const dx = p.x - mx;
+    const dy = p.y - my;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+  if (sxx <= 0 || syy <= 0) return null;
+  const slope = sxy / sxx;
+  return { r: sxy / Math.sqrt(sxx * syy), slope, intercept: my - slope * mx };
+}
+
+/** Lag-1 autocorrelation over consecutive calendar days; 0 if too few pairs. */
+export function lag1Autocorrelation(series: { date: string; v: number }[]): number {
+  const pairs: { x: number; y: number }[] = [];
+  for (let i = 1; i < series.length; i += 1) {
+    if (shiftDate(series[i - 1].date, 1) === series[i].date) {
+      pairs.push({ x: series[i - 1].v, y: series[i].v });
+    }
+  }
+  if (pairs.length < 10) return 0;
+  return pearson(pairs)?.r ?? 0;
+}
+
+/**
+ * Effective number of independent days for a correlation between two daily
+ * series. Weather and health readings carry over from one day to the next,
+ * so n consecutive days hold less evidence than n independent draws. Uses
+ * the standard adjustment n_eff = n·(1 − ρx·ρy)/(1 + ρx·ρy) with ρ the
+ * lag-1 autocorrelations, capped at n.
+ */
+export function effectiveSampleSize(points: Point[]): number {
+  const sorted = [...points].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const rx = lag1Autocorrelation(sorted.map((p) => ({ date: p.date, v: p.x })));
+  const ry = lag1Autocorrelation(sorted.map((p) => ({ date: p.date, v: p.y })));
+  const prod = Math.min(0.98, rx * ry);
+  const nEff = (points.length * (1 - prod)) / (1 + prod);
+  return Math.min(points.length, nEff);
+}
+
 export type PairResult = {
   key: PairKey;
   xLabel: string;
@@ -247,12 +319,15 @@ export type PairResult = {
   n: number;
   points: Point[];
 } & (
-  | { status: "insufficient" }
+  | { status: "insufficient"; reason: "few_days" | "no_variation" }
   | {
       status: "ok";
       r: number;
-      interval: [number, number];
-      /** True when the 95% interval includes zero. */
+      /** Effective independent days after the day-to-day carryover adjustment. */
+      nEff: number;
+      /** 95% interval for r using nEff; null when nEff is too small. */
+      interval: [number, number] | null;
+      /** True when the interval includes zero (or cannot be computed). */
       couldBeChance: boolean;
       strength: Strength;
       slope: number;
@@ -260,7 +335,8 @@ export type PairResult = {
       /** Lowest vs highest third of days by the environment value. */
       low: { n: number; xMax: number; yMean: number };
       high: { n: number; xMin: number; yMean: number };
-      sentence: string;
+      /** Null when the two thirds overlap (too many tied values to split). */
+      sentence: string | null;
     }
 );
 
@@ -294,13 +370,13 @@ function computePair(spec: PairSpec, days: JoinedDay[]): PairResult {
     n: points.length,
     points,
   };
-  if (points.length < MIN_PAIRED_DAYS) return { ...base, status: "insufficient" };
-  const reg = linearRegression(points);
+  if (points.length < MIN_PAIRED_DAYS) return { ...base, status: "insufficient", reason: "few_days" };
+  const fit = pearson(points);
   // A constant series (no variance) has no defined correlation.
-  if (!reg) return { ...base, status: "insufficient" };
-  const r = reg.correlation;
-  const interval = correlationInterval(r, points.length)!;
-  const couldBeChance = interval[0] <= 0 && interval[1] >= 0;
+  if (!fit) return { ...base, status: "insufficient", reason: "no_variation" };
+  const nEff = effectiveSampleSize(points);
+  const interval = correlationInterval(fit.r, nEff);
+  const couldBeChance = interval == null || (interval[0] <= 0 && interval[1] >= 0);
   const sorted = [...points].sort((a, b) => a.x - b.x);
   const third = Math.floor(sorted.length / 3);
   const lowSet = sorted.slice(0, third);
@@ -315,21 +391,26 @@ function computePair(spec: PairSpec, days: JoinedDay[]): PairResult {
     xMin: highSet[0].x,
     yMean: mean(highSet.map((p) => p.y)),
   };
-  const sentence =
-    `On your ${spec.lowWord} third of ${spec.unitNoun} ` +
-    `(${spec.xNoun} ≤ ${fmt(low.xMax, spec.xDecimals)}${spec.xUnit}), ` +
-    `${spec.yNoun} averaged ${fmt(low.yMean, spec.yDecimals)}${spec.yUnit}; ` +
-    `on the ${spec.highWord} third (≥ ${fmt(high.xMin, spec.xDecimals)}${spec.xUnit}) ` +
-    `it averaged ${fmt(high.yMean, spec.yDecimals)}${spec.yUnit}.`;
+  // Compare at display precision: thirds that print the same cut-off would
+  // read as "≤ 11.1 h" vs "≥ 11.1 h", which is no comparison at all.
+  const separated = fmt(low.xMax, spec.xDecimals) !== fmt(high.xMin, spec.xDecimals) && low.xMax < high.xMin;
+  const sentence = separated
+    ? `On your ${spec.lowWord} third of ${spec.unitNoun} ` +
+      `(${spec.xNoun} ≤ ${fmt(low.xMax, spec.xDecimals)}${spec.xUnit}), ` +
+      `${spec.yNoun} averaged ${fmt(low.yMean, spec.yDecimals)}${spec.yUnit}; ` +
+      `on the ${spec.highWord} third (≥ ${fmt(high.xMin, spec.xDecimals)}${spec.xUnit}) ` +
+      `it averaged ${fmt(high.yMean, spec.yDecimals)}${spec.yUnit}.`
+    : null;
   return {
     ...base,
     status: "ok",
-    r,
+    r: fit.r,
+    nEff,
     interval,
     couldBeChance,
-    strength: strengthOf(Math.abs(r)),
-    slope: reg.slope,
-    intercept: reg.intercept,
+    strength: strengthOf(Math.abs(fit.r)),
+    slope: fit.slope,
+    intercept: fit.intercept,
     low,
     high,
     sentence,
@@ -339,12 +420,14 @@ function computePair(spec: PairSpec, days: JoinedDay[]): PairResult {
 /** Plain-words verdict for one pair. */
 export function describePair(p: PairResult): string {
   if (p.status !== "ok") {
-    return `Not enough matched days yet (${p.n} of ${MIN_PAIRED_DAYS} needed).`;
+    return p.reason === "no_variation"
+      ? `No variation to compare: every matched day has the same ${p.xNoun} or ${p.yNoun}.`
+      : `Not enough matched days yet (${p.n} of ${MIN_PAIRED_DAYS} needed).`;
   }
-  if (p.strength === "none" || p.couldBeChance) {
-    return p.strength === "none"
-      ? "No meaningful link in your data."
-      : `A ${p.strength} ${p.r > 0 ? "positive" : "negative"} pattern, but it could easily be chance with this many days.`;
+  if (p.strength === "none") return "No meaningful link in your data.";
+  const sign = p.r > 0 ? "positive" : "negative";
+  if (p.couldBeChance) {
+    return `A ${p.strength} ${sign} pattern, but it could easily be chance with this much data.`;
   }
   const dir = p.r > 0 ? "higher" : "lower";
   return `A ${p.strength} pattern: ${p.xNoun} going up tends to come with ${dir} ${p.yNoun}.`;

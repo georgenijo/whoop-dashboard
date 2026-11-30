@@ -10,6 +10,7 @@ import {
   buildArchiveUrl,
   buildForecastUrl,
   fetchOpenMeteoJson,
+  isTransientOpenMeteoError,
   parseAirQualityHourly,
   parseWeatherDaily,
 } from "./open-meteo";
@@ -53,14 +54,52 @@ describe("parseWeatherDaily", () => {
       temp_min_c: -0.7,
       temp_max_c: 13.8,
       precip_mm: 0,
-      sunrise: "2026-11-01T06:17",
-      sunset: "2026-11-01T16:38",
+      // Stored as true UTC instants (local wall time minus utc_offset_seconds).
+      sunrise: "2026-11-01T11:17:00Z",
+      sunset: "2026-11-01T21:38:00Z",
       daylight_h: 37224.81 / 3600,
     });
   });
 
   it("drops a day with no weather values (archive not caught up yet)", () => {
     expect(parseWeatherDaily(archive).some((d) => d.date === "2026-11-04")).toBe(false);
+  });
+
+  it("drops a partial day (precipitation but no temperatures) instead of caching it as final", () => {
+    const partial = {
+      utc_offset_seconds: 0,
+      daily: {
+        time: ["2026-11-05"],
+        temperature_2m_max: [null],
+        temperature_2m_min: [null],
+        precipitation_sum: [0],
+        sunrise: [null],
+        sunset: [null],
+        daylight_duration: [36000],
+      },
+    };
+    expect(parseWeatherDaily(partial)).toEqual([]);
+  });
+
+  it("undoes the request-time offset Open-Meteo applies across DST", () => {
+    // Requested in winter (EST, -5h): July sunrise comes back as 04:11 wall
+    // time; the true instant is 09:11Z (05:11 EDT).
+    const summer = {
+      utc_offset_seconds: -18000,
+      daily: {
+        time: ["2026-07-01"],
+        temperature_2m_max: [28],
+        temperature_2m_min: [17],
+        precipitation_sum: [0],
+        sunrise: ["2026-07-01T04:12"],
+        sunset: ["2026-07-01T19:24"],
+        daylight_duration: [54750.81],
+      },
+    };
+    expect(parseWeatherDaily(summer)[0]).toMatchObject({
+      sunrise: "2026-07-01T09:12:00Z",
+      sunset: "2026-07-02T00:24:00Z",
+    });
   });
 
   it("parses the forecast response the same way", () => {
@@ -114,8 +153,11 @@ describe("fetchOpenMeteoJson", () => {
     await expect(fetchOpenMeteoJson("https://example.test/x", fetchImpl, 1000, 0)).rejects.toThrow(
       /HTTP 400: Parameter 'start_date'/,
     );
-    // A 4xx is the caller's fault: no retry.
+    // A 4xx is the caller's fault: no retry, and not transient.
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await fetchOpenMeteoJson("https://example.test/x", fetchImpl, 1000, 0).catch((err) =>
+      expect(isTransientOpenMeteoError(err)).toBe(false),
+    );
   });
 
   it("retries a 5xx once and succeeds", async () => {
@@ -131,9 +173,9 @@ describe("fetchOpenMeteoJson", () => {
     const fetchImpl = vi.fn(async () => {
       throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
     });
-    await expect(fetchOpenMeteoJson("https://example.test/x", fetchImpl, 1000, 0)).rejects.toThrow(
-      "open-meteo transport: fetch failed (ECONNRESET)",
-    );
+    const err = await fetchOpenMeteoJson("https://example.test/x", fetchImpl, 1000, 0).catch((e: unknown) => e);
+    expect((err as Error).message).toBe("open-meteo transport: fetch failed (ECONNRESET)");
+    expect(isTransientOpenMeteoError(err)).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });

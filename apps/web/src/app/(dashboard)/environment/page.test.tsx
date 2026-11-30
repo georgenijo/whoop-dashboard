@@ -109,9 +109,9 @@ describe("/environment page", () => {
   it("empty cache: schedules a background refresh in after() and renders the fetching state", async () => {
     vi.stubEnv("ENVIRONMENT_PAGE", "1");
     const html = renderToString(await call());
-    // Backfill starts at the user's first Whoop day.
+    // Backfill starts the day before the user's first Whoop day (2026-08-03).
     expect(m.getEarliestRecoveryDate).toHaveBeenCalledWith(7);
-    expect(m.getEnvironmentRange).toHaveBeenCalledWith("norwood-ma", "2026-08-03", TODAY);
+    expect(m.getEnvironmentRange).toHaveBeenCalledWith("norwood-ma", "2026-08-02", TODAY);
     expect(m.after).toHaveBeenCalledTimes(1);
     // Nothing was fetched during render — the network only happens in after().
     expect(m.fetch).not.toHaveBeenCalled();
@@ -123,7 +123,8 @@ describe("/environment page", () => {
   it("fresh cache: no refresh, charts and correlations with sample sizes and the causation note", async () => {
     vi.stubEnv("ENVIRONMENT_PAGE", "1");
     const rows = cache();
-    m.getEarliestRecoveryDate.mockReturnValue(rows[0].date);
+    // Cache starts the day before the first Whoop day, as a real backfill would.
+    m.getEarliestRecoveryDate.mockReturnValue(shift(rows[0].date, 1));
     m.getEnvironmentRange.mockReturnValue(rows);
     m.getSetting.mockReturnValue(okState(30));
     m.getRecoveryRange.mockReturnValue(
@@ -152,7 +153,8 @@ describe("/environment page", () => {
   it("refreshes again once the 6h cooldown has passed", async () => {
     vi.stubEnv("ENVIRONMENT_PAGE", "1");
     const rows = cache();
-    m.getEarliestRecoveryDate.mockReturnValue(rows[0].date);
+    // Cache starts the day before the first Whoop day, as a real backfill would.
+    m.getEarliestRecoveryDate.mockReturnValue(shift(rows[0].date, 1));
     m.getEnvironmentRange.mockReturnValue(rows);
     m.getSetting.mockReturnValue(okState(6 * 60 + 1));
     const html = renderToString(await call());
@@ -163,7 +165,8 @@ describe("/environment page", () => {
   it("shows a failed last update but still renders cached data", async () => {
     vi.stubEnv("ENVIRONMENT_PAGE", "1");
     const rows = cache();
-    m.getEarliestRecoveryDate.mockReturnValue(rows[0].date);
+    // Cache starts the day before the first Whoop day, as a real backfill would.
+    m.getEarliestRecoveryDate.mockReturnValue(shift(rows[0].date, 1));
     m.getEnvironmentRange.mockReturnValue(rows);
     m.getSetting.mockReturnValue(
       JSON.stringify({ last_attempt: new Date(NOW.getTime() - 5 * 60_000).toISOString(), last_ok: null, status: "error", error: "x" }),

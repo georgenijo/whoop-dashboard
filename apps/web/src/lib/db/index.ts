@@ -195,4 +195,5 @@ export {
   getEnvironmentRange,
   upsertEnvironmentWeather,
   upsertEnvironmentAirQuality,
+  markEnvironmentArchiveChecked,
 } from "./environment";
