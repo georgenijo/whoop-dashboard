@@ -34,6 +34,9 @@ struct ChatView: View {
     /// History reloads still running. The queue waits for them so a follow-up
     /// never starts against stale message IDs.
     @State private var reloadsInFlight = 0
+    /// Set when a refresh after a recovered turn failed. Queued messages stay
+    /// put until a reload applies, so none starts against stale message IDs.
+    @State private var needsHistoryRefresh = false
     /// Messages sent while a reply was running. Per ChatView instance; each
     /// thread gets its own view, so leaving the thread discards the queue.
     @State private var queue = ChatSendQueue<ChatDraft>()
@@ -149,7 +152,7 @@ struct ChatView: View {
                     if let sendError {
                         sendErrorBanner(sendError)
                     }
-                    if queue.isHalted {
+                    if queuePaused && !queue.isEmpty {
                         queuePausedBar
                     }
                     composer
@@ -215,7 +218,7 @@ struct ChatView: View {
             Task {
                 let applied = await loadHistory()
                 reloadsInFlight -= 1
-                if !applied { queue.halt() }
+                if !applied { needsHistoryRefresh = true }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -300,7 +303,7 @@ struct ChatView: View {
                 .font(Theme.FontStyle.sans(11.5))
                 .foregroundStyle(Theme.Palette.fg2)
             Spacer()
-            Button("Resume") { queue.resume() }
+            Button("Resume") { Task { await resumeQueue() } }
                 .font(Theme.FontStyle.sans(11.5, weight: .medium))
                 .foregroundStyle(Theme.Palette.accent)
             Button("Clear") { queue.clear() }
@@ -348,9 +351,7 @@ struct ChatView: View {
     private static let scrollSpace = "chat-scroll"
 
 
-    @ViewBuilder
-    private var messagesList: some View {
-        if rows.isEmpty, queue.isEmpty, let loadError {
+    private func loadErrorCard(_ loadError: String) -> some View {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Couldn’t load this conversation", systemImage: "exclamationmark.bubble")
                     .font(Theme.FontStyle.sans(15, weight: .semibold))
@@ -375,7 +376,13 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard()
             .padding(Theme.Spacing.md)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var messagesList: some View {
+        if rows.isEmpty, queue.isEmpty, let loadError {
+            loadErrorCard(loadError)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if rows.isEmpty && queue.isEmpty && threadId != nil {
             ChatLoadingPlaceholder()
                 .padding(.horizontal, Theme.Spacing.md)
@@ -391,6 +398,9 @@ struct ChatView: View {
                 ScrollView {
                     let dayLabels = Self.dayLabels(for: rows)
                     LazyVStack(spacing: 14) {
+                        if rows.isEmpty, let loadError {
+                            loadErrorCard(loadError)
+                        }
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                             VStack(alignment: .leading, spacing: 0) {
                                 if let day = dayLabels[index] {
@@ -418,7 +428,7 @@ struct ChatView: View {
                         ForEach(queue.items) { item in
                             QueuedMessageBubble(
                                 draft: item.payload,
-                                isPaused: queue.isHalted,
+                                isPaused: queuePaused,
                                 onRemove: { queue.remove(item.id) }
                             )
                             .id("q-\(item.id.uuidString)")
@@ -719,6 +729,20 @@ struct ChatView: View {
         )
     }
 
+    private var queuePaused: Bool {
+        queue.isHalted || needsHistoryRefresh
+    }
+
+    /// Resuming after a failed reload re-runs it first; the queue stays paused
+    /// (with the history error shown) unless the transcript was applied.
+    @MainActor
+    private func resumeQueue() async {
+        if needsHistoryRefresh {
+            guard await loadHistory() else { return }
+        }
+        queue.resume()
+    }
+
     private var isBusy: Bool {
         queue.shouldQueueNewMessage(isSending: isSending, isRecovering: recoveryStatus != nil)
     }
@@ -731,7 +755,7 @@ struct ChatView: View {
     }
 
     private var drainReady: Bool {
-        !hasUnresolvedTurn && reloadsInFlight == 0 && queue.shouldDrain(
+        !hasUnresolvedTurn && reloadsInFlight == 0 && !needsHistoryRefresh && queue.shouldDrain(
             isSending: isSending,
             isRecovering: recoveryStatus != nil,
             isPreparingImages: isPreparingImages
@@ -831,6 +855,7 @@ struct ChatView: View {
             // cleared by CoachApp.reconcileInFlight once it is terminal. A bare
             // history fetch must not drop the marker — the turn may still be
             // running server-side, and clearing early would lose the reply.
+            needsHistoryRefresh = false
             return true
         } catch APIError.unauthorized {
             loadError = "Session expired. Sign in again."
