@@ -1,9 +1,12 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import RecoveryDriversCard from "./RecoveryDriversCard";
 import type { DriverFinding, RecoveryDriversResult } from "@/lib/analytics/recoveryDrivers";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
 
 const finding = (over: Partial<DriverFinding> = {}): DriverFinding => ({
   key: "sleep_duration",
@@ -66,5 +69,16 @@ describe("RecoveryDriversCard", () => {
       />,
     );
     expect(screen.getByText("No clear pattern yet")).toBeTruthy();
+  });
+
+  it("links to the full drivers page only when RECOVERY_DRIVERS_PAGE=1", () => {
+    const result: RecoveryDriversResult = { status: "insufficient", pairedDays: 9, minDays: 21 };
+    vi.stubEnv("RECOVERY_DRIVERS_PAGE", "");
+    render(<RecoveryDriversCard result={result} />);
+    expect(screen.queryByTestId("recovery-drivers-page-link")).toBeNull();
+    cleanup();
+    vi.stubEnv("RECOVERY_DRIVERS_PAGE", "1");
+    render(<RecoveryDriversCard result={result} />);
+    expect(screen.getByTestId("recovery-drivers-page-link").getAttribute("href")).toBe("/recovery/drivers");
   });
 });

@@ -503,3 +503,45 @@ Server-side env flag, off by default, read per request
 
 To enable it in production, add `Environment=BASELINES_PAGE=1` to the
 `whoop-web` service environment and restart the service.
+
+## Feature flag: `RECOVERY_DRIVERS_PAGE=1` — Recovery drivers page (`/recovery/drivers`)
+
+Server-side env flag, off by default, read per request
+(`src/lib/recovery-drivers-page-flag.ts`); only the exact value `1` enables it.
+
+- **Off (default, any other value):** `/recovery/drivers` returns 404 before
+  any auth or DB read, and nothing links to it.
+- **On:** the `RECOVERY_DRIVERS=1` card on `/recovery` gains a "See every
+  factor, by window →" link (the page itself does not need that flag). The
+  page (server-rendered, no client JS) shows, for each of the user's own
+  factors, how next-day recovery differs when the factor is high vs low,
+  over the last 90 days by default or `?window=30` / `?window=180` (any
+  other value falls back to 90).
+  - **Pairing:** each scored recovery on wake day D is paired with the night
+    that ended on D (sleep duration, Whoop sleep consistency %, bedtime), the
+    day before (day strain, workout vs rest day, journal tags) and the
+    previous morning's HRV and resting HR. Same-morning HRV/RHR are left out
+    on purpose: they are inputs to Whoop's recovery score.
+  - **Comparison:** continuous factors split into the top vs bottom third of
+    days; yes/no factors into yes vs no. Each shows the effect (mean recovery
+    of the high group minus the low group, in points), a 95% range (Welch SE,
+    normal approximation), r, and the number of days in each group and in
+    total. A "clear pattern" uses the same gates as the `/recovery` card
+    (`recoveryDrivers.ts`: |r| ≥ 0.2, t ≥ 2, ≥ 3 points, sign agrees with r).
+  - **Not enough data:** the whole page below 20 scored recovery days in the
+    window; a single factor below 20 paired days, 6 days per group, or with
+    too little variation to split.
+  - **Journal tags:** up to six of the most frequent tags in the optional
+    `journal` table (comma/semicolon separated, case-folded). Tagged journal
+    days are compared with untagged journal days; a day with no entry is
+    unknown, not "without". With no journal table, no tag factors appear.
+  - The page states that these are correlations in the user's own data, not
+    causes, and that consecutive days are not independent.
+- **Data:** five user-scoped reads from one day before the window
+  (`getRecoveryRange`, `getSleepRange` (non-nap, one row per wake day),
+  `getStrainRange`, `getWorkoutRowsRange`, `getJournalRange`). No writes,
+  migrations, network or LLM calls. Logic is in
+  `src/lib/analytics/recoveryDriversView.ts` (pure, unit-tested).
+
+To enable it in production, add `Environment=RECOVERY_DRIVERS_PAGE=1` to the
+`whoop-web` service environment and restart the service.
