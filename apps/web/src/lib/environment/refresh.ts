@@ -130,7 +130,8 @@ export function locationToday(loc: EnvironmentLocation, now: Date): string {
  */
 export function backfillStartFor(earliestWhoopDate: string | null, today: string): string {
   const floor = shiftDate(today, -(MAX_BACKFILL_DAYS - 1));
-  if (!earliestWhoopDate) return shiftDate(today, -(DEFAULT_BACKFILL_DAYS - 1));
+  // No history: DEFAULT_BACKFILL_DAYS shown, plus the same one-day lead.
+  if (!earliestWhoopDate) return shiftDate(today, -DEFAULT_BACKFILL_DAYS);
   const start = shiftDate(earliestWhoopDate, -1);
   return start < floor ? floor : start;
 }
@@ -203,7 +204,9 @@ export function planRefresh(
   const needed = neededDates(rows, backfillStart, today);
   return {
     archive: datesToSpans(needed.archive).slice(0, MAX_CHUNKS_PER_STEP),
-    airQuality: datesToSpans(needed.airQuality).slice(0, MAX_CHUNKS_PER_STEP),
+    // Newest first, so the recent days that are re-asked every run always
+    // fit inside the per-step cap, however many old gaps remain.
+    airQuality: datesToSpans(needed.airQuality).reverse().slice(0, MAX_CHUNKS_PER_STEP),
     forecast: true,
   };
 }
@@ -337,7 +340,14 @@ export async function runEnvironmentRefresh(opts: {
           const days = parseAirQualityHourly(
             await get(buildAirQualityUrl(loc, span.start, span.end)),
           ).filter((d) => d.date >= span.start && d.date <= span.end);
-          upsertEnvironmentAirQuality(loc.key, days, fetchedAt);
+          // Every date in the span was asked; ones the response left out get
+          // a null reading (COALESCE keeps any cached value) so a span with
+          // no coverage is not re-asked forever.
+          const got = new Set(days.map((d) => d.date));
+          const missing = eachDate(span.start, span.end)
+            .filter((date) => !got.has(date))
+            .map((date) => ({ date, pm25_mean: null, us_aqi_max: null }));
+          upsertEnvironmentAirQuality(loc.key, [...days, ...missing], fetchedAt);
           result.airQualityDays += days.length;
         } catch (err) {
           if (!isTransientOpenMeteoError(err)) {

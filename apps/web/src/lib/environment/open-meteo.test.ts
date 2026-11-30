@@ -81,6 +81,22 @@ describe("parseWeatherDaily", () => {
     expect(parseWeatherDaily(partial)).toEqual([]);
   });
 
+  it("drops a day with temperatures but no daylight (it would otherwise be final with a hole)", () => {
+    const noDaylight = {
+      utc_offset_seconds: 0,
+      daily: {
+        time: ["2026-11-06"],
+        temperature_2m_max: [10],
+        temperature_2m_min: [2],
+        precipitation_sum: [0],
+        sunrise: [null],
+        sunset: [null],
+        daylight_duration: [null],
+      },
+    };
+    expect(parseWeatherDaily(noDaylight)).toEqual([]);
+  });
+
   it("undoes the request-time offset Open-Meteo applies across DST", () => {
     // Requested in winter (EST, -5h): July sunrise comes back as 04:11 wall
     // time; the true instant is 09:11Z (05:11 EDT).
@@ -167,6 +183,23 @@ describe("fetchOpenMeteoJson", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(archive), { status: 200 }));
     await expect(fetchOpenMeteoJson("https://example.test/x", fetchImpl, 1000, 0)).resolves.toEqual(archive);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("a body that fails to arrive after 200 headers is transient (retried, not permanent)", async () => {
+    const aborted = () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.error(new Error("terminated"));
+          },
+        }),
+        { status: 200 },
+      );
+    const fetchImpl = vi.fn(async () => aborted());
+    const err = await fetchOpenMeteoJson("https://example.test/x", fetchImpl, 1000, 0).catch((e: unknown) => e);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect((err as Error).message).toMatch(/^open-meteo body: /);
+    expect(isTransientOpenMeteoError(err)).toBe(true);
   });
 
   it("retries a transport error once, then gives up with a plain message", async () => {

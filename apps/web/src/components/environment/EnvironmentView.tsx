@@ -298,8 +298,10 @@ function PairCard({ p }: { p: PairResult }) {
           <p className={styles.detail} data-testid={`interval-${p.key}`}>
             {p.interval
               ? `95% range for r: ${p.interval[0].toFixed(2)} to ${p.interval[1].toFixed(2)}, ` +
-                `treating the ${p.n} days as about ${Math.round(p.nEff)} independent ones (weather and readings carry over day to day).`
-              : `Too few independent days (about ${Math.round(p.nEff)}) to put a range on r.`}
+                `treating the ${p.n} days as about ${Math.round(p.nEff!)} independent ones (weather and readings carry over day to day).`
+              : p.nEff == null
+                ? "Not enough back-to-back days to tell how much each day repeats the last, so no range on r."
+                : `Too few independent days (about ${Math.round(p.nEff)}) to put a range on r.`}
           </p>
           {p.sentence && <p className={styles.detail}>{p.sentence}</p>}
         </>

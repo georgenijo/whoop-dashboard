@@ -277,16 +277,23 @@ export function pearson(points: { x: number; y: number }[]): Fit | null {
   return { r: sxy / Math.sqrt(sxx * syy), slope, intercept: my - slope * mx };
 }
 
-/** Lag-1 autocorrelation over consecutive calendar days; 0 if too few pairs. */
-export function lag1Autocorrelation(series: { date: string; v: number }[]): number {
+/** Pairs of consecutive calendar days needed to estimate carryover. */
+export const MIN_LAG_PAIRS = 10;
+
+/**
+ * Lag-1 autocorrelation over consecutive calendar days, or null when there
+ * are too few consecutive pairs to estimate it (carryover unknown — the
+ * caller must not assume independence). A constant series counts as 1.
+ */
+export function lag1Autocorrelation(series: { date: string; v: number }[]): number | null {
   const pairs: { x: number; y: number }[] = [];
   for (let i = 1; i < series.length; i += 1) {
     if (shiftDate(series[i - 1].date, 1) === series[i].date) {
       pairs.push({ x: series[i - 1].v, y: series[i].v });
     }
   }
-  if (pairs.length < 10) return 0;
-  return pearson(pairs)?.r ?? 0;
+  if (pairs.length < MIN_LAG_PAIRS) return null;
+  return pearson(pairs)?.r ?? 1;
 }
 
 /**
@@ -294,13 +301,16 @@ export function lag1Autocorrelation(series: { date: string; v: number }[]): numb
  * series. Weather and health readings carry over from one day to the next,
  * so n consecutive days hold less evidence than n independent draws. Uses
  * the standard adjustment n_eff = n·(1 − ρx·ρy)/(1 + ρx·ρy) with ρ the
- * lag-1 autocorrelations, capped at n.
+ * lag-1 autocorrelations, capped at n. As both ρ approach 1 (smooth seasonal
+ * series) n_eff approaches 0. Null when carryover cannot be estimated.
  */
-export function effectiveSampleSize(points: Point[]): number {
+export function effectiveSampleSize(points: Point[]): number | null {
   const sorted = [...points].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const rx = lag1Autocorrelation(sorted.map((p) => ({ date: p.date, v: p.x })));
   const ry = lag1Autocorrelation(sorted.map((p) => ({ date: p.date, v: p.y })));
-  const prod = Math.min(0.98, rx * ry);
+  if (rx == null || ry == null) return null;
+  const prod = Math.min(1, rx * ry);
+  if (prod >= 1) return 0;
   const nEff = (points.length * (1 - prod)) / (1 + prod);
   return Math.min(points.length, nEff);
 }
@@ -323,9 +333,9 @@ export type PairResult = {
   | {
       status: "ok";
       r: number;
-      /** Effective independent days after the day-to-day carryover adjustment. */
-      nEff: number;
-      /** 95% interval for r using nEff; null when nEff is too small. */
+      /** Effective independent days after the carryover adjustment; null if not estimable. */
+      nEff: number | null;
+      /** 95% interval for r using nEff; null when nEff is unknown or too small. */
       interval: [number, number] | null;
       /** True when the interval includes zero (or cannot be computed). */
       couldBeChance: boolean;
@@ -375,7 +385,7 @@ function computePair(spec: PairSpec, days: JoinedDay[]): PairResult {
   // A constant series (no variance) has no defined correlation.
   if (!fit) return { ...base, status: "insufficient", reason: "no_variation" };
   const nEff = effectiveSampleSize(points);
-  const interval = correlationInterval(fit.r, nEff);
+  const interval = nEff == null ? null : correlationInterval(fit.r, nEff);
   const couldBeChance = interval == null || (interval[0] <= 0 && interval[1] >= 0);
   const sorted = [...points].sort((a, b) => a.x - b.x);
   const third = Math.floor(sorted.length / 3);

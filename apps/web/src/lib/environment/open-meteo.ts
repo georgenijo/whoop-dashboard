@@ -146,7 +146,8 @@ function toUtcIso(local: unknown, offsetSec: number): string | null {
 /**
  * Parse an archive or forecast `daily` response. Throws on a response that
  * is not shaped like one (an API error body, a proxy page). A day is kept
- * only when BOTH temperatures are present: a partial day (e.g. precipitation
+ * only when both temperatures AND daylight are present (the values the
+ * page uses): a partial day (e.g. precipitation
  * but no temperatures, as the archive returns while it catches up) is
  * dropped, so it is neither cached as final nor allowed to blank out values
  * already cached for that date.
@@ -179,7 +180,7 @@ export function parseWeatherDaily(json: unknown): WeatherDay[] {
       sunset: toUtcIso(sunset[i], offsetSec),
       daylight_h: daylightSec == null ? null : daylightSec / 3600,
     };
-    if (day.temp_min_c == null || day.temp_max_c == null) return;
+    if (day.temp_min_c == null || day.temp_max_c == null || day.daylight_h == null) return;
     out.push(day);
   });
   return out;
@@ -294,5 +295,11 @@ async function fetchOnce(url: string, fetchImpl: FetchLike, timeoutMs: number): 
     const message = `open-meteo HTTP ${resp.status}${reason}`;
     throw resp.status === 429 || resp.status >= 500 ? new RetryableError(message) : new Error(message);
   }
-  return resp.json();
+  try {
+    return await resp.json();
+  } catch (err) {
+    // The headers arrived but the body did not (stream aborted, timeout, cut
+    // connection) or was not JSON: worth another try, not a permanent answer.
+    throw new RetryableError(`open-meteo body: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }

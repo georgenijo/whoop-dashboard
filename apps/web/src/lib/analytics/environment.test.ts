@@ -343,8 +343,8 @@ describe("stat primitives", () => {
   it("lag-1 autocorrelation needs consecutive days and 10 pairs", () => {
     const series = Array.from({ length: 20 }, (_, i) => ({ date: shiftDate(START, i), v: i }));
     expect(lag1Autocorrelation(series)).toBeCloseTo(1, 10);
-    // Every other day only: no consecutive pairs.
-    expect(lag1Autocorrelation(series.filter((_, i) => i % 2 === 0))).toBe(0);
+    // Every other day only: no consecutive pairs → unknown, not "independent".
+    expect(lag1Autocorrelation(series.filter((_, i) => i % 2 === 0))).toBeNull();
   });
 
   it("effective sample size shrinks for trending series and stays ≈ n for independent ones", () => {
@@ -354,6 +354,45 @@ describe("stat primitives", () => {
     const trend = dates.map((date, i) => ({ date, x: i + rand(), y: i + rand() }));
     expect(effectiveSampleSize(indep)).toBeGreaterThan(70);
     expect(effectiveSampleSize(trend)).toBeLessThan(5);
+  });
+
+  it("five years of smooth seasonal cycles carry almost no independent evidence", () => {
+    // Two annual sine waves, phase-shifted, r ≈ 0.6 over 1826 days.
+    const days = Array.from({ length: 1826 }, (_, i) => shiftDate("2021-12-01", i));
+    const result = computeEnvironment({
+      start: days[0],
+      end: days[days.length - 1],
+      environment: days.map((d, i) => env(d, { temp_min_c: 10 * Math.sin((2 * Math.PI * i) / 365.25) })),
+      recovery: [],
+      sleep: days.map((d, i) => slp(d, 70 + 10 * Math.sin((2 * Math.PI * i) / 365.25 + 0.93))),
+    });
+    const p = pair(result, "low_vs_sleep");
+    expect(p.status).toBe("ok");
+    if (p.status !== "ok") return;
+    expect(p.r).toBeGreaterThan(0.5);
+    expect(p.r).toBeLessThan(0.7);
+    expect(p.nEff!).toBeLessThan(4);
+    expect(p.couldBeChance).toBe(true);
+  });
+
+  it("every-other-day data: carryover unknown → no range, flagged as possibly chance", () => {
+    const rand = lcg(3);
+    const days = Array.from({ length: 60 }, (_, i) => shiftDate(START, 2 * i));
+    const lows = days.map(() => rand() * 20);
+    const result = computeEnvironment({
+      start: days[0],
+      end: days[days.length - 1],
+      environment: days.map((d, i) => env(d, { temp_min_c: lows[i] })),
+      recovery: [],
+      sleep: days.map((d, i) => slp(d, 60 + lows[i])),
+    });
+    const p = pair(result, "low_vs_sleep");
+    expect(p.status).toBe("ok");
+    if (p.status !== "ok") return;
+    expect(p.r).toBeCloseTo(1, 6);
+    expect(p.nEff).toBeNull();
+    expect(p.interval).toBeNull();
+    expect(p.couldBeChance).toBe(true);
   });
 });
 

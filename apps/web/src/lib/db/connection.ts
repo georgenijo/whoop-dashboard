@@ -696,6 +696,11 @@ function migrateSchema(db: DB): void {
         PRIMARY KEY (location_key, date)
       );
     `);
+    // environment_daily gained archive_checked_at after the table was first
+    // created on dev databases; CREATE TABLE IF NOT EXISTS won't add it.
+    if (!hasColumn(db, "environment_daily", "archive_checked_at")) {
+      db.exec("ALTER TABLE environment_daily ADD COLUMN archive_checked_at TEXT");
+    }
     const chatCols = db.prepare("PRAGMA table_info(chat_messages)").all() as {
       name: string;
     }[];

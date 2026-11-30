@@ -489,7 +489,8 @@ Server-side env flag, off by default, read per request
     and the sample size n, plus an approximate 95% interval (Fisher z)
     computed from an **effective** sample size: consecutive days are not
     independent, so n is shrunk by the lag-1 autocorrelation of both series
-    (n·(1 − ρx·ρy)/(1 + ρx·ρy), capped at n). When that interval spans zero
+    (n·(1 − ρx·ρy)/(1 + ρx·ρy), capped at n; no range at all when there are
+    too few back-to-back days to estimate the carryover). When that interval spans zero
     the card says "could easily be chance" — which is what a smooth seasonal
     trend gets, however high its r. A lowest-third vs highest-third comparison
     is shown in plain words unless tied values make the thirds overlap.
@@ -510,7 +511,7 @@ Server-side env flag, off by default, read per request
 - **Cache:** `environment_daily`, keyed by `(location_key, date)` — public
   place data, no `user_id`; the join to Whoop rows is done at read time over
   the usual `forUser` reads. A null in a response never overwrites a cached
-  value, a day without both temperatures is not cached as final, and a
+  value, a day without both temperatures and daylight is not cached as final, and a
   forecast never overwrites an archive value.
 - **Refresh:** the page never waits on the network: when the cache is due it
   schedules `refreshEnvironmentInBackground()` in `after()` and renders what
@@ -519,8 +520,10 @@ Server-side env flag, off by default, read per request
   six 366-day requests per endpoint per run. Each date is asked of the
   archive once (`archive_checked_at`), or until supplied if it is within the
   last 30 days, so dates the archive does not cover cannot be re-asked
-  forever; a span that fails permanently (4xx, malformed body) is marked
-  asked so it cannot starve later spans, while a transient failure (network,
+  forever; air quality is asked newest-first and every date in an answered
+  span is marked asked, so old gaps cannot crowd out the recent days. A span
+  that fails permanently (4xx, malformed JSON) is marked asked so it cannot
+  starve later spans, while a transient failure (network, an aborted body,
   429, 5xx — each retried once) is retried next run. Cooldown in
   `app_settings` (`environment_refresh:norwood-ma`): 6 h after success, 1 h
   after a failure, 10 min while any historical date is still unasked. A

@@ -60,13 +60,22 @@ function dates(start: string, end: string): string[] {
  * deterministic values (archive low = 0 °C, forecast low = 5 °C so the two
  * sources are distinguishable). `failAq` makes air quality 500.
  */
-function fakeOpenMeteo(opts: { today: string; failAq?: boolean; archiveStatus?: (u: URL) => number }) {
+function fakeOpenMeteo(opts: {
+  today: string;
+  failAq?: boolean;
+  archiveStatus?: (u: URL) => number;
+  /** Air quality answers 200 with an empty hourly series for spans before this date. */
+  aqEmptyBefore?: string;
+}) {
   const calls: URL[] = [];
   const impl = vi.fn(async (input: string) => {
     const u = new URL(input);
     calls.push(u);
     if (u.hostname === "air-quality-api.open-meteo.com") {
       if (opts.failAq) return new Response(JSON.stringify({ error: true, reason: "boom" }), { status: 500 });
+      if (opts.aqEmptyBefore && u.searchParams.get("start_date")! < opts.aqEmptyBefore) {
+        return Response.json({ hourly: { time: [], pm2_5: [], us_aqi: [] } });
+      }
       const time = dates(u.searchParams.get("start_date")!, u.searchParams.get("end_date")!).flatMap((d) => [
         `${d}T00:00`,
         `${d}T12:00`,
@@ -102,7 +111,8 @@ describe("planning helpers (pure)", () => {
     expect(backfillStartFor("2001-01-01", "2026-11-30")).toBe(
       new Date(Date.parse("2026-11-30T00:00:00Z") - (MAX_BACKFILL_DAYS - 1) * 86_400_000).toISOString().slice(0, 10),
     );
-    expect(backfillStartFor(null, "2026-11-30")).toBe("2026-09-02");
+    // 90 shown days plus the one-day lead.
+    expect(backfillStartFor(null, "2026-11-30")).toBe("2026-09-01");
   });
 
   it("datesToSpans merges small gaps and cuts long runs into 366-day chunks", async () => {
@@ -292,6 +302,56 @@ describe("runEnvironmentRefresh (temp DB, fake fetch)", () => {
     await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: "2026-09-01", now, fetchImpl: second.impl, retryDelayMs: 0 });
     expect(second.calls[0].hostname).toBe("archive-api.open-meteo.com");
     expect(second.calls[0].searchParams.get("start_date")).toBe("2026-09-01");
+  });
+
+  it("air quality: empty-but-OK old spans are marked asked, and the recent span always runs", async () => {
+    const m = await load();
+    // Seven separated historical AQ gaps (weather cached, AQ never asked).
+    const backfill = "2026-01-01";
+    const gapDays = [0, 32, 64, 96, 128, 160, 192].map((k) => {
+      const d = new Date(Date.parse(`${backfill}T00:00:00Z`) + k * 86_400_000);
+      return d.toISOString().slice(0, 10);
+    });
+    m.db.upsertEnvironmentAirQuality(
+      "norwood-ma",
+      dates(backfill, today).filter((d) => !gapDays.includes(d)).map((date) => ({ date, pm25_mean: 4, us_aqi_max: 15 })),
+      "2026-11-29T00:00:00.000Z",
+    );
+    const first = fakeOpenMeteo({ today, aqEmptyBefore: "2026-11-01" });
+    await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now, fetchImpl: first.impl, retryDelayMs: 0 });
+    const aqStarts = first.calls
+      .filter((u) => u.hostname === "air-quality-api.open-meteo.com")
+      .map((u) => u.searchParams.get("start_date"));
+    // The recent span is asked even though old gaps outnumber the cap.
+    expect(aqStarts[0]).toBe("2026-11-28");
+    const second = fakeOpenMeteo({ today, aqEmptyBefore: "2026-11-01" });
+    await m.runEnvironmentRefresh({ loc: m.NORWOOD_MA, backfillStart: backfill, now, fetchImpl: second.impl, retryDelayMs: 0 });
+    const secondStarts = second.calls
+      .filter((u) => u.hostname === "air-quality-api.open-meteo.com")
+      .map((u) => u.searchParams.get("start_date")!);
+    // The five old gaps asked last time (empty answer) are not asked again.
+    const askedFirst = new Set(aqStarts.slice(1));
+    expect(secondStarts.filter((d) => askedFirst.has(d))).toEqual([]);
+    expect(secondStarts).toContain("2026-11-28");
+  });
+
+  it("upgrades an environment_daily created before archive_checked_at existed", async () => {
+    vi.resetModules();
+    const file = newDbFile();
+    const raw = new Database(file);
+    raw.exec(`CREATE TABLE environment_daily (
+      location_key TEXT NOT NULL, date TEXT NOT NULL, temp_min_c REAL, temp_max_c REAL, precip_mm REAL,
+      sunrise TEXT, sunset TEXT, daylight_h REAL, weather_source TEXT, weather_fetched_at TEXT,
+      pm25_mean REAL, us_aqi_max REAL, aq_fetched_at TEXT, PRIMARY KEY (location_key, date))`);
+    raw.prepare("INSERT INTO environment_daily (location_key, date, temp_min_c, weather_source) VALUES ('norwood-ma', ?, 3, 'archive')").run(today);
+    raw.close();
+    process.env.WHOOP_DB_PATH = file;
+    const db = await import("@/lib/db");
+    db.markEnvironmentArchiveChecked("norwood-ma", [today], now.toISOString());
+    expect(db.getEnvironmentRange("norwood-ma", today, today)[0]).toMatchObject({
+      temp_min_c: 3,
+      archive_checked_at: now.toISOString(),
+    });
   });
 
   it("a null air-quality reading never erases a cached one", async () => {
