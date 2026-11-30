@@ -509,37 +509,58 @@ To enable it in production, add `Environment=BASELINES_PAGE=1` to the
 Server-side env flag, off by default, read per request
 (`src/lib/recovery-drivers-page-flag.ts`); only the exact value `1` enables it.
 
-- **Off (default, any other value):** `/recovery/drivers` returns 404 before
-  any auth or DB read, and nothing links to it.
-- **On:** the `RECOVERY_DRIVERS=1` card on `/recovery` gains a "See every
-  factor, by window →" link (the page itself does not need that flag). The
-  page (server-rendered, no client JS) shows, for each of the user's own
-  factors, how next-day recovery differs when the factor is high vs low,
-  over the last 90 days by default or `?window=30` / `?window=180` (any
-  other value falls back to 90).
-  - **Pairing:** each scored recovery on wake day D is paired with the night
-    that ended on D (sleep duration, Whoop sleep consistency %, bedtime), the
-    day before (day strain, workout vs rest day, journal tags) and the
-    previous morning's HRV and resting HR. Same-morning HRV/RHR are left out
-    on purpose: they are inputs to Whoop's recovery score.
+- **Off (default, any other value):** the page returns 404 before it does any
+  auth or DB read of its own, and nothing links to it. The shared proxy and
+  dashboard layout still run first, exactly as for any unknown dashboard
+  path (signed-out → `/signin`), so a disabled page is indistinguishable from
+  a route that does not exist.
+- **On:** the page (server-rendered, no client JS) shows, for each of the
+  user's own factors, how next-day recovery differs when the factor is high
+  vs low, over the last 90 days by default or `?window=30` / `?window=180`
+  (any other value falls back to 90). **Finding it:** with
+  `RECOVERY_DRIVERS=1` also on, the drivers card on `/recovery` links to it
+  ("See every factor, by window →"); with only this flag, open
+  `/recovery/drivers` directly. (No `/recovery` link of its own, to stay out
+  of `recovery/page.tsx` while other PRs change it.)
+  - **Pairing (by Whoop id, not by date):** each scored recovery is paired
+    with the sleep session it was scored from (the recovery's `sleep_id`:
+    duration, Whoop sleep consistency %, bedtime) and with the completed
+    Whoop cycle that ended where the recovery's own cycle (`cycle_id`) began
+    (strain, workout vs rest, Whoop steps). Cycles are keyed by local start
+    day and start at sleep onset, so "the cycle dated D-1" would be the
+    recovery's own unfinished cycle whenever bedtime is before midnight.
+    Without the ids, or when the two cycles are not contiguous (±2 h), the
+    day is unknown. Journal tags and mood and Apple Health steps use the
+    calendar day before; HRV and resting HR the previous morning. Same-
+    morning HRV/RHR are left out on purpose: they are inputs to Whoop's
+    recovery score.
   - **Comparison:** continuous factors split into the top vs bottom third of
-    days; yes/no factors into yes vs no. Each shows the effect (mean recovery
-    of the high group minus the low group, in points), a 95% range (Welch SE,
-    normal approximation), r, and the number of days in each group and in
-    total. A "clear pattern" uses the same gates as the `/recovery` card
-    (`recoveryDrivers.ts`: |r| ≥ 0.2, t ≥ 2, ≥ 3 points, sign agrees with r).
+    days (each group shows its actual value span, e.g. `7.4–8.6 h asleep`);
+    yes/no factors into yes vs no. Each shows mean recovery per group with
+    its day count, the effect (high minus low, in points) with a 95% range
+    (Welch SE, normal approximation), and r over every paired day. A "clear
+    pattern" needs the `/recovery` card's correlation gates (|r| ≥ 0.2,
+    t ≥ 2, sign agrees, `recoveryDrivers.ts`) **and** a gap of ≥ 3 points
+    whose 95% range excludes zero.
   - **Not enough data:** the whole page below 20 scored recovery days in the
     window; a single factor below 20 paired days, 6 days per group, or with
     too little variation to split.
-  - **Journal tags:** up to six of the most frequent tags in the optional
-    `journal` table (comma/semicolon separated, case-folded). Tagged journal
-    days are compared with untagged journal days; a day with no entry is
-    unknown, not "without". With no journal table, no tag factors appear.
+  - **Steps:** one source for the whole history (`getStepsRange`'s
+    resolution), never blended: Whoop cycle steps pair by cycle id (partial
+    cycles skipped); Apple Health daily steps by calendar day.
+  - **Journal (optional `journal` table):** tags parse as a JSON array or a
+    comma list (shared with Day Detail, `journalTags.ts`), case-folded; up to
+    six of the most frequent become factors, comparing tagged with untagged
+    journal days. Mood is a score when ≥ 80% of logged moods are numbers,
+    otherwise up to three frequent mood words, each vs the other logged
+    moods. A day with no entry or no mood is unknown, not "without". With no
+    journal table, no tag factors appear and mood reads "not enough data".
   - The page states that these are correlations in the user's own data, not
     causes, and that consecutive days are not independent.
-- **Data:** five user-scoped reads from one day before the window
-  (`getRecoveryRange`, `getSleepRange` (non-nap, one row per wake day),
-  `getStrainRange`, `getWorkoutRowsRange`, `getJournalRange`). No writes,
+- **Data:** six user-scoped reads from two days before the window: the new
+  `src/lib/db/recovery-drivers.ts` readers (recovery / sleep sessions /
+  cycles with their Whoop ids from `raw`, all through `forUser`) plus
+  `getWorkoutRowsRange`, `getStepsRange` and `getJournalRange`. No writes,
   migrations, network or LLM calls. Logic is in
   `src/lib/analytics/recoveryDriversView.ts` (pure, unit-tested).
 

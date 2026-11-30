@@ -16,8 +16,9 @@ const ACCENT = "#00d4aa";
 const BAR_FULL_POINTS = 20;
 
 const TIMING_TEXT: Record<FactorTiming, string> = {
-  night: "the night before",
-  day: "the day before",
+  night: "the night the recovery was scored from",
+  cycle: "the previous Whoop day (wake to sleep)",
+  day: "the calendar day before",
   morning: "the previous morning",
 };
 
@@ -80,16 +81,14 @@ function ReadyRow({ f }: { f: FactorReady }) {
       </div>
       <EffectBar f={f} />
       <div className={styles.groups}>
-        <div>
-          <div className={styles.kLabel}>{f.high.label}</div>
-          <div className={styles.kValue}>{Math.round(f.high.mean)}%</div>
-          <div className={styles.kSub}>{f.high.n} days</div>
-        </div>
-        <div>
-          <div className={styles.kLabel}>{f.low.label}</div>
-          <div className={styles.kValue}>{Math.round(f.low.mean)}%</div>
-          <div className={styles.kSub}>{f.low.n} days</div>
-        </div>
+        {[f.high, f.low].map((g, i) => (
+          <div key={i} data-testid={`group-${f.key}-${i === 0 ? "high" : "low"}`}>
+            <div className={styles.kLabel}>{g.label}</div>
+            {g.range && <div className={styles.kSub}>{g.range}</div>}
+            <div className={styles.kValue}>{Math.round(g.mean)}%</div>
+            <div className={styles.kSub}>avg recovery · {g.n} days</div>
+          </div>
+        ))}
       </div>
       <div className={styles.stats} data-testid={`stats-${f.key}`}>
         {f.pattern === "clear" ? (
@@ -97,8 +96,9 @@ function ReadyRow({ f }: { f: FactorReady }) {
         ) : (
           <span className={`${styles.pill} ${styles.muted}`}>no clear pattern</span>
         )}{" "}
-        95% range {pts(f.ciLow)} to {pts(f.ciHigh)} · r {f.r >= 0 ? "+" : "−"}
-        {Math.abs(f.r).toFixed(2)} · based on {f.n} days
+        95% range {pts(f.ciLow)} to {pts(f.ciHigh)} (from {f.high.n} vs {f.low.n} days) · r{" "}
+        {f.r >= 0 ? "+" : "−"}
+        {Math.abs(f.r).toFixed(2)} (over all {f.n} days)
       </div>
     </li>
   );
@@ -152,12 +152,14 @@ export default function RecoveryDriversView({ result }: { result: RecoveryDriver
           habit often travels with another.
         </p>
         <p className={styles.method}>
-          Each recovery is paired with the night that ended that morning (sleep, bedtime), the day before (strain,
-          workouts, journal tags), and the previous morning&apos;s HRV and resting HR. Same-morning HRV and RHR are
-          left out because Whoop uses them to calculate recovery. Continuous factors compare your top third of days with
-          your bottom third. A factor needs {MIN_FACTOR_DAYS} paired days and {MIN_GROUP_DAYS} in each group. A
-          &ldquo;clear pattern&rdquo; needs |r| ≥ {MIN_ABS_R}, t ≥ 2 and a gap of at least {MIN_EFFECT_POINTS}{" "}
-          points. Consecutive days are not independent, so the 95% ranges understate the real uncertainty.
+          Each recovery is paired with what came before it: the sleep it was scored from (duration, consistency,
+          bedtime); the previous Whoop day, wake to sleep (strain, workouts, Whoop steps); the calendar day before
+          (journal tags and mood, Apple Health steps); and the previous morning&apos;s HRV and resting HR. Same-morning
+          HRV and RHR are left out because Whoop uses them to calculate recovery. Continuous factors compare your top
+          third of days with your bottom third. A factor needs {MIN_FACTOR_DAYS} paired days and {MIN_GROUP_DAYS} in
+          each group. A &ldquo;clear pattern&rdquo; needs a correlation of |r| ≥ {MIN_ABS_R} (t ≥ 2) and a gap of at
+          least {MIN_EFFECT_POINTS} points whose 95% range excludes zero. Consecutive days are not independent, so the
+          95% ranges understate the real uncertainty.
         </p>
         {!result.enough ? (
           <div className="empty-state" data-testid="drivers-empty">

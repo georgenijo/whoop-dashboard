@@ -4,12 +4,15 @@ import RecoveryDriversView from "@/components/recovery/RecoveryDriversView";
 import { requireAuthOrSignin } from "@/lib/auth";
 import {
   getJournalRange,
-  getRecoveryRange,
-  getSleepRange,
-  getStrainRange,
+  getStepsRange,
   getUserSettings,
   getWorkoutRowsRange,
 } from "@/lib/db";
+import {
+  getCycleBoundsRange,
+  getRecoveryLinksRange,
+  getSleepSessionsRange,
+} from "@/lib/db/recovery-drivers";
 import {
   computeRecoveryDriversView,
   driversReadStart,
@@ -34,7 +37,9 @@ export default async function RecoveryDriversPage({
 }: {
   searchParams: Promise<{ window?: string }>;
 }) {
-  // Gate first: with RECOVERY_DRIVERS_PAGE unset this route does no auth or DB work.
+  // Gate first: with RECOVERY_DRIVERS_PAGE unset this page does no auth or DB
+  // work of its own and 404s. (The shared proxy and dashboard layout still
+  // run first, exactly as they do for any unknown dashboard path.)
   if (!isRecoveryDriversPageEnabled()) notFound();
 
   const headerList = await headers();
@@ -43,17 +48,20 @@ export default async function RecoveryDriversPage({
   );
   const windowDays = parseDriverWindow((await searchParams).window);
   const today = userToday(getUserSettings(user.id)?.tz, new Date());
-  // One day before the window so the first recovery pairs with its prior day.
+  // Two days before the window, so the first recovery can reach its prior
+  // Whoop cycle (keyed by local start day) and its previous calendar day.
   const start = driversReadStart(today, windowDays);
-  // Five user-scoped reads: four forUser() domain readers (sleep is non-nap,
-  // one row per wake day via SLEEP_DEDUP_WHERE) plus the user_id-filtered
-  // journal read, which is [] when the optional journal table is absent.
+  // Six user-scoped reads: recovery/sleep/cycles with their Whoop ids (so a
+  // recovery pairs with its own sleep session and the cycle before it),
+  // workouts, one resolved steps source, and the user_id-filtered journal
+  // (which is [] when the optional journal table is absent).
   const result = computeRecoveryDriversView(
     {
-      recovery: getRecoveryRange(user.id, start, today),
-      sleep: getSleepRange(user.id, start, today),
-      cycles: getStrainRange(user.id, start, today),
+      recovery: getRecoveryLinksRange(user.id, start, today),
+      sleep: getSleepSessionsRange(user.id, start, today),
+      cycles: getCycleBoundsRange(user.id, start, today),
       workouts: getWorkoutRowsRange(user.id, start, today),
+      steps: getStepsRange(user.id, start, today),
       journal: getJournalRange(user.id, start, today),
     },
     today,

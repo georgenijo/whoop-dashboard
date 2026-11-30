@@ -6,43 +6,65 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-// Tenant isolation through the REAL user-scoped readers the /recovery/drivers
-// page uses, on a throwaway synthetic DB: two users share every date, with
-// opposite sleep→recovery relationships, and each sees only their own.
+// Tenant isolation and Whoop-id linking through the REAL user-scoped readers
+// the /recovery/drivers page uses, on a throwaway synthetic DB. Two users
+// share every date, with opposite sleep→recovery and strain→recovery
+// relationships, and each sees only their own.
 const tmpRoot = mkdtempSync(path.join(tmpdir(), "recovery-drivers-db-"));
 const dbFile = path.join(tmpRoot, "test.db");
 process.env.WHOOP_DB_PATH = dbFile;
 new Database(dbFile).close();
 
 type Db = typeof import("@/lib/db");
+type Links = typeof import("@/lib/db/recovery-drivers");
 type Lib = typeof import("./recoveryDriversView");
 let db: Db;
+let links: Links;
 let lib: Lib;
 
 const H = 3_600_000;
 const TODAY = "2026-11-27";
-const DAYS = 40;
+const DAYS = 42;
 
 function seed(userId: number, sign: 1 | -1, tag: string) {
   const d = new Database(dbFile);
   try {
     d.prepare("INSERT OR IGNORE INTO users (id) VALUES (?)").run(userId);
     const endMs = Date.parse(`${TODAY}T00:00:00Z`);
-    for (let i = 0; i < DAYS; i++) {
-      const date = new Date(endMs - i * 86_400_000).toISOString().slice(0, 10);
+    // Oldest first, so cycle i+1 starts where cycle i ends.
+    for (let k = DAYS - 1; k >= 0; k--) {
+      const i = DAYS - 1 - k;
+      const date = new Date(endMs - k * 86_400_000).toISOString().slice(0, 10);
+      const onset = new Date(endMs - k * 86_400_000 - 1 * H); // 23:00 UTC the evening before
+      const next = new Date(onset.getTime() + 86_400_000);
       const sleepH = 5.5 + (i % 7) * 0.5;
-      const recovery = Math.round(55 + sign * (sleepH - 7) * 12);
+      const strainPrev = 4 + ((i + 6) % 9) * 1.5; // strain of the PREVIOUS cycle (i-1)
+      const recovery = Math.round(55 + sign * ((sleepH - 7) * 12 - (strainPrev - 10) * 2));
+      const cycleId = userId * 10_000 + i;
+      const sleepId = `s-${userId}-${date}`;
       d.prepare(
-        "INSERT INTO recovery (user_id, date, recovery_score, hrv, rhr, spo2, skin_temp) VALUES (?, ?, ?, 50, 50, NULL, 33.5)",
-      ).run(userId, date, recovery);
+        "INSERT INTO recovery (user_id, date, recovery_score, hrv, rhr, spo2, skin_temp, raw) VALUES (?, ?, ?, 50, 50, NULL, 33.5, ?)",
+      ).run(userId, date, recovery, JSON.stringify({ cycle_id: cycleId, sleep_id: sleepId }));
       d.prepare(
         "INSERT INTO sleep (user_id, sleep_id, date, in_bed_ms, light_ms, deep_ms, rem_ms, performance, respiratory_rate, nap) VALUES (?, ?, ?, ?, ?, 0, 0, 90, 15, 0)",
-      ).run(userId, `s-${userId}-${date}`, date, sleepH * H, sleepH * H);
-      d.prepare("INSERT INTO cycles (user_id, date, strain) VALUES (?, ?, 10)").run(userId, date);
-      d.prepare("INSERT INTO journal (user_id, date, tags) VALUES (?, ?, ?)").run(
+      ).run(userId, sleepId, date, sleepH * H, sleepH * H);
+      // A longer decoy session the recovery does NOT reference.
+      d.prepare(
+        "INSERT INTO sleep (user_id, sleep_id, date, in_bed_ms, light_ms, deep_ms, rem_ms, performance, respiratory_rate, nap) VALUES (?, ?, ?, ?, ?, 0, 0, 90, 15, 0)",
+      ).run(userId, `decoy-${userId}-${date}`, date, 12 * H, 12 * H);
+      // Cycle i holds wake day i's activity; its strain drives recovery i+1.
+      const strainThis = 4 + ((i + 7) % 9) * 1.5;
+      d.prepare("INSERT INTO cycles (user_id, date, strain, raw) VALUES (?, ?, ?, ?)").run(
+        userId,
+        onset.toISOString().slice(0, 10),
+        strainThis,
+        JSON.stringify({ id: cycleId, start: onset.toISOString(), end: next.toISOString() }),
+      );
+      d.prepare("INSERT INTO journal (user_id, date, tags, mood) VALUES (?, ?, ?, ?)").run(
         userId,
         date,
-        i % 2 ? tag : "other",
+        i % 2 ? JSON.stringify([tag]) : "other",
+        i % 2 ? "good" : "tired",
       );
     }
   } finally {
@@ -51,21 +73,22 @@ function seed(userId: number, sign: 1 | -1, tag: string) {
 }
 
 function viewFor(userId: number) {
-  const start = lib.driversReadStart(TODAY, 90);
+  const start = lib.driversReadStart(TODAY, 30);
   return lib.computeRecoveryDriversView(
     {
-      recovery: db.getRecoveryRange(userId, start, TODAY),
-      sleep: db.getSleepRange(userId, start, TODAY),
-      cycles: db.getStrainRange(userId, start, TODAY),
+      recovery: links.getRecoveryLinksRange(userId, start, TODAY),
+      sleep: links.getSleepSessionsRange(userId, start, TODAY),
+      cycles: links.getCycleBoundsRange(userId, start, TODAY),
       workouts: db.getWorkoutRowsRange(userId, start, TODAY),
+      steps: db.getStepsRange(userId, start, TODAY),
       journal: db.getJournalRange(userId, start, TODAY),
     },
     TODAY,
-    90,
+    30,
   );
 }
 
-describe("recovery drivers tenant isolation", () => {
+describe("recovery drivers readers + tenant isolation", () => {
   beforeAll(async () => {
     // journal is externally created (the app never creates it); make an
     // already-tenant-scoped one before openWrite() runs its migrations.
@@ -75,6 +98,7 @@ describe("recovery drivers tenant isolation", () => {
     const connection = await import("@/lib/db/connection");
     connection.openWrite()?.close();
     db = await import("@/lib/db");
+    links = await import("@/lib/db/recovery-drivers");
     lib = await import("./recoveryDriversView");
     seed(1, 1, "user-one-tag");
     seed(2, -1, "user-two-tag");
@@ -82,19 +106,43 @@ describe("recovery drivers tenant isolation", () => {
 
   afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
 
-  it("each user's drivers reflect only their own rows", () => {
+  it("the readers expose Whoop ids from raw JSON, scoped to the caller", () => {
+    const rec = links.getRecoveryLinksRange(1, "2026-11-27", "2026-11-27");
+    expect(rec).toHaveLength(1);
+    expect(rec[0].cycle_id).toBe(10_000 + DAYS - 1);
+    expect(rec[0].sleep_id).toBe("s-1-2026-11-27");
+    const cyc = links.getCycleBoundsRange(2, "2026-11-26", "2026-11-26");
+    expect(cyc).toHaveLength(1);
+    expect(cyc[0].cycle_id).toBe(20_000 + DAYS - 1);
+    expect(cyc[0].start_utc).toBe("2026-11-26T23:00:00.000Z");
+    const sleep = links.getSleepSessionsRange(1, "2026-11-27", "2026-11-27");
+    expect(sleep.map((s) => s.sleep_id).sort()).toEqual(["decoy-1-2026-11-27", "s-1-2026-11-27"]);
+  });
+
+  it("each user's drivers reflect only their own rows, paired by Whoop id", () => {
     const a = viewFor(1);
     const b = viewFor(2);
-    expect(a.recoveryDays).toBe(DAYS);
-    expect(b.recoveryDays).toBe(DAYS);
-    const sa = a.factors.find((f) => f.key === "sleep_duration")!;
-    const sb = b.factors.find((f) => f.key === "sleep_duration")!;
-    expect(sa.status === "ready" && sa.effect).toBeGreaterThan(0);
-    expect(sb.status === "ready" && sb.effect).toBeLessThan(0);
+    expect(a.recoveryDays).toBe(30);
+    expect(b.recoveryDays).toBe(30);
+    const get = (r: ReturnType<typeof viewFor>, k: string) => {
+      const f = r.factors.find((x) => x.key === k)!;
+      if (f.status !== "ready") throw new Error(`${k}: ${f.status}`);
+      return f;
+    };
+    // The decoy 12 h sessions never leak in: sleep spans stay within 5.5–8.5 h.
+    expect(get(a, "sleep_duration").high.range).not.toContain("12.0");
+    expect(get(a, "sleep_duration").effect).toBeGreaterThan(0);
+    expect(get(b, "sleep_duration").effect).toBeLessThan(0);
+    // Strain comes from the PRIOR cycle (all 30 recoveries have one).
+    expect(get(a, "prior_strain").n).toBe(30);
+    expect(get(a, "prior_strain").effect).toBeLessThan(0);
+    expect(get(b, "prior_strain").effect).toBeGreaterThan(0);
+    // JSON-array tags and word moods, per tenant.
     expect(a.factors.some((f) => f.key === "tag:user-one-tag")).toBe(true);
     expect(a.factors.some((f) => f.key === "tag:user-two-tag")).toBe(false);
     expect(b.factors.some((f) => f.key === "tag:user-two-tag")).toBe(true);
     expect(b.factors.some((f) => f.key === "tag:user-one-tag")).toBe(false);
+    expect(a.factors.some((f) => f.key === "mood:good")).toBe(true);
   });
 
   it("an unknown user gets the not-enough-data state", () => {

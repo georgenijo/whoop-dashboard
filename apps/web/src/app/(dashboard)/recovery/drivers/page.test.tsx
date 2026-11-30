@@ -10,10 +10,11 @@ const m = vi.hoisted(() => ({
     throw new Error("NEXT_NOT_FOUND");
   }),
   requireAuthOrSignin: vi.fn(async () => ({ user: { id: 7 }, source: "web" })),
-  getRecoveryRange: vi.fn(),
-  getSleepRange: vi.fn(),
-  getStrainRange: vi.fn(),
+  getRecoveryLinksRange: vi.fn(),
+  getSleepSessionsRange: vi.fn(),
+  getCycleBoundsRange: vi.fn(),
   getWorkoutRowsRange: vi.fn(),
+  getStepsRange: vi.fn(),
   getJournalRange: vi.fn(),
   getUserSettings: vi.fn(),
 }));
@@ -22,22 +23,26 @@ vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("next/navigation", () => ({ notFound: m.notFound }));
 vi.mock("@/lib/auth", () => ({ requireAuthOrSignin: m.requireAuthOrSignin }));
 vi.mock("@/lib/db", () => ({
-  getRecoveryRange: m.getRecoveryRange,
-  getSleepRange: m.getSleepRange,
-  getStrainRange: m.getStrainRange,
   getWorkoutRowsRange: m.getWorkoutRowsRange,
+  getStepsRange: m.getStepsRange,
   getJournalRange: m.getJournalRange,
   getUserSettings: m.getUserSettings,
+}));
+vi.mock("@/lib/db/recovery-drivers", () => ({
+  getRecoveryLinksRange: m.getRecoveryLinksRange,
+  getSleepSessionsRange: m.getSleepSessionsRange,
+  getCycleBoundsRange: m.getCycleBoundsRange,
 }));
 
 import RecoveryDriversPage from "./page";
 
 const H = 3_600_000;
 const READERS = () => [
-  m.getRecoveryRange,
-  m.getSleepRange,
-  m.getStrainRange,
+  m.getRecoveryLinksRange,
+  m.getSleepSessionsRange,
+  m.getCycleBoundsRange,
   m.getWorkoutRowsRange,
+  m.getStepsRange,
   m.getJournalRange,
 ];
 
@@ -52,12 +57,33 @@ function dates(end: string, n: number): string[] {
 function seed(end: string, n: number) {
   const ds = dates(end, n);
   const sleepH = (i: number) => 5.5 + ((i * 7) % 30) / 10;
-  m.getRecoveryRange.mockReturnValue(
-    ds.map((d, i) => ({ date: d, recovery_score: Math.round(10 + sleepH(i) * 8), hrv: 50 + (i % 9), rhr: 50 + (i % 5) })),
-  );
-  m.getSleepRange.mockReturnValue(
+  m.getRecoveryLinksRange.mockReturnValue(
     ds.map((d, i) => ({
       date: d,
+      recovery_score: Math.round(10 + sleepH(i) * 8),
+      hrv: 50 + (i % 9),
+      rhr: 50 + (i % 5),
+      cycle_id: 1000 + i,
+      sleep_id: `s-${d}`,
+    })),
+  );
+  // Cycle i starts at 23:00 UTC the evening before wake day i.
+  const onset = (i: number) => new Date(Date.parse(`${ds[0]}T00:00:00Z`) + (i - 1) * 86_400_000 + 23 * H).toISOString();
+  m.getCycleBoundsRange.mockReturnValue(
+    ds.map((_, i) => ({
+      date: onset(i).slice(0, 10),
+      strain: 6 + (i % 11),
+      cycle_id: 1000 + i,
+      start_utc: onset(i),
+      end_utc: i < ds.length - 1 ? onset(i + 1) : null,
+    })),
+  );
+  m.getSleepSessionsRange.mockReturnValue(
+    ds.map((d, i) => ({
+      sleep_id: `s-${d}`,
+      date: d,
+      nap: 0,
+      in_bed_ms: sleepH(i) * H,
       light_ms: sleepH(i) * 0.6 * H,
       deep_ms: sleepH(i) * 0.2 * H,
       rem_ms: sleepH(i) * 0.2 * H,
@@ -65,8 +91,9 @@ function seed(end: string, n: number) {
       start_local: `${d}T00:${String(i % 60).padStart(2, "0")}:00`,
     })),
   );
-  m.getStrainRange.mockReturnValue(ds.map((d, i) => ({ date: d, strain: 6 + (i % 11) })));
-  m.getWorkoutRowsRange.mockReturnValue(ds.filter((_, i) => i % 3 === 0).map((d) => ({ date: d })));
+  m.getWorkoutRowsRange.mockReturnValue(
+    ds.filter((_, i) => i % 3 === 0).map((d) => ({ date: d, start_utc: `${d}T17:00:00.000Z` })),
+  );
 }
 
 const call = (window?: string) => RecoveryDriversPage({ searchParams: Promise.resolve({ window }) });
@@ -95,7 +122,7 @@ describe("/recovery/drivers page", () => {
     },
   );
 
-  it("flag on: five user-scoped reads from one day before the window, dated in the user's zone", async () => {
+  it("flag on: six user-scoped reads from two days before the window, dated in the user's zone", async () => {
     vi.stubEnv("RECOVERY_DRIVERS_PAGE", "1");
     vi.useFakeTimers();
     // 03:30 UTC Nov 28 is still Nov 27 in New York.
@@ -104,7 +131,7 @@ describe("/recovery/drivers page", () => {
     const out = await html();
     for (const fn of READERS()) {
       expect(fn).toHaveBeenCalledTimes(1);
-      expect(fn).toHaveBeenCalledWith(7, "2026-08-29", "2026-11-27");
+      expect(fn).toHaveBeenCalledWith(7, "2026-08-28", "2026-11-27");
     }
     expect(m.getUserSettings).toHaveBeenCalledWith(7);
     expect(out).toContain("Recovery drivers");
@@ -117,8 +144,10 @@ describe("/recovery/drivers page", () => {
     // The sleep-driven synthetic data surfaces sleep duration as a clear pattern.
     expect(out).toMatch(/data-testid="factor-sleep_duration" data-status="ready" data-pattern="clear"/);
     expect(out).toMatch(/data-testid="effect-sleep_duration">\+\d+</);
-    expect(out).toMatch(/based on 90 days/);
-    for (const key of ["sleep_consistency", "bedtime", "prior_strain", "workout_day", "prior_hrv", "prior_rhr"]) {
+    expect(out).toMatch(/\(over all 90 days\)/);
+    expect(out).toContain('data-testid="group-sleep_duration-high"');
+    expect(out).toContain("Top third");
+    for (const key of ["sleep_consistency", "bedtime", "prior_strain", "workout_day", "steps", "mood", "prior_hrv", "prior_rhr"]) {
       expect(out).toContain(`data-testid="factor-${key}"`);
     }
     expect(out).toContain('data-testid="drivers-no-journal"');
@@ -126,15 +155,15 @@ describe("/recovery/drivers page", () => {
   });
 
   it.each([
-    ["30", "2026-10-28"],
-    ["180", "2026-05-31"],
-  ])("?window=%s reads from one day before that window", async (w, start) => {
+    ["30", "2026-10-27"],
+    ["180", "2026-05-30"],
+  ])("?window=%s reads from two days before that window", async (w, start) => {
     vi.stubEnv("RECOVERY_DRIVERS_PAGE", "1");
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-27T15:00:00Z"));
     seed("2026-11-27", 200);
     const out = await html(w);
-    expect(m.getRecoveryRange).toHaveBeenCalledWith(7, start, "2026-11-27");
+    expect(m.getRecoveryLinksRange).toHaveBeenCalledWith(7, start, "2026-11-27");
     expect(out).toContain(`${w} scored recovery days`);
     expect(out).toContain(`aria-current="page" href="/recovery/drivers?window=${w}"`);
   });
@@ -144,7 +173,7 @@ describe("/recovery/drivers page", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-27T15:00:00Z"));
     await call("60");
-    expect(m.getRecoveryRange).toHaveBeenCalledWith(7, "2026-08-29", "2026-11-27");
+    expect(m.getRecoveryLinksRange).toHaveBeenCalledWith(7, "2026-08-28", "2026-11-27");
   });
 
   it("empty data renders the not-enough-data state and still shows the caveat", async () => {
@@ -178,6 +207,6 @@ describe("/recovery/drivers page", () => {
     vi.setSystemTime(new Date("2026-11-28T03:30:00Z"));
     m.getUserSettings.mockReturnValue({ tz: "Not/AZone" });
     await call();
-    expect(m.getRecoveryRange).toHaveBeenCalledWith(7, "2026-08-30", "2026-11-28");
+    expect(m.getRecoveryLinksRange).toHaveBeenCalledWith(7, "2026-08-29", "2026-11-28");
   });
 });

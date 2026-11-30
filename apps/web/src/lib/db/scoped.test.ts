@@ -183,6 +183,7 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   "src/lib/db/prs.ts",
   "src/lib/db/body.ts",
   "src/lib/db/morning-brief.ts",
+  "src/lib/db/recovery-drivers.ts",
 ]);
 
 function walk(dir: string, acc: string[] = []): string[] {
