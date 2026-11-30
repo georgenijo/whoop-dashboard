@@ -72,6 +72,53 @@ function seed(userId: number, sign: 1 | -1, tag: string) {
   }
 }
 
+/**
+ * Alternating 00:30 / 22:30 bedtimes, so every second pair of cycles shares a
+ * local start date. Cycles go through the production upsert's
+ * `INSERT OR REPLACE` on (user_id, date), which keeps only the later one;
+ * whoop_cycle_steps (keyed by cycle id) keeps every boundary. Recovery
+ * depends only on the previous cycle's steps.
+ */
+function seedOverwrite(userId: number) {
+  const d = new Database(dbFile);
+  try {
+    d.prepare("INSERT OR IGNORE INTO users (id) VALUES (?)").run(userId);
+    const endMs = Date.parse(`${TODAY}T00:00:00Z`);
+    const onsets: Date[] = [];
+    for (let k = DAYS; k >= 0; k--) {
+      const wakeMs = endMs - k * 86_400_000;
+      // Even wake days: onset 00:30 the same date; odd: 22:30 the evening before.
+      const even = (DAYS - k) % 2 === 0;
+      onsets.push(new Date(even ? wakeMs + 0.5 * H : wakeMs - 1.5 * H));
+    }
+    const stepsOf = (i: number) => 3000 + ((i * 7) % 11) * 1000;
+    for (let i = 0; i < DAYS; i++) {
+      const date = new Date(endMs - (DAYS - 1 - i) * 86_400_000).toISOString().slice(0, 10);
+      const cycleId = userId * 10_000 + i;
+      const start = onsets[i];
+      const end = onsets[i + 1];
+      const recovery = i === 0 ? 60 : Math.round(30 + stepsOf(i - 1) / 250);
+      d.prepare(
+        "INSERT INTO recovery (user_id, date, recovery_score, hrv, rhr, spo2, skin_temp, raw) VALUES (?, ?, ?, 50, 50, NULL, 33.5, ?)",
+      ).run(userId, date, recovery, JSON.stringify({ cycle_id: cycleId, sleep_id: `o-${userId}-${date}` }));
+      d.prepare(
+        "INSERT OR REPLACE INTO cycles (user_id, date, strain, raw) VALUES (?, ?, 10, ?)",
+      ).run(userId, start.toISOString().slice(0, 10), JSON.stringify({ id: cycleId, start: start.toISOString(), end: end.toISOString() }));
+      d.prepare(
+        "INSERT INTO whoop_cycle_steps (user_id, cycle_id, date, cycle_start, cycle_end, score_state, step_count) VALUES (?, ?, ?, ?, ?, 'SCORED', ?)",
+      ).run(userId, cycleId, date, start.toISOString(), end.toISOString(), stepsOf(i));
+      d.prepare("INSERT INTO workouts (id, user_id, date, raw) VALUES (?, ?, ?, ?)").run(
+        `w-${userId}-${i}`,
+        userId,
+        date,
+        JSON.stringify({ start: new Date(start.getTime() + 9 * H).toISOString() }),
+      );
+    }
+  } finally {
+    d.close();
+  }
+}
+
 function viewFor(userId: number) {
   const start = lib.driversReadStart(TODAY, 30);
   return lib.computeRecoveryDriversView(
@@ -102,6 +149,7 @@ describe("recovery drivers readers + tenant isolation", () => {
     lib = await import("./recoveryDriversView");
     seed(1, 1, "user-one-tag");
     seed(2, -1, "user-two-tag");
+    seedOverwrite(4);
   });
 
   afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
@@ -143,6 +191,26 @@ describe("recovery drivers readers + tenant isolation", () => {
     expect(b.factors.some((f) => f.key === "tag:user-two-tag")).toBe(true);
     expect(b.factors.some((f) => f.key === "tag:user-one-tag")).toBe(false);
     expect(a.factors.some((f) => f.key === "mood:good")).toBe(true);
+  });
+
+  it("joins prior cycles through whoop_cycle_steps when the date-keyed cycles table overwrote them", () => {
+    const start = lib.driversReadStart(TODAY, 30);
+    // The date-keyed table really did lose cycles.
+    const stored = new Database(dbFile, { readonly: true })
+      .prepare("SELECT COUNT(*) AS n FROM cycles WHERE user_id = 4 AND date >= ?")
+      .get(start) as { n: number };
+    expect(stored.n).toBeLessThan(25);
+    const v = viewFor(4);
+    expect(v.recoveryDays).toBe(30);
+    expect(v.stepsSource).toBe("whoop");
+    const get = (k: string) => v.factors.find((f) => f.key === k)!;
+    // Every recovery still finds its prior cycle (boundaries from the steps table).
+    expect(get("steps").n).toBe(30);
+    expect(get("workout_day").n).toBe(30);
+    const steps = get("steps");
+    expect(steps.status === "ready" && steps.r).toBeGreaterThan(0.95);
+    // Strain only exists for cycles the date-keyed table kept.
+    expect(get("prior_strain").n).toBeLessThan(30);
   });
 
   it("an unknown user gets the not-enough-data state", () => {

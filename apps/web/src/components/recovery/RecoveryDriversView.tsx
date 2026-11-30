@@ -30,6 +30,9 @@ function shortDate(date: string): string {
   });
 }
 
+/** Signed, one decimal; the sign comes from the raw value, so +0.04 reads "+0.0". */
+const signed1 = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(1)}`;
+
 const pts = (v: number) => {
   const r = Math.round(v);
   return `${r > 0 ? "+" : r < 0 ? "−" : "±"}${Math.abs(r)}`;
@@ -46,7 +49,7 @@ function EffectBar({ f }: { f: FactorReady }) {
     <div
       className={styles.track}
       role="img"
-      aria-label={`Effect ${pts(f.effect)} recovery points, 95% range ${pts(f.ciLow)} to ${pts(f.ciHigh)}`}
+      aria-label={`Effect ${pts(f.effect)} recovery points, 95% range ${signed1(f.ciLow)} to ${signed1(f.ciHigh)}`}
       data-testid={`bar-${f.key}`}
     >
       <span className={styles.zero} />
@@ -96,7 +99,7 @@ function ReadyRow({ f }: { f: FactorReady }) {
         ) : (
           <span className={`${styles.pill} ${styles.muted}`}>no clear pattern</span>
         )}{" "}
-        95% range {pts(f.ciLow)} to {pts(f.ciHigh)} (from {f.high.n} vs {f.low.n} days) · r{" "}
+        95% range <span data-testid={`ci-${f.key}`}>{signed1(f.ciLow)} to {signed1(f.ciHigh)}</span> (from {f.high.n} vs {f.low.n} days) · r{" "}
         {f.r >= 0 ? "+" : "−"}
         {Math.abs(f.r).toFixed(2)} (over all {f.n} days)
       </div>
@@ -156,7 +159,8 @@ export default function RecoveryDriversView({ result }: { result: RecoveryDriver
           bedtime); the previous Whoop day, wake to sleep (strain, workouts, Whoop steps); the calendar day before
           (journal tags and mood, Apple Health steps); and the previous morning&apos;s HRV and resting HR. Same-morning
           HRV and RHR are left out because Whoop uses them to calculate recovery. Continuous factors compare your top
-          third of days with your bottom third. A factor needs {MIN_FACTOR_DAYS} paired days and {MIN_GROUP_DAYS} in
+          third of days with your bottom third; days tied at a cutoff stay in the same group, so a group can be larger
+          than a third. A factor needs {MIN_FACTOR_DAYS} paired days and {MIN_GROUP_DAYS} in
           each group. A &ldquo;clear pattern&rdquo; needs a correlation of |r| ≥ {MIN_ABS_R} (t ≥ 2) and a gap of at
           least {MIN_EFFECT_POINTS} points whose 95% range excludes zero. Consecutive days are not independent, so the
           95% ranges understate the real uncertainty.

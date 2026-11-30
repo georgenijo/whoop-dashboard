@@ -146,7 +146,7 @@ describe("/recovery/drivers page", () => {
     expect(out).toMatch(/data-testid="effect-sleep_duration">\+\d+</);
     expect(out).toMatch(/\(over all 90 days\)/);
     expect(out).toContain('data-testid="group-sleep_duration-high"');
-    expect(out).toContain("Top third");
+    expect(out).toContain(">Higher<");
     for (const key of ["sleep_consistency", "bedtime", "prior_strain", "workout_day", "steps", "mood", "prior_hrv", "prior_rhr"]) {
       expect(out).toContain(`data-testid="factor-${key}"`);
     }

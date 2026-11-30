@@ -27,8 +27,10 @@
  *     would only read Whoop's formula back.
  *
  * Statistics, per factor:
- *   - Continuous factors split into top and bottom thirds (tertile cuts,
- *     linear interpolation); yes/no factors into yes vs no days.
+ *   - Continuous factors split at the tertile cuts (linear interpolation):
+ *     days at or above the upper cut vs at or below the lower cut. Days tied
+ *     at a cut stay together, so a group can hold more than a third of days.
+ *     Yes/no factors split into yes vs no days.
  *   - Effect = mean recovery of the high/yes group minus the low/no group, in
  *     recovery points, with a 95% interval from Welch's standard error
  *     (normal approximation).
@@ -100,7 +102,7 @@ export function driversReadStart(today: string, windowDays: DriverWindow): strin
 export type FactorTiming = "night" | "cycle" | "day" | "morning";
 
 export type FactorGroup = {
-  /** "Top third", "Bottom third", "Workout logged", … */
+  /** "Higher", "Lower", "Workout logged", … */
   label: string;
   /** Actual value span of the group, e.g. "7.4–8.6 h"; null for yes/no groups. */
   range: string | null;
@@ -252,8 +254,9 @@ function compare(samples: Sample[], hi: number[], lo: number[]): Comparison {
     (ciLow > 0 || ciHigh < 0);
   return {
     effect: round1(effect),
-    ciLow: round1(ciLow),
-    ciHigh: round1(ciHigh),
+    // Unrounded, so a bound just above zero never displays as zero.
+    ciLow,
+    ciHigh,
     r: Math.round(r * 100) / 100,
     pattern: clear ? "clear" : "unclear",
     strength: clear ? strength : null,
@@ -309,8 +312,8 @@ function continuousFactor(spec: ContinuousSpec, samples: Sample[]): FactorResult
   return {
     ...base,
     status: "ready",
-    high: { label: spec.highLabel ?? "Top third", range: spanLabel(hiS.map((s) => s.x), spec), mean: round1(mean(hi)), n: hi.length },
-    low: { label: spec.lowLabel ?? "Bottom third", range: spanLabel(loS.map((s) => s.x), spec), mean: round1(mean(lo)), n: lo.length },
+    high: { label: spec.highLabel ?? "Higher", range: spanLabel(hiS.map((s) => s.x), spec), mean: round1(mean(hi)), n: hi.length },
+    low: { label: spec.lowLabel ?? "Lower", range: spanLabel(loS.map((s) => s.x), spec), mean: round1(mean(lo)), n: lo.length },
     ...compare(samples, hi, lo),
   };
 }
@@ -350,7 +353,7 @@ function binaryFactor(spec: BinarySpec, samples: Sample[]): FactorResult {
 /** Case-folded, de-duplicated tags of one journal cell → key ↦ display text. */
 function tagMap(raw: string | null | undefined): Map<string, string> {
   const out = new Map<string, string>();
-  for (const t of parseJournalTags(raw)) {
+  for (const t of parseJournalTags(raw, /[,;]/)) {
     const key = t.toLowerCase();
     if (!out.has(key)) out.set(key, t);
   }
@@ -365,7 +368,7 @@ function rank(a: FactorResult, b: FactorResult): number {
   return 0; // insufficient keeps definition order (Array.prototype.sort is stable)
 }
 
-type Cycle = { id: string; start: number; end: number | null; strain: number | null; date: string };
+type Cycle = { id: string; start: number; end: number | null; strain: number | null };
 type Session = RecoveryDriversViewInputs["sleep"][number];
 
 /** Most frequent keys with at least MIN_GROUP_DAYS days, ties by key. */
@@ -413,14 +416,25 @@ export function computeRecoveryDriversView(
     }
   }
 
-  const cycles: Cycle[] = [];
+  // Merge cycle rows by Whoop id: boundaries from any source (the date-keyed
+  // `cycles` table can lose a cycle that shares a start date with the next
+  // one), strain only from rows that carry it.
+  const cycleById = new Map<string, Cycle>();
   for (const c of inputs.cycles) {
     const id = idKey(c.cycle_id);
     const s = instant(c.start_utc);
     if (!inRead(c.date) || id == null || s == null) continue;
-    cycles.push({ id, start: s, end: instant(c.end_utc), strain: finite(c.strain) ? c.strain : null, date: c.date });
+    const cur = cycleById.get(id);
+    const strain = finite(c.strain) ? c.strain : null;
+    const end = instant(c.end_utc);
+    if (cur) {
+      if (cur.strain == null) cur.strain = strain;
+      if (cur.end == null) cur.end = end;
+    } else {
+      cycleById.set(id, { id, start: s, end, strain });
+    }
   }
-  cycles.sort((a, b) => a.start - b.start);
+  const cycles = [...cycleById.values()].sort((a, b) => a.start - b.start);
   const cycleIndex = new Map(cycles.map((c, i) => [c.id, i]));
 
   /** The completed cycle that ended where the recovery's own cycle began. */
@@ -547,8 +561,8 @@ export function computeRecoveryDriversView(
         timing: "night",
         fmt: bedtimeClock,
         unit: "",
-        highLabel: "Latest third",
-        lowLabel: "Earliest third",
+        highLabel: "Later",
+        lowLabel: "Earlier",
       },
       bedtime,
     ),

@@ -1,5 +1,5 @@
 import "server-only";
-import { dateRangeClause } from "./connection";
+import { dateRangeClause, hasTable } from "./connection";
 import { forUser } from "./scoped";
 
 // Readers for the Recovery drivers page (`/recovery/drivers`). They expose
@@ -71,6 +71,7 @@ export function getSleepSessionsRange(
 
 export type CycleBoundsRow = {
   date: string;
+  /** Null for rows that only supply boundaries (whoop_cycle_steps). */
   strain: number | null;
   cycle_id: number | null;
   /** UTC ISO instants from Whoop; end is null while a cycle is in progress. */
@@ -78,13 +79,25 @@ export type CycleBoundsRow = {
   end_utc: string | null;
 };
 
+/**
+ * Cycle boundaries keyed by Whoop cycle id, from both stores:
+ *   - `cycles` (strain + raw id/start/end). Its primary key is (user_id,
+ *     local START date), so two cycles starting on the same date (00:30 one
+ *     night, 22:30 the next) keep only the later one.
+ *   - `whoop_cycle_steps`, keyed by (user_id, cycle_id), which keeps every
+ *     cycle's boundaries — rows with a null step count included — so the
+ *     prior-cycle join survives that overwrite. Strain stays null for these.
+ * The caller merges by cycle id. The steps table is absent on a DB that has
+ * not run its additive migration yet; it then contributes nothing.
+ */
 export function getCycleBoundsRange(
   userId: number,
   startDate: string,
   endDate: string,
 ): CycleBoundsRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<CycleBoundsRow>(
+  const scoped = forUser(userId);
+  const fromCycles = scoped.all<CycleBoundsRow>(
     `SELECT date, strain,
        ${raw("$.id")} AS cycle_id,
        ${raw("$.start")} AS start_utc,
@@ -92,4 +105,12 @@ export function getCycleBoundsRange(
      FROM cycles WHERE ${range.clause} AND user_id = ? ORDER BY date ASC`,
     ...range.params,
   );
+  const hasSteps = scoped.read((db) => hasTable(db, "whoop_cycle_steps")) ?? false;
+  if (!hasSteps) return fromCycles;
+  const fromSteps = scoped.all<CycleBoundsRow>(
+    `SELECT date, NULL AS strain, cycle_id, cycle_start AS start_utc, cycle_end AS end_utc
+     FROM whoop_cycle_steps WHERE ${range.clause} AND user_id = ? ORDER BY cycle_start ASC`,
+    ...range.params,
+  );
+  return [...fromCycles, ...fromSteps];
 }

@@ -510,10 +510,13 @@ Server-side env flag, off by default, read per request
 (`src/lib/recovery-drivers-page-flag.ts`); only the exact value `1` enables it.
 
 - **Off (default, any other value):** the page returns 404 before it does any
-  auth or DB read of its own, and nothing links to it. The shared proxy and
-  dashboard layout still run first, exactly as for any unknown dashboard
-  path (signed-out → `/signin`), so a disabled page is indistinguishable from
-  a route that does not exist.
+  auth or DB read of its own, and nothing links to it. Because the route
+  exists, the shared request handling of every dashboard page still runs
+  first: the proxy's session-cookie check (no cookie → `/signin`) and the
+  `(dashboard)` layout's sign-in check and route logging (an invalid or
+  expired session → `/signin`). A signed-in user gets the 404 page. This is
+  the same gate placement as the other flagged pages (`/baselines`,
+  `/sleep/regularity`).
 - **On:** the page (server-rendered, no client JS) shows, for each of the
   user's own factors, how next-day recovery differs when the factor is high
   vs low, over the last 90 days by default or `?window=30` / `?window=180`
@@ -534,11 +537,14 @@ Server-side env flag, off by default, read per request
     calendar day before; HRV and resting HR the previous morning. Same-
     morning HRV/RHR are left out on purpose: they are inputs to Whoop's
     recovery score.
-  - **Comparison:** continuous factors split into the top vs bottom third of
-    days (each group shows its actual value span, e.g. `7.4–8.6 h asleep`);
-    yes/no factors into yes vs no. Each shows mean recovery per group with
+  - **Comparison:** continuous factors split at the tertile cuts into
+    "Higher" vs "Lower" days (bedtime: "Later" vs "Earlier"); days tied at a
+    cut stay together, so a group can exceed a third. Each group shows its
+    actual value span, e.g. `7.4–8.6 h asleep`. Yes/no factors split into
+    yes vs no. Each shows mean recovery per group with
     its day count, the effect (high minus low, in points) with a 95% range
-    (Welch SE, normal approximation), and r over every paired day. A "clear
+    (Welch SE, normal approximation; bounds shown signed to one decimal so a
+    bound just above zero never reads as zero), and r over every paired day. A "clear
     pattern" needs the `/recovery` card's correlation gates (|r| ≥ 0.2,
     t ≥ 2, sign agrees, `recoveryDrivers.ts`) **and** a gap of ≥ 3 points
     whose 95% range excludes zero.
@@ -549,7 +555,8 @@ Server-side env flag, off by default, read per request
     resolution), never blended: Whoop cycle steps pair by cycle id (partial
     cycles skipped); Apple Health daily steps by calendar day.
   - **Journal (optional `journal` table):** tags parse as a JSON array or a
-    comma list (shared with Day Detail, `journalTags.ts`), case-folded; up to
+    comma- or semicolon-separated list (parser shared with Day Detail,
+    `journalTags.ts`, which keeps its comma-only default), case-folded; up to
     six of the most frequent become factors, comparing tagged with untagged
     journal days. Mood is a score when ≥ 80% of logged moods are numbers,
     otherwise up to three frequent mood words, each vs the other logged
@@ -559,7 +566,9 @@ Server-side env flag, off by default, read per request
     causes, and that consecutive days are not independent.
 - **Data:** six user-scoped reads from two days before the window: the new
   `src/lib/db/recovery-drivers.ts` readers (recovery / sleep sessions /
-  cycles with their Whoop ids from `raw`, all through `forUser`) plus
+  cycles with their Whoop ids from `raw`, plus cycle boundaries from the
+  id-keyed `whoop_cycle_steps` so a cycle the date-keyed `cycles` table
+  overwrote can still be joined; all through `forUser`) plus
   `getWorkoutRowsRange`, `getStepsRange` and `getJournalRange`. No writes,
   migrations, network or LLM calls. Logic is in
   `src/lib/analytics/recoveryDriversView.ts` (pure, unit-tested).

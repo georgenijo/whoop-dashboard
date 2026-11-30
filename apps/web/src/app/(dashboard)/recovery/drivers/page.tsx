@@ -38,8 +38,9 @@ export default async function RecoveryDriversPage({
   searchParams: Promise<{ window?: string }>;
 }) {
   // Gate first: with RECOVERY_DRIVERS_PAGE unset this page does no auth or DB
-  // work of its own and 404s. (The shared proxy and dashboard layout still
-  // run first, exactly as they do for any unknown dashboard path.)
+  // work of its own and 404s. (The proxy's cookie check and the dashboard
+  // layout's sign-in check and route logging still run first, as for every
+  // dashboard page.)
   if (!isRecoveryDriversPageEnabled()) notFound();
 
   const headerList = await headers();
@@ -51,8 +52,9 @@ export default async function RecoveryDriversPage({
   // Two days before the window, so the first recovery can reach its prior
   // Whoop cycle (keyed by local start day) and its previous calendar day.
   const start = driversReadStart(today, windowDays);
-  // Six user-scoped reads: recovery/sleep/cycles with their Whoop ids (so a
-  // recovery pairs with its own sleep session and the cycle before it),
+  // User-scoped reads: recovery/sleep/cycles with their Whoop ids (so a
+  // recovery pairs with its own sleep session and the cycle before it; cycle
+  // boundaries also come from the id-keyed whoop_cycle_steps),
   // workouts, one resolved steps source, and the user_id-filtered journal
   // (which is [] when the optional journal table is absent).
   const result = computeRecoveryDriversView(

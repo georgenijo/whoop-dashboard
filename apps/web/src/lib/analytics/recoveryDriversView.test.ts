@@ -187,8 +187,8 @@ describe("computeRecoveryDriversView", () => {
     expect(f.ciLow).toBeGreaterThan(0);
     expect(f.r).toBeGreaterThan(0.8);
     expect(f.n).toBe(90);
-    expect(f.high.label).toBe("Top third");
-    expect(f.low.label).toBe("Bottom third");
+    expect(f.high.label).toBe("Higher");
+    expect(f.low.label).toBe("Lower");
     expect(f.high.range).toMatch(/^\d\.\d–\d\.\d h asleep$/);
     expect(f.timing).toBe("night");
     expect(r.factors[0].key).toBe("sleep_duration");
@@ -471,7 +471,45 @@ describe("computeRecoveryDriversView", () => {
     const f = ready(computeRecoveryDriversView(build(days), TODAY, 90).factors, "bedtime");
     expect(f.pattern).toBe("clear");
     expect(f.effect).toBeLessThan(0);
-    expect(f.high.label).toBe("Latest third");
+    expect(f.high.label).toBe("Later");
     expect(f.high.range).toMatch(/^\d{2}:\d{2}–\d{2}:\d{2}$/);
   });
+
+  it("splits plain-text tags on semicolons too, keeping JSON elements intact", () => {
+    const days: Day[] = dates(TODAY, 40).map((date, i) => ({
+      date,
+      tags: i % 2 ? "late meal;alcohol" : '["late meal", "a;b"]',
+      recovery: 50,
+    }));
+    const keys = computeRecoveryDriversView(build(days), TODAY, 30)
+      .factors.filter((f) => f.key.startsWith("tag:"))
+      .map((f) => f.key)
+      .sort();
+    expect(keys).toEqual(["tag:a;b", "tag:alcohol", "tag:late meal"]);
+  });
+
+  it("keeps the interval unrounded so a clear pattern's bound never collapses to zero", () => {
+    const rand = rng(31);
+    const days = dates(TODAY, 90).map((date) => {
+      const sleepH = 5.5 + rand() * 3;
+      return { date, sleepH, recovery: Math.round(20 + sleepH * 7 + rand() * 6) };
+    });
+    const f = ready(computeRecoveryDriversView(build(days), TODAY, 90).factors, "sleep_duration");
+    // Not pre-rounded to one decimal.
+    expect(f.ciLow).not.toBe(Math.round(f.ciLow * 10) / 10);
+    expect(f.ciLow).toBeGreaterThan(0);
+  });
+
+  it("labels groups Higher/Lower, and tied values stay in one group", () => {
+    // Moods 1 or 5 only: each group holds half the days, not a third.
+    const days: Day[] = dates(TODAY, 40).map((date, i) => ({ date, mood: i % 2 ? "5" : "1", recovery: i % 2 ? 50 : 70 }));
+    const f = ready(computeRecoveryDriversView(build(days), TODAY, 30).factors, "mood");
+    expect(f.high.label).toBe("Higher");
+    expect(f.low.label).toBe("Lower");
+    expect(f.high.n).toBe(15);
+    expect(f.low.n).toBe(15);
+    expect(f.high.range).toBe("5");
+    expect(f.low.range).toBe("1");
+  });
 });
+
