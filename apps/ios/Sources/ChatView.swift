@@ -737,9 +737,13 @@ struct ChatView: View {
     /// (with the history error shown) unless the transcript was applied.
     @MainActor
     private func resumeQueue() async {
+        let epoch = queue.epoch
         if needsHistoryRefresh {
             guard await loadHistory() else { return }
         }
+        // Cleared or halted again while the reload ran: that is a different
+        // queue now, and it needs its own Resume.
+        guard queue.epoch == epoch else { return }
         queue.resume()
     }
 
@@ -1126,6 +1130,8 @@ struct ChatView: View {
                     chatInFlight.inFlight.removeValue(forKey: threadId)
                     recoveryStatus = nil
                     loadError = nil
+                    // Canonical history was just applied, same as loadHistory().
+                    needsHistoryRefresh = false
                     return
                 }
             } catch {

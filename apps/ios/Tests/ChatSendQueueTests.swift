@@ -81,4 +81,16 @@ final class ChatSendQueueTests: XCTestCase {
         XCTAssertFalse(ChatComposerRules.canSubmit(text: " ", imageCount: 0, isPreparingImages: false))
         XCTAssertFalse(ChatComposerRules.canSubmit(text: "x", imageCount: 0, isPreparingImages: true))
     }
+
+    func testEpochChangesOnHaltAndClearOnly() {
+        var queue = ChatSendQueue<String>()
+        let start = queue.epoch
+        queue.enqueue("a")
+        queue.resume()
+        XCTAssertEqual(queue.epoch, start)
+        queue.halt()
+        XCTAssertEqual(queue.epoch, start + 1)
+        queue.clear()
+        XCTAssertEqual(queue.epoch, start + 2)
+    }
 }

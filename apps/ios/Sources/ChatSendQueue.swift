@@ -12,6 +12,9 @@ struct ChatSendQueue<Payload> {
     /// Set after a failed or abandoned turn. A halted queue never drains by
     /// itself; the person resumes or clears it.
     private(set) var isHalted = false
+    /// Bumped whenever the queue is halted or cleared, so an asynchronous
+    /// Resume that started earlier can tell its queue was replaced.
+    private(set) var epoch = 0
 
     var isEmpty: Bool { items.isEmpty }
     var count: Int { items.count }
@@ -40,6 +43,7 @@ struct ChatSendQueue<Payload> {
     }
 
     mutating func halt() {
+        epoch &+= 1
         if !items.isEmpty { isHalted = true }
     }
 
@@ -48,6 +52,7 @@ struct ChatSendQueue<Payload> {
     }
 
     mutating func clear() {
+        epoch &+= 1
         items.removeAll()
         isHalted = false
     }
