@@ -72,6 +72,19 @@ final class HealthAlertsTests: XCTestCase {
         XCTAssertEqual(HealthAlertsFormat.chartTarget(alert("rhr_high", "/recovery")), .recovery(.rhr))
         XCTAssertEqual(HealthAlertsFormat.chartTarget(alert("illness", "/recovery")), .recovery(.score))
         XCTAssertEqual(HealthAlertsFormat.chartTarget(alert("sleep_debt", "/sleep")), .sleep)
-        XCTAssertNil(HealthAlertsFormat.chartTarget(alert("freshness", "/settings")))
+        XCTAssertEqual(HealthAlertsFormat.chartTarget(alert("freshness", "/settings")), .settings)
+        XCTAssertNil(HealthAlertsFormat.chartTarget(alert("x", "/elsewhere")))
+    }
+
+    func testLinkLabelsOnlyPromiseChartsThatExistNatively() {
+        func alert(_ kind: String, _ href: String) -> HealthAlertsPayload.Alert {
+            .init(kind: kind, severity: .info, title: "", detail: "", since: nil, days: nil, help: "", href: href)
+        }
+        XCTAssertEqual(HealthAlertsFormat.linkLabel(alert("hrv_low", "/recovery")), "See the chart")
+        XCTAssertEqual(HealthAlertsFormat.linkLabel(alert("rhr_high", "/recovery")), "See the chart")
+        XCTAssertEqual(HealthAlertsFormat.linkLabel(alert("skin_temp", "/recovery")), "Open Recovery")
+        XCTAssertEqual(HealthAlertsFormat.linkLabel(alert("resp_rate", "/sleep")), "Open Sleep")
+        XCTAssertEqual(HealthAlertsFormat.linkLabel(alert("freshness", "/settings")), "Open Settings")
+        XCTAssertNil(HealthAlertsFormat.linkLabel(alert("x", "/elsewhere")))
     }
 }

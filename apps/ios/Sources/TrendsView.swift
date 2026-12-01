@@ -23,6 +23,7 @@ struct TrendsView: View {
     @State private var workouts = TrendsCardState<WorkoutsPayload>()
     /// Nil until the server reports Health Alerts on (HEALTH_ALERTS=1).
     @State private var healthAlerts: HealthAlertsPayload?
+    @State private var healthAlertsGeneration = 0
     @State private var generations: [Card: Int] = [:]
 
     var body: some View {
@@ -267,7 +268,15 @@ struct TrendsView: View {
     /// 404 (flag off) hides the row; other failures keep what was shown.
     @MainActor
     private func loadHealthAlerts(api: APIClient) async {
-        do { healthAlerts = try await HealthAlertsService(api: api).load() } catch {}
+        healthAlertsGeneration += 1
+        let generation = healthAlertsGeneration
+        do {
+            let payload = try await HealthAlertsService(api: api).load()
+            // Only the newest request may commit, so a slow older 200 can't
+            // resurrect the row after a newer 404.
+            guard generation == healthAlertsGeneration, !Task.isCancelled else { return }
+            healthAlerts = payload
+        } catch {}
     }
 
     /// Each card owns its own state: one slow or failing endpoint never blanks

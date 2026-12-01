@@ -85,7 +85,7 @@ struct HealthAlertsView: View {
             .glassCard()
         } else {
             ForEach(payload.alerts) { alert in
-                HealthAlertCard(alert: alert, route: route(for: alert))
+                HealthAlertCard(alert: alert, route: route(for: alert), linkLabel: HealthAlertsFormat.linkLabel(alert))
             }
         }
     }
@@ -94,7 +94,7 @@ struct HealthAlertsView: View {
         switch HealthAlertsFormat.chartTarget(alert) {
         case .recovery(let focus): return .recovery(range, focus)
         case .sleep: return .sleep(range)
-        case nil: return nil
+        case .settings, nil: return nil
         }
     }
 
@@ -129,6 +129,7 @@ extension HealthAlertsPayload.Severity {
 private struct HealthAlertCard: View {
     let alert: HealthAlertsPayload.Alert
     let route: TrendsRoute?
+    let linkLabel: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
@@ -164,24 +165,14 @@ private struct HealthAlertCard: View {
                         .foregroundStyle(Theme.Palette.fg3)
                 }
                 Spacer(minLength: 0)
-                if let route {
-                    NavigationLink(value: route) {
-                        HStack(spacing: 4) {
-                            Text("See the chart")
-                                .font(Theme.FontStyle.sans(13, weight: .medium))
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .foregroundStyle(Theme.Palette.fg1)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                } else if alert.href == "/settings" {
-                    Text("Sync from Settings")
-                        .font(Theme.FontStyle.sans(13))
-                        .foregroundStyle(Theme.Palette.fg3)
+                if let linkLabel, let route {
+                    NavigationLink(value: route) { linkContent(linkLabel) }
+                        .buttonStyle(.plain)
+                } else if let linkLabel, HealthAlertsFormat.chartTarget(alert) == .settings {
+                    // Settings is a sheet owned by RootView; the existing
+                    // push-route path opens it (Today tab + Settings sheet).
+                    Button { PushRouter.shared.handle(.whoopReconnect) } label: { linkContent(linkLabel) }
+                        .buttonStyle(.plain)
                 }
             }
         }
@@ -191,6 +182,19 @@ private struct HealthAlertCard: View {
             Rectangle().fill(alert.severity.color).frame(width: 3)
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private func linkContent(_ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(Theme.FontStyle.sans(13, weight: .medium))
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .accessibilityHidden(true)
+        }
+        .foregroundStyle(Theme.Palette.fg1)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 

@@ -118,10 +118,10 @@ enum HealthAlertsFormat {
     enum ChartTarget: Equatable {
         case recovery(RecoveryView.Focus)
         case sleep
+        case settings
     }
 
-    /// Where the web row's "See the chart" link goes, as an in-app screen.
-    /// `/settings` lives on another tab, so it has no chart link here.
+    /// Where the web row's link goes, as an in-app destination.
     static func chartTarget(_ alert: HealthAlertsPayload.Alert) -> ChartTarget? {
         switch alert.href {
         case "/recovery":
@@ -131,7 +131,21 @@ enum HealthAlertsFormat {
             default: return .recovery(.score)
             }
         case "/sleep": return .sleep
+        case "/settings": return .settings
         default: return nil
+        }
+    }
+
+    /// Link text. "See the chart" only where the native destination actually
+    /// shows this signal's chart (HRV, resting HR); iOS has no skin-temp or
+    /// respiratory-rate chart, so the others name the screen instead.
+    static func linkLabel(_ alert: HealthAlertsPayload.Alert) -> String? {
+        switch chartTarget(alert) {
+        case .recovery(.hrv), .recovery(.rhr): return "See the chart"
+        case .recovery: return "Open Recovery"
+        case .sleep: return "Open Sleep"
+        case .settings: return "Open Settings"
+        case nil: return nil
         }
     }
 }
