@@ -49,13 +49,19 @@ struct SleepRegularityView: View {
     }
 
     private var caption: String {
-        if case .loaded(let payload) = phase { return SleepRegularityFormat.windowCaption(payload) }
+        if case .loaded(let payload) = phase, payload.windowDays == window.days {
+            return SleepRegularityFormat.windowCaption(payload)
+        }
         return "Last \(window.days) days · naps excluded"
     }
 
     @ViewBuilder
     private var content: some View {
         switch phase {
+        // A window switch in flight: don't show the other window's numbers
+        // under the newly selected picker value.
+        case .loaded(let stale) where stale.windowDays != window.days:
+            TrendsDetailLoading(titles: ["Sleep regularity", "Bedtime → wake, per night", "Bedtime consistency"])
         case .loading:
             TrendsDetailLoading(titles: ["Sleep regularity", "Bedtime → wake, per night", "Bedtime consistency"])
         case .failed(let message):

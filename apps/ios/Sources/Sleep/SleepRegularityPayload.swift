@@ -140,7 +140,13 @@ enum SleepRegularityFormat {
 
     static func sri(_ value: Double?) -> String {
         guard let value else { return "—" }
-        return "\(Int(value.rounded()))"
+        return "\(jsRound(value))"
+    }
+
+    /// JavaScript `Math.round`: ties go toward +∞ (-2.5 → -2), unlike
+    /// Swift's `.rounded()` (-2.5 → -3), so both clients print the same SRI.
+    static func jsRound(_ value: Double) -> Int {
+        Int((value + 0.5).rounded(.down))
     }
 
     static func sriCaption(_ payload: SleepRegularityPayload) -> String {
@@ -148,7 +154,7 @@ enum SleepRegularityFormat {
         guard payload.sri != nil, let match = payload.matchPct else {
             return "Needs \(payload.minSriPairs) back-to-back nights (\(pairs) so far)"
         }
-        return "\(Int(match.rounded()))% same state 24h later · \(pairs) night pairs"
+        return "\(jsRound(match))% same state 24h later · \(pairs) night pairs"
     }
 
     static func jetlagCaption(_ jetlag: SleepRegularityPayload.SocialJetlag?) -> String {
@@ -190,10 +196,22 @@ enum SleepRegularityFormat {
         min(max(hoursAfterSix, 0), axisSpanHours) / axisSpanHours
     }
 
-    /// Days between the window start and a night's wake date.
+    private static let utcDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    /// Days between the window start and a night's wake date, counted on
+    /// UTC midnights like the web chart. Local midnights are unsafe: in a
+    /// zone whose DST change skips midnight (e.g. America/Santiago) the
+    /// day key doesn't parse to a 24h-spaced instant and two nights collide.
     static func dayIndex(start: String, date: String) -> Int? {
-        guard let s = ChartDate.parse(start), let d = ChartDate.parse(date) else { return nil }
-        return Calendar(identifier: .gregorian).dateComponents([.day], from: s, to: d).day
+        guard let s = utcDayFormatter.date(from: start), let d = utcDayFormatter.date(from: date) else { return nil }
+        return Int((d.timeIntervalSince(s) / 86_400).rounded())
     }
 
     /// "Nov 27: 11:00pm → 7:00am (8.0h)" — one bar's readout.

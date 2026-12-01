@@ -79,6 +79,10 @@ final class SleepRegularityTests: XCTestCase {
         let p = try decode(okJSON)
         XCTAssertEqual(SleepRegularityFormat.sri(p.sri), "84")
         XCTAssertEqual(SleepRegularityFormat.sri(nil), "—")
+        // Ties round toward +∞ like the web's Math.round.
+        XCTAssertEqual(SleepRegularityFormat.sri(-2.5), "-2")
+        XCTAssertEqual(SleepRegularityFormat.sri(2.5), "3")
+        XCTAssertEqual(SleepRegularityFormat.sri(-2.6), "-3")
         XCTAssertEqual(SleepRegularityFormat.sriCaption(p), "92% same state 24h later · 29 night pairs")
         XCTAssertEqual(SleepRegularityFormat.jetlagCaption(p.socialJetlag), "Weekend mid-sleep 4:15am vs weekday 3:00am")
         XCTAssertEqual(SleepRegularityFormat.jetlagCaption(nil), "Needs both weekday and weekend nights")
@@ -103,6 +107,9 @@ final class SleepRegularityTests: XCTestCase {
         XCTAssertEqual(SleepRegularityFormat.tickLabel(8), "2am")
         XCTAssertEqual(SleepRegularityFormat.dayIndex(start: "2026-10-29", date: "2026-11-27"), 29)
         XCTAssertEqual(SleepRegularityFormat.dayIndex(start: "2026-10-29", date: "2026-10-29"), 0)
+        // Santiago's DST starts at local midnight on Sep 6, 2026; days must not collide.
+        XCTAssertEqual(SleepRegularityFormat.dayIndex(start: "2026-09-06", date: "2026-09-07"), 1)
+        XCTAssertEqual(SleepRegularityFormat.dayIndex(start: "2026-09-05", date: "2026-09-07"), 2)
         XCTAssertEqual(SleepRegularityFormat.nightSummary(night).hasSuffix("11:00pm → 7:00am (8.0h)"), true)
     }
 }
