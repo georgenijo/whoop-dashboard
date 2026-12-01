@@ -113,7 +113,9 @@ enum WeeklyFormat {
     /// (so 12.35, stored as 12.3499…, gives "12.3" as on the web), exact ties
     /// go up, no locale grouping.
     static func fixed(_ value: Double, _ decimals: Int) -> String {
-        let d = max(0, decimals)
+        // The server sends 0 or 1; clamp so a bad payload can't outrun the
+        // 60-digit expansion below.
+        let d = min(max(0, decimals), 20)
         guard value.isFinite else { return String(value) }
         // Unlocalized `String(format:)` is printf, which prints the exact
         // decimal expansion of the double with a "." separator. (Passing a

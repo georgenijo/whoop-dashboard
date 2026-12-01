@@ -135,7 +135,7 @@ struct WeeklyReviewEntry: View {
 
     /// Only a 200 reveals the card and only a 404 hides it; a failed probe
     /// keeps whatever the last confirmed answer was.
-    static func next(_ state: EntryState, after result: ProbeResult) -> EntryState {
+    nonisolated static func next(_ state: EntryState, after result: ProbeResult) -> EntryState {
         switch result {
         case .available(let preview): return .visible(preview: preview)
         case .off: return .hidden
@@ -196,7 +196,7 @@ struct WeeklyReviewEntry: View {
     }
 
     /// First highlight, else the date window.
-    static func preview(_ p: WeeklyPayload) -> String {
+    nonisolated static func preview(_ p: WeeklyPayload) -> String {
         p.highlights.first ?? WeeklyFormat.range(p.current)
     }
 }
