@@ -8,6 +8,7 @@ enum TrendsRoute: Hashable {
     case workouts(DateRange)
     case healthAlerts(DateRange)
     case day(DayDetailPayload)
+    case trainingLoad
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -49,6 +50,7 @@ struct TrendsView: View {
                         stepsCard
                         LedgerRule()
                         workoutsCard
+                        TrainingLoadHubEntry()
                     }
                     if let dayToday {
                         link(.day(dayToday)) { DayDetailEntryCard(today: dayToday) }
@@ -259,6 +261,7 @@ struct TrendsView: View {
         case .workouts(let r): WorkoutsView(initialRange: r)
         case .healthAlerts(let r): HealthAlertsView(range: r)
         case .day(let today): DayDetailView(preloaded: today)
+        case .trainingLoad: TrainingLoadView()
         }
     }
 
