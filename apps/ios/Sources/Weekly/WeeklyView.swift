@@ -115,15 +115,32 @@ struct WeeklyView: View {
 // MARK: Entry point
 
 /// Trends hub card that opens the Weekly Review. Loads the review itself and
-/// renders nothing until the server confirms the feature is on, so a 404
-/// (flag off) leaves no trace in the hub.
+/// renders nothing until the server answers 200, so a 404 (flag off) or a
+/// failed probe leaves no trace in the hub.
 struct WeeklyReviewEntry: View {
     @Environment(\.api) private var api
     @State private var state: EntryState = .hidden
+    @State private var probeGeneration = 0
 
     enum EntryState: Equatable {
         case hidden
-        case visible(preview: String?)
+        case visible(preview: String)
+    }
+
+    enum ProbeResult: Equatable {
+        case available(preview: String)
+        case off
+        case failed
+    }
+
+    /// Only a 200 reveals the card and only a 404 hides it; a failed probe
+    /// keeps whatever the last confirmed answer was.
+    static func next(_ state: EntryState, after result: ProbeResult) -> EntryState {
+        switch result {
+        case .available(let preview): return .visible(preview: preview)
+        case .off: return .hidden
+        case .failed: return state
+        }
     }
 
     var body: some View {
@@ -140,7 +157,7 @@ struct WeeklyReviewEntry: View {
                                 .font(Theme.FontStyle.sans(13, weight: .semibold))
                                 .foregroundStyle(Theme.Palette.fg3)
                         }
-                        Text(preview ?? "This week vs last week")
+                        Text(preview)
                             .font(Theme.FontStyle.sans(13))
                             .foregroundStyle(Theme.Palette.fg2)
                             .multilineTextAlignment(.leading)
@@ -161,18 +178,21 @@ struct WeeklyReviewEntry: View {
 
     @MainActor
     private func probe() async {
+        probeGeneration += 1
+        let generation = probeGeneration
+        let result: ProbeResult
         do {
             if let payload = try await WeeklyService(api: api).load() {
-                state = .visible(preview: Self.preview(payload))
+                result = .available(preview: Self.preview(payload))
             } else {
-                state = .hidden
+                result = .off
             }
         } catch {
-            // Reachable but failing: keep the entry so the screen can show
-            // its own error and Retry. Never reveal it on cancellation alone.
-            guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
-            if case .hidden = state { state = .visible(preview: nil) }
+            result = .failed
         }
+        // Overlapping probes (appear + sync): only the newest one may commit.
+        guard generation == probeGeneration else { return }
+        state = Self.next(state, after: result)
     }
 
     /// First highlight, else the date window.

@@ -83,10 +83,15 @@ enum WeeklyFormat {
             lines.append("Highlights")
             lines += p.highlights.map { "• \($0)" }
         }
+        if !p.comparable {
+            lines.append("")
+            lines.append(notComparable(p))
+        }
         lines.append("")
         lines.append("Daily averages")
         for m in p.metrics {
             var line = "\(m.label): \(value(m, m.current))"
+            if m.currentN > 0 { line += " · \(m.currentN)d" }
             if p.comparable { line += " (last week \(value(m, m.previous)), \(delta(m)))" }
             lines.append(line)
         }
@@ -104,13 +109,33 @@ enum WeeklyFormat {
 
     // MARK: Helpers
 
-    /// JS `toFixed`: halves round away from zero (printf's `%.0f` would turn
-    /// 62.5 into "62"), no locale grouping.
+    /// JS `Number.prototype.toFixed`: rounds the double's exact binary value
+    /// (so 12.35, stored as 12.3499…, gives "12.3" as on the web), exact ties
+    /// go up, no locale grouping.
     static func fixed(_ value: Double, _ decimals: Int) -> String {
         let d = max(0, decimals)
-        let scale = pow(10, Double(d))
-        let rounded = (value * scale).rounded(.toNearestOrAwayFromZero) / scale
-        return String(format: "%.\(d)f", locale: Locale(identifier: "en_US_POSIX"), rounded)
+        guard value.isFinite else { return String(value) }
+        // Unlocalized `String(format:)` is printf, which prints the exact
+        // decimal expansion of the double with a "." separator. (Passing a
+        // `locale:` switches to Foundation formatting, which rounds at ~17
+        // significant digits and would turn 12.3499… back into 12.35.)
+        let exact = String(format: "%.60f", Swift.abs(value))
+        let parts = exact.split(separator: ".", maxSplits: 1)
+        var digits = Array(parts[0]) + Array(parts.count > 1 ? parts[1].prefix(d) : "")
+        let next = parts.count > 1 ? parts[1].dropFirst(d).first : nil
+        if let next, next >= "5" {
+            var i = digits.count - 1
+            while i >= 0 {
+                if digits[i] == "9" { digits[i] = "0"; i -= 1; continue }
+                digits[i] = Character(String(digits[i].wholeNumberValue! + 1))
+                break
+            }
+            if i < 0 { digits.insert("1", at: 0) }
+        }
+        let intCount = digits.count - d
+        var out = String(digits[..<intCount])
+        if d > 0 { out += "." + String(digits[intCount...]) }
+        return (value < 0 ? "-" : "") + out
     }
 
     private static func pad2(_ n: Int) -> String {

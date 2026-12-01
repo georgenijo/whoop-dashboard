@@ -65,9 +65,33 @@ final class WeeklyFormatTests: XCTestCase {
         let share = WeeklyFormat.shareText(p)
         XCTAssertTrue(share.hasPrefix("Weekly review\nSat, Nov 21 – Fri, Nov 27\n"))
         XCTAssertTrue(share.contains("• Average recovery this week was 61%"))
-        XCTAssertTrue(share.contains("Recovery: 61%\n"))
-        XCTAssertFalse(share.contains("last week"))
+        XCTAssertTrue(share.contains("Recovery: 61% · 5d\n"))
+        XCTAssertTrue(share.contains("\n\(WeeklyFormat.notComparable(p))\n"))
+        XCTAssertFalse(share.contains("(last week"))
         XCTAssertTrue(share.contains("Nights under 7 h: 2 of 5"))
         XCTAssertTrue(share.contains("Zone 2: —"))
+    }
+
+    func testFixedMatchesJavaScriptToFixed() {
+        // Expected values are what `Number.prototype.toFixed` returns in Node.
+        XCTAssertEqual(WeeklyFormat.fixed(12.35, 1), "12.3")   // 12.3499999…
+        XCTAssertEqual(WeeklyFormat.fixed(1.25, 1), "1.3")     // exact tie goes up
+        XCTAssertEqual(WeeklyFormat.fixed(9.95, 1), "9.9")
+        XCTAssertEqual(WeeklyFormat.fixed(99.96, 1), "100.0")
+        XCTAssertEqual(WeeklyFormat.fixed(0.5, 0), "1")
+        XCTAssertEqual(WeeklyFormat.fixed(2.5, 0), "3")
+        XCTAssertEqual(WeeklyFormat.fixed(62.5, 0), "63")
+        XCTAssertEqual(WeeklyFormat.fixed(1234.4, 0), "1234")
+        XCTAssertEqual(WeeklyFormat.fixed(0, 1), "0.0")
+    }
+
+    func testEntryOnlyShowsAfterConfirmedAvailability() {
+        typealias E = WeeklyReviewEntry
+        // A failed probe never reveals a hidden card (e.g. after a 404).
+        XCTAssertEqual(E.next(.hidden, after: .failed), .hidden)
+        XCTAssertEqual(E.next(.hidden, after: .available(preview: "x")), .visible(preview: "x"))
+        // A failed refresh keeps a confirmed card; a 404 hides it.
+        XCTAssertEqual(E.next(.visible(preview: "x"), after: .failed), .visible(preview: "x"))
+        XCTAssertEqual(E.next(.visible(preview: "x"), after: .off), .hidden)
     }
 }
