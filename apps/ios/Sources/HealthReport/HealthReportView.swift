@@ -32,7 +32,7 @@ struct HealthReportView: View {
             .toolbar(.visible, for: .navigationBar)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                if let payload = state.value {
+                if let payload = currentPayload {
                     ToolbarItem(placement: .topBarTrailing) {
                         ShareLink(
                             item: HealthReportFormat.shareText(payload),
@@ -47,14 +47,28 @@ struct HealthReportView: View {
             .refreshable { await load() }
     }
 
+    /// The loaded report, but only when it is for the period on screen: a
+    /// period switch keeps the previous payload until the new one lands, and
+    /// neither the screen nor Share may present that older period.
+    private var currentPayload: HealthReportPayload? {
+        HealthReportPayload.matching(state.value, loadedRange: state.loadedRange, selected: range)
+    }
+
     @ViewBuilder
     private var content: some View {
         switch state.phase {
-        case .loading:
-            TrendsDetailLoading(titles: ["Daily metrics", "Workouts", "Notable days"])
         case .failed(let message):
             TrendsDetailError(title: "Health report", message: message) { Task { await load() } }
-        case .loaded(let payload):
+        case .loading, .loaded:
+            if let payload = currentPayload {
+                report(payload)
+            } else {
+                TrendsDetailLoading(titles: ["Daily metrics", "Workouts", "Notable days"])
+            }
+        }
+    }
+
+    private func report(_ payload: HealthReportPayload) -> some View {
             ScrollView {
                 VStack(spacing: Theme.Spacing.sm) {
                     HealthReportSummaryHeader(payload: payload)
@@ -82,12 +96,23 @@ struct HealthReportView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
+                        .inLeadingFoldColumn()
                 }
                 .padding(Theme.Spacing.md)
             }
             .scrollContentBackground(.hidden)
             .measuresFold()
-        }
+            .safeAreaInset(edge: .bottom) {
+                if let refreshError = state.refreshError {
+                    Label("Refresh failed. Showing the report loaded earlier. \(refreshError)",
+                          systemImage: "wifi.exclamationmark")
+                        .font(Theme.FontStyle.sans(13))
+                        .foregroundStyle(Theme.Palette.warning)
+                        .padding(Theme.Spacing.sm)
+                        .frame(maxWidth: .infinity)
+                        .background(Theme.Palette.bg2)
+                }
+            }
     }
 
     @MainActor
@@ -182,6 +207,8 @@ private struct HealthReportMetricRow: View {
                     HStack(spacing: Theme.Spacing.sm) { details(s) }
                     VStack(alignment: .leading, spacing: 2) { details(s) }
                 }
+                .font(Theme.FontStyle.mono(13))
+                .foregroundStyle(Theme.Palette.fg3)
             }
         }
         .padding(.horizontal, Theme.Spacing.md)
@@ -271,6 +298,7 @@ private struct HealthReportPair: View {
 struct HealthReportTrendsEntry: View {
     @Environment(\.api) private var api
     @State private var available = false
+    @State private var probeGeneration = 0
 
     var body: some View {
         // A zero-height anchor keeps the probe running while the entry is hidden.
@@ -307,12 +335,23 @@ struct HealthReportTrendsEntry: View {
         }
     }
 
+    /// Only a definite answer (200 / 404) changes visibility, and only from
+    /// the newest probe. An unknown answer (offline, 5xx) keeps what we last
+    /// knew and retries on a short backoff while the hub is on screen, so a
+    /// hub opened offline still recovers the entry once the network returns.
     @MainActor
     private func probe() async {
-        // Only a definite answer changes visibility; a transient failure keeps
-        // whatever we last knew so the entry doesn't flicker.
-        if let answer = await HealthReportService(api: api).availability() {
-            available = answer
+        probeGeneration += 1
+        let generation = probeGeneration
+        let service = HealthReportService(api: api)
+        for delay in HealthReportService.probeRetryDelays {
+            if let answer = await service.availability() {
+                if generation == probeGeneration { available = answer }
+                return
+            }
+            guard generation == probeGeneration, !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(delay))
+            guard generation == probeGeneration, !Task.isCancelled else { return }
         }
     }
 }

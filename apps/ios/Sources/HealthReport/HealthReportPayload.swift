@@ -91,4 +91,12 @@ struct HealthReportPayload: Decodable, Equatable {
     var visibleMetrics: [Metric] {
         metrics.filter { $0.key != "skinTemp" || $0.stat != nil }
     }
+
+    /// `payload` only when it was loaded for `selected` (and agrees on the
+    /// day count), so a stale period is never shown or shared mid-switch.
+    static func matching(_ payload: HealthReportPayload?, loadedRange: DateRange?,
+                         selected: DateRange) -> HealthReportPayload? {
+        guard let payload, loadedRange == selected, payload.days == selected.days else { return nil }
+        return payload
+    }
 }

@@ -151,6 +151,9 @@ describe("GET /api/ios/health-report", () => {
       ).run(today);
       d.prepare("INSERT OR REPLACE INTO cycles (user_id, date, strain) VALUES (2, ?, 20)").run(today);
       d.prepare(
+        "INSERT INTO sleep (user_id, sleep_id, date, in_bed_ms, light_ms, deep_ms, rem_ms, efficiency, performance, nap) VALUES (2, 's-other', ?, ?, ?, 0, 0, 99, 99, 0)",
+      ).run(today, 9 * H, 9 * H);
+      d.prepare(
         "INSERT INTO workouts (id, user_id, date, sport, duration_sec, raw) VALUES ('w-other', 2, ?, 'running', 600, '{}')",
       ).run(today);
     } finally {
@@ -161,6 +164,8 @@ describe("GET /api/ios/health-report", () => {
     const body = await (await get("?days=7")).json();
     expect(body.coverage.recovery_days).toBe(1);
     expect(body.coverage.strain_days).toBe(0);
+    expect(body.coverage.sleep_nights).toBe(0);
+    expect(body.notable.longest_sleep).toBeNull();
     expect(body.notable.best_recovery).toEqual({ date: today, value: 30 });
     expect(body.workouts.count).toBe(0);
   });

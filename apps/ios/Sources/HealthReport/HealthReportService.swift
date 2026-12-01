@@ -4,6 +4,8 @@ final class HealthReportService {
     /// The web report's `?days=` allowlist and default.
     static let dayOptions = [7, 30, 90]
     static let defaultDays = 30
+    /// Seconds between availability probes after an unknown answer.
+    static let probeRetryDelays: [Double] = [5, 15, 30, 60, 120]
 
     private let api: APIClient
     init(api: APIClient) { self.api = api }

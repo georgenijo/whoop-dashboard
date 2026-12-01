@@ -34,6 +34,30 @@ final class HealthReportFormatTests: XCTestCase {
         XCTAssertEqual(HealthReportFormat.withUnit(7.25, unit: "h", decimals: 1), "7.3 h")
     }
 
+    func testFixedMatchesJsToFixed() {
+        // Expected values are what Node prints for x.toFixed(d).
+        XCTAssertEqual(HealthReportFormat.fixed(8.35, 1), "8.3")
+        XCTAssertEqual(HealthReportFormat.fixed(7.25, 1), "7.3")
+        XCTAssertEqual(HealthReportFormat.fixed(1.005, 2), "1.00")
+        XCTAssertEqual(HealthReportFormat.fixed(0.5, 0), "1")
+        XCTAssertEqual(HealthReportFormat.fixed(2.5, 0), "3")
+        XCTAssertEqual(HealthReportFormat.fixed(9.96, 1), "10.0")
+        XCTAssertEqual(HealthReportFormat.fixed(99.5, 0), "100")
+        XCTAssertEqual(HealthReportFormat.fixed(-0.25, 1), "-0.3")
+        XCTAssertEqual(HealthReportFormat.fixed(60, 0), "60")
+        XCTAssertEqual(HealthReportFormat.fixed(12.44, 1), "12.4")
+    }
+
+    func testStalePeriodIsNeverPresented() {
+        let p = payload() // days: 7
+        XCTAssertEqual(HealthReportPayload.matching(p, loadedRange: .d7, selected: .d7), p)
+        // Switched to 30 while the 7-day payload is still the loaded one.
+        XCTAssertNil(HealthReportPayload.matching(p, loadedRange: .d7, selected: .d30))
+        XCTAssertNil(HealthReportPayload.matching(p, loadedRange: nil, selected: .d7))
+        XCTAssertNil(HealthReportPayload.matching(nil, loadedRange: .d7, selected: .d7))
+        XCTAssertNil(HealthReportPayload.matching(p, loadedRange: .d30, selected: .d30))
+    }
+
     func testDatesAreUtcAndEnglish() {
         XCTAssertEqual(HealthReportFormat.date("2026-11-27"), "Fri, Nov 27")
         XCTAssertEqual(HealthReportFormat.date("2026-11-27", withYear: true), "Fri, Nov 27, 2026")

@@ -4,13 +4,38 @@ import Foundation
 /// `HealthReportView` / `healthReport.ts` helpers so both clients print the
 /// same strings.
 enum HealthReportFormat {
-    /// Like JS `toFixed`: halves round away from zero (7.25 → "7.3"), where
-    /// `%.1f` alone would round half-to-even and drift from the web report.
+    /// Exactly JS `Number.prototype.toFixed`: round the double's exact
+    /// decimal value half away from zero. `8.35` is stored as 8.3499…, so web
+    /// prints "8.3" and so must we; `7.25` is exact, so both print "7.3".
+    /// Neither `%.1f` (half-to-even) nor scaling first (8.35 × 10 = 83.5)
+    /// agrees with the web in every case.
     static func fixed(_ value: Double, _ decimals: Int) -> String {
-        let d = max(0, decimals)
-        let scale = pow(10, Double(d))
-        let rounded = (value * scale).rounded(.toNearestOrAwayFromZero) / scale
-        return String(format: "%.\(d)f", locale: Locale(identifier: "en_US_POSIX"), rounded)
+        guard value.isFinite else { return String(value) }
+        let d = max(0, min(decimals, 20))
+        // libc printf prints the double's exact binary value to this many
+        // digits. (Foundation's `String(format:locale:)` stops at 17
+        // significant digits, which turns 8.3499… back into 8.35.) Swift
+        // processes run in the "C" locale, so the separator is always ".".
+        var buffer = [CChar](repeating: 0, count: 400)
+        _ = withVaList([abs(value)]) { vsnprintf(&buffer, buffer.count, "%.60f", $0) }
+        let exact = String(cString: buffer)
+        let parts = exact.split(separator: ".", maxSplits: 1)
+        let intPart = String(parts[0])
+        let frac = parts.count > 1 ? Array(parts[1]) : []
+        var digits = Array(intPart + String(frac.prefix(d)))
+        if d < frac.count, let next = frac[d].wholeNumberValue, next >= 5 {
+            var i = digits.count - 1
+            while i >= 0 {
+                if digits[i] == "9" { digits[i] = "0"; i -= 1 } else {
+                    digits[i] = Character(String(digits[i].wholeNumberValue! + 1)); break
+                }
+            }
+            if i < 0 { digits.insert("1", at: 0) }
+        }
+        let whole = String(digits.dropLast(d))
+        let fraction = String(digits.suffix(d))
+        let body = d == 0 ? whole : "\(whole).\(fraction)"
+        return value < 0 ? "-\(body)" : body
     }
 
     /// "60%", "36.5°C", "52 ms", "12.4" (unitless strain).
