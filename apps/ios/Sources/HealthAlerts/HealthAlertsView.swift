@@ -138,11 +138,13 @@ private struct HealthAlertCard: View {
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 Text(alert.title)
+                    .accessibilityLabel("\(HealthAlertsFormat.severityLabel(alert.severity)): \(alert.title)")
                     .font(Theme.FontStyle.sans(15, weight: .medium))
                     .foregroundStyle(Theme.Palette.fg0)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Theme.Spacing.xs)
                 Text(HealthAlertsFormat.severityLabel(alert.severity).uppercased())
+                    .accessibilityHidden(true)
                     .font(Theme.FontStyle.mono(11, weight: .semibold))
                     .tracking(1)
                     .foregroundStyle(alert.severity.color)
@@ -189,7 +191,6 @@ private struct HealthAlertCard: View {
             Rectangle().fill(alert.severity.color).frame(width: 3)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(HealthAlertsFormat.severityLabel(alert.severity)): \(alert.title)")
     }
 }
 
@@ -242,33 +243,21 @@ private struct HealthChecksCard: View {
     }
 }
 
-/// Trends hub entry: the first row of the recovery ledger group. Loads its
-/// own summary and collapses to a zero-height view until the server confirms
-/// the feature is on, so with `HEALTH_ALERTS` off (404) or an unreachable
-/// server the hub looks exactly as it did before. The zero-height view (not
-/// an empty `Group`) is what keeps `.task` firing while hidden.
+/// Trends hub entry: the first row of the recovery ledger group. Stateless;
+/// `TrendsView` loads the payload with the rest of the hub (so it survives
+/// fold changes and follows pull-to-refresh) and omits this row when the
+/// server reports the feature off.
 struct HealthAlertsHubCard: View {
-    @Environment(\.api) private var api
+    let payload: HealthAlertsPayload
     let range: DateRange
-    @State private var payload: HealthAlertsPayload?
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let payload {
-                NavigationLink(value: TrendsRoute.healthAlerts(range)) {
-                    summary(payload)
-                }
-                .buttonStyle(TrendsCardPressStyle())
-                .accessibilityHint("Opens details")
-                LedgerRule()
-            } else {
-                Color.clear.frame(height: 0).accessibilityHidden(true)
-            }
+        NavigationLink(value: TrendsRoute.healthAlerts(range)) {
+            summary(payload)
         }
-        .task { await load() }
-        .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
-            Task { await load() }
-        }
+        .buttonStyle(TrendsCardPressStyle())
+        .accessibilityHint("Opens details")
+        LedgerRule()
     }
 
     private func summary(_ p: HealthAlertsPayload) -> some View {
@@ -301,15 +290,6 @@ struct HealthAlertsHubCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardChrome(embedded: true)
         .contentShape(Rectangle())
-    }
-
-    @MainActor
-    private func load() async {
-        do {
-            payload = try await HealthAlertsService(api: api).load()
-        } catch {
-            // Keep whatever was shown; a first-load failure stays hidden.
-        }
     }
 }
 

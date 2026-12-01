@@ -21,6 +21,8 @@ struct TrendsView: View {
     @State private var strain = TrendsCardState<StrainPayload>()
     @State private var steps = TrendsCardState<StepsPayload>()
     @State private var workouts = TrendsCardState<WorkoutsPayload>()
+    /// Nil until the server reports Health Alerts on (HEALTH_ALERTS=1).
+    @State private var healthAlerts: HealthAlertsPayload?
     @State private var generations: [Card: Int] = [:]
 
     var body: some View {
@@ -30,7 +32,7 @@ struct TrendsView: View {
                 // sleep and training load on the other.
                 FoldColumns {
                     LedgerGroup {
-                        HealthAlertsHubCard(range: range)
+                        if let healthAlerts { HealthAlertsHubCard(payload: healthAlerts, range: range) }
                         recoveryCards
                     }
                 } trailing: {
@@ -258,7 +260,14 @@ struct TrendsView: View {
         async let st: Void = load(.strain, $strain, range: range) { try await StrainService(api: api).load(range: $0) }
         async let sp: Void = load(.steps, $steps, range: range) { try await StepsService(api: api).load(range: $0) }
         async let w: Void = load(.workouts, $workouts, range: range) { try await WorkoutsService(api: api).load(range: $0) }
-        _ = await (r, s, st, sp, w)
+        async let ha: Void = loadHealthAlerts(api: api)
+        _ = await (r, s, st, sp, w, ha)
+    }
+
+    /// 404 (flag off) hides the row; other failures keep what was shown.
+    @MainActor
+    private func loadHealthAlerts(api: APIClient) async {
+        do { healthAlerts = try await HealthAlertsService(api: api).load() } catch {}
     }
 
     /// Each card owns its own state: one slow or failing endpoint never blanks
