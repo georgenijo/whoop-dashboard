@@ -11,6 +11,7 @@ enum TrendsRoute: Hashable {
     case trainingLoad
     case weekly
     case healthReport
+    case dataHealth
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -54,6 +55,7 @@ struct TrendsView: View {
                         workoutsCard
                         TrainingLoadHubEntry()
                         HealthReportTrendsEntry()
+                        DataHealthHubEntry()
                     }
                     if let dayToday {
                         link(.day(dayToday)) { DayDetailEntryCard(today: dayToday) }
@@ -268,6 +270,7 @@ struct TrendsView: View {
         case .trainingLoad: TrainingLoadView()
         case .weekly: WeeklyView()
         case .healthReport: HealthReportView()
+        case .dataHealth: DataHealthView()
         }
     }
 
