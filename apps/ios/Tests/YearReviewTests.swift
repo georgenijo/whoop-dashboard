@@ -72,6 +72,13 @@ final class YearReviewTests: XCTestCase {
         XCTAssertEqual(YearReviewFormat.consistencyTrend(t), "−5 pts Jan → Jun")
     }
 
+    func testJsRoundMatchesMathRound() {
+        XCTAssertEqual(YearReviewFormat.jsRound(-5.5), -5)
+        XCTAssertEqual(YearReviewFormat.jsRound(5.5), 6)
+        XCTAssertEqual(YearReviewFormat.jsRound(0.49999999999999994), 0)
+        XCTAssertEqual(YearReviewFormat.jsRound(-0.5), 0)
+    }
+
     func testFailureBanner() {
         XCTAssertEqual(YearReviewFormat.failureBanner(requested: 2024, shown: 2025), "Couldn't load 2024. Showing 2025.")
         XCTAssertEqual(YearReviewFormat.failureBanner(requested: nil, shown: 2025),

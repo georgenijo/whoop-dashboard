@@ -137,11 +137,13 @@ struct YearReviewView: View {
         } catch {
             guard generation == loadGeneration, !Task.isCancelled, !APIError.isCancellation(error) else { return }
             if YearReviewService.isDisabled(error) {
+                loadError = nil
                 phase = .disabled
             } else if let shown {
                 // Snap the picker back to the year actually on screen; the
                 // `.task(id:)` skip sees it already loaded and does nothing.
-                year = shown.year
+                // Only snap back if the user hasn't already picked another year.
+                if year == requested { year = shown.year }
                 loadError = YearReviewFormat.failureBanner(requested: requested, shown: shown.year)
             } else {
                 phase = .failed(TrendsLoadError.describe(error))

@@ -50,8 +50,16 @@ enum YearReviewFormat {
         let sign = t.delta >= 0 ? "+" : "−"
         // JS Math.round (half toward +∞) on the signed delta, then abs — the
         // web's order, so −5.5 reads "−5 pts" on both clients.
-        let pts = Int(abs((t.delta + 0.5).rounded(.down)))
+        let pts = Int(abs(jsRound(t.delta)))
         return "\(sign)\(pts) pts \(t.from.label.prefix(3)) → \(t.to.label.prefix(3))"
+    }
+
+    /// JavaScript `Math.round`: nearest integer, halves toward +∞. Computed
+    /// from the fractional part so `0.49999999999999994` stays 0 (adding 0.5
+    /// first would round up in floating point).
+    static func jsRound(_ v: Double) -> Double {
+        let f = v.rounded(.down)
+        return v - f >= 0.5 ? f + 1 : f
     }
 
     /// Recovery bar width as a fraction, clamped like the web (2…100%).
