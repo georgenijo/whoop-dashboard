@@ -108,9 +108,12 @@ struct HealthReportView: View {
                           systemImage: "wifi.exclamationmark")
                         .font(Theme.FontStyle.sans(13))
                         .foregroundStyle(Theme.Palette.warning)
-                        .padding(Theme.Spacing.sm)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .inLeadingFoldColumn()
+                        .padding(.horizontal, Theme.Spacing.md)
+                        .padding(.vertical, Theme.Spacing.sm)
                         .background(Theme.Palette.bg2)
+                        .measuresFold()
                 }
             }
     }
@@ -299,6 +302,9 @@ struct HealthReportTrendsEntry: View {
     @Environment(\.api) private var api
     @State private var available = false
     @State private var probeGeneration = 0
+    /// Bumped by a sync so `.task(id:)` restarts the probe; the task (and its
+    /// retries) is cancelled with the view, unlike a detached `Task`.
+    @State private var probeTrigger = 0
 
     var body: some View {
         // A zero-height anchor keeps the probe running while the entry is hidden.
@@ -329,9 +335,9 @@ struct HealthReportTrendsEntry: View {
                 .accessibilityHint("Opens the health report")
             }
         }
-        .task { await probe() }
+        .task(id: probeTrigger) { await probe() }
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
-            Task { await probe() }
+            probeTrigger += 1
         }
     }
 
@@ -344,13 +350,16 @@ struct HealthReportTrendsEntry: View {
         probeGeneration += 1
         let generation = probeGeneration
         let service = HealthReportService(api: api)
-        for delay in HealthReportService.probeRetryDelays {
+        let delays = HealthReportService.probeRetryDelays
+        // One probe up front, then one after each delay (the last delay is
+        // followed by a final probe, not by giving up).
+        for attempt in 0 ... delays.count {
             if let answer = await service.availability() {
-                if generation == probeGeneration { available = answer }
+                if generation == probeGeneration, !Task.isCancelled { available = answer }
                 return
             }
-            guard generation == probeGeneration, !Task.isCancelled else { return }
-            try? await Task.sleep(for: .seconds(delay))
+            guard attempt < delays.count, generation == probeGeneration, !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(delays[attempt]))
             guard generation == probeGeneration, !Task.isCancelled else { return }
         }
     }
