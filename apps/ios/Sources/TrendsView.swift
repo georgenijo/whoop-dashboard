@@ -6,6 +6,7 @@ enum TrendsRoute: Hashable {
     case strain(DateRange)
     case steps(DateRange)
     case workouts(DateRange)
+    case day(DayDetailPayload)
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -21,6 +22,8 @@ struct TrendsView: View {
     @State private var steps = TrendsCardState<StepsPayload>()
     @State private var workouts = TrendsCardState<WorkoutsPayload>()
     @State private var generations: [Card: Int] = [:]
+    /// Today's Day detail, or nil while DAY_DETAIL is off (server 404s).
+    @State private var dayToday: DayDetailPayload?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -38,6 +41,9 @@ struct TrendsView: View {
                         stepsCard
                         LedgerRule()
                         workoutsCard
+                    }
+                    if let dayToday {
+                        link(.day(dayToday)) { DayDetailEntryCard(today: dayToday) }
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.md)
@@ -240,6 +246,7 @@ struct TrendsView: View {
         case .strain(let r): StrainView(initialRange: r)
         case .steps(let r): StepsView(initialRange: r)
         case .workouts(let r): WorkoutsView(initialRange: r)
+        case .day(let today): DayDetailView(preloaded: today)
         }
     }
 
@@ -253,7 +260,10 @@ struct TrendsView: View {
         async let st: Void = load(.strain, $strain, range: range) { try await StrainService(api: api).load(range: $0) }
         async let sp: Void = load(.steps, $steps, range: range) { try await StepsService(api: api).load(range: $0) }
         async let w: Void = load(.workouts, $workouts, range: range) { try await WorkoutsService(api: api).load(range: $0) }
+        async let d = DayDetailService(api: api).probe()
         _ = await (r, s, st, sp, w)
+        // A 404 (flag off) hides the entry; any other failure keeps it as it was.
+        do { dayToday = try await d } catch {}
     }
 
     /// Each card owns its own state: one slow or failing endpoint never blanks
