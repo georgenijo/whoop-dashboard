@@ -1,3 +1,5 @@
+import { isFeatureEnabled } from "@/lib/feature-flags";
+
 /**
  * Server-side gate for the Your baselines page (`/baselines`). Off unless
  * `BASELINES_PAGE=1`; read per call so tests (and a restart with a changed
@@ -5,5 +7,5 @@
  * read, and no nav entry is rendered.
  */
 export function isBaselinesPageEnabled(): boolean {
-  return process.env.BASELINES_PAGE === "1";
+  return isFeatureEnabled("BASELINES_PAGE");
 }

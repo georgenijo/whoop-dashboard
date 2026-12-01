@@ -1,5 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+// No DB here: no Settings → Features override, so the env decides.
+vi.mock("@/lib/db/feature-flags", () => ({ readFeatureFlagOverride: () => null }));
+
 import RecoveryDriversCard from "./RecoveryDriversCard";
 import type { DriverFinding, RecoveryDriversResult } from "@/lib/analytics/recoveryDrivers";
 

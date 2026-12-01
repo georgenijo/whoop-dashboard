@@ -1,4 +1,5 @@
 import "server-only";
+import { isFeatureEnabled } from "@/lib/feature-flags";
 
 /**
  * Server-side gate for the Cmd/Ctrl-K quick-jump palette. Default OFF: only
@@ -9,5 +10,5 @@ import "server-only";
 export function isCommandPaletteEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env.COMMAND_PALETTE === "1";
+  return isFeatureEnabled("COMMAND_PALETTE", env);
 }

@@ -1,3 +1,4 @@
+import { runtimeFeatureFlagOverride } from "@/lib/feature-flag-override-hook";
 import { computeIllnessSignal } from "@/lib/analytics/illness";
 import { computeOTS } from "@/lib/analytics/ots";
 import { recoveryZone, type Zone } from "@/lib/format";
@@ -50,8 +51,11 @@ export type MorningBriefView = {
  * Server-side flag for the Overview "Today" card. Off unless exactly "1";
  * when off, the page performs no extra reads and renders nothing new.
  */
+// A Settings → Features override wins over the env var. The override arrives
+// through a dependency-free hook (lib/feature-flag-override-hook.ts) so this
+// module stays DB-free; with no reader registered it is the env check alone.
 export function isMorningBriefEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.MORNING_BRIEF === "1";
+  return runtimeFeatureFlagOverride("MORNING_BRIEF") ?? env.MORNING_BRIEF === "1";
 }
 
 /** Look-back the reader should fetch. Illness needs a 14-day baseline + 7 min periods. */

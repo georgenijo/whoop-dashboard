@@ -3,24 +3,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAuthOrSignin } from "@/lib/auth";
 import {
-  getRecoveryRange,
-  getSleepRange,
-  getStrainRange,
-  getUserSettings,
-  getWorkoutRowsRange,
-} from "@/lib/db";
-import {
   MIN_MONTH_DAYS,
   MIN_REVIEW_YEAR,
-  buildYearReview,
-  parseReviewYear,
   shortDate,
-  yearBounds,
   type DatedValue,
   type MonthStat,
   type YearReview,
 } from "@/lib/analytics/yearReview";
-import { parseDate } from "@/lib/whoop/upsert";
+import { loadYearReview } from "@/lib/analytics/yearReviewData";
 import { yearReviewEnabled } from "@/lib/year-review-flag";
 import styles from "./year.module.css";
 
@@ -327,18 +317,8 @@ export default async function YearReviewPage({
   );
   const { y } = await searchParams;
 
-  const tz = getUserSettings(user.id)?.tz ?? "UTC";
-  const today = parseDate(new Date().toISOString(), tz);
-  const currentYear = Number(today.slice(0, 4));
-  const year = parseReviewYear(y, currentYear);
-  const { start, end } = yearBounds(year, today);
-
-  const review = buildYearReview(year, today, {
-    recovery: getRecoveryRange(user.id, start, end),
-    sleep: getSleepRange(user.id, start, end),
-    cycles: getStrainRange(user.id, start, end),
-    workouts: getWorkoutRowsRange(user.id, start, end),
-  });
+  const { review, currentYear } = loadYearReview(user.id, y);
+  const { year, start, end } = review;
 
   return (
     <div className={styles.root}>

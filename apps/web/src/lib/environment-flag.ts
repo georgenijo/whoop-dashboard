@@ -1,3 +1,5 @@
+import { isFeatureEnabled } from "@/lib/feature-flags";
+
 /**
  * Server-side gate for the Environment page (`/environment`). Off unless
  * `ENVIRONMENT_PAGE=1`; read per call so tests (and a restart with a changed
@@ -5,5 +7,5 @@
  * or any Open-Meteo request, and the Recovery page renders no link to it.
  */
 export function isEnvironmentPageEnabled(): boolean {
-  return process.env.ENVIRONMENT_PAGE === "1";
+  return isFeatureEnabled("ENVIRONMENT_PAGE");
 }

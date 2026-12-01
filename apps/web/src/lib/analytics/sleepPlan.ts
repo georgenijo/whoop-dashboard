@@ -21,6 +21,7 @@
  *     nights began earlier than step 4's answer, pull the bedtime earlier —
  *     by at most 60 min, so the plan never becomes unrealistic.
  */
+import { runtimeFeatureFlagOverride } from "@/lib/feature-flag-override-hook";
 import type { RecoveryRow } from "@/lib/db/recovery";
 import type { SleepRow } from "@/lib/db/sleep";
 import { computeBedtimeRecoveryCorr } from "@/lib/analytics/bedtime";
@@ -47,8 +48,11 @@ const RECOVERY_CORR_THRESHOLD = -0.2;
 
 /** Server-side flag. Read per call (not at module load) so tests and a
  *  restarted service pick up changes. */
+// A Settings → Features override wins over the env var. The override arrives
+// through a dependency-free hook (lib/feature-flag-override-hook.ts) so this
+// module stays DB-free; with no reader registered it is the env check alone.
 export function isSleepPlanEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.SLEEP_PLAN === "1";
+  return runtimeFeatureFlagOverride("SLEEP_PLAN") ?? env.SLEEP_PLAN === "1";
 }
 
 // ---------------------------------------------------------------------------

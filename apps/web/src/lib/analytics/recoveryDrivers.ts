@@ -20,6 +20,7 @@
  * reported as "not enough data" or "no clear pattern". These are
  * associations, not causes — the card says so.
  */
+import { runtimeFeatureFlagOverride } from "@/lib/feature-flag-override-hook";
 import type { RecoveryRow } from "@/lib/db/recovery";
 import type { SleepRow } from "@/lib/db/sleep";
 import type { CycleRow } from "@/lib/db/strain";
@@ -44,10 +45,13 @@ export const MIN_T_STAT = 2;
 /** Number of findings ranked on the card. */
 export const TOP_N = 3;
 
+// A Settings → Features override wins over the env var. The override arrives
+// through a dependency-free hook (lib/feature-flag-override-hook.ts) so this
+// module stays DB-free; with no reader registered it is the env check alone.
 export function isRecoveryDriversEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env.RECOVERY_DRIVERS === "1";
+  return runtimeFeatureFlagOverride("RECOVERY_DRIVERS") ?? env.RECOVERY_DRIVERS === "1";
 }
 
 export type DriverKey =

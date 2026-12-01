@@ -13,6 +13,9 @@ struct RecoveryView: View {
     /// A fixed 30-day payload for the baseline, fetched only when the range
     /// picker is narrower than 30 days; the baseline never follows the picker.
     @State private var baseline: RecoveryPayload?
+    /// Tomorrow's outlook; hidden until loaded, on error, or when the server flag is off.
+    @State private var outlookState = RecoveryOutlookUpdate()
+    @Environment(\.scenePhase) private var scenePhase
     private let focus: Focus
 
     init(initialRange: DateRange = .d30, focus: Focus = .score) {
@@ -38,8 +41,16 @@ struct RecoveryView: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .task(id: range) { await load() }
-            .refreshable { await load() }
+            .task(id: range) { await reload() }
+            .refreshable { await reload() }
+            // "Tomorrow" moves at midnight: re-check the outlook on every foreground.
+            // and at midnight while the screen stays open.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await loadOutlook() } }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+                Task { await loadOutlook() }
+            }
     }
 
     private var headerCaption: String? {
@@ -53,7 +64,7 @@ struct RecoveryView: View {
         case .loading:
             TrendsDetailLoading(titles: ["Recovery", "Latest signals", "HRV"])
         case .failed(let message):
-            TrendsDetailError(title: "Recovery", message: message) { Task { await load() } }
+            TrendsDetailError(title: "Recovery", message: message) { Task { await reload() } }
         case .loaded(let payload):
             ScrollViewReader { proxy in
                 ScrollView {
@@ -66,6 +77,9 @@ struct RecoveryView: View {
                             RecoveryFactorsCardView(
                                 factors: RecoveryLogic.factors(payload, baseline: RecoveryLogic.baselinePayload(rangeDays: state.loadedRange?.days, current: payload, fetched: baseline)),
                                 embedded: true)
+                        }
+                        if let outlook = outlookState.outlook {
+                            RecoveryOutlookCardView(outlook: outlook)
                         }
                     } trailing: {
                         LedgerGroup {
@@ -99,6 +113,31 @@ struct RecoveryView: View {
                 }
             }
         }
+    }
+
+    /// Recovery and the outlook load side by side but commit independently, so
+    /// a slow outlook never holds the screen and a failed Recovery request never
+    /// discards a flag-off answer.
+    @MainActor
+    private func reload() async {
+        async let outlookLoad: Void = loadOutlook()
+        await load()
+        await outlookLoad
+    }
+
+    /// Re-fetched with every load (range change, refresh, Retry) and on
+    /// foreground so the card shows whenever the server flag is on.
+    @MainActor
+    private func loadOutlook() async {
+        let generation = outlookState.begin()
+        let result: RecoveryOutlookUpdate.Result
+        do {
+            result = try await RecoveryOutlookService(api: api).load().map { .loaded($0) } ?? .disabled
+        } catch {
+            if Task.isCancelled { return }
+            result = .failed
+        }
+        outlookState.apply(result, generation: generation, today: ChartDate.key(Date()))
     }
 
     @MainActor
