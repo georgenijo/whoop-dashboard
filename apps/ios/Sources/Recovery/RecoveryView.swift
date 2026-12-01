@@ -13,6 +13,8 @@ struct RecoveryView: View {
     /// A fixed 30-day payload for the baseline, fetched only when the range
     /// picker is narrower than 30 days; the baseline never follows the picker.
     @State private var baseline: RecoveryPayload?
+    /// Tomorrow's outlook; nil while loading, on error, or when the server flag is off.
+    @State private var outlook: RecoveryOutlook?
     private let focus: Focus
 
     init(initialRange: DateRange = .d30, focus: Focus = .score) {
@@ -67,6 +69,9 @@ struct RecoveryView: View {
                                 factors: RecoveryLogic.factors(payload, baseline: RecoveryLogic.baselinePayload(rangeDays: state.loadedRange?.days, current: payload, fetched: baseline)),
                                 embedded: true)
                         }
+                        if let outlook {
+                            RecoveryOutlookCardView(outlook: outlook)
+                        }
                     } trailing: {
                         LedgerGroup {
                             RecoverySeriesCard(title: "Recovery", unit: "%", accent: Theme.Palette.recovery,
@@ -101,6 +106,15 @@ struct RecoveryView: View {
         }
     }
 
+    /// Fetched beside every recovery load (range change, refresh, Retry) so a
+    /// missed fetch recovers with the screen. The outlook itself ignores the
+    /// range. A failed first fetch (including an older server without the
+    /// route) leaves the card hidden; a failed refresh keeps the last outlook.
+    /// Flag off answers nil, which hides it.
+    private static func fetchOutlook(api: APIClient) async -> RecoveryOutlook?? {
+        do { return .some(try await RecoveryOutlookService(api: api).load()) } catch { return nil }
+    }
+
     @MainActor
     private func load() async {
         loadGeneration += 1
@@ -112,9 +126,12 @@ struct RecoveryView: View {
             // readings, so pull-to-refresh and Retry recover it too.
             let api = api
             async let base: RecoveryPayload? = range.days < RecoveryLogic.baselineDays ? try? RecoveryService(api: api).load(range: .d30) : nil
+            async let fetchedOutlook = Self.fetchOutlook(api: api)
             let payload = try await RecoveryService(api: api).load(range: range)
             let fetchedBaseline = await base
+            let outlookResult = await fetchedOutlook
             guard generation == loadGeneration else { return }
+            if let outlookResult { outlook = outlookResult }
             if range.days >= RecoveryLogic.baselineDays {
                 baseline = nil
             } else if let fetchedBaseline {
