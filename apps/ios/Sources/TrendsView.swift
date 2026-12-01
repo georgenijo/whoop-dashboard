@@ -6,6 +6,7 @@ enum TrendsRoute: Hashable {
     case strain(DateRange)
     case steps(DateRange)
     case workouts(DateRange)
+    case healthAlerts(DateRange)
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -28,7 +29,10 @@ struct TrendsView: View {
                 // Inner display: recovery signals on one side of the fold,
                 // sleep and training load on the other.
                 FoldColumns {
-                    LedgerGroup { recoveryCards }
+                    LedgerGroup {
+                        HealthAlertsHubCard(range: range)
+                        recoveryCards
+                    }
                 } trailing: {
                     LedgerGroup {
                         sleepCard
@@ -240,6 +244,7 @@ struct TrendsView: View {
         case .strain(let r): StrainView(initialRange: r)
         case .steps(let r): StepsView(initialRange: r)
         case .workouts(let r): WorkoutsView(initialRange: r)
+        case .healthAlerts(let r): HealthAlertsView(range: r)
         }
     }
 
