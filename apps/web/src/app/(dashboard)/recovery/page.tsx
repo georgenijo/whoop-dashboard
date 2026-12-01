@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isFeatureEnabled } from "@/lib/feature-flags";
 import Link from "next/link";
 import { headers } from "next/headers";
 import KPIStrip from "@/components/overview/KPIStrip";
@@ -28,20 +29,17 @@ import { computeIllnessSignal } from "@/lib/analytics/illness";
 import { computeRebound } from "@/lib/analytics/rebound";
 import {
   buildRecoveryCalendar,
-  isRecoveryCalendarEnabled,
   windowStartFor,
 } from "@/lib/analytics/recoveryCalendar";
 import {
   RECOVERY_DRIVERS_LOOKBACK_DAYS,
   computeRecoveryDrivers,
-  isRecoveryDriversEnabled,
 } from "@/lib/analytics/recoveryDrivers";
 import { buildChartMarkers, type ChartMarker } from "@/lib/analytics/chartMarkers";
 import { isChartMarkersEnabled } from "@/lib/chart-markers-flag";
 import {
   RECOVERY_OUTLOOK_LOOKBACK_DAYS,
   computeRecoveryOutlook,
-  isRecoveryOutlookEnabled,
 } from "@/lib/analytics/recoveryOutlook";
 import { resolveRangeWindow, rowsInWindow, shiftDate } from "@/lib/range";
 import { localToday } from "@/lib/date";
@@ -120,7 +118,7 @@ export default async function RecoveryPage({
   // RECOVERY_CALENDAR=1 only: one extra user-scoped read covering the trailing
   // 12 months, independent of the range picker. Flag off = no read, no card.
   let recoveryCalendar: ReactNode = null;
-  if (isRecoveryCalendarEnabled()) {
+  if (isFeatureEnabled("RECOVERY_CALENDAR")) {
     const today = window.end; // resolveRangeWindow's `today` (localToday())
     const calendarRows = getRecoveryRange(user.id, windowStartFor(today), today);
     recoveryCalendar = (
@@ -132,7 +130,7 @@ export default async function RecoveryPage({
   // (a 7-day window can never clear the minimum-data gate). Four extra
   // user-scoped reads; flag off does none of them.
   let recoveryDrivers: ReactNode = null;
-  if (isRecoveryDriversEnabled()) {
+  if (isFeatureEnabled("RECOVERY_DRIVERS")) {
     const today = localToday();
     // One extra day so the earliest recovery can pair with its prior-day strain.
     const start = shiftDate(today, -RECOVERY_DRIVERS_LOOKBACK_DAYS);
@@ -166,7 +164,7 @@ export default async function RecoveryPage({
   // RECOVERY_OUTLOOK=1 only: a fixed 90-day lookback independent of the range
   // picker. Three extra user-scoped reads; flag off does none of them.
   let recoveryOutlook: ReactNode = null;
-  if (isRecoveryOutlookEnabled()) {
+  if (isFeatureEnabled("RECOVERY_OUTLOOK")) {
     const today = localToday();
     const outlookStart = shiftDate(today, -(RECOVERY_OUTLOOK_LOOKBACK_DAYS - 1));
     recoveryOutlook = (

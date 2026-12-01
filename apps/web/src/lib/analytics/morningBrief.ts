@@ -50,6 +50,9 @@ export type MorningBriefView = {
  * Server-side flag for the Overview "Today" card. Off unless exactly "1";
  * when off, the page performs no extra reads and renders nothing new.
  */
+// Env default only: this module stays pure (no DB). Server callers gate on
+// `isFeatureEnabled(...)` from lib/feature-flags, which also applies the
+// Settings → Features override.
 export function isMorningBriefEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.MORNING_BRIEF === "1";
 }

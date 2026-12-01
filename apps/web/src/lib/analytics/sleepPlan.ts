@@ -47,6 +47,9 @@ const RECOVERY_CORR_THRESHOLD = -0.2;
 
 /** Server-side flag. Read per call (not at module load) so tests and a
  *  restarted service pick up changes. */
+// Env default only: this module stays pure (no DB). Server callers gate on
+// `isFeatureEnabled(...)` from lib/feature-flags, which also applies the
+// Settings → Features override.
 export function isSleepPlanEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.SLEEP_PLAN === "1";
 }

@@ -33,6 +33,15 @@ no runtime errors.
 
 ## Feature flags
 
+**Runtime overrides (Settings → Features).** Every flag below is the
+*default*; the admin account (`ADMIN_APPLE_SUB`) can override any of the
+user-facing flags in `src/lib/feature-flags.ts` from Settings → Features on
+web or iOS, with no restart. Overrides are rows in `app_settings`
+(`feature_flag:<ENV_VAR>` = `1`/`0`); "Reset" deletes the row so the env value
+applies again. Gates read the override per call through `isFeatureEnabled()`.
+API: `GET`/`POST /api/feature-flags` (admin-only, 404 for everyone else).
+Each change is logged to `server_logs` (`module = 'feature-flags'`).
+
 - `STRAIN_TARGET=1` — shows a **Today's strain target** card on `/strain`
   (above the Today tiles and charts): a recommended day-strain range on
   Whoop's 0–21 scale, a bar of today's strain so far against it, and a

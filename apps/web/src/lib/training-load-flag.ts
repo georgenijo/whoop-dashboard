@@ -1,3 +1,5 @@
+import { isFeatureEnabled } from "@/lib/feature-flags";
+
 /**
  * Server-side gate for the Training Load page (`/load`). Off unless
  * `TRAINING_LOAD=1`; read per call so tests (and a restart with a changed
@@ -5,5 +7,5 @@
  * read, and no nav entry renders.
  */
 export function isTrainingLoadEnabled(): boolean {
-  return process.env.TRAINING_LOAD === "1";
+  return isFeatureEnabled("TRAINING_LOAD");
 }

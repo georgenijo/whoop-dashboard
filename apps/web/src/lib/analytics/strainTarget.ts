@@ -14,6 +14,9 @@ import { computeTrainingLoad } from "./trainingLoad";
 // ---------------------------------------------------------------------------
 
 /** Server-side feature flag. Off unless exactly "1". */
+// Env default only: this module stays pure (no DB). Server callers gate on
+// `isFeatureEnabled(...)` from lib/feature-flags, which also applies the
+// Settings → Features override.
 export function isStrainTargetEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {

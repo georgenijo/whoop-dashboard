@@ -44,6 +44,9 @@ export const MIN_T_STAT = 2;
 /** Number of findings ranked on the card. */
 export const TOP_N = 3;
 
+// Env default only: this module stays pure (no DB). Server callers gate on
+// `isFeatureEnabled(...)` from lib/feature-flags, which also applies the
+// Settings → Features override.
 export function isRecoveryDriversEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
