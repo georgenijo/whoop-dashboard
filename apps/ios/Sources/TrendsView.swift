@@ -24,6 +24,7 @@ struct TrendsView: View {
     @State private var generations: [Card: Int] = [:]
     /// Today's Day detail, or nil while DAY_DETAIL is off (server 404s).
     @State private var dayToday: DayDetailPayload?
+    @State private var dayProbeGeneration = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -260,10 +261,17 @@ struct TrendsView: View {
         async let st: Void = load(.strain, $strain, range: range) { try await StrainService(api: api).load(range: $0) }
         async let sp: Void = load(.steps, $steps, range: range) { try await StepsService(api: api).load(range: $0) }
         async let w: Void = load(.workouts, $workouts, range: range) { try await WorkoutsService(api: api).load(range: $0) }
+        dayProbeGeneration += 1
+        let probeGeneration = dayProbeGeneration
         async let d = DayDetailService(api: api).probe()
         _ = await (r, s, st, sp, w)
-        // A 404 (flag off) hides the entry; any other failure keeps it as it was.
-        do { dayToday = try await d } catch {}
+        // A 404 (flag off) hides the entry; any other failure keeps it as it
+        // was. Only the newest probe may commit, so overlapping refreshes
+        // can't restore a hidden entry or hide a live one.
+        do {
+            let probed = try await d
+            if probeGeneration == dayProbeGeneration { dayToday = probed }
+        } catch {}
     }
 
     /// Each card owns its own state: one slow or failing endpoint never blanks
