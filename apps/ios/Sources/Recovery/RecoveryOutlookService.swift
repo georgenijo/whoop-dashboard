@@ -19,7 +19,9 @@ final class RecoveryOutlookService {
 ///   than the last committed answer, even if a later request is still out;
 /// - a failure never restores or keeps an answer the server has replaced; it
 ///   only expires an outlook computed on an earlier day, whose "tomorrow" is
-///   now wrong.
+///   now wrong. A failure older than the last committed answer is ignored, and
+///   an expiry counts as committed, so a response from a request that began
+///   before it cannot bring the stale outlook back.
 struct RecoveryOutlookUpdate: Equatable {
     enum Result: Equatable {
         /// The server has the feature off.
@@ -41,7 +43,9 @@ struct RecoveryOutlookUpdate: Equatable {
     mutating func apply(_ result: Result, generation: Int, today: String) {
         switch result {
         case .failed:
-            if let outlook, Self.isStale(outlook, today: today) { self.outlook = nil }
+            guard generation > committed, let outlook, Self.isStale(outlook, today: today) else { return }
+            committed = generation
+            self.outlook = nil
         case .disabled, .loaded:
             guard generation > committed else { return }
             committed = generation

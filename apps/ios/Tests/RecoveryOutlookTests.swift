@@ -169,6 +169,35 @@ final class RecoveryOutlookTests: XCTestCase {
         XCTAssertFalse(RecoveryOutlookUpdate.isStale(.insufficient(scoredDays: 3, minDays: 14), today: "2026-12-01"))
     }
 
+    func testPreMidnightResponseCannotUndoMidnightExpiry() throws {
+        // A starts before midnight; the midnight refresh B fails fast and
+        // expires the card; A's (yesterday's) answer then arrives.
+        var state = RecoveryOutlookUpdate()
+        state.apply(.loaded(.ok(try ready())), generation: state.begin(), today: day)
+        let a = state.begin()
+        let b = state.begin()
+        state.apply(.failed, generation: b, today: "2026-12-01")
+        XCTAssertNil(state.outlook)
+        state.apply(.loaded(.ok(try ready())), generation: a, today: "2026-12-01")
+        XCTAssertNil(state.outlook)
+        // A request started after the expiry still shows the server's answer.
+        let fresh = RecoveryOutlook.ok(try ready())
+        state.apply(.loaded(fresh), generation: state.begin(), today: "2026-12-01")
+        XCTAssertEqual(state.outlook, fresh)
+    }
+
+    func testOlderFailureCannotClearNewerAnswer() throws {
+        // Phone a day ahead of the server: B shows the server's current
+        // outlook, then older A fails. B's card stays.
+        var state = RecoveryOutlookUpdate()
+        let a = state.begin()
+        let b = state.begin()
+        let fresh = RecoveryOutlook.ok(try ready()) // server today 2026-11-30
+        state.apply(.loaded(fresh), generation: b, today: "2026-12-01")
+        state.apply(.failed, generation: a, today: "2026-12-01")
+        XCTAssertEqual(state.outlook, fresh)
+    }
+
     func testBarFillNeverLeavesTheTrack() {
         func band(_ low: Int, _ high: Int) -> RecoveryOutlook.Band {
             .init(low: low, high: high, median: low, n: 5, basis: "sleep", confidence: "low")
