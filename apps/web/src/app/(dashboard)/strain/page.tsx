@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { isFeatureEnabled } from "@/lib/feature-flags";
 import { headers } from "next/headers";
 import KPIStrip from "@/components/overview/KPIStrip";
 import TrendChart from "@/components/charts/TrendChart";
@@ -10,6 +9,7 @@ import FreshnessBanner from "@/components/strain/FreshnessBanner";
 import StrainTargetCard from "@/components/strain/StrainTargetCard";
 import {
   computeStrainTarget,
+  isStrainTargetEnabled,
   todayStrainSoFar,
 } from "@/lib/analytics/strainTarget";
 import {
@@ -57,7 +57,7 @@ export default async function StrainPage({
   // the band + illness baselines). Cycle history reuses `tsbTrend`, which
   // always ends today and spans >= 180 days before it.
   let strainTarget: ReactNode = null;
-  if (isFeatureEnabled("STRAIN_TARGET")) {
+  if (isStrainTargetEnabled()) {
     const recovery = getRecoveryRange(user.id, shiftDate(today, -27), today);
     const target = computeStrainTarget({ today, recovery, cycles: tsbTrend });
     const soFar = todayStrainSoFar(today, tsbTrend, todayWorkouts);

@@ -34,6 +34,7 @@
  *      and a p10–p90 spread at least as wide as its step (no extrapolation).
  *      Top two by size are shown.
  */
+import { runtimeFeatureFlagOverride } from "@/lib/feature-flag-override-hook";
 import type { RecoveryRow } from "@/lib/db/recovery";
 import type { SleepRow } from "@/lib/db/sleep";
 import type { CycleRow } from "@/lib/db/strain";
@@ -54,13 +55,13 @@ export const USUAL_SLEEP_NIGHTS = 14;
 /** Number of levers shown. */
 export const TOP_LEVERS = 2;
 
-// Env default only: this module stays pure (no DB). Server callers gate on
-// `isFeatureEnabled(...)` from lib/feature-flags, which also applies the
-// Settings → Features override.
+// A Settings → Features override wins over the env var. The override arrives
+// through a dependency-free hook (lib/feature-flag-override-hook.ts) so this
+// module stays DB-free; with no reader registered it is the env check alone.
 export function isRecoveryOutlookEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env.RECOVERY_OUTLOOK === "1";
+  return runtimeFeatureFlagOverride("RECOVERY_OUTLOOK") ?? env.RECOVERY_OUTLOOK === "1";
 }
 
 /**

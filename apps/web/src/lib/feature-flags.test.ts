@@ -34,6 +34,13 @@ import { isWeeklyReviewEnabled } from "./weekly-flag";
 import { yearReviewEnabled } from "./year-review-flag";
 import { isCommandPaletteEnabled } from "./ui/command-palette-flag";
 import { isDataExportEnabled } from "./export/flag";
+import { isRecoveryOutlookEnabled } from "./analytics/recoveryOutlook";
+import { isRecoveryCalendarEnabled } from "./analytics/recoveryCalendar";
+import { isRecoveryDriversEnabled } from "./analytics/recoveryDrivers";
+import { isStrainTargetEnabled } from "./analytics/strainTarget";
+import { isSleepPlanEnabled } from "./analytics/sleepPlan";
+import { isMorningBriefEnabled } from "./analytics/morningBrief";
+import { setFeatureFlagOverrideReader } from "./feature-flag-override-hook";
 
 const GATES: [FeatureFlagKey, () => boolean][] = [
   ["BASELINES_PAGE", isBaselinesPageEnabled],
@@ -54,6 +61,14 @@ const GATES: [FeatureFlagKey, () => boolean][] = [
   ["YEAR_REVIEW", yearReviewEnabled],
   ["COMMAND_PALETTE", () => isCommandPaletteEnabled()],
   ["DATA_EXPORT", isDataExportEnabled],
+  // Pure analytics gates: overrides arrive through the globalThis hook that
+  // importing lib/feature-flags registers.
+  ["RECOVERY_OUTLOOK", () => isRecoveryOutlookEnabled()],
+  ["RECOVERY_CALENDAR", () => isRecoveryCalendarEnabled()],
+  ["RECOVERY_DRIVERS", () => isRecoveryDriversEnabled()],
+  ["STRAIN_TARGET", () => isStrainTargetEnabled()],
+  ["SLEEP_PLAN", () => isSleepPlanEnabled()],
+  ["MORNING_BRIEF", () => isMorningBriefEnabled()],
 ];
 
 let dir: string;
@@ -116,9 +131,9 @@ describe("isFeatureEnabled", () => {
 
   it("reset removes the override so the env default applies again", () => {
     process.env.TRAINING_LOAD = "1";
-    expect(writeFeatureFlagOverride("TRAINING_LOAD", false)).toEqual({ previous: null, next: false });
+    expect(writeFeatureFlagOverride("TRAINING_LOAD", false)).toMatchObject({ previous: null, next: false, audit: null });
     expect(isFeatureEnabled("TRAINING_LOAD")).toBe(false);
-    expect(writeFeatureFlagOverride("TRAINING_LOAD", null)).toEqual({ previous: false, next: null });
+    expect(writeFeatureFlagOverride("TRAINING_LOAD", null)).toMatchObject({ previous: false, next: null });
     expect(readFeatureFlagOverride("TRAINING_LOAD")).toBeNull();
     expect(isFeatureEnabled("TRAINING_LOAD")).toBe(true);
   });
@@ -162,5 +177,39 @@ describe("existing flag gates honor overrides", () => {
     expect(gate()).toBe(true);
     writeFeatureFlagOverride(key, null);
     expect(gate()).toBe(false);
+  });
+});
+
+describe("audit row atomicity", () => {
+  it("writes the override and its audit row together", () => {
+    process.env.TRAINING_LOAD = "1";
+    const r = writeFeatureFlagOverride("TRAINING_LOAD", false, { userId: 9, action: "off", envDefault: true });
+    expect(r?.audit).toEqual({
+      user_id: 9, flag: "TRAINING_LOAD", action: "off",
+      previous_override: null, new_override: false, previous_enabled: true, new_enabled: false,
+    });
+    const rows = openWrite()!.prepare("SELECT user_id, module FROM server_logs").all();
+    expect(rows).toEqual([{ user_id: 9, module: "feature-flags" }]);
+  });
+
+  it("rolls the override back when the audit insert fails", () => {
+    openWrite()!.exec("DROP TABLE server_logs");
+    expect(() =>
+      writeFeatureFlagOverride("TRAINING_LOAD", true, { userId: 9, action: "on", envDefault: false }),
+    ).toThrow();
+    expect(readFeatureFlagOverride("TRAINING_LOAD")).toBeNull();
+  });
+});
+
+describe("override hook", () => {
+  it("falls back to env when no reader is registered (browser / pure tests)", () => {
+    writeFeatureFlagOverride("SLEEP_PLAN", true);
+    setFeatureFlagOverrideReader(null);
+    try {
+      expect(isSleepPlanEnabled({} as NodeJS.ProcessEnv)).toBe(false);
+    } finally {
+      setFeatureFlagOverrideReader(readFeatureFlagOverride);
+    }
+    expect(isSleepPlanEnabled({} as NodeJS.ProcessEnv)).toBe(true);
   });
 });

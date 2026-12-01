@@ -17,17 +17,17 @@ import { readFeatureFlagOverride, writeFeatureFlagOverride } from "@/lib/db/feat
 let dir: string;
 const saved: Record<string, string | undefined> = {};
 
-function signedInAs(apple_sub: string | null) {
+function signedInAs(apple_sub: string | null, source: "ios" | "web" = "ios") {
   auth.requireAuth.mockResolvedValue({
     user: { id: 1, email: null, name: null, apple_sub },
-    source: "ios",
+    source,
   });
 }
 
-function post(body: unknown, raw = false): Request {
+function post(body: unknown, raw = false, headers: Record<string, string> = {}): Request {
   return new Request("http://localhost/api/feature-flags", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: raw ? (body as string) : JSON.stringify(body),
   });
 }
@@ -35,13 +35,14 @@ function post(body: unknown, raw = false): Request {
 const get = () => new Request("http://localhost/api/feature-flags");
 
 beforeEach(() => {
-  for (const k of ["WHOOP_DB_PATH", "ADMIN_APPLE_SUB", "TRAINING_LOAD"]) saved[k] = process.env[k];
+  for (const k of ["WHOOP_DB_PATH", "ADMIN_APPLE_SUB", "TRAINING_LOAD", "PUBLIC_ORIGIN"]) saved[k] = process.env[k];
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "feature-flags-route-"));
   const dbFile = path.join(dir, "whoop_data.db");
   fs.writeFileSync(dbFile, "");
   process.env.WHOOP_DB_PATH = dbFile;
   process.env.ADMIN_APPLE_SUB = ADMIN_SUB;
   delete process.env.TRAINING_LOAD;
+  delete process.env.PUBLIC_ORIGIN;
   openWrite();
   auth.requireAuth.mockReset();
 });
@@ -143,5 +144,48 @@ describe("admin", () => {
   it("rejects malformed JSON", async () => {
     const res = await POST(post("{nope", true));
     expect(res.status).toBe(400);
+  });
+});
+
+describe("cookie (web) writes need the same origin", () => {
+  const body = { key: "TRAINING_LOAD", override: "on" };
+  beforeEach(() => signedInAs(ADMIN_SUB, "web"));
+
+  it.each([
+    [{ "Sec-Fetch-Site": "same-site", Origin: "https://evil.georgenijo.com" }],
+    [{ "Sec-Fetch-Site": "cross-site" }],
+    [{ Origin: "https://evil.georgenijo.com" }],
+    [{}],
+  ])("rejects %j with 403 and writes nothing", async (headers) => {
+    process.env.PUBLIC_ORIGIN = "https://coach.georgenijo.com";
+    const res = await POST(post(body, false, headers));
+    expect(res.status).toBe(403);
+    expect(readFeatureFlagOverride("TRAINING_LOAD")).toBeNull();
+  });
+
+  it.each([
+    [{ "Sec-Fetch-Site": "same-origin" }],
+    [{ Origin: "https://coach.georgenijo.com" }],
+    [{ Origin: "http://localhost" }],
+  ])("accepts %j", async (headers) => {
+    process.env.PUBLIC_ORIGIN = "https://coach.georgenijo.com";
+    const res = await POST(post(body, false, headers));
+    expect(res.status).toBe(200);
+    expect(readFeatureFlagOverride("TRAINING_LOAD")).toBe(true);
+  });
+
+  it("requires application/json", async () => {
+    const req = new Request("http://localhost/api/feature-flags", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain", "Sec-Fetch-Site": "same-origin" },
+      body: JSON.stringify(body),
+    });
+    expect((await POST(req)).status).toBe(415);
+    expect(readFeatureFlagOverride("TRAINING_LOAD")).toBeNull();
+  });
+
+  it("does not apply the origin check to bearer (iOS) requests", async () => {
+    signedInAs(ADMIN_SUB, "ios");
+    expect((await POST(post(body))).status).toBe(200);
   });
 });

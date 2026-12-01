@@ -70,4 +70,21 @@ describe("FeatureFlagsCard", () => {
     expect(screen.getByRole("switch", { name: "Toggle Training load" }).getAttribute("aria-checked")).toBe("false");
     expect(refresh).not.toHaveBeenCalled();
   });
+
+  it("adopts refreshed server props while staying mounted", () => {
+    const { rerender } = render(
+      <FeatureFlagsCard initialFlags={[flag({}), flag({ key: "WEEKLY_REVIEW", label: "Weekly review" })]} />,
+    );
+    expect(screen.getByRole("switch", { name: "Toggle Weekly review" }).getAttribute("aria-checked")).toBe("false");
+    rerender(
+      <FeatureFlagsCard
+        initialFlags={[
+          flag({}),
+          flag({ key: "WEEKLY_REVIEW", label: "Weekly review", enabled: true, source: "override", override: true }),
+        ]}
+      />,
+    );
+    expect(screen.getByRole("switch", { name: "Toggle Weekly review" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("flag-source-WEEKLY_REVIEW").textContent).toBe("Override");
+  });
 });

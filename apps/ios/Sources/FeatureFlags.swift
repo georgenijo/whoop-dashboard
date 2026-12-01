@@ -82,6 +82,12 @@ enum FeatureFlagsPresentation {
         flags.map { $0.key == flag.key ? flag : $0 }
     }
 
+    /// A reload may replace the list only if no write started or finished
+    /// while it was in flight; otherwise its snapshot predates that write.
+    static func shouldApplyReload(startedAt: Int, current: Int, writeInFlight: Bool) -> Bool {
+        startedAt == current && !writeInFlight
+    }
+
     /// The server answers 404 (and never 403) to anyone who isn't the admin,
     /// so either means "hide the section", not "show an error".
     static func isNotAdmin(_ error: Error) -> Bool {
@@ -119,6 +125,9 @@ struct FeatureFlagsView: View {
     @State private var flags: [FeatureFlag]
     @State private var pending: String?
     @State private var message: String?
+    /// Bumped by every write. A reload that started before a write finished
+    /// carries an older list, so it is dropped instead of overwriting the save.
+    @State private var writeGeneration = 0
 
     init(flags: [FeatureFlag]) {
         _flags = State(initialValue: flags)
@@ -185,9 +194,11 @@ struct FeatureFlagsView: View {
         guard pending == nil else { return }
         pending = key
         message = nil
+        writeGeneration += 1
         defer { pending = nil }
         do {
             let flag = try await FeatureFlagsService(api: api).set(key, override)
+            writeGeneration += 1
             flags = FeatureFlagsPresentation.replacing(flags, with: flag)
             NotificationCenter.default.post(name: .coachFeatureFlagsDidChange, object: nil)
         } catch {
@@ -197,9 +208,15 @@ struct FeatureFlagsView: View {
 
     @MainActor
     private func reload() async {
+        let generation = writeGeneration
         do {
-            if let latest = try await FeatureFlagsService(api: api).load() { flags = latest }
+            let latest = try await FeatureFlagsService(api: api).load()
+            guard FeatureFlagsPresentation.shouldApplyReload(
+                startedAt: generation, current: writeGeneration, writeInFlight: pending != nil
+            ), let latest else { return }
+            flags = latest
         } catch {
+            if APIError.isCancellation(error) { return }
             message = "Couldn’t load features. Pull to try again."
         }
     }

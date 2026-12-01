@@ -1,5 +1,4 @@
 import { headers } from "next/headers";
-import { isFeatureEnabled } from "@/lib/feature-flags";
 import { notFound } from "next/navigation";
 import DataHealthView from "@/components/data-health/DataHealthView";
 import {
@@ -8,6 +7,8 @@ import {
   parseWindow,
   shiftIsoDate,
 } from "@/lib/analytics/dataHealth";
+import { isRecoveryDriversEnabled } from "@/lib/analytics/recoveryDrivers";
+import { isSleepPlanEnabled } from "@/lib/analytics/sleepPlan";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { isDataHealthEnabled } from "@/lib/data-health-flag";
 import {
@@ -66,8 +67,8 @@ export default async function DataHealthPage({
     syncLogs: getSyncLogs(user.id),
     features: {
       trainingLoad: isTrainingLoadEnabled(),
-      sleepPlan: isFeatureEnabled("SLEEP_PLAN"),
-      recoveryDrivers: isFeatureEnabled("RECOVERY_DRIVERS"),
+      sleepPlan: isSleepPlanEnabled(),
+      recoveryDrivers: isRecoveryDriversEnabled(),
       weeklyReview: isWeeklyReviewEnabled(),
     },
   });

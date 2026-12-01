@@ -1,3 +1,4 @@
+import { runtimeFeatureFlagOverride } from "@/lib/feature-flag-override-hook";
 import "server-only";
 import type { CycleRow, RecoveryRow } from "@/lib/db";
 import { recoveryBand, type Band } from "@/components/plans/band";
@@ -14,13 +15,13 @@ import { computeTrainingLoad } from "./trainingLoad";
 // ---------------------------------------------------------------------------
 
 /** Server-side feature flag. Off unless exactly "1". */
-// Env default only: this module stays pure (no DB). Server callers gate on
-// `isFeatureEnabled(...)` from lib/feature-flags, which also applies the
-// Settings → Features override.
+// A Settings → Features override wins over the env var. The override arrives
+// through a dependency-free hook (lib/feature-flag-override-hook.ts) so this
+// module stays DB-free; with no reader registered it is the env check alone.
 export function isStrainTargetEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env.STRAIN_TARGET === "1";
+  return runtimeFeatureFlagOverride("STRAIN_TARGET") ?? env.STRAIN_TARGET === "1";
 }
 
 /**

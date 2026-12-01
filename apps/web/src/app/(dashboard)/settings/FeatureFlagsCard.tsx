@@ -29,6 +29,15 @@ export default function FeatureFlagsCard({
 }) {
   const router = useRouter();
   const [flags, setFlags] = useState(initialFlags);
+  // router.refresh() (after any write here) re-renders the layout with the
+  // server's current list, which also carries changes made elsewhere (iOS,
+  // another tab). Adopt it whenever it arrives, during render as React
+  // recommends for state derived from props.
+  const [serverFlags, setServerFlags] = useState(initialFlags);
+  if (initialFlags !== serverFlags) {
+    setServerFlags(initialFlags);
+    setFlags(initialFlags);
+  }
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 

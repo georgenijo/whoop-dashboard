@@ -1,5 +1,4 @@
 import KPIStrip from "@/components/overview/KPIStrip";
-import { isFeatureEnabled } from "@/lib/feature-flags";
 import TrendChart from "@/components/charts/TrendChart";
 import SleepStagesChart from "@/components/charts/SleepStagesChart";
 import SleepStageDonut from "@/components/charts/SleepStageDonut";
@@ -34,6 +33,7 @@ import { computeNapImpact, withStartHour } from "@/lib/analytics/naps";
 import { computeDeepSleepEfficiency } from "@/lib/analytics/deepSleep";
 import {
   computeSleepPlan,
+  isSleepPlanEnabled,
   SLEEP_PLAN_LOOKBACK_DAYS,
 } from "@/lib/analytics/sleepPlan";
 import { msToHoursNumber } from "@/lib/format";
@@ -78,7 +78,7 @@ export default async function SleepPage({
   // SLEEP_PLAN=1 gates the "Tonight" card. Flag off: no extra reads, no
   // render. It uses its own fixed lookback so the plan doesn't change with
   // the range picker.
-  const sleepPlan = isFeatureEnabled("SLEEP_PLAN") ? loadSleepPlan(user.id) : null;
+  const sleepPlan = isSleepPlanEnabled() ? loadSleepPlan(user.id) : null;
 
   const durationData = trend.map((r) => ({ date: r.date, value: msToHoursNumber(r.in_bed_ms) }));
   const needData = trend.map((r) => ({ date: r.date, value: msToHoursNumber(r.sleep_need_ms) }));

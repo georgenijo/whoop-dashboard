@@ -1,8 +1,8 @@
 import { isAdminUser } from "@/lib/admin";
 import { requireAuth } from "@/lib/auth";
 import { writeFeatureFlagOverride } from "@/lib/db/feature-flags";
-import { insertServerLog } from "@/lib/db/server-logs";
 import {
+  envFeatureDefault,
   featureFlagState,
   isFeatureFlagKey,
   listFeatureFlags,
@@ -34,6 +34,39 @@ function isOverrideAction(value: unknown): value is OverrideAction {
   return typeof value === "string" && Object.hasOwn(OVERRIDE_VALUES, value);
 }
 
+function allowedOrigins(req: Request): Set<string> {
+  const origins = new Set<string>([new URL(req.url).origin]);
+  const configured = process.env.PUBLIC_ORIGIN?.trim();
+  if (configured) {
+    try {
+      origins.add(new URL(configured).origin);
+    } catch {
+      // Malformed PUBLIC_ORIGIN: only the request origin (and Sec-Fetch-Site) apply.
+    }
+  }
+  return origins;
+}
+
+/**
+ * CSRF guard for cookie-authenticated writes. The session cookie is
+ * SameSite=Lax, which still lets a page on a sibling *.georgenijo.com origin
+ * (same SITE) send it, so a cookie write must come from this exact origin:
+ * the browser-set `Sec-Fetch-Site: same-origin`, or an `Origin` equal to the
+ * app's public/request origin. Bearer (iOS) requests carry no ambient
+ * credential and are not subject to this.
+ */
+function isSameOriginWrite(req: Request): boolean {
+  const fetchSite = req.headers.get("sec-fetch-site");
+  if (fetchSite) return fetchSite === "same-origin";
+  const origin = req.headers.get("origin");
+  return origin !== null && allowedOrigins(req).has(origin);
+}
+
+function isJson(req: Request): boolean {
+  const type = req.headers.get("content-type") ?? "";
+  return type.split(";")[0].trim().toLowerCase() === "application/json";
+}
+
 export async function GET(req: Request) {
   try {
     const { user } = await requireAuth(req);
@@ -52,8 +85,14 @@ export async function GET(req: Request) {
  */
 export async function POST(req: Request) {
   try {
-    const { user } = await requireAuth(req);
+    const { user, source } = await requireAuth(req);
     if (!isAdminUser(user)) return notFound();
+    if (source === "web" && !isSameOriginWrite(req)) {
+      return Response.json({ error: "cross_origin" }, { status: 403 });
+    }
+    if (!isJson(req)) {
+      return Response.json({ error: "unsupported_media_type" }, { status: 415 });
+    }
 
     let body: unknown;
     try {
@@ -68,40 +107,18 @@ export async function POST(req: Request) {
     if (!isFeatureFlagKey(key)) return badRequest("unknown_flag");
     if (!isOverrideAction(override)) return badRequest("invalid_override");
 
-    const before = featureFlagState(key);
-    const result = writeFeatureFlagOverride(key, OVERRIDE_VALUES[override]);
+    // The override and its server_logs audit row commit in one transaction.
+    const result = writeFeatureFlagOverride(key, OVERRIDE_VALUES[override], {
+      userId: user.id,
+      action: override,
+      envDefault: envFeatureDefault(key),
+    });
     if (!result) {
       return Response.json({ error: "db_unavailable" }, { status: 503 });
     }
-    const after = featureFlagState(key);
+    log.info({ ...result.audit }, "feature flag override changed");
 
-    const fields = {
-      user_id: user.id,
-      flag: key,
-      action: override,
-      previous_override: result.previous,
-      new_override: result.next,
-      previous_enabled: before.enabled,
-      new_enabled: after.enabled,
-    };
-    log.info(fields, "feature flag override changed");
-    // Durable audit row: info-level events are not persisted by the logger,
-    // and an admin change to what every user can reach should be.
-    // The override is already committed, so an audit-write failure is logged
-    // rather than turned into a 500 the client would read as "not saved".
-    try {
-      insertServerLog({
-        level: "info",
-        module: "feature-flags",
-        message: "feature flag override changed",
-        details: JSON.stringify(fields),
-        user_id: user.id,
-      });
-    } catch (err) {
-      log.warn({ ...fields, err: String(err) }, "feature flag audit row not written");
-    }
-
-    return Response.json({ flag: after });
+    return Response.json({ flag: featureFlagState(key) });
   } catch (err) {
     if (err instanceof Response) return err;
     throw err;

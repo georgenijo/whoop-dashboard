@@ -1,5 +1,4 @@
 import { headers } from "next/headers";
-import { isFeatureEnabled } from "@/lib/feature-flags";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import RecoveryHero from "@/components/overview/RecoveryHero";
@@ -26,7 +25,7 @@ import { scheduleInsightRegeneration } from "@/lib/insights";
 import { resolveRangeWindow } from "@/lib/range";
 import { localToday } from "@/lib/date";
 import { readOverviewMorningBriefInputs } from "@/lib/db/morning-brief";
-import { composeMorningBrief } from "@/lib/analytics/morningBrief";
+import { composeMorningBrief, isMorningBriefEnabled } from "@/lib/analytics/morningBrief";
 
 export const dynamic = "force-dynamic";
 
@@ -84,7 +83,7 @@ export default async function OverviewPage({
       ) : whoopStatus.needs_reauth ? (
         <NeedsReconnectBanner />
       ) : null}
-      {isFeatureEnabled("MORNING_BRIEF") ? (
+      {isMorningBriefEnabled() ? (
         <Suspense fallback={null}>
           <MorningBriefSection
             userId={user.id}

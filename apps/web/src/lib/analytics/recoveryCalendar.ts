@@ -11,16 +11,17 @@
 // day and the server's timezone never shifts a cell.
 // ---------------------------------------------------------------------------
 
+import { runtimeFeatureFlagOverride } from "@/lib/feature-flag-override-hook";
 import { recoveryBand, type Band } from "@/components/plans/band";
 
 /** Server-side feature flag. Off unless exactly "1". */
-// Env default only: this module stays pure (no DB). Server callers gate on
-// `isFeatureEnabled(...)` from lib/feature-flags, which also applies the
-// Settings → Features override.
+// A Settings → Features override wins over the env var. The override arrives
+// through a dependency-free hook (lib/feature-flag-override-hook.ts) so this
+// module stays DB-free; with no reader registered it is the env check alone.
 export function isRecoveryCalendarEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env.RECOVERY_CALENDAR === "1";
+  return runtimeFeatureFlagOverride("RECOVERY_CALENDAR") ?? env.RECOVERY_CALENDAR === "1";
 }
 
 /** First day of each grid column: 0 = Sunday, 1 = Monday. Whoop is Monday-first. */

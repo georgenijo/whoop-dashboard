@@ -71,4 +71,10 @@ final class FeatureFlagsTests: XCTestCase {
         XCTAssertFalse(FeatureFlagsPresentation.isNotAdmin(APIError.unauthorized))
         XCTAssertFalse(FeatureFlagsPresentation.isNotAdmin(APIError.badResponse))
     }
+
+    func testReloadIsDroppedWhenAWriteOverlapsIt() {
+        XCTAssertTrue(FeatureFlagsPresentation.shouldApplyReload(startedAt: 2, current: 2, writeInFlight: false))
+        XCTAssertFalse(FeatureFlagsPresentation.shouldApplyReload(startedAt: 2, current: 3, writeInFlight: false))
+        XCTAssertFalse(FeatureFlagsPresentation.shouldApplyReload(startedAt: 2, current: 2, writeInFlight: true))
+    }
 }

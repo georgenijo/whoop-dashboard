@@ -1,13 +1,18 @@
 import "server-only";
 import { readFeatureFlagOverride } from "./db/feature-flags";
+import { setFeatureFlagOverrideReader } from "./feature-flag-override-hook";
+
+// Let pure modules (lib/analytics/*) see overrides; see feature-flag-override-hook.ts.
+setFeatureFlagOverrideReader(readFeatureFlagOverride);
 
 /**
  * Registry of user-facing feature flags that Settings → Features can toggle at
  * runtime. Each flag's default is its env var (on only for the exact string
  * "1", as before); an admin can store an override in app_settings that wins
  * over the env until it is reset. Every `is…Enabled()` gate resolves through
- * `isFeatureEnabled`, so pages, nav, and API routes pick up a change on the
- * next request with no restart.
+ * `isFeatureEnabled` (or, in DB-free analytics modules, through
+ * `runtimeFeatureFlagOverride`), so pages, nav, and API routes pick up a
+ * change on the next request with no restart.
  *
  * Operational switches (ENABLE_PUSH_DEBUG, COACH_HONO_API, COACH_KEY_PROBE,
  * COACH_CURSOR_TRANSPORT, WHOOP_REAUTH_PUSH, COACH_FAILURE_ALERTS, …) are
