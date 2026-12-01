@@ -268,6 +268,9 @@ struct TrendsView: View {
     /// 404 (flag off) hides the row; other failures keep what was shown.
     @MainActor
     private func loadHealthAlerts(api: APIClient) async {
+        // A child of an already-superseded loadAll must not invalidate the
+        // live request.
+        guard !Task.isCancelled else { return }
         healthAlertsGeneration += 1
         let generation = healthAlertsGeneration
         do {
