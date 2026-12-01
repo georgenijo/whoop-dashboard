@@ -452,6 +452,7 @@ function migrateSchema(db: DB): void {
         onboarded_at TEXT,
         tz TEXT,
         system_prompt TEXT,
+        distance_unit TEXT,
         updated_at TEXT NOT NULL
       );
       -- APNs device tokens for push notifications. Composite PK on
@@ -644,6 +645,12 @@ function migrateSchema(db: DB): void {
           SELECT ?, date, insight, created_at FROM insights`).run(owner);
         db!.exec("DROP TABLE insights; ALTER TABLE insights_scoped RENAME TO insights");
       }).immediate();
+    }
+    // Unit the brief was written in ("km" | "mi"); NULL = legacy, read as km.
+    // Re-read the columns: the rebuild above may have replaced the table.
+    const insightColsNow = db.prepare("PRAGMA table_info(insights)").all() as { name: string }[];
+    if (!insightColsNow.some((c) => c.name === "distance_unit")) {
+      db.exec("ALTER TABLE insights ADD COLUMN distance_unit TEXT");
     }
     db.exec(`
       CREATE TABLE IF NOT EXISTS ai_generation_state (
@@ -843,6 +850,10 @@ function migrateSchema(db: DB): void {
     }
     if (!userSettingsCols.some((c) => c.name === "cursor_model_params")) {
       db.exec("ALTER TABLE user_settings ADD COLUMN cursor_model_params TEXT");
+    }
+    // Coach distance unit ("km" | "mi"); NULL = default (km).
+    if (!userSettingsCols.some((c) => c.name === "distance_unit")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN distance_unit TEXT");
     }
     // Issue #493 — system_prompt moves from a single app-global app_settings
     // row (writable by ANY authenticated user, for every user) to a per-user

@@ -1,6 +1,11 @@
 import "server-only";
 import type { TextBlockParam } from "@anthropic-ai/sdk/resources/messages";
 import { COACH_GOAL_LABELS, type CoachGoalId } from "./goals";
+import {
+  DEFAULT_DISTANCE_UNIT,
+  distanceUnitDirective,
+  type DistanceUnit,
+} from "./distance-unit";
 
 export const IMAGE_ANALYSIS_PROMPT = `## Image analysis safety
 - Separate visible observations from interpretations.
@@ -217,6 +222,7 @@ export function buildSystemPrompt(
   now: Date = new Date(),
   goals: readonly string[] | null = null,
   customInstructions: string | null = null,
+  distanceUnit: DistanceUnit = DEFAULT_DISTANCE_UNIT,
 ): TextBlockParam[] {
   // en-CA locale formats as YYYY-MM-DD.
   const today = coachToday(now);
@@ -246,6 +252,9 @@ export function buildSystemPrompt(
   if (instructions) {
     blocks.push({ type: "text", text: customInstructionsText(instructions) });
   }
+  // Per-user and uncached, always last so it stays the final word and the
+  // positions of the goals/instructions blocks before it are unchanged.
+  blocks.push({ type: "text", text: distanceUnitDirective(distanceUnit) });
   return blocks;
 }
 
@@ -261,6 +270,7 @@ export function buildCursorSystemPrompt(
   now: Date = new Date(),
   goals: readonly string[] | null = null,
   customInstructions: string | null = null,
+  distanceUnit: DistanceUnit = DEFAULT_DISTANCE_UNIT,
 ): string {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: COACH_TIME_ZONE,
@@ -272,9 +282,10 @@ export function buildCursorSystemPrompt(
     labels.length > 0
       ? `\nThe user's stated goals are ${labels.join(", ")}. Use them when relevant without forcing them into every answer.`
       : "";
+  const unitText = `\n\n${distanceUnitDirective(distanceUnit)}`;
   const instructions = normalizeCustomInstructions(customInstructions);
   const instructionsText = instructions
     ? `\n\n${customInstructionsText(instructions)}`
     : "";
-  return `Today's date is ${today}.\n${CURSOR_SYSTEM_PROMPT}${goalText}${instructionsText}`;
+  return `Today's date is ${today}.\n${CURSOR_SYSTEM_PROMPT}${goalText}${instructionsText}${unitText}`;
 }

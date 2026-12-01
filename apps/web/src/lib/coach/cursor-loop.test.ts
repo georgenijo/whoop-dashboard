@@ -388,6 +388,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       expect.any(Date),
       ["sleep_better"],
       "Always mention my HRV trend.",
+      "km",
     );
 
     child.stdout.end();
@@ -408,6 +409,28 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       expect.any(Date),
       null,
       null,
+      "km",
+    );
+
+    child.stdout.end();
+    child.emit("close", 0);
+    await turn.catch(() => undefined);
+  });
+
+  it("passes the user's miles preference to buildCursorSystemPrompt", async () => {
+    buildCursorSystemPromptMock.mockReturnValue("System prompt");
+    getUserSettingsMock.mockReturnValue({ coach_goals: null, distance_unit: "mi" });
+    const child = fakeChild();
+    spawnMock.mockReturnValue(child);
+
+    const turn = runCursorTurn(baseArgs({ iterations: 0 }));
+    await waitForSpawn();
+
+    expect(buildCursorSystemPromptMock).toHaveBeenCalledWith(
+      expect.any(Date),
+      null,
+      null,
+      "mi",
     );
 
     child.stdout.end();

@@ -11,6 +11,8 @@ import {
   normalizeCustomInstructions,
   PRESENTATION_BLOCK_PROMPT,
 } from "./prompts";
+import { distanceUnitDirective } from "./distance-unit";
+import { cursorPromptFingerprint } from "./cursor-acp-registry";
 
 // Issue #498 — normalizeCustomInstructions replaced resolveSystemPrompt.
 // resolveSystemPrompt returned the user's text INSTEAD of
@@ -54,7 +56,7 @@ describe("buildSystemPrompt", () => {
       new Date("2026-05-02T00:00:00Z"),
       ["sleep_better", "manage_stress"],
     );
-    expect(prompt).toHaveLength(3);
+    expect(prompt).toHaveLength(4);
     expect(prompt[2]).toEqual({
       type: "text",
       text: expect.stringContaining("sleep better, manage stress"),
@@ -64,7 +66,7 @@ describe("buildSystemPrompt", () => {
 
   it("no-goals path returns exactly 2 blocks (byte-identical to pre-Phase-E.1)", () => {
     const prompt = buildSystemPrompt(new Date("2026-05-02T00:00:00Z"));
-    expect(prompt).toHaveLength(2);
+    expect(prompt).toHaveLength(3);
     expect(prompt[1].text).toBe(DEFAULT_SYSTEM_PROMPT);
   });
 
@@ -87,7 +89,7 @@ describe("buildSystemPrompt", () => {
       new Date("2026-05-02T00:00:00Z"),
       ["sleep_better", "this_is_not_a_real_goal"],
     );
-    expect(prompt).toHaveLength(3);
+    expect(prompt).toHaveLength(4);
     expect(prompt[2].text).toContain("sleep better");
     expect(prompt[2].text).not.toContain("this_is_not_a_real_goal");
   });
@@ -97,19 +99,52 @@ describe("buildSystemPrompt", () => {
       new Date("2026-05-02T00:00:00Z"),
       ["only_unknown_ids"],
     );
-    expect(prompt).toHaveLength(2);
+    expect(prompt).toHaveLength(3);
   });
 });
 
 // Issue #498 — the stored per-user "Instructions" must reach the model, and
 // must do so WITHOUT disturbing the cached DEFAULT_SYSTEM_PROMPT block.
+describe("buildSystemPrompt distance unit", () => {
+  const NOW = new Date("2026-05-02T00:00:00Z");
+
+  it.each([
+    ["km", "kilometers", "min/km", "min/mi"],
+    ["mi", "miles", "min/mi", "min/km"],
+  ] as const)("emits an explicit %s directive as a trailing uncached block", (unit, long, pace, otherPace) => {
+    const prompt = buildSystemPrompt(NOW, ["sleep_better"], "be terse", unit);
+    const last = prompt[prompt.length - 1];
+
+    expect(last.text).toBe(distanceUnitDirective(unit));
+    expect(last.text).toContain(long);
+    expect(last.text).toContain(pace);
+    expect(last.text).toContain(`Never use`);
+    expect(last.text).toContain(otherPace);
+    expect(last.text).toMatch(/never mix units/);
+    expect(last.text).toMatch(/earlier messages/);
+    expect(last).not.toHaveProperty("cache_control");
+  });
+
+  it("defaults to km and keeps the cached block byte-identical across units", () => {
+    const def = buildSystemPrompt(NOW);
+    const km = buildSystemPrompt(NOW, null, null, "km");
+    const mi = buildSystemPrompt(NOW, null, null, "mi");
+
+    expect(JSON.stringify(def)).toBe(JSON.stringify(km));
+    expect(mi[1]).toEqual(km[1]);
+    expect(mi[1].text).toBe(DEFAULT_SYSTEM_PROMPT);
+    expect(mi[1].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(mi[mi.length - 1].text).not.toBe(km[km.length - 1].text);
+  });
+});
+
 describe("buildSystemPrompt custom instructions (issue #498)", () => {
   const NOW = new Date("2026-05-02T00:00:00Z");
 
   it("appends the user's instructions as a trailing uncached block", () => {
     const prompt = buildSystemPrompt(NOW, null, "Always mention my HRV trend.");
 
-    expect(prompt).toHaveLength(3);
+    expect(prompt).toHaveLength(4);
     expect(prompt[2].text).toContain("Always mention my HRV trend.");
     expect(prompt[2]).not.toHaveProperty("cache_control");
   });
@@ -142,7 +177,7 @@ describe("buildSystemPrompt custom instructions (issue #498)", () => {
   it("orders blocks date -> default -> goals -> instructions", () => {
     const prompt = buildSystemPrompt(NOW, ["sleep_better"], "be terse");
 
-    expect(prompt).toHaveLength(4);
+    expect(prompt).toHaveLength(5);
     expect(prompt[0].text).toBe("Today's date is 2026-05-01.");
     expect(prompt[1].text).toBe(DEFAULT_SYSTEM_PROMPT);
     expect(prompt[2].text).toContain("sleep better");
@@ -379,7 +414,26 @@ describe("buildCursorSystemPrompt", () => {
     expect(prompt).toContain("trigger_whoop_sync once");
     expect(prompt).toContain("WHOOP-native steps");
     expect(prompt).toContain("sleep better");
-    expect(prompt.length).toBeLessThan(DEFAULT_SYSTEM_PROMPT.length / 2);
+    // The per-user unit directive is a fixed addition, not part of the
+    // routing/safety text this budget guards.
+    expect(
+      prompt.length - distanceUnitDirective("km").length,
+    ).toBeLessThan(DEFAULT_SYSTEM_PROMPT.length / 2);
+  });
+
+  it("states the distance unit directive for km (default) and mi", () => {
+    const now = new Date("2026-05-02T00:00:00Z");
+    const km = buildCursorSystemPrompt(now);
+    const mi = buildCursorSystemPrompt(now, null, null, "mi");
+
+    expect(km).toContain(distanceUnitDirective("km"));
+    expect(km).toContain("min/km");
+    expect(mi).toContain(distanceUnitDirective("mi"));
+    expect(mi).toContain("min/mi");
+    expect(mi).toContain("Never use kilometers or min/km");
+    // A unit change must change the prompt: the ACP registry keys sessions on
+    // its fingerprint, so this is what forces a fresh session.
+    expect(cursorPromptFingerprint(km)).not.toBe(cursorPromptFingerprint(mi));
   });
 
   it("does not duplicate the full tool schema catalog", () => {
