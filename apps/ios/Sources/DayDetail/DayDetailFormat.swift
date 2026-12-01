@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// String formatting for the Day detail screen. Mirrors the web view
 /// (components/day/DayDetailView.tsx) so both clients read the same.
@@ -20,7 +20,37 @@ enum DayDetailFormat {
     /// `value` with `digits` decimals plus `unit`, or a dash when missing.
     static func fixed(_ value: Double?, digits: Int = 0, unit: String = "") -> String {
         guard let value, value.isFinite else { return dash }
-        return String(format: "%.\(digits)f", value) + unit
+        // Round half away from zero first, like the web's `toFixed` on exact
+        // ties (14.25 → "14.3"); `String(format:)` alone rounds half to even.
+        let scale = pow(10, Double(digits))
+        let rounded = (value * scale).rounded(.toNearestOrAwayFromZero) / scale
+        return String(format: "%.\(digits)f", rounded) + unit
+    }
+
+    /// Shift a `YYYY-MM-DD` key by whole calendar days (UTC math, DST-proof,
+    /// the web `addDays`). nil for a malformed key.
+    static func addDays(_ key: String, _ days: Int) -> String? {
+        let calendar = utcCalendar
+        guard let date = parse(key, calendar: calendar),
+              let shifted = calendar.date(byAdding: .day, value: days, to: date)
+        else { return nil }
+        let c = calendar.dateComponents([.year, .month, .day], from: shifted)
+        guard let y = c.year, let m = c.month, let d = c.day else { return nil }
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    /// The day after `key`, or nil when that would be after `today`.
+    static func nextDay(after key: String, today: String) -> String? {
+        guard key < today else { return nil }
+        return addDays(key, 1)
+    }
+
+    static func color(_ band: DayDetailPayload.Band) -> Color {
+        switch band {
+        case .green: return Theme.Palette.zoneGreen
+        case .yellow: return Theme.Palette.zoneYellow
+        case .red: return Theme.Palette.zoneRed
+        }
     }
 
     /// "Saturday, Nov 28, 2026". Calendar dates are formatted in UTC so the
@@ -67,13 +97,28 @@ enum DayDetailFormat {
 
     private static func format(_ key: String, locale: Locale,
                                _ style: (Date.FormatStyle) -> Date.FormatStyle) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3,
-              let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
-        else { return key }
+        let calendar = utcCalendar
+        guard let date = parse(key, calendar: calendar) else { return key }
         let base = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
         return date.formatted(style(base))
+    }
+
+    private static var utcCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    /// Strict `YYYY-MM-DD`: rejects overflow like Feb 30 via a round trip.
+    private static func parse(_ key: String, calendar: Calendar) -> Date? {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2 else { return nil }
+        let nums = parts.compactMap { Int($0) }
+        guard nums.count == 3,
+              let date = calendar.date(from: DateComponents(year: nums[0], month: nums[1], day: nums[2]))
+        else { return nil }
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        guard c.year == nums[0], c.month == nums[1], c.day == nums[2] else { return nil }
+        return date
     }
 }

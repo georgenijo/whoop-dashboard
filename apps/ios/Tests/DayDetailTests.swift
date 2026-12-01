@@ -15,7 +15,8 @@ final class DayDetailTests: XCTestCase {
     func testFixedUsesDashForMissing() {
         XCTAssertEqual(DayDetailFormat.fixed(nil, unit: " ms"), "—")
         XCTAssertEqual(DayDetailFormat.fixed(61.6), "62")
-        XCTAssertEqual(DayDetailFormat.fixed(14.25, digits: 1, unit: "%"), "14.2%")
+        XCTAssertEqual(DayDetailFormat.fixed(14.25, digits: 1, unit: "%"), "14.3%")
+        XCTAssertEqual(DayDetailFormat.fixed(-0.5), "-1")
         XCTAssertEqual(DayDetailFormat.fixed(.nan), "—")
     }
 
@@ -49,6 +50,18 @@ final class DayDetailTests: XCTestCase {
             avgHr: nil, maxHr: nil, kcal: nil, distanceKm: nil
         )
         XCTAssertEqual(DayDetailFormat.workoutLine(sparse), "— · strain —")
+    }
+
+    func testStepsCalendarDaysAndStopsAtToday() {
+        XCTAssertEqual(DayDetailFormat.addDays("2026-03-01", -1), "2026-02-28")
+        XCTAssertEqual(DayDetailFormat.addDays("2024-02-28", 1), "2024-02-29")
+        XCTAssertEqual(DayDetailFormat.addDays("2026-12-31", 1), "2027-01-01")
+        // DST weekend in the US: still exactly one calendar day.
+        XCTAssertEqual(DayDetailFormat.addDays("2026-03-08", 1), "2026-03-09")
+        XCTAssertNil(DayDetailFormat.addDays("2026-02-30", 1))
+        XCTAssertNil(DayDetailFormat.addDays("nope", 1))
+        XCTAssertEqual(DayDetailFormat.nextDay(after: "2026-11-27", today: "2026-11-28"), "2026-11-28")
+        XCTAssertNil(DayDetailFormat.nextDay(after: "2026-11-28", today: "2026-11-28"))
     }
 
     func testNapsPlural() {

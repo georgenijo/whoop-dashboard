@@ -6,40 +6,51 @@ import SwiftUI
 /// jumps to any day that has data.
 struct DayDetailView: View {
     @Environment(\.api) private var api
-    /// nil = today in the user's timezone, resolved by the server.
+    /// The day being shown or requested. nil = today in the user's timezone,
+    /// resolved by the server on the first load.
     @State private var date: String?
-    @State private var phase: Phase = .loading
     @State private var payload: DayDetailPayload?
+    @State private var loading = false
+    @State private var failure: String?
     @State private var loadGeneration = 0
-
-    enum Phase: Equatable { case loading, loaded, failed(String) }
 
     init(date: String? = nil, preloaded: DayDetailPayload? = nil) {
         _date = State(initialValue: date ?? preloaded?.date)
         _payload = State(initialValue: preloaded)
-        _phase = State(initialValue: preloaded == nil ? .loading : .loaded)
     }
 
     var body: some View {
         content
-            .navigationTitle(payload.map { DayDetailFormat.title($0.date) } ?? "Day")
+            .navigationTitle(anchor.map { DayDetailFormat.title($0) } ?? "Day")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .toolbar { toolbar }
-            .task(id: date) {
-                // A preloaded payload for this date needs no first fetch.
-                if payload?.date == date, phase == .loaded { return }
-                await load()
-            }
+            // Always fetch on open and on every date change: a preloaded
+            // payload is drawn at once but may be hours old.
+            .task(id: date) { await load() }
             .refreshable { await load() }
+            .safeAreaInset(edge: .bottom) {
+                if let failure, payload != nil {
+                    Button { go(to: date) } label: {
+                        Label("\(failure) Tap to retry.", systemImage: "wifi.exclamationmark")
+                            .font(Theme.FontStyle.sans(13))
+                            .foregroundStyle(Theme.Palette.warning)
+                            .padding(Theme.Spacing.sm)
+                            .frame(maxWidth: .infinity)
+                            .background(Theme.Palette.bg2)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
     }
+
+    /// The day prev/next step from: the requested day, even when its load
+    /// failed, so a failure never makes stepping skip or stall.
+    private var anchor: String? { date ?? payload?.date }
 
     @ViewBuilder
     private var content: some View {
-        switch (phase, payload) {
-        case (.failed(let message), _):
-            TrendsDetailError(title: "Day", message: message) { Task { await load() } }
-        case (_, let day?):
+        if let day = payload {
             ScrollView {
                 if day.hasAnyData {
                     FoldColumns {
@@ -55,7 +66,7 @@ struct DayDetailView: View {
                 } else {
                     VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                         DayHeader(day: day)
-                        DayEmptyCard(day: day) { date = $0 }
+                        DayEmptyCard(day: day) { go(to: $0) }
                     }
                     .inLeadingFoldColumn()
                     .padding(Theme.Spacing.md)
@@ -63,9 +74,12 @@ struct DayDetailView: View {
             }
             .scrollContentBackground(.hidden)
             .measuresFold()
-            .opacity(phase == .loading ? 0.5 : 1)
-            .animation(.snappy(duration: 0.2), value: phase)
-        default:
+            // Dim only while a different day is on its way in.
+            .opacity(day.date != anchor && (loading || failure != nil) ? 0.5 : 1)
+            .animation(.snappy(duration: 0.2), value: loading)
+        } else if let failure {
+            TrendsDetailError(title: "Day", message: failure) { go(to: date) }
+        } else {
             TrendsDetailLoading(titles: ["Recovery", "Sleep", "Day strain", "Workouts"])
         }
     }
@@ -73,29 +87,32 @@ struct DayDetailView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if let day = payload {
+            if let anchor, let today = payload?.today {
+                let prev = DayDetailFormat.addDays(anchor, -1)
+                let next = DayDetailFormat.nextDay(after: anchor, today: today)
                 Button {
-                    date = day.prevDate
+                    go(to: prev)
                 } label: {
                     Label("Previous day", systemImage: "chevron.left")
                 }
-                .accessibilityValue(DayDetailFormat.short(day.prevDate))
+                .accessibilityValue(prev.map { DayDetailFormat.short($0) } ?? "")
+                .disabled(prev == nil)
 
                 Button {
-                    if let next = day.nextDate { date = next }
+                    go(to: next)
                 } label: {
                     Label("Next day", systemImage: "chevron.right")
                 }
-                .disabled(day.nextDate == nil)
-                .accessibilityValue(day.nextDate.map { DayDetailFormat.short($0) } ?? "In the future")
+                .disabled(next == nil)
+                .accessibilityValue(next.map { DayDetailFormat.short($0) } ?? "In the future")
 
-                if !day.pickerDates.isEmpty {
+                if let picker = payload?.pickerDates, !picker.isEmpty {
                     Menu {
                         Picker("Jump to a day with data", selection: Binding(
-                            get: { day.date },
-                            set: { date = $0 }
+                            get: { anchor },
+                            set: { go(to: $0) }
                         )) {
-                            ForEach(day.pickerDates, id: \.self) { d in
+                            ForEach(picker, id: \.self) { d in
                                 Text(DayDetailFormat.short(d)).tag(d)
                             }
                         }
@@ -107,23 +124,39 @@ struct DayDetailView: View {
         }
     }
 
+    /// Request `target`. Re-requesting the current date (Retry, or stepping
+    /// back onto a day whose load failed) reloads instead of being a no-op.
+    private func go(to target: String?) {
+        guard let target else {
+            Task { await load() }
+            return
+        }
+        if target == date {
+            Task { await load() }
+        } else {
+            date = target
+        }
+    }
+
     @MainActor
     private func load() async {
         loadGeneration += 1
         let generation = loadGeneration
         let requested = date
-        // Keep the current day on screen (dimmed) while the next one loads.
-        phase = .loading
+        loading = true
         do {
             let day = try await DayDetailService(api: api).load(date: requested)
             guard generation == loadGeneration else { return }
             payload = day
-            phase = .loaded
+            failure = nil
+            loading = false
             // Pin "today" to a concrete date so stepping has a base.
             if date == nil { date = day.date }
         } catch {
             guard generation == loadGeneration, !Task.isCancelled, !APIError.isCancellation(error) else { return }
-            phase = .failed(TrendsLoadError.describe(error))
+            // Keep whatever day is on screen; the inset reports the failure.
+            failure = TrendsLoadError.describe(error)
+            loading = false
         }
     }
 }
@@ -203,10 +236,10 @@ private struct DayRecoveryCard: View {
             if let r = recovery {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
                     DayBigValue(text: r.score.map { "\(Int($0.rounded()))%" } ?? DayDetailFormat.dash)
-                    if let band = r.band, let score = r.score {
+                    if let band = r.band {
                         Text(band.label)
                             .font(Theme.FontStyle.mono(13, weight: .semibold))
-                            .foregroundStyle(RecoveryZone(score: score).color)
+                            .foregroundStyle(DayDetailFormat.color(band))
                     }
                 }
                 TrendsStatGrid(tiles: [
