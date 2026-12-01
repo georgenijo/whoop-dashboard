@@ -12,7 +12,7 @@ struct DataHealthView: View {
     @State private var refreshFailed = false
 
     init(initialWindow: Int = DataHealthLogic.defaultWindow) {
-        _window = State(initialValue: initialWindow)
+        _window = State(initialValue: [30, 90].contains(initialWindow) ? initialWindow : DataHealthLogic.defaultWindow)
     }
 
     var body: some View {
@@ -83,6 +83,9 @@ struct DataHealthView: View {
         do {
             let payload = try await DataHealthService(api: api).load(window: requested)
             guard mine == generation, !Task.isCancelled, requested == window else { return }
+            // The server falls back to its default for a window it doesn't
+            // offer; follow it so the picker matches the data shown.
+            if payload.window != requested { window = payload.window }
             phase = .loaded(payload)
             refreshFailed = false
         } catch {
