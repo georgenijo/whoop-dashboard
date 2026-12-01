@@ -15,6 +15,9 @@ struct RecoveryView: View {
     @State private var baseline: RecoveryPayload?
     /// Tomorrow's outlook; nil while loading, on error, or when the server flag is off.
     @State private var outlook: RecoveryOutlook?
+    /// Only the newest outlook request may commit.
+    @State private var outlookGeneration = 0
+    @Environment(\.scenePhase) private var scenePhase
     private let focus: Focus
 
     init(initialRange: DateRange = .d30, focus: Focus = .score) {
@@ -40,8 +43,12 @@ struct RecoveryView: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .task(id: range) { await load() }
-            .refreshable { await load() }
+            .task(id: range) { await reload() }
+            .refreshable { await reload() }
+            // "Tomorrow" moves at midnight: re-check the outlook on every foreground.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await loadOutlook() } }
+            }
     }
 
     private var headerCaption: String? {
@@ -55,7 +62,7 @@ struct RecoveryView: View {
         case .loading:
             TrendsDetailLoading(titles: ["Recovery", "Latest signals", "HRV"])
         case .failed(let message):
-            TrendsDetailError(title: "Recovery", message: message) { Task { await load() } }
+            TrendsDetailError(title: "Recovery", message: message) { Task { await reload() } }
         case .loaded(let payload):
             ScrollViewReader { proxy in
                 ScrollView {
@@ -106,13 +113,31 @@ struct RecoveryView: View {
         }
     }
 
-    /// Fetched beside every recovery load (range change, refresh, Retry) so a
-    /// missed fetch recovers with the screen. The outlook itself ignores the
-    /// range. A failed first fetch (including an older server without the
-    /// route) leaves the card hidden; a failed refresh keeps the last outlook.
-    /// Flag off answers nil, which hides it.
-    private static func fetchOutlook(api: APIClient) async -> RecoveryOutlook?? {
-        do { return .some(try await RecoveryOutlookService(api: api).load()) } catch { return nil }
+    /// Recovery and the outlook load side by side but commit independently, so
+    /// a slow outlook never holds the screen and a failed Recovery request never
+    /// discards a flag-off answer.
+    @MainActor
+    private func reload() async {
+        async let outlookLoad: Void = loadOutlook()
+        await load()
+        await outlookLoad
+    }
+
+    /// Re-fetched with every load (range change, refresh, Retry) and on
+    /// foreground so the card shows whenever the server flag is on.
+    @MainActor
+    private func loadOutlook() async {
+        outlookGeneration += 1
+        let generation = outlookGeneration
+        let result: RecoveryOutlookUpdate.Result
+        do {
+            result = try await RecoveryOutlookService(api: api).load().map { .loaded($0) } ?? .disabled
+        } catch {
+            if Task.isCancelled { return }
+            result = .failed
+        }
+        guard generation == outlookGeneration else { return }
+        outlook = RecoveryOutlookUpdate.next(current: outlook, result: result, today: ChartDate.key(Date()))
     }
 
     @MainActor
@@ -126,12 +151,9 @@ struct RecoveryView: View {
             // readings, so pull-to-refresh and Retry recover it too.
             let api = api
             async let base: RecoveryPayload? = range.days < RecoveryLogic.baselineDays ? try? RecoveryService(api: api).load(range: .d30) : nil
-            async let fetchedOutlook = Self.fetchOutlook(api: api)
             let payload = try await RecoveryService(api: api).load(range: range)
             let fetchedBaseline = await base
-            let outlookResult = await fetchedOutlook
             guard generation == loadGeneration else { return }
-            if let outlookResult { outlook = outlookResult }
             if range.days >= RecoveryLogic.baselineDays {
                 baseline = nil
             } else if let fetchedBaseline {

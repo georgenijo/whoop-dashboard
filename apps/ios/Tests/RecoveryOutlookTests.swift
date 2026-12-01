@@ -116,4 +116,39 @@ final class RecoveryOutlookTests: XCTestCase {
         XCTAssertEqual(RecoveryOutlookFormat.fraction(-5), 0)
         XCTAssertEqual(RecoveryOutlookFormat.fraction(130), 1)
     }
+
+    // MARK: Update rules (flag off, failures, day rollover)
+
+    func testFlagOffAlwaysHidesTheCard() throws {
+        let current = RecoveryOutlook.ok(try ready())
+        XCTAssertNil(RecoveryOutlookUpdate.next(current: current, result: .disabled, today: "2026-11-30"))
+    }
+
+    func testFlagOffAfterAFailedRecoveryLoadStillHides() throws {
+        // The outlook commits on its own; a Recovery 500 in the same refresh
+        // must not keep a card the server has just switched off.
+        var shown: RecoveryOutlook? = .ok(try ready())
+        shown = RecoveryOutlookUpdate.next(current: shown, result: .disabled, today: "2026-11-30")
+        XCTAssertNil(shown)
+    }
+
+    func testLoadedReplacesAndFailureKeepsSameDayOutlook() throws {
+        let fresh = RecoveryOutlook.ok(try ready())
+        XCTAssertEqual(RecoveryOutlookUpdate.next(current: nil, result: .loaded(fresh), today: "2026-11-30"), fresh)
+        XCTAssertEqual(RecoveryOutlookUpdate.next(current: fresh, result: .failed, today: "2026-11-30"), fresh)
+        XCTAssertNil(RecoveryOutlookUpdate.next(current: nil, result: .failed, today: "2026-11-30"))
+    }
+
+    func testFailureAfterMidnightExpiresYesterdaysOutlook() throws {
+        let old = RecoveryOutlook.ok(try ready()) // computed for 2026-11-30
+        XCTAssertTrue(RecoveryOutlookUpdate.isStale(old, today: "2026-12-01"))
+        XCTAssertNil(RecoveryOutlookUpdate.next(current: old, result: .failed, today: "2026-12-01"))
+        let insufficient = RecoveryOutlook.insufficient(scoredDays: 3, minDays: 14)
+        XCTAssertFalse(RecoveryOutlookUpdate.isStale(insufficient, today: "2026-12-01"))
+    }
+
+    func testFlatFullBandStaysOnTrack() {
+        let span = RecoveryOutlookFormat.barSpan(.init(low: 100, high: 100, median: 100, n: 5, basis: "sleep", confidence: "low"))
+        XCTAssertLessThanOrEqual(span.upperBound, 1)
+    }
 }

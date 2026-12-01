@@ -138,9 +138,10 @@ private struct ReadyBody: View {
                     Spacer(minLength: 8)
                     scenarioRange(scenario)
                 }
+                // Narrow or accessibility sizes: the range and sample count wrap.
                 VStack(alignment: .leading, spacing: 2) {
                     scenarioLabel(scenario, assumed: assumed)
-                    scenarioRange(scenario)
+                    scenarioRange(scenario, wraps: true)
                 }
             }
             OutlookBandBar(band: scenario.band)
@@ -159,14 +160,14 @@ private struct ReadyBody: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func scenarioRange(_ scenario: RecoveryOutlook.Scenario) -> some View {
+    private func scenarioRange(_ scenario: RecoveryOutlook.Scenario, wraps: Bool = false) -> some View {
         (Text(RecoveryOutlookFormat.range(scenario.band))
             .font(Theme.FontStyle.mono(13, weight: .medium))
             .foregroundColor(Theme.Palette.fg1)
             + Text(" · " + RecoveryOutlookFormat.sampleNote(scenario.band))
             .font(Theme.FontStyle.mono(11))
             .foregroundColor(Theme.Palette.fg3))
-            .fixedSize()
+            .fixedSize(horizontal: !wraps, vertical: true)
     }
 
     private func leverRow(_ lever: RecoveryOutlook.Lever) -> some View {
@@ -202,9 +203,10 @@ private struct OutlookBandBar: View {
             ZStack(alignment: .leading) {
                 Rectangle().fill(Theme.Palette.borderSubtle)
                     .frame(height: 8)
+                let fill = min(w, max(2, w * (span.upperBound - span.lowerBound)))
                 Rectangle().fill(color.opacity(0.55))
-                    .frame(width: max(2, w * (span.upperBound - span.lowerBound)), height: 8)
-                    .offset(x: w * span.lowerBound)
+                    .frame(width: fill, height: 8)
+                    .offset(x: min(w * span.lowerBound, w - fill))
                 Rectangle().fill(color)
                     .frame(width: 2, height: 12)
                     .offset(x: min(w - 2, max(0, w * RecoveryOutlookFormat.fraction(band.median) - 1)))
