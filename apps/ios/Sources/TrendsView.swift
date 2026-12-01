@@ -12,6 +12,7 @@ enum TrendsRoute: Hashable {
     case weekly
     case healthReport
     case dataHealth
+    case yearReview(YearReviewPayload)
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -61,6 +62,7 @@ struct TrendsView: View {
                         link(.day(dayToday)) { DayDetailEntryCard(today: dayToday) }
                     }
                     WeeklyReviewEntry()
+                    YearReviewHubEntry()
                 }
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.top, Theme.Spacing.xs)
@@ -271,6 +273,7 @@ struct TrendsView: View {
         case .weekly: WeeklyView()
         case .healthReport: HealthReportView()
         case .dataHealth: DataHealthView()
+        case .yearReview(let r): YearReviewView(initial: r)
         }
     }
 
