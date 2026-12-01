@@ -21,6 +21,10 @@ final class DayDetailTests: XCTestCase {
         XCTAssertEqual(DayDetailFormat.fixed(13.95, digits: 1), "13.9")
         XCTAssertEqual(DayDetailFormat.fixed(96.5), "97")
         XCTAssertEqual(DayDetailFormat.fixed(1.005, digits: 2), "1.00")
+        XCTAssertEqual(DayDetailFormat.fixed(10.35, digits: 1), "10.3")
+        XCTAssertEqual(DayDetailFormat.fixed(-0.04, digits: 1), "-0.0")
+        XCTAssertEqual(DayDetailFormat.fixed(99.96, digits: 1), "100.0")
+        XCTAssertEqual(DayDetailFormat.fixed(9.5), "10")
         XCTAssertEqual(DayDetailFormat.fixed(.nan), "—")
     }
 

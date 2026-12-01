@@ -23,17 +23,33 @@ enum DayDetailFormat {
         return toFixed(value, digits) + unit
     }
 
-    /// JS `Number.prototype.toFixed`: decide on the stored double's own
-    /// decimal digits, rounding a true tie away from zero. 14.25 is exactly
-    /// representable → "14.3"; 13.95 is stored as 13.9499… → "13.9".
-    /// (`String(format:)` alone rounds ties to even; scaling first creates
-    /// false ties.) 17 significant digits pin down the exact double.
+    /// JS `Number.prototype.toFixed`: decide on the stored double's exact
+    /// decimal expansion, rounding a true tie away from zero. 14.25 is
+    /// exactly representable → "14.3"; 13.95 and 10.35 are stored just
+    /// below the tie → "13.9", "10.3". A negative value keeps its sign even
+    /// when it rounds to zero (-0.04 → "-0.0"), as in JS.
     static func toFixed(_ value: Double, _ digits: Int) -> String {
-        guard var exact = Decimal(string: String(format: "%.17g", value), locale: Locale(identifier: "en_US_POSIX"))
-        else { return String(format: "%.\(digits)f", value) }
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &exact, digits, .plain)
-        return String(format: "%.\(digits)f", NSDecimalNumber(decimal: rounded).doubleValue)
+        // `%.60f` prints the exact binary value: any double of display
+        // magnitude has a terminating expansion well within 60 places.
+        let text = String(format: "%.60f", abs(value))
+        let pieces = text.split(separator: ".", maxSplits: 1)
+        let fraction = pieces.count > 1 ? Array(pieces[1]) : []
+        var kept = Array(pieces[0]) + fraction.prefix(digits)
+        let integerCount = pieces[0].count
+        if let next = fraction.dropFirst(digits).first, next >= "5" {
+            var i = kept.count - 1
+            while i >= 0 {
+                if kept[i] == "9" { kept[i] = "0"; i -= 1; continue }
+                kept[i] = Character(String(kept[i].wholeNumberValue! + 1))
+                break
+            }
+            if i < 0 { kept.insert("1", at: 0) }
+        }
+        let carried = kept.count - (integerCount + digits)
+        let integer = String(kept.prefix(integerCount + carried))
+        let decimals = String(kept.suffix(digits))
+        let body = digits > 0 ? "\(integer).\(decimals)" : integer
+        return value < 0 ? "-" + body : body
     }
 
     /// Shift a `YYYY-MM-DD` key by whole calendar days (UTC math, DST-proof,
