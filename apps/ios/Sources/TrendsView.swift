@@ -6,6 +6,7 @@ enum TrendsRoute: Hashable {
     case strain(DateRange)
     case steps(DateRange)
     case workouts(DateRange)
+    case weekly
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -39,6 +40,7 @@ struct TrendsView: View {
                         LedgerRule()
                         workoutsCard
                     }
+                    WeeklyReviewEntry()
                 }
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.top, Theme.Spacing.xs)
@@ -240,6 +242,7 @@ struct TrendsView: View {
         case .strain(let r): StrainView(initialRange: r)
         case .steps(let r): StepsView(initialRange: r)
         case .workouts(let r): WorkoutsView(initialRange: r)
+        case .weekly: WeeklyView()
         }
     }
 
