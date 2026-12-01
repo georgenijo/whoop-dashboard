@@ -12,8 +12,15 @@ final class RecoveryOutlookService {
     }
 }
 
-/// How a fetch result changes the outlook on screen.
-enum RecoveryOutlookUpdate {
+/// The outlook on screen and how fetch results change it. Requests may
+/// overlap (range change, refresh, foreground, day change), so each carries
+/// the generation `begin()` gave it:
+/// - a server answer (feature off, or an outlook) commits when it is newer
+///   than the last committed answer, even if a later request is still out;
+/// - a failure never restores or keeps an answer the server has replaced; it
+///   only expires an outlook computed on an earlier day, whose "tomorrow" is
+///   now wrong.
+struct RecoveryOutlookUpdate: Equatable {
     enum Result: Equatable {
         /// The server has the feature off.
         case disabled
@@ -22,13 +29,23 @@ enum RecoveryOutlookUpdate {
         case failed
     }
 
-    /// Flag off always hides the card. A failed fetch keeps the last outlook
-    /// unless it was computed on an earlier day, when its "tomorrow" is wrong.
-    static func next(current: RecoveryOutlook?, result: Result, today: String) -> RecoveryOutlook? {
+    private(set) var outlook: RecoveryOutlook?
+    private var issued = 0
+    private var committed = 0
+
+    mutating func begin() -> Int {
+        issued += 1
+        return issued
+    }
+
+    mutating func apply(_ result: Result, generation: Int, today: String) {
         switch result {
-        case .disabled: return nil
-        case .loaded(let outlook): return outlook
-        case .failed: return current.flatMap { isStale($0, today: today) ? nil : $0 }
+        case .failed:
+            if let outlook, Self.isStale(outlook, today: today) { self.outlook = nil }
+        case .disabled, .loaded:
+            guard generation > committed else { return }
+            committed = generation
+            if case .loaded(let fresh) = result { outlook = fresh } else { outlook = nil }
         }
     }
 

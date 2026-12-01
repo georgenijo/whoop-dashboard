@@ -117,38 +117,71 @@ final class RecoveryOutlookTests: XCTestCase {
         XCTAssertEqual(RecoveryOutlookFormat.fraction(130), 1)
     }
 
-    // MARK: Update rules (flag off, failures, day rollover)
+    // MARK: Update rules (flag off, overlap, failures, day rollover)
+
+    private let day = "2026-11-30"
 
     func testFlagOffAlwaysHidesTheCard() throws {
-        let current = RecoveryOutlook.ok(try ready())
-        XCTAssertNil(RecoveryOutlookUpdate.next(current: current, result: .disabled, today: "2026-11-30"))
+        var state = RecoveryOutlookUpdate()
+        state.apply(.loaded(.ok(try ready())), generation: state.begin(), today: day)
+        XCTAssertNotNil(state.outlook)
+        state.apply(.disabled, generation: state.begin(), today: day)
+        XCTAssertNil(state.outlook)
     }
 
-    func testFlagOffAfterAFailedRecoveryLoadStillHides() throws {
-        // The outlook commits on its own; a Recovery 500 in the same refresh
-        // must not keep a card the server has just switched off.
-        var shown: RecoveryOutlook? = .ok(try ready())
-        shown = RecoveryOutlookUpdate.next(current: shown, result: .disabled, today: "2026-11-30")
-        XCTAssertNil(shown)
+    func testOverlappingFlagOffThenNewerFailureStaysHidden() throws {
+        // Foreground starts A, pull-to-refresh starts B; A answers "off",
+        // then B times out. The card must stay hidden.
+        var state = RecoveryOutlookUpdate()
+        state.apply(.loaded(.ok(try ready())), generation: state.begin(), today: day)
+        let a = state.begin()
+        let b = state.begin()
+        state.apply(.disabled, generation: a, today: day)
+        XCTAssertNil(state.outlook)
+        state.apply(.failed, generation: b, today: day)
+        XCTAssertNil(state.outlook)
     }
 
-    func testLoadedReplacesAndFailureKeepsSameDayOutlook() throws {
+    func testOlderAnswerArrivingLateDoesNotOverwriteNewer() throws {
+        var state = RecoveryOutlookUpdate()
+        let a = state.begin()
+        let b = state.begin()
+        state.apply(.disabled, generation: b, today: day)
+        state.apply(.loaded(.ok(try ready())), generation: a, today: day)
+        XCTAssertNil(state.outlook)
+    }
+
+    func testFailureKeepsSameDayOutlookAndNeverInventsOne() throws {
+        var state = RecoveryOutlookUpdate()
+        state.apply(.failed, generation: state.begin(), today: day)
+        XCTAssertNil(state.outlook)
         let fresh = RecoveryOutlook.ok(try ready())
-        XCTAssertEqual(RecoveryOutlookUpdate.next(current: nil, result: .loaded(fresh), today: "2026-11-30"), fresh)
-        XCTAssertEqual(RecoveryOutlookUpdate.next(current: fresh, result: .failed, today: "2026-11-30"), fresh)
-        XCTAssertNil(RecoveryOutlookUpdate.next(current: nil, result: .failed, today: "2026-11-30"))
+        state.apply(.loaded(fresh), generation: state.begin(), today: day)
+        state.apply(.failed, generation: state.begin(), today: day)
+        XCTAssertEqual(state.outlook, fresh)
     }
 
     func testFailureAfterMidnightExpiresYesterdaysOutlook() throws {
-        let old = RecoveryOutlook.ok(try ready()) // computed for 2026-11-30
-        XCTAssertTrue(RecoveryOutlookUpdate.isStale(old, today: "2026-12-01"))
-        XCTAssertNil(RecoveryOutlookUpdate.next(current: old, result: .failed, today: "2026-12-01"))
-        let insufficient = RecoveryOutlook.insufficient(scoredDays: 3, minDays: 14)
-        XCTAssertFalse(RecoveryOutlookUpdate.isStale(insufficient, today: "2026-12-01"))
+        var state = RecoveryOutlookUpdate()
+        state.apply(.loaded(.ok(try ready())), generation: state.begin(), today: day) // computed for 2026-11-30
+        state.apply(.failed, generation: state.begin(), today: "2026-12-01")
+        XCTAssertNil(state.outlook)
+        XCTAssertFalse(RecoveryOutlookUpdate.isStale(.insufficient(scoredDays: 3, minDays: 14), today: "2026-12-01"))
     }
 
-    func testFlatFullBandStaysOnTrack() {
-        let span = RecoveryOutlookFormat.barSpan(.init(low: 100, high: 100, median: 100, n: 5, basis: "sleep", confidence: "low"))
-        XCTAssertLessThanOrEqual(span.upperBound, 1)
+    func testBarFillNeverLeavesTheTrack() {
+        func band(_ low: Int, _ high: Int) -> RecoveryOutlook.Band {
+            .init(low: low, high: high, median: low, n: 5, basis: "sleep", confidence: "low")
+        }
+        let w: CGFloat = 200
+        for (low, high) in [(100, 100), (0, 0), (99, 100), (0, 100), (40, 60)] {
+            let fill = RecoveryOutlookFormat.barFill(band(low, high), width: w)
+            XCTAssertGreaterThanOrEqual(fill.x, 0)
+            XCTAssertGreaterThanOrEqual(fill.width, 2)
+            XCTAssertLessThanOrEqual(fill.x + fill.width, w)
+        }
+        XCTAssertEqual(RecoveryOutlookFormat.barFill(band(100, 100), width: w).x, 198)
+        XCTAssertEqual(RecoveryOutlookFormat.barFill(band(20, 80), width: w).x, 40)
+        XCTAssertEqual(RecoveryOutlookFormat.barFill(band(20, 80), width: w).width, 120, accuracy: 1e-9)
     }
 }

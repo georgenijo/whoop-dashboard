@@ -13,10 +13,8 @@ struct RecoveryView: View {
     /// A fixed 30-day payload for the baseline, fetched only when the range
     /// picker is narrower than 30 days; the baseline never follows the picker.
     @State private var baseline: RecoveryPayload?
-    /// Tomorrow's outlook; nil while loading, on error, or when the server flag is off.
-    @State private var outlook: RecoveryOutlook?
-    /// Only the newest outlook request may commit.
-    @State private var outlookGeneration = 0
+    /// Tomorrow's outlook; hidden until loaded, on error, or when the server flag is off.
+    @State private var outlookState = RecoveryOutlookUpdate()
     @Environment(\.scenePhase) private var scenePhase
     private let focus: Focus
 
@@ -46,8 +44,12 @@ struct RecoveryView: View {
             .task(id: range) { await reload() }
             .refreshable { await reload() }
             // "Tomorrow" moves at midnight: re-check the outlook on every foreground.
+            // and at midnight while the screen stays open.
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await loadOutlook() } }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+                Task { await loadOutlook() }
             }
     }
 
@@ -76,7 +78,7 @@ struct RecoveryView: View {
                                 factors: RecoveryLogic.factors(payload, baseline: RecoveryLogic.baselinePayload(rangeDays: state.loadedRange?.days, current: payload, fetched: baseline)),
                                 embedded: true)
                         }
-                        if let outlook {
+                        if let outlook = outlookState.outlook {
                             RecoveryOutlookCardView(outlook: outlook)
                         }
                     } trailing: {
@@ -127,8 +129,7 @@ struct RecoveryView: View {
     /// foreground so the card shows whenever the server flag is on.
     @MainActor
     private func loadOutlook() async {
-        outlookGeneration += 1
-        let generation = outlookGeneration
+        let generation = outlookState.begin()
         let result: RecoveryOutlookUpdate.Result
         do {
             result = try await RecoveryOutlookService(api: api).load().map { .loaded($0) } ?? .disabled
@@ -136,8 +137,7 @@ struct RecoveryView: View {
             if Task.isCancelled { return }
             result = .failed
         }
-        guard generation == outlookGeneration else { return }
-        outlook = RecoveryOutlookUpdate.next(current: outlook, result: result, today: ChartDate.key(Date()))
+        outlookState.apply(result, generation: generation, today: ChartDate.key(Date()))
     }
 
     @MainActor

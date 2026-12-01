@@ -197,16 +197,15 @@ private struct OutlookBandBar: View {
 
     var body: some View {
         let color = RecoveryZone(score: Double(band.median)).color
-        let span = RecoveryOutlookFormat.barSpan(band)
         GeometryReader { geo in
             let w = geo.size.width
             ZStack(alignment: .leading) {
                 Rectangle().fill(Theme.Palette.borderSubtle)
                     .frame(height: 8)
-                let fill = min(w, max(2, w * (span.upperBound - span.lowerBound)))
+                let fill = RecoveryOutlookFormat.barFill(band, width: w)
                 Rectangle().fill(color.opacity(0.55))
-                    .frame(width: fill, height: 8)
-                    .offset(x: min(w * span.lowerBound, w - fill))
+                    .frame(width: fill.width, height: 8)
+                    .offset(x: fill.x)
                 Rectangle().fill(color)
                     .frame(width: 2, height: 12)
                     .offset(x: min(w - 2, max(0, w * RecoveryOutlookFormat.fraction(band.median) - 1)))
@@ -287,5 +286,14 @@ enum RecoveryOutlookFormat {
         let lo = fraction(band.low)
         let hi = max(fraction(band.high), min(1, lo + 0.01))
         return lo ... max(lo, hi)
+    }
+
+    /// Shaded rectangle on a track `width` points wide: at least 2 pt, never
+    /// past either end (a flat 100% band sits flush with the right edge).
+    static func barFill(_ band: RecoveryOutlook.Band, width: CGFloat) -> (x: CGFloat, width: CGFloat) {
+        guard width > 0 else { return (0, 0) }
+        let span = barSpan(band)
+        let fill = min(width, max(2, width * (span.upperBound - span.lowerBound)))
+        return (max(0, min(width * span.lowerBound, width - fill)), fill)
     }
 }
