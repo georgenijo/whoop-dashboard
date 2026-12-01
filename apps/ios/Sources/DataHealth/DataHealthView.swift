@@ -38,6 +38,9 @@ struct DataHealthView: View {
             TrendsDetailLoading(titles: ["Data health", "Coverage", "What missing data affects"])
         case .failed(let message):
             TrendsDetailError(title: "Data health", message: message) { Task { await load() } }
+        case .loaded(let p) where p.window != window:
+            // The picker moved; never show one window's numbers under another.
+            TrendsDetailLoading(titles: ["Data health", "Coverage", "What missing data affects"])
         case .loaded(let p):
             ScrollView {
                 // Inner display: the summary and per-day coverage on one side
@@ -79,14 +82,19 @@ struct DataHealthView: View {
         if case .failed = phase { phase = .loading }
         do {
             let payload = try await DataHealthService(api: api).load(window: requested)
-            guard mine == generation else { return }
+            guard mine == generation, !Task.isCancelled, requested == window else { return }
             phase = .loaded(payload)
             refreshFailed = false
         } catch {
-            guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error) else { return }
-            // Keep data only for a same-window refresh failure; a failed window
-            // change shows Retry so the screen never mislabels a window.
-            if let current = phase.value, current.window == requested {
+            guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error),
+                  requested == window else { return }
+            // Feature switched off while open: drop the data rather than keep a
+            // report the server no longer serves. Otherwise keep data only for a
+            // same-window refresh failure, so a window is never mislabelled.
+            if DataHealthLogic.isFeatureOff(error) {
+                refreshFailed = false
+                phase = .failed(DataHealthLogic.describe(error))
+            } else if let current = phase.value, current.window == requested {
                 refreshFailed = true
             } else {
                 phase = .failed(DataHealthLogic.describe(error))
