@@ -1,4 +1,5 @@
 import "server-only";
+import { isFeatureEnabled } from "@/lib/feature-flags";
 
 /**
  * `SIMILAR_WORKOUTS=1` turns on the "Compare with similar workouts" card on
@@ -6,5 +7,5 @@ import "server-only";
  * else (unset, "0", "true") is off: no extra reads, identical output.
  */
 export function isSimilarWorkoutsEnabled(): boolean {
-  return process.env.SIMILAR_WORKOUTS === "1";
+  return isFeatureEnabled("SIMILAR_WORKOUTS");
 }

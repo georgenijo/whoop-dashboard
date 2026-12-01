@@ -63,6 +63,9 @@ struct TrendsView: View {
             .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
                 Task { await loadAll() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
+                Task { await loadAll() }
+            }
             .safeAreaInset(edge: .bottom) {
                 if [recovery.refreshError, sleep.refreshError, strain.refreshError, steps.refreshError, workouts.refreshError].contains(where: { $0 != nil }) {
                     Label("Refresh failed. Showing previously loaded readings.", systemImage: "wifi.exclamationmark")

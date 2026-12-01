@@ -1,4 +1,5 @@
 import "server-only";
+import { isFeatureEnabled } from "@/lib/feature-flags";
 
 /**
  * `CHART_MARKERS=1` overlays workout / high-strain / journal / big-drop event
@@ -7,5 +8,5 @@ import "server-only";
  * render byte-identical markup.
  */
 export function isChartMarkersEnabled(): boolean {
-  return process.env.CHART_MARKERS === "1";
+  return isFeatureEnabled("CHART_MARKERS");
 }

@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-11-30: Feature flags get admin-only runtime overrides in app_settings
+
+**Decision:** User-facing feature flags (the registry in `apps/web/src/lib/feature-flags.ts`: the page/card gates such as `TRAINING_LOAD`, `RECOVERY_OUTLOOK`, `DATA_EXPORT`, `COMMAND_PALETTE`) keep their env var as the default, and the admin account can store an override in `app_settings` (`feature_flag:<ENV_VAR>` = `1`/`0`) from Settings → Features on web and iOS. Reset deletes the row. The admin gate is the existing `ADMIN_APPLE_SUB` identity check, fail-closed; `/api/feature-flags` answers 404 to everyone else and is not auth-exempt. Operational switches (`ENABLE_PUSH_DEBUG`, `COACH_HONO_API`, `COACH_KEY_PROBE`, `COACH_CURSOR_TRANSPORT`, `WHOOP_REAUTH_PUSH`, `COACH_FAILURE_ALERTS`, ...) stay env-only.
+
+**Rationale:** Flipping a product flag used to mean editing the root-owned systemd override and restarting the service. Overrides are global (one deployment, one operator), so a key/value row is enough; the read is one primary-key lookup on the shared read-only handle per gate call. Pure analytics modules keep their env-only `is…Enabled(env)` helpers; server call sites gate on `isFeatureEnabled(...)` so those modules stay DB-free.
+
+**Status:** active
+
+**References:** `apps/web/src/lib/feature-flags.ts`, `apps/web/src/lib/db/feature-flags.ts`, `apps/web/src/app/api/feature-flags/route.ts`, `apps/ios/Sources/FeatureFlags.swift`
+
+---
+
 ## 2026-11-30: Open-Meteo is the first non-health data source; cached per location, not per user
 
 **Decision:** The Environment page (`ENVIRONMENT_PAGE=1`) pulls weather, daylight and air quality from Open-Meteo, a keyless public API, into a new `environment_daily` table keyed by `(location_key, date)` with no `user_id`. The joins to Whoop data happen at read time over the usual `forUser` reads. The only location is Norwood, MA, fixed in code (`NORWOOD_MA`). Refreshes run in `after()` behind an `app_settings` cooldown and a setting lock, so a page view never waits on a third-party request.

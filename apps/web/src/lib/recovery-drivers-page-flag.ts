@@ -1,3 +1,5 @@
+import { isFeatureEnabled } from "@/lib/feature-flags";
+
 /**
  * Server-side gate for the Recovery drivers page (`/recovery/drivers`). Off
  * unless `RECOVERY_DRIVERS_PAGE=1`; read per call so tests (and a restart with
@@ -8,5 +10,5 @@
  * every dashboard page.
  */
 export function isRecoveryDriversPageEnabled(): boolean {
-  return process.env.RECOVERY_DRIVERS_PAGE === "1";
+  return isFeatureEnabled("RECOVERY_DRIVERS_PAGE");
 }
