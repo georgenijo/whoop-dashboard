@@ -31,9 +31,9 @@ struct TrainingLoadView: View {
                 // Inner display: today's balance beside the trend and projection.
                 FoldColumns {
                     TrainingLoadHeroCard(payload: payload)
-                    TrainingLoadProjectionCard(payload: payload)
-                } trailing: {
                     TrainingLoadChartCard(payload: payload)
+                } trailing: {
+                    TrainingLoadProjectionCard(payload: payload)
                     Text("Ratio = mean daily strain over the last \(payload.acuteWindowDays) days ÷ mean over the last \(payload.chronicWindowDays) days, counting only days with strain data. A training-balance guide, not medical advice.")
                         .font(Theme.FontStyle.sans(13))
                         .foregroundStyle(Theme.Palette.fg3)
@@ -58,7 +58,7 @@ struct TrainingLoadView: View {
         } catch {
             guard generation == loadGeneration, !Task.isCancelled, !APIError.isCancellation(error) else { return }
             // Keep data on a failed refresh; only an empty screen shows the error.
-            if phase.value == nil { phase = .failed(TrendsLoadError.describe(error)) }
+            if phase.value == nil { phase = .failed(TrainingLoadLogic.describe(error)) }
         }
     }
 }
@@ -171,6 +171,11 @@ private struct TrainingLoadRatioChart: View {
                     }
                 }
             }
+            if let last {
+                RuleMark(x: .value("Today", last))
+                    .foregroundStyle(Theme.Palette.fg3.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            }
             RuleMark(y: .value("Balanced", 1.0))
                 .foregroundStyle(Theme.Palette.fg3.opacity(0.6))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -180,7 +185,7 @@ private struct TrainingLoadRatioChart: View {
                              series: .value("Run", p.segment))
                         .foregroundStyle(Theme.Palette.recovery)
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .interpolationMethod(.monotone)
+                        .interpolationMethod(.linear)
                 }
             }
         }
@@ -196,10 +201,11 @@ private struct TrainingLoadRatioChart: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: 21)) { value in
+            AxisMarks(values: TrainingLoadLogic.axisDates(payload.series).compactMap(ChartDate.parse)) { value in
                 AxisValueLabel {
                     if let d = value.as(Date.self) {
-                        Text(TrainingLoadLogic.shortDate(ChartDate.key(d))).font(Theme.FontStyle.mono(11))
+                        Text(TrainingLoadLogic.axisLabel(ChartDate.key(d), today: payload.today))
+                            .font(Theme.FontStyle.mono(11))
                     }
                 }
             }
@@ -237,20 +243,23 @@ private struct TrainingLoadProjectionCard: View {
 
 /// Trends hub entry. Renders nothing until the first load answers and stays
 /// hidden when the server reports the feature off (404), so a flag-off server
-/// never flashes a card. Other failures show a retryable card.
+/// never flashes a card. Other failures show a retryable card. The load is
+/// attached to an always-present container: a modifier on an empty `Group`
+/// would never run, and on a two-child `Group` it would run twice.
 struct TrainingLoadHubEntry: View {
     @Environment(\.api) private var api
     @State private var state: EntryState = .pending
+    @State private var generation = 0
 
     enum EntryState {
         case pending, hidden, failed(String), loaded(TrainingLoadPayload)
     }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             switch state {
             case .pending, .hidden:
-                EmptyView()
+                Color.clear.frame(height: 0)
             case .failed(let message):
                 LedgerRule()
                 TrendsErrorCard(title: "Training load", message: message, embedded: true) {
@@ -284,10 +293,14 @@ struct TrainingLoadHubEntry: View {
 
     @MainActor
     private func load() async {
+        generation += 1
+        let mine = generation
         do {
-            state = .loaded(try await TrainingLoadService(api: api).load())
+            let payload = try await TrainingLoadService(api: api).load()
+            guard mine == generation else { return }
+            state = .loaded(payload)
         } catch {
-            guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
+            guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error) else { return }
             if TrainingLoadLogic.isFeatureOff(error) {
                 state = .hidden
             } else if case .loaded = state {

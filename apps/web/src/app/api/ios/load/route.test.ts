@@ -16,14 +16,28 @@ const requireAuth = vi.fn(async () => {
 });
 vi.mock("@/lib/auth", () => ({ requireAuth: () => requireAuth() }));
 
+// Spies that pass through to the real DB helpers, so the flag-off test can
+// prove the route never reaches them and the 200 test proves it does.
+const dbSpies = vi.hoisted(() => ({ getStrainRange: vi.fn(), getUserSettings: vi.fn() }));
+vi.mock("@/lib/db", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/db")>();
+  dbSpies.getStrainRange.mockImplementation(real.getStrainRange);
+  dbSpies.getUserSettings.mockImplementation(real.getUserSettings);
+  return { ...real, getStrainRange: dbSpies.getStrainRange, getUserSettings: dbSpies.getUserSettings };
+});
+
 const testDb = initIosTestDb("ios-load-db");
+
+// Pinned clock (Date only) so a run across UTC midnight can't split "today"
+// between the fixtures and the route.
+const NOW = new Date("2026-11-27T12:00:00Z");
 
 type RouteModule = typeof import("./route");
 let route: RouteModule;
 
 /** No user_settings row → the route dates "today" in UTC. */
 function utcDay(offset: number): string {
-  return new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  return new Date(NOW.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
 }
 
 beforeAll(async () => {
@@ -36,11 +50,16 @@ beforeAll(async () => {
 beforeEach(() => {
   authShouldReject = false;
   requireAuth.mockClear();
+  dbSpies.getStrainRange.mockClear();
+  dbSpies.getUserSettings.mockClear();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   testDb.reset();
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 afterAll(() => {
@@ -52,13 +71,11 @@ describe("GET /api/ios/load", () => {
     "404s with TRAINING_LOAD=%s before auth or any DB read",
     async (v) => {
       vi.stubEnv("TRAINING_LOAD", v as string);
-      const db = await import("@/lib/db");
-      const strainSpy = vi.spyOn(db, "getStrainRange");
       const res = await route.GET(makeIosRequest("/api/ios/load"));
       expect(res.status).toBe(404);
       expect(requireAuth).not.toHaveBeenCalled();
-      expect(strainSpy).not.toHaveBeenCalled();
-      strainSpy.mockRestore();
+      expect(dbSpies.getUserSettings).not.toHaveBeenCalled();
+      expect(dbSpies.getStrainRange).not.toHaveBeenCalled();
     },
   );
 
@@ -76,6 +93,9 @@ describe("GET /api/ios/load", () => {
     const res = await route.GET(makeIosRequest("/api/ios/load"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, any>;
+    // The same window the web page reads: 84 chart days + 27-day lookback.
+    expect(dbSpies.getUserSettings).toHaveBeenCalledWith(1);
+    expect(dbSpies.getStrainRange).toHaveBeenCalledWith(1, utcDay(-110), utcDay(0));
 
     expect(body.today).toBe(utcDay(0));
     expect(body.acute_window_days).toBe(7);

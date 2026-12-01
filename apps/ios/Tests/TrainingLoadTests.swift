@@ -104,6 +104,23 @@ final class TrainingLoadTests: XCTestCase {
         XCTAssertEqual(line.map(\.segment), [0])
     }
 
+    func testHubPointsKeepRealRatio() {
+        let pts = TrainingLoadLogic.trendPoints([point("2026-11-01", ratio: 2.4), point("2026-11-02", status: "sparse")])
+        XCTAssertEqual(pts.map(\.raw), [2.4, nil])
+    }
+
+    func testAxisMatchesWebTicks() {
+        let series = (0 ..< 84).map { i in
+            point(ChartDate.key(Calendar.current.date(byAdding: .day, value: i, to: ChartDate.parse("2026-09-04")!)!))
+        }
+        XCTAssertEqual(TrainingLoadLogic.axisDates(series),
+                       [series[0].date, series[21].date, series[42].date, series[63].date, series[83].date])
+        XCTAssertEqual(TrainingLoadLogic.axisDates([point("2026-11-01")]), ["2026-11-01"])
+        XCTAssertEqual(TrainingLoadLogic.axisDates([]), [])
+        XCTAssertEqual(TrainingLoadLogic.axisLabel("2026-11-27", today: "2026-11-27"), "Today")
+        XCTAssertEqual(TrainingLoadLogic.axisLabel("2026-11-01", today: "2026-11-27"), "Nov 1")
+    }
+
     // MARK: Entry visibility
 
     func testOnly404HidesEntry() {
@@ -111,5 +128,7 @@ final class TrainingLoadTests: XCTestCase {
         XCTAssertFalse(TrainingLoadLogic.isFeatureOff(APIError.serverError(500)))
         XCTAssertFalse(TrainingLoadLogic.isFeatureOff(APIError.unauthorized))
         XCTAssertFalse(TrainingLoadLogic.isFeatureOff(URLError(.timedOut)))
+        XCTAssertEqual(TrainingLoadLogic.describe(APIError.serverError(404)), "Training load isn't available right now.")
+        XCTAssertEqual(TrainingLoadLogic.describe(APIError.serverError(500)), "The server had a problem (500).")
     }
 }

@@ -12,6 +12,10 @@ enum TrainingLoadLogic {
         return false
     }
 
+    static func describe(_ error: Error) -> String {
+        isFeatureOff(error) ? "Training load isn't available right now." : TrendsLoadError.describe(error)
+    }
+
     static func ratio(_ value: Double?) -> String {
         guard let value else { return "—" }
         return String(format: "%.2f", value)
@@ -112,9 +116,24 @@ enum TrainingLoadLogic {
         return out
     }
 
-    /// The series as hub-chart points (ratio as `raw`).
+    /// The series as hub-chart points (ratio as `raw`, unclamped so the
+    /// headline and VoiceOver read the real value; the chart's y-domain caps it).
     static func trendPoints(_ series: [TrainingLoadPayload.Point]) -> [TrendPoint] {
-        series.map { TrendPoint(date: $0.date, raw: $0.ratio.map(plotted), ma7: nil, ma30: nil) }
+        series.map { TrendPoint(date: $0.date, raw: $0.ratio, ma7: nil, ma30: nil) }
+    }
+
+    /// Axis ticks at the same indices as the web chart (0, 21, 42, 63, last).
+    static func axisDates(_ series: [TrainingLoadPayload.Point]) -> [String] {
+        guard !series.isEmpty else { return [] }
+        var seen = Set<Int>()
+        return [0, 21, 42, 63, series.count - 1]
+            .filter { $0 < series.count && seen.insert($0).inserted }
+            .map { series[$0].date }
+    }
+
+    /// "Today" for the last tick, "Nov 28" otherwise.
+    static func axisLabel(_ key: String, today: String) -> String {
+        key == today ? "Today" : shortDate(key)
     }
 
     /// "Nov 28" for a `YYYY-MM-DD` key.
