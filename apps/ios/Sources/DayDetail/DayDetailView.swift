@@ -87,9 +87,9 @@ struct DayDetailView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if let anchor, let today = payload?.today {
-                let prev = DayDetailFormat.addDays(anchor, -1)
-                let next = DayDetailFormat.nextDay(after: anchor, today: today)
+            if let current = anchor, let today = payload?.today {
+                let prev = DayDetailFormat.addDays(current, -1)
+                let next = DayDetailFormat.nextDay(after: current, today: today)
                 Button {
                     go(to: prev)
                 } label: {
@@ -108,8 +108,8 @@ struct DayDetailView: View {
 
                 if let picker = payload?.pickerDates, !picker.isEmpty {
                     Menu {
-                        Picker("Jump to a day with data", selection: Binding(
-                            get: { anchor },
+                        Picker("Jump to a day with data", selection: Binding<String>(
+                            get: { current },
                             set: { go(to: $0) }
                         )) {
                             ForEach(picker, id: \.self) { d in
@@ -144,6 +144,9 @@ struct DayDetailView: View {
         let generation = loadGeneration
         let requested = date
         loading = true
+        // A new request supersedes the last failure; it reappears only if
+        // this one fails too, so a stale Retry can't double-fire.
+        failure = nil
         do {
             let day = try await DayDetailService(api: api).load(date: requested)
             guard generation == loadGeneration else { return }

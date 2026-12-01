@@ -17,6 +17,10 @@ final class DayDetailTests: XCTestCase {
         XCTAssertEqual(DayDetailFormat.fixed(61.6), "62")
         XCTAssertEqual(DayDetailFormat.fixed(14.25, digits: 1, unit: "%"), "14.3%")
         XCTAssertEqual(DayDetailFormat.fixed(-0.5), "-1")
+        // Web toFixed parity: decided on the stored double, not a scaled copy.
+        XCTAssertEqual(DayDetailFormat.fixed(13.95, digits: 1), "13.9")
+        XCTAssertEqual(DayDetailFormat.fixed(96.5), "97")
+        XCTAssertEqual(DayDetailFormat.fixed(1.005, digits: 2), "1.00")
         XCTAssertEqual(DayDetailFormat.fixed(.nan), "—")
     }
 

@@ -261,16 +261,20 @@ struct TrendsView: View {
         async let st: Void = load(.strain, $strain, range: range) { try await StrainService(api: api).load(range: $0) }
         async let sp: Void = load(.steps, $steps, range: range) { try await StepsService(api: api).load(range: $0) }
         async let w: Void = load(.workouts, $workouts, range: range) { try await WorkoutsService(api: api).load(range: $0) }
+        async let d: Void = probeDayDetail()
+        _ = await (r, s, st, sp, w, d)
+    }
+
+    /// A 404 (flag off) hides the Day detail entry; any other failure keeps
+    /// it as it was. Main-actor isolated and generation-guarded so only the
+    /// newest probe commits when refreshes overlap.
+    @MainActor
+    private func probeDayDetail() async {
         dayProbeGeneration += 1
-        let probeGeneration = dayProbeGeneration
-        async let d = DayDetailService(api: api).probe()
-        _ = await (r, s, st, sp, w)
-        // A 404 (flag off) hides the entry; any other failure keeps it as it
-        // was. Only the newest probe may commit, so overlapping refreshes
-        // can't restore a hidden entry or hide a live one.
+        let generation = dayProbeGeneration
         do {
-            let probed = try await d
-            if probeGeneration == dayProbeGeneration { dayToday = probed }
+            let probed = try await DayDetailService(api: api).probe()
+            if generation == dayProbeGeneration { dayToday = probed }
         } catch {}
     }
 

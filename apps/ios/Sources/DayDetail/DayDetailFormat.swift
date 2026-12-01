@@ -20,11 +20,20 @@ enum DayDetailFormat {
     /// `value` with `digits` decimals plus `unit`, or a dash when missing.
     static func fixed(_ value: Double?, digits: Int = 0, unit: String = "") -> String {
         guard let value, value.isFinite else { return dash }
-        // Round half away from zero first, like the web's `toFixed` on exact
-        // ties (14.25 → "14.3"); `String(format:)` alone rounds half to even.
-        let scale = pow(10, Double(digits))
-        let rounded = (value * scale).rounded(.toNearestOrAwayFromZero) / scale
-        return String(format: "%.\(digits)f", rounded) + unit
+        return toFixed(value, digits) + unit
+    }
+
+    /// JS `Number.prototype.toFixed`: decide on the stored double's own
+    /// decimal digits, rounding a true tie away from zero. 14.25 is exactly
+    /// representable → "14.3"; 13.95 is stored as 13.9499… → "13.9".
+    /// (`String(format:)` alone rounds ties to even; scaling first creates
+    /// false ties.) 17 significant digits pin down the exact double.
+    static func toFixed(_ value: Double, _ digits: Int) -> String {
+        guard var exact = Decimal(string: String(format: "%.17g", value), locale: Locale(identifier: "en_US_POSIX"))
+        else { return String(format: "%.\(digits)f", value) }
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &exact, digits, .plain)
+        return String(format: "%.\(digits)f", NSDecimalNumber(decimal: rounded).doubleValue)
     }
 
     /// Shift a `YYYY-MM-DD` key by whole calendar days (UTC math, DST-proof,
