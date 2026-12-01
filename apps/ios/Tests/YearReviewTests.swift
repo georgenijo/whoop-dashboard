@@ -66,6 +66,20 @@ final class YearReviewTests: XCTestCase {
         XCTAssertEqual(YearReviewFormat.consistencyTrend(nil), "not enough nights for a trend")
     }
 
+    func testConsistencyTrendRoundsLikeWeb() {
+        let t = YearReviewPayload.ConsistencyTrend(from: .init(label: "January", value: 70),
+                                                   to: .init(label: "June", value: 64.5), delta: -5.5)
+        XCTAssertEqual(YearReviewFormat.consistencyTrend(t), "−5 pts Jan → Jun")
+    }
+
+    func testFailureBanner() {
+        XCTAssertEqual(YearReviewFormat.failureBanner(requested: 2024, shown: 2025), "Couldn't load 2024. Showing 2025.")
+        XCTAssertEqual(YearReviewFormat.failureBanner(requested: nil, shown: 2025),
+                       "Refresh failed. Showing previously loaded readings.")
+        XCTAssertEqual(YearReviewFormat.failureBanner(requested: 2025, shown: 2025),
+                       "Refresh failed. Showing previously loaded readings.")
+    }
+
     func testYearPickerBounds() throws {
         let r = try decode()
         XCTAssertEqual(YearReviewFormat.previousYear(r), 2024)

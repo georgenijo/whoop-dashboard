@@ -7,6 +7,9 @@ import SwiftUI
 struct YearReviewHubEntry: View {
     @Environment(\.api) private var api
     @State private var review: YearReviewPayload?
+    /// Only the newest probe may commit, so a slow 200 can't restore the card
+    /// after a newer 404.
+    @State private var generation = 0
 
     var body: some View {
         Group {
@@ -37,6 +40,12 @@ struct YearReviewHubEntry: View {
                 .buttonStyle(TrendsCardPressStyle())
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Opens details")
+            } else {
+                // A concrete zero-height view so `.task` always has something
+                // to attach to before the first probe answers.
+                Color.clear
+                    .frame(height: 0)
+                    .accessibilityHidden(true)
             }
         }
         .task { await probe() }
@@ -47,10 +56,14 @@ struct YearReviewHubEntry: View {
 
     @MainActor
     private func probe() async {
+        generation += 1
+        let mine = generation
         do {
-            review = try await YearReviewService(api: api).load(year: nil)
+            let payload = try await YearReviewService(api: api).load(year: nil)
+            guard mine == generation else { return }
+            review = payload
         } catch {
-            guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
+            guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error) else { return }
             // Feature off: hide. Other failures keep whatever was last shown.
             if YearReviewService.isDisabled(error) { review = nil }
         }

@@ -9,6 +9,9 @@ struct YearReviewView: View {
     @State private var year: Int?
     @State private var phase: Phase
     @State private var loadGeneration = 0
+    /// A failed refresh or year change while a review is on screen: the
+    /// review and picker stay, the year snaps back, and this banner says why.
+    @State private var loadError: String?
 
     enum Phase {
         case loading
@@ -41,6 +44,16 @@ struct YearReviewView: View {
                 await load()
             }
             .refreshable { await load() }
+            .safeAreaInset(edge: .bottom) {
+                if let loadError {
+                    Label(loadError, systemImage: "wifi.exclamationmark")
+                        .font(Theme.FontStyle.sans(13))
+                        .foregroundStyle(Theme.Palette.warning)
+                        .padding(Theme.Spacing.sm)
+                        .frame(maxWidth: .infinity)
+                        .background(Theme.Palette.bg2)
+                }
+            }
     }
 
     @ViewBuilder
@@ -112,18 +125,27 @@ struct YearReviewView: View {
         loadGeneration += 1
         let generation = loadGeneration
         let requested = year
-        if case .loaded(let r) = phase, r.year == requested {
-            // Same-year refresh: keep the readings on screen.
-        } else {
-            phase = .loading
-        }
+        // Keep whatever review is on screen while the next one loads, so the
+        // picker never disappears mid-request.
+        let shown: YearReviewPayload? = if case .loaded(let r) = phase { r } else { nil }
+        if shown == nil { phase = .loading }
         do {
             let payload = try await YearReviewService(api: api).load(year: requested)
             guard generation == loadGeneration else { return }
+            loadError = nil
             withAnimation(.snappy) { phase = .loaded(payload) }
         } catch {
             guard generation == loadGeneration, !Task.isCancelled, !APIError.isCancellation(error) else { return }
-            phase = YearReviewService.isDisabled(error) ? .disabled : .failed(TrendsLoadError.describe(error))
+            if YearReviewService.isDisabled(error) {
+                phase = .disabled
+            } else if let shown {
+                // Snap the picker back to the year actually on screen; the
+                // `.task(id:)` skip sees it already loaded and does nothing.
+                year = shown.year
+                loadError = YearReviewFormat.failureBanner(requested: requested, shown: shown.year)
+            } else {
+                phase = .failed(TrendsLoadError.describe(error))
+            }
         }
     }
 }

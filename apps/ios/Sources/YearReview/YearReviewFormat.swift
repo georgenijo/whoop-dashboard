@@ -48,7 +48,9 @@ enum YearReviewFormat {
     static func consistencyTrend(_ t: YearReviewPayload.ConsistencyTrend?) -> String {
         guard let t else { return "not enough nights for a trend" }
         let sign = t.delta >= 0 ? "+" : "−"
-        let pts = Int(abs(t.delta).rounded())
+        // JS Math.round (half toward +∞) on the signed delta, then abs — the
+        // web's order, so −5.5 reads "−5 pts" on both clients.
+        let pts = Int(abs((t.delta + 0.5).rounded(.down)))
         return "\(sign)\(pts) pts \(t.from.label.prefix(3)) → \(t.to.label.prefix(3))"
     }
 
@@ -70,6 +72,12 @@ enum YearReviewFormat {
     static func selectableYears(_ r: YearReviewPayload) -> [Int] {
         guard r.currentYear >= r.minYear else { return [r.year] }
         return Array((r.minYear...r.currentYear).reversed())
+    }
+
+    /// Banner for a failed load while `shown` stays on screen.
+    static func failureBanner(requested: Int?, shown: Int) -> String {
+        guard let requested, requested != shown else { return "Refresh failed. Showing previously loaded readings." }
+        return "Couldn't load \(String(requested)). Showing \(String(shown))."
     }
 
     /// One-line summary for the Trends hub entry.
