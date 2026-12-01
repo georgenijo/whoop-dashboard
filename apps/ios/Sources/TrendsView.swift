@@ -7,6 +7,7 @@ enum TrendsRoute: Hashable {
     case steps(DateRange)
     case workouts(DateRange)
     case healthAlerts(DateRange)
+    case day(DayDetailPayload)
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -25,6 +26,9 @@ struct TrendsView: View {
     @State private var healthAlerts: HealthAlertsPayload?
     @State private var healthAlertsGeneration = 0
     @State private var generations: [Card: Int] = [:]
+    /// Today's Day detail, or nil while DAY_DETAIL is off (server 404s).
+    @State private var dayToday: DayDetailPayload?
+    @State private var dayProbeGeneration = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -45,6 +49,9 @@ struct TrendsView: View {
                         stepsCard
                         LedgerRule()
                         workoutsCard
+                    }
+                    if let dayToday {
+                        link(.day(dayToday)) { DayDetailEntryCard(today: dayToday) }
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.md)
@@ -251,6 +258,7 @@ struct TrendsView: View {
         case .steps(let r): StepsView(initialRange: r)
         case .workouts(let r): WorkoutsView(initialRange: r)
         case .healthAlerts(let r): HealthAlertsView(range: r)
+        case .day(let today): DayDetailView(preloaded: today)
         }
     }
 
@@ -265,7 +273,8 @@ struct TrendsView: View {
         async let sp: Void = load(.steps, $steps, range: range) { try await StepsService(api: api).load(range: $0) }
         async let w: Void = load(.workouts, $workouts, range: range) { try await WorkoutsService(api: api).load(range: $0) }
         async let ha: Void = loadHealthAlerts(api: api)
-        _ = await (r, s, st, sp, w, ha)
+        async let d: Void = probeDayDetail()
+        _ = await (r, s, st, sp, w, ha, d)
     }
 
     /// 404 (flag off) hides the row; other failures keep what was shown.
@@ -282,6 +291,19 @@ struct TrendsView: View {
             // resurrect the row after a newer 404.
             guard generation == healthAlertsGeneration, !Task.isCancelled else { return }
             healthAlerts = payload
+        } catch {}
+    }
+
+    /// A 404 (flag off) hides the Day detail entry; any other failure keeps
+    /// it as it was. Main-actor isolated and generation-guarded so only the
+    /// newest probe commits when refreshes overlap.
+    @MainActor
+    private func probeDayDetail() async {
+        dayProbeGeneration += 1
+        let generation = dayProbeGeneration
+        do {
+            let probed = try await DayDetailService(api: api).probe()
+            if generation == dayProbeGeneration { dayToday = probed }
         } catch {}
     }
 
