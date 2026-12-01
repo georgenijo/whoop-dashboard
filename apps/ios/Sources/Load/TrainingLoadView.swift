@@ -250,6 +250,8 @@ struct TrainingLoadHubEntry: View {
     @Environment(\.api) private var api
     @State private var state: EntryState = .pending
     @State private var generation = 0
+    /// A reload failed after a good one: keep the reading, but say it's stale.
+    @State private var refreshFailed = false
 
     enum EntryState {
         case pending, hidden, failed(String), loaded(TrainingLoadPayload)
@@ -272,13 +274,19 @@ struct TrainingLoadHubEntry: View {
                                   accent: Theme.Palette.recovery,
                                   points: TrainingLoadLogic.trendPoints(p.series),
                                   precision: 2, yDomain: 0 ... TrainingLoadLogic.chartMaxRatio,
-                                  context: [TrainingLoadLogic.statusLabel(p.current)]) {
+                                  context: [TrainingLoadLogic.statusLabel(p.current),
+                                            refreshFailed ? "Refresh failed, showing the last reading" : nil]) {
                         Text(TrainingLoadLogic.statusLabel(p.current))
                             .font(Theme.FontStyle.mono(11, weight: .semibold))
                             .foregroundStyle(TrainingLoadLogic.statusColor(p.current))
                         Text("Acute \(TrainingLoadLogic.strain(p.current.acute)) · Chronic \(TrainingLoadLogic.strain(p.current.chronic))")
                             .font(Theme.FontStyle.mono(11))
                             .foregroundStyle(Theme.Palette.fg2)
+                        if refreshFailed {
+                            Label("Refresh failed", systemImage: "wifi.exclamationmark")
+                                .font(Theme.FontStyle.mono(11))
+                                .foregroundStyle(Theme.Palette.warning)
+                        }
                     }
                 }
                 .buttonStyle(TrendsCardPressStyle())
@@ -299,12 +307,14 @@ struct TrainingLoadHubEntry: View {
             let payload = try await TrainingLoadService(api: api).load()
             guard mine == generation else { return }
             state = .loaded(payload)
+            refreshFailed = false
         } catch {
             guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error) else { return }
             if TrainingLoadLogic.isFeatureOff(error) {
                 state = .hidden
+                refreshFailed = false
             } else if case .loaded = state {
-                return // keep the last good reading on a failed refresh
+                refreshFailed = true // keep the last good reading, flagged as stale; the next sync retries
             } else {
                 state = .failed(TrendsLoadError.describe(error))
             }

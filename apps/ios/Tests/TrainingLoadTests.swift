@@ -118,7 +118,10 @@ final class TrainingLoadTests: XCTestCase {
         XCTAssertEqual(TrainingLoadLogic.axisDates([point("2026-11-01")]), ["2026-11-01"])
         XCTAssertEqual(TrainingLoadLogic.axisDates([]), [])
         XCTAssertEqual(TrainingLoadLogic.axisLabel("2026-11-27", today: "2026-11-27"), "Today")
-        XCTAssertEqual(TrainingLoadLogic.axisLabel("2026-11-01", today: "2026-11-27"), "Nov 1")
+        // Locale-independent: a non-today tick is the localized short date.
+        XCTAssertEqual(TrainingLoadLogic.axisLabel("2026-11-01", today: "2026-11-27"),
+                       TrainingLoadLogic.shortDate("2026-11-01"))
+        XCTAssertNotEqual(TrainingLoadLogic.axisLabel("2026-11-01", today: "2026-11-27"), "Today")
     }
 
     // MARK: Entry visibility
