@@ -131,9 +131,11 @@ final class APIClient {
         self.encoder = JSONEncoder()
     }
 
-    func get<T: Decodable>(_ path: String, query: [URLQueryItem]? = nil) async throws -> T {
+    /// `quietStatuses`: non-2xx statuses the caller expects (e.g. 404 for a
+    /// feature that is off on the server); still thrown, just not logged.
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem]? = nil, quietStatuses: Set<Int> = []) async throws -> T {
         let request = makeRequest(path: path, query: query, method: "GET", bodyData: nil)
-        return try await execute(request, path: path)
+        return try await execute(request, path: path, quietStatuses: quietStatuses)
     }
 
     func post<T: Decodable, U: Encodable>(
@@ -331,7 +333,7 @@ final class APIClient {
         return request
     }
 
-    private func execute<T: Decodable>(_ request: URLRequest, path: String) async throws -> T {
+    private func execute<T: Decodable>(_ request: URLRequest, path: String, quietStatuses: Set<Int> = []) async throws -> T {
         let data: Data
         let response: URLResponse
         do {
@@ -382,7 +384,7 @@ final class APIClient {
             }
             throw APIError.unauthorized
         default:
-            if path != "/api/log/client" {
+            if path != "/api/log/client", !quietStatuses.contains(http.statusCode) {
                 let bodyPreview = String(data: data.prefix(500), encoding: .utf8) ?? ""
                 ClientLogger.shared.warn(
                     "api_non2xx",
