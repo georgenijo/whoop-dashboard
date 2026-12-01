@@ -33,6 +33,20 @@ const testDb = initIosTestDb("ios-load-db");
 const NOW = new Date("2026-11-27T12:00:00Z");
 
 type RouteModule = typeof import("./route");
+
+type PointBody = { date: string; ratio: number | null; status: string };
+type LoadBody = {
+  today: string;
+  acute_window_days: number;
+  chronic_window_days: number;
+  current: PointBody & Record<string, unknown>;
+  series: PointBody[];
+  history_days: number;
+  baseline_days_remaining: number;
+  projection: { date: string; rest: PointBody; hard: PointBody; rest_strain: number; hard_strain: number };
+  suggestion: string;
+  zones: unknown[];
+};
 let route: RouteModule;
 
 /** No user_settings row → the route dates "today" in UTC. */
@@ -92,7 +106,7 @@ describe("GET /api/ios/load", () => {
 
     const res = await route.GET(makeIosRequest("/api/ios/load"));
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, any>;
+    const body = (await res.json()) as LoadBody;
     // The same window the web page reads: 84 chart days + 27-day lookback.
     expect(dbSpies.getUserSettings).toHaveBeenCalledWith(1);
     expect(dbSpies.getStrainRange).toHaveBeenCalledWith(1, utcDay(-110), utcDay(0));
@@ -117,8 +131,8 @@ describe("GET /api/ios/load", () => {
     expect(body.projection.date).toBe(utcDay(1));
     expect(body.projection.rest_strain).toBe(4);
     expect(body.projection.hard_strain).toBe(16);
-    expect(body.projection.rest.ratio).toBeLessThan(1);
-    expect(body.projection.hard.ratio).toBeGreaterThan(1);
+    expect(body.projection.rest.ratio!).toBeLessThan(1);
+    expect(body.projection.hard.ratio!).toBeGreaterThan(1);
     expect(typeof body.suggestion).toBe("string");
     expect(body.suggestion.length).toBeGreaterThan(0);
     expect(body.zones).toEqual([
@@ -133,7 +147,7 @@ describe("GET /api/ios/load", () => {
     vi.stubEnv("TRAINING_LOAD", "1");
     for (let i = 0; i < 10; i++) testDb.seedCycle(utcDay(-i), { strain: 8 });
     const res = await route.GET(makeIosRequest("/api/ios/load"));
-    const body = (await res.json()) as Record<string, any>;
+    const body = (await res.json()) as LoadBody;
     expect(body.current.status).toBe("building");
     expect(body.current.ratio).toBeNull();
     expect(body.baseline_days_remaining).toBe(18);
@@ -143,9 +157,9 @@ describe("GET /api/ios/load", () => {
     vi.stubEnv("TRAINING_LOAD", "1");
     const res = await route.GET(makeIosRequest("/api/ios/load"));
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, any>;
+    const body = (await res.json()) as LoadBody;
     expect(body.current.status).toBe("no-data");
     expect(body.history_days).toBe(0);
-    expect(body.series.every((p: { ratio: unknown }) => p.ratio === null)).toBe(true);
+    expect(body.series.every((p) => p.ratio === null)).toBe(true);
   });
 });
