@@ -539,6 +539,11 @@ struct DataHealthHubEntry: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await load() }
         }
+        // Re-probe when a feature flag is toggled in Settings, so a flag
+        // turned off hides this entry without leaving the hub.
+        .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
+            Task { await load() }
+        }
     }
 
     private func card(_ p: DataHealthPayload) -> some View {

@@ -174,6 +174,11 @@ struct WeeklyReviewEntry: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await probe() }
         }
+        // Re-probe when a feature flag is toggled in Settings, so a flag
+        // turned off hides this entry without leaving the hub.
+        .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
+            Task { await probe() }
+        }
     }
 
     @MainActor

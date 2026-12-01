@@ -339,6 +339,11 @@ struct HealthReportTrendsEntry: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             probeTrigger += 1
         }
+        // Re-probe when a feature flag is toggled in Settings, so a flag
+        // turned off hides this entry without leaving the hub.
+        .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
+            probeTrigger += 1
+        }
     }
 
     /// Only a definite answer (200 / 404) changes visibility, and only from
