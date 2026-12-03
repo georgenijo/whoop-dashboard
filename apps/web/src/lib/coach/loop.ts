@@ -24,6 +24,7 @@ import type {
   CoachUserTurn,
 } from "./image-types";
 import { buildSystemPrompt, coachToday } from "./prompts";
+import { resolveCoachTimeZone } from "./local-time";
 import { resolveDistanceUnit } from "./distance-unit";
 import { recentReadHasRows, selectRecentRead, withRecentRead } from "./recent-read";
 import { defaultChatModel } from "./model-defaults";
@@ -459,6 +460,7 @@ export async function runAnthropicSdk(
     userSettings?.coach_goals ?? null,
     userSettings?.system_prompt ?? null,
     resolveDistanceUnit(userSettings?.distance_unit),
+    userSettings?.tz ?? null,
   );
   const messagesToPersist: ChatMessageInsert[] = accumulator ?? [];
   messagesToPersist.push({
@@ -475,7 +477,7 @@ export async function runAnthropicSdk(
   // round-trip just to choose its tool. Context-dependent follow-ups, images,
   // broader questions, and ambiguous dates retain the ordinary tool loop.
   const recentRead = history.length === 0 && turn.images.length === 0
-    ? selectRecentRead(turn.modelText, coachToday(now))
+    ? selectRecentRead(turn.modelText, coachToday(now, resolveCoachTimeZone(userSettings?.tz)))
     : null;
   if (recentRead) {
     options.signal?.throwIfAborted();

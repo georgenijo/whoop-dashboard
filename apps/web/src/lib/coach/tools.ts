@@ -40,6 +40,7 @@ import { getGarminMetricsForWorkouts, type GarminRunMetrics } from "@/lib/db/gar
 import { isGarminEnabled } from "@/lib/garmin-flag";
 import { runGarminSync } from "@/lib/garmin/sync";
 import { querySteps } from "./steps";
+import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./local-time";
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
  *  merged with a Garmin activity (flag on). */
@@ -401,11 +402,11 @@ function buildWorkoutsPayload(
   endDate: string,
 ): { rows: CoachWorkoutRow[]; _meta: { truncated: boolean; total_count: number; returned: number; note?: string } } {
   const result = getWorkoutsRange(userId, startDate, endDate);
-  // Resolve the user's IANA tz once per call; fall back to UTC if unset
-  // (new users pre-/welcome haven't captured a tz). UTC keeps the field
-  // populated and parseable instead of silently dropping it.
+  // Resolve the user's IANA tz once per call; fall back to America/New_York
+  // if unset (new users pre-/welcome haven't captured a tz) — the same
+  // fallback the prompt's "Now:" line uses, so the two clocks always agree.
   const settings = getUserSettings(userId);
-  const tz = settings?.tz ?? "UTC";
+  const tz = resolveCoachTimeZone(settings?.tz);
   const unit = resolveDistanceUnit(settings?.distance_unit);
   // Garmin (default-off): sport and distance on each row are already the
   // Garmin-corrected values (stamped onto `workouts`); this only adds the run
@@ -447,42 +448,6 @@ function buildWorkoutsPayload(
     _meta.note = `Showing the ${rows.length} most recent workouts in this range. Total in range: ${result.total_count}.`;
   }
   return { rows, _meta };
-}
-
-// Format a UTC ISO timestamp as a naive local ISO (YYYY-MM-DDTHH:MM:SS) in the
-// given IANA tz via Intl. DST-correct through ICU. Returns null on missing
-// input or invalid tz so the surrounding payload still serialises cleanly.
-// Mirrors the wording the sleep tool description uses for start_local/end_local.
-function formatLocalIso(utcIso: string | null, tz: string): string | null {
-  if (!utcIso) return null;
-  const d = new Date(utcIso);
-  if (Number.isNaN(d.getTime())) return null;
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    }).formatToParts(d);
-    const get = (type: string) =>
-      parts.find((p) => p.type === type)?.value ?? "";
-    const year = get("year");
-    const month = get("month");
-    const day = get("day");
-    // Intl returns "24" for midnight in some locales — clamp to "00".
-    let hour = get("hour");
-    if (hour === "24") hour = "00";
-    const minute = get("minute");
-    const second = get("second");
-    if (!year || !month || !day || !minute || !second) return null;
-    return `${year}-${month}-${day}T${hour}:${minute}:${second}`;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -849,20 +814,44 @@ function handleSaveWorkoutPlan(
   return { success: true, plan: saved };
 }
 
+export type ExecuteToolOptions = {
+  /**
+   * Owner of the Whoop integration to act against. Threaded explicitly
+   * so the sync tool lands tokens / refresh state on the right user
+   * instead of falling back to a hardcoded id.
+   */
+  userId: number;
+  turnState: ToolTurnState;
+  signal?: AbortSignal;
+  onSyncProgress?: (e: SyncProgressEvent) => void;
+};
+
+/**
+ * The single boundary every Coach tool call crosses (Anthropic loop, Cursor
+ * prefetch, and the stdio MCP server). After the tool runs, each UTC ISO
+ * timestamp in the result gets a `<field>_local` sibling in the user's
+ * timezone, so the model quotes local times instead of converting UTC itself.
+ * Errors are thrown before this point and are not decorated.
+ */
 export async function executeTool(
   name: string,
   input: unknown,
-  options: {
-    /**
-     * Owner of the Whoop integration to act against. Threaded explicitly
-     * so the sync tool lands tokens / refresh state on the right user
-     * instead of falling back to a hardcoded id.
-     */
-    userId: number;
-    turnState: ToolTurnState;
-    signal?: AbortSignal;
-    onSyncProgress?: (e: SyncProgressEvent) => void;
+  options: ExecuteToolOptions,
+): Promise<unknown> {
+  const result = await runTool(name, input, options);
+  let tz: string;
+  try {
+    tz = resolveCoachTimeZone(getUserSettings(options.userId)?.tz);
+  } catch {
+    tz = resolveCoachTimeZone(null);
   }
+  return addLocalTimestamps(result, tz);
+}
+
+async function runTool(
+  name: string,
+  input: unknown,
+  options: ExecuteToolOptions,
 ): Promise<unknown> {
   if (name === "trigger_whoop_sync") {
     return handleTriggerWhoopSync(
