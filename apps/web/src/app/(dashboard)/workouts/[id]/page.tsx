@@ -256,7 +256,7 @@ export default async function WorkoutDetailPage({
             </span>
           )}
           {garmin ? (
-            <span className="source-badge healthkit">
+            <span className="source-badge garmin">
               <span className="mark" />
               Garmin
             </span>

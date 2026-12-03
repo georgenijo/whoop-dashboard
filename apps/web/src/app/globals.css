@@ -2236,6 +2236,11 @@ body {
   font-family:var(--font-sans); font-size:10px; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; }
 .source-badge .mark { width:6px; height:6px; border-radius:50%; background:currentColor; box-shadow:0 0 8px currentColor; }
 .source-badge.healthkit { background:rgba(0,212,170,.10); border-color:rgba(0,212,170,.28); color:#00d4aa; }
+.source-badge.garmin { background:rgba(0,124,195,.14); border-color:rgba(0,124,195,.42); color:#4db8f0; }
+/* Compact variant for list rows (/workouts table): same colours, row-sized. */
+.source-badges { display:flex; flex-wrap:wrap; gap:4px; margin-top:3px; }
+.source-badge.sm { gap:4px; padding:1px 6px; font-size:9px; letter-spacing:0.06em; line-height:1.5; white-space:nowrap; }
+.source-badge.sm .mark { width:4px; height:4px; box-shadow:0 0 5px currentColor; }
 
 .stat-strip { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:1px; overflow:hidden;
   border-radius:16px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.06); }
