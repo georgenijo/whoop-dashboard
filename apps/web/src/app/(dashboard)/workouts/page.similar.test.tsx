@@ -31,9 +31,12 @@ const row = (id: string, date: string, over: Record<string, unknown> = {}) => ({
 const db = vi.hoisted(() => ({
   getWorkoutRowsRange: vi.fn(),
   getBodyMeasurements: vi.fn(() => null),
+  getWorkoutSourceMarkers: vi.fn(() => new Map()),
   capWorkoutRows: vi.fn((rows: unknown[]) => ({ rows, truncated: false, total_count: rows.length })),
 }));
 vi.mock("@/lib/db", () => db);
+const garmin = vi.hoisted(() => ({ getGarminLinkedWorkoutIds: vi.fn(() => new Set<string>()) }));
+vi.mock("@/lib/db/garmin", () => garmin);
 
 import WorkoutsPage from "./page";
 import WorkoutsTable from "@/components/workouts/WorkoutsTable";
@@ -74,5 +77,38 @@ describe("/workouts — SIMILAR_WORKOUTS flag", () => {
     const table = findTable(await WorkoutsPage({ searchParams: Promise.resolve({}) }));
     expect(db.getWorkoutRowsRange).toHaveBeenCalledTimes(1);
     expect(table!.props.vsUsual).toEqual({ new: { verdict: "higher-intensity", n: 1, label: "↑ harder" } });
+  });
+});
+
+describe("/workouts — source badges", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.clearAllMocks();
+  });
+
+  const rows = [row("merged", "2026-11-30"), row("plain", "2026-11-29"), row("hk:1", "2026-11-28")];
+
+  it("GARMIN=1: one markers read + one linked-set read for the whole page", async () => {
+    vi.stubEnv("GARMIN", "1");
+    db.getWorkoutRowsRange.mockReturnValue(rows);
+    db.getWorkoutSourceMarkers.mockReturnValue(new Map([["hk:1", { source: "healthkit", hasHealthKitLink: false }]]));
+    garmin.getGarminLinkedWorkoutIds.mockReturnValue(new Set(["merged"]));
+    const table = findTable(await WorkoutsPage({ searchParams: Promise.resolve({}) }));
+    expect(table!.props.sources).toEqual({
+      merged: ["whoop", "garmin"],
+      plain: ["whoop"],
+      "hk:1": ["healthkit"],
+    });
+    expect(db.getWorkoutSourceMarkers).toHaveBeenCalledTimes(1);
+    expect(garmin.getGarminLinkedWorkoutIds).toHaveBeenCalledTimes(1);
+  });
+
+  it("GARMIN off: the Garmin read is skipped and no Garmin badge appears", async () => {
+    vi.stubEnv("GARMIN", "0");
+    db.getWorkoutRowsRange.mockReturnValue(rows);
+    garmin.getGarminLinkedWorkoutIds.mockReturnValue(new Set(["merged"]));
+    const table = findTable(await WorkoutsPage({ searchParams: Promise.resolve({}) }));
+    expect(garmin.getGarminLinkedWorkoutIds).not.toHaveBeenCalled();
+    expect((table!.props.sources as Record<string, string[]>).merged).toEqual(["whoop"]);
   });
 });

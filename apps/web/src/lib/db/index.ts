@@ -64,6 +64,7 @@ export {
   getWorkoutSource,
   getWorkoutsRange,
   getWorkoutRowsRange,
+  getWorkoutSourceMarkers,
   getTodayWorkouts,
   getTodayStrainAggregate,
   getAllTimeStats,

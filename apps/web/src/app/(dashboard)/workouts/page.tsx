@@ -5,7 +5,15 @@ import WorkoutDistanceChart from "@/components/charts/WorkoutDistanceChart";
 import Zone2Tracker from "@/components/charts/Zone2Tracker";
 import CardiacDriftCard from "@/components/charts/CardiacDriftCard";
 import WorkoutsTable from "@/components/workouts/WorkoutsTable";
-import { capWorkoutRows, getWorkoutRowsRange, getBodyMeasurements } from "@/lib/db";
+import {
+  capWorkoutRows,
+  getWorkoutRowsRange,
+  getWorkoutSourceMarkers,
+  getBodyMeasurements,
+} from "@/lib/db";
+import { getGarminLinkedWorkoutIds } from "@/lib/db/garmin";
+import { isGarminEnabled } from "@/lib/garmin-flag";
+import { buildWorkoutSourceMap } from "@/lib/workout-sources";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { computeCardiacDrift } from "@/lib/analytics/cardiacDrift";
 import { resolveRangeWindow } from "@/lib/range";
@@ -38,6 +46,14 @@ export default async function WorkoutsPage({
   // no extra query. Comparisons only see sessions inside the selected range.
   const vsUsual = isSimilarWorkoutsEnabled() ? computeVsUsualChips(rangeRows) : undefined;
 
+  // Per-row source badges: one markers read + (GARMIN=1 only) one linked-set
+  // read, both for the whole page — never a query per row.
+  const sources = buildWorkoutSourceMap(
+    rangeResult.rows.map((r) => r.id),
+    getWorkoutSourceMarkers(user.id, window.start, window.end),
+    isGarminEnabled() ? getGarminLinkedWorkoutIds(user.id) : new Set<string>(),
+  );
+
   return (
     <>
       <SportFrequencyChart rows={rangeRows} rangeLabel={rangeLabel} />
@@ -55,7 +71,7 @@ export default async function WorkoutsPage({
         </div>
       </div>
 
-      <WorkoutsTable rows={rangeResult.rows} vsUsual={vsUsual} />
+      <WorkoutsTable rows={rangeResult.rows} vsUsual={vsUsual} sources={sources} />
     </>
   );
 }

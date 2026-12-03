@@ -74,6 +74,22 @@ export function getGarminMetricsForWorkouts(
   return out;
 }
 
+/** Ids of every workout row linked to a Garmin activity (merged Whoop/HealthKit
+ *  rows and Garmin-only `garmin:<id>` rows), in ONE scoped read. Feeds the
+ *  per-row Garmin badge on /workouts. Empty when the table does not exist. */
+export function getGarminLinkedWorkoutIds(userId: number): Set<string> {
+  const out = new Set<string>();
+  try {
+    const rows = forUser(userId).all<{ workout_id: string }>(
+      "SELECT workout_id FROM garmin_activities WHERE workout_id IS NOT NULL AND user_id = ?",
+    );
+    for (const r of rows) out.add(r.workout_id);
+  } catch {
+    // "no such table": a DB that never ran the Garmin migration.
+  }
+  return out;
+}
+
 export function getGarminMetricsForWorkout(
   userId: number,
   workoutId: string,

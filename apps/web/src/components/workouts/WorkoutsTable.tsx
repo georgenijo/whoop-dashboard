@@ -3,11 +3,14 @@
 import Link from "next/link";
 import type { WorkoutRow } from "@/lib/db";
 import type { VsUsualChip } from "@/lib/analytics/similarWorkouts";
+import { WORKOUT_SOURCE_LABEL, type WorkoutSource } from "@/lib/workout-sources";
 
 type Props = {
   rows: WorkoutRow[];
   /** SIMILAR_WORKOUTS=1 only; absent = table renders exactly as before. */
   vsUsual?: Record<string, VsUsualChip>;
+  /** Per-row data origin keyed by workout id. Absent = no source badges. */
+  sources?: Record<string, WorkoutSource[]>;
   title?: string;
   /** Overrides the "N sessions" header count, e.g. when `rows` is capped. */
   countLabel?: string;
@@ -55,6 +58,7 @@ const HEADERS = ["Date", "Sport", "Duration", "Strain", "Avg HR", "Max HR", "kca
 export default function WorkoutsTable({
   rows,
   vsUsual,
+  sources,
   title = "Recent workouts",
   countLabel,
   emptyTitle = "No workouts in range",
@@ -106,7 +110,12 @@ export default function WorkoutsTable({
             <span aria-hidden />
           </div>
           {rows.map((w) => (
-            <WorkoutRowItem key={w.id} workout={w} chip={vsUsual?.[w.id]} />
+            <WorkoutRowItem
+              key={w.id}
+              workout={w}
+              chip={vsUsual?.[w.id]}
+              sources={sources?.[w.id]}
+            />
           ))}
         </div>
       )}
@@ -114,7 +123,15 @@ export default function WorkoutsTable({
   );
 }
 
-function WorkoutRowItem({ workout: w, chip }: { workout: WorkoutRow; chip?: VsUsualChip }) {
+function WorkoutRowItem({
+  workout: w,
+  chip,
+  sources,
+}: {
+  workout: WorkoutRow;
+  chip?: VsUsualChip;
+  sources?: WorkoutSource[];
+}) {
   const totalZoneMs = ZONES.reduce((sum, z) => sum + (w[z.key] ?? 0), 0);
   const zonesPresent = totalZoneMs > 0;
 
@@ -143,6 +160,7 @@ function WorkoutRowItem({ workout: w, chip }: { workout: WorkoutRow; chip?: VsUs
       >
         {w.sport ?? "—"}
         {chip ? <VsUsualBadge chip={chip} /> : null}
+        {sources && sources.length > 0 ? <SourceBadges sources={sources} /> : null}
       </span>
       <span style={{ color: "var(--fg-1)" }}>{formatDuration(w.duration_sec)}</span>
       <span style={{ color: "#ffaa00", fontWeight: 600 }}>{w.strain?.toFixed(1) ?? "—"}</span>
@@ -197,6 +215,25 @@ function WorkoutRowItem({ workout: w, chip }: { workout: WorkoutRow; chip?: VsUs
         </svg>
       </span>
     </Link>
+  );
+}
+
+const SOURCE_CLASS: Record<WorkoutSource, string> = {
+  whoop: "source-badge sm",
+  healthkit: "source-badge sm healthkit",
+  garmin: "source-badge sm garmin",
+};
+
+function SourceBadges({ sources }: { sources: WorkoutSource[] }) {
+  return (
+    <span className="source-badges" data-testid="workout-sources">
+      {sources.map((s) => (
+        <span key={s} className={SOURCE_CLASS[s]} data-source={s}>
+          <span className="mark" />
+          {WORKOUT_SOURCE_LABEL[s]}
+        </span>
+      ))}
+    </span>
   );
 }
 

@@ -1,6 +1,7 @@
 import "server-only";
 import { dateRangeClause } from "./connection";
 import { forUser } from "./scoped";
+import type { WorkoutSourceMarker } from "@/lib/workout-sources";
 
 export type WorkoutRow = {
   id: string;
@@ -275,6 +276,44 @@ export function getWorkoutRowsRange(
     ...range.params,
     ...bySport.params,
   );
+}
+
+/**
+ * Provenance (`source`, HealthKit link) for every workout in a date range, in
+ * ONE scoped read — feeds the per-row source badges on /workouts. Kept apart
+ * from `WORKOUT_COLUMNS` so Coach tool payloads are unchanged. Columns added by
+ * later migrations degrade to "unknown" on a pre-migration schema.
+ */
+export function getWorkoutSourceMarkers(
+  userId: number,
+  startDate: string,
+  endDate: string,
+): Map<string, WorkoutSourceMarker> {
+  const out = new Map<string, WorkoutSourceMarker>();
+  const range = dateRangeClause(startDate, endDate);
+  forUser(userId).read((db, uid) => {
+    const cols = new Set(
+      (db.prepare("PRAGMA table_info(workouts)").all() as { name: string }[]).map((c) => c.name),
+    );
+    const source = cols.has("source") ? "source" : "NULL AS source";
+    const external = cols.has("external_id") ? "external_id" : "NULL AS external_id";
+    const rows = db
+      .prepare(
+        `SELECT id, ${source}, ${external} FROM workouts WHERE ${range.clause} AND user_id = ?`,
+      )
+      .all(...range.params, uid) as {
+      id: string;
+      source: string | null;
+      external_id: string | null;
+    }[];
+    for (const r of rows) {
+      out.set(r.id, {
+        source: r.source,
+        hasHealthKitLink: r.source !== "healthkit" && r.external_id != null && r.external_id !== "",
+      });
+    }
+  });
+  return out;
 }
 
 /**
