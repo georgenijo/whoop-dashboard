@@ -127,6 +127,9 @@ export const USER_FK_CONFLICT_TABLES = [
   "daily_steps",
   "whoop_cycle_steps",
   "failure_incidents",
+  // Garmin Personal API activities, PK (user_id, activity_id). Both accounts
+  // can hold the same Garmin activity (same watch, two sign-ins); survivor wins.
+  "garmin_activities",
 ] as const;
 
 /**

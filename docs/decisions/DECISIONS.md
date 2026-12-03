@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-02: Garmin Personal API is an activity source; Garmin wins sport/distance/run metrics on overlap
+
+**Decision:** Garmin activities are ingested through Garmin's official Personal API behind `GARMIN=1` (default off). Scope is activities only; Whoop keeps owning sleep, recovery, HRV, steps, strain and kJ. When a Garmin activity overlaps a Whoop (or HealthKit) workout by at least 50% of the shorter session, the dashboard and Coach show Garmin's sport and distance, plus Garmin's run metrics (pace, cadence, elevation gain, HR zones) from a new tenant-scoped `garmin_activities` table. An activity with no match becomes its own `garmin:<id>` workout row, and a Whoop workout that arrives later absorbs it. The personal key is stored per user, encrypted in `integrations` (`provider='garmin'`); the 24h bearer token is cached in memory only.
+
+**Rationale:** George wears the Garmin for runs alongside the Whoop, and Whoop filed a two-hour run as a generic `activity`. The Whoop and Garmin clocks differ (starts 160 s apart, 137 vs 128 min), so the ±60 s start match used for HealthKit cannot pair them; overlap can. The Whoop sync rewrites workouts with `INSERT OR REPLACE` every run, so the link lives in `garmin_activities` and the sport/distance overlay is re-applied after each Whoop write instead of being stored on the row. The same investigation found that HealthKit rows with a generic sport (`workout`) never merged into Whoop's generic `activity`, and that the bulk sync path never ran the HealthKit reverse reconcile; both are fixed (a generic sport label is compatible with any sport, and `persistAll` now reconciles).
+
+**Status:** active
+
+**References:** `apps/web/src/lib/garmin/`, `apps/web/src/lib/healthkit/match.ts`, `apps/web/README.md` (GARMIN)
+
+---
+
 ## 2026-11-30: Open-Meteo is the first non-health data source; cached per location, not per user
 
 **Decision:** The Environment page (`ENVIRONMENT_PAGE=1`) pulls weather, daylight and air quality from Open-Meteo, a keyless public API, into a new `environment_daily` table keyed by `(location_key, date)` with no `user_id`. The joins to Whoop data happen at read time over the usual `forUser` reads. The only location is Norwood, MA, fixed in code (`NORWOOD_MA`). Refreshes run in `after()` behind an `app_settings` cooldown and a setting lock, so a page view never waits on a third-party request.

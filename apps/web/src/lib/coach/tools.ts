@@ -35,7 +35,13 @@ import {
   type SyncResult,
 } from "@/lib/sync";
 import { PARTIAL_ERROR_FALLBACK } from "@/lib/sync-meta";
+import { getGarminMetricsForWorkouts, type GarminRunMetrics } from "@/lib/db/garmin";
+import { isGarminEnabled } from "@/lib/garmin-flag";
 import { querySteps } from "./steps";
+
+/** A workout row as the Coach sees it; `garmin` is present only for workouts
+ *  merged with a Garmin activity (flag on). */
+type CoachWorkoutRow = WorkoutRow & { garmin?: GarminRunMetrics };
 
 export type CoachToolName =
   | "query_recovery"
@@ -229,7 +235,7 @@ export const TOOLS: ToolSchema[] = [
   {
     name: "query_workouts",
     description:
-      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (meters), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known).",
+      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (meters), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones.",
     input_schema: DATE_RANGE_SCHEMA,
     strict: true,
   },
@@ -390,17 +396,31 @@ function buildWorkoutsPayload(
   userId: number,
   startDate: string,
   endDate: string,
-): { rows: WorkoutRow[]; _meta: { truncated: boolean; total_count: number; returned: number; note?: string } } {
+): { rows: CoachWorkoutRow[]; _meta: { truncated: boolean; total_count: number; returned: number; note?: string } } {
   const result = getWorkoutsRange(userId, startDate, endDate);
   // Resolve the user's IANA tz once per call; fall back to UTC if unset
   // (new users pre-/welcome haven't captured a tz). UTC keeps the field
   // populated and parseable instead of silently dropping it.
   const tz = getUserSettings(userId)?.tz ?? "UTC";
-  const rows: WorkoutRow[] = result.rows.map((r) => ({
-    ...r,
-    start_local: formatLocalIso(r.start_utc, tz),
-    end_local: formatLocalIso(r.end_utc, tz),
-  }));
+  // Garmin (default-off): sport and distance on each row are already the
+  // Garmin-corrected values (stamped onto `workouts`); this only adds the run
+  // metrics that have no `workouts` column. Flag off = rows are unchanged.
+  const garmin = isGarminEnabled()
+    ? getGarminMetricsForWorkouts(
+        userId,
+        result.rows.map((r) => r.id),
+      )
+    : null;
+  const rows: CoachWorkoutRow[] = result.rows.map((r) => {
+    const row: CoachWorkoutRow = {
+      ...r,
+      start_local: formatLocalIso(r.start_utc, tz),
+      end_local: formatLocalIso(r.end_utc, tz),
+    };
+    const g = garmin?.get(r.id);
+    if (g) row.garmin = g;
+    return row;
+  });
   const _meta: {
     truncated: boolean;
     total_count: number;
