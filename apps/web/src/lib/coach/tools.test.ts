@@ -28,6 +28,13 @@ vi.mock("@/lib/sync", () => ({
   SYNC_COOLDOWN_MS: 5 * 60 * 1000,
 }));
 
+const garminEnabledMock = vi.fn(() => false);
+vi.mock("@/lib/garmin-flag", () => ({ isGarminEnabled: () => garminEnabledMock() }));
+const runGarminSyncMock = vi.fn();
+vi.mock("@/lib/garmin/sync", () => ({
+  runGarminSync: (opts: { userId: number }) => runGarminSyncMock(opts),
+}));
+
 import {
   addSyncLog,
   getJournalRange,
@@ -775,4 +782,108 @@ it("refreshes native steps in a broad daily snapshot too", async () => {
   const result = await executeTool("query_daily_snapshot", { start_date: "2026-09-26", end_date: "2026-09-26" }, { userId: 2, turnState: newToolTurnState() });
   expect(querySteps).toHaveBeenLastCalledWith(2, "2026-09-26", "2026-09-26", "whoop", undefined);
   expect(result).toMatchObject({ steps: { rows: [], _meta: { source: "whoop", refresh: "updated" } } });
+});
+
+describe("trigger_whoop_sync tool — Garmin pull", () => {
+  const garminOk = {
+    success: true,
+    fetched: 3,
+    linked: 1,
+    created: 1,
+    refreshed: 1,
+    hk_merged: 0,
+    backfill: false,
+    duration_ms: 400,
+  };
+
+  beforeEach(() => {
+    addSyncLogMock.mockReset();
+    getLastSuccessfulSyncAtMock.mockReset();
+    runWhoopSyncMock.mockReset();
+    runGarminSyncMock.mockReset();
+    garminEnabledMock.mockReset();
+    garminEnabledMock.mockReturnValue(false);
+  });
+
+  it("never touches Garmin when GARMIN is off", async () => {
+    getLastSuccessfulSyncAtMock.mockReturnValue(null);
+    runWhoopSyncMock.mockResolvedValue(makeSuccessSyncResult());
+    const result = (await executeTool("trigger_whoop_sync", null, {
+      userId: 1,
+      turnState: newToolTurnState(),
+    })) as Record<string, unknown>;
+    expect(runGarminSyncMock).not.toHaveBeenCalled();
+    expect(result.garmin).toBeUndefined();
+  });
+
+  it("pulls Garmin after the Whoop sync and reports it", async () => {
+    garminEnabledMock.mockReturnValue(true);
+    getLastSuccessfulSyncAtMock.mockReturnValue(null);
+    const order: string[] = [];
+    runWhoopSyncMock.mockImplementation(async () => {
+      order.push("whoop");
+      return makeSuccessSyncResult();
+    });
+    runGarminSyncMock.mockImplementation(async () => {
+      order.push("garmin");
+      return garminOk;
+    });
+    const result = (await executeTool("trigger_whoop_sync", null, {
+      userId: 7,
+      turnState: newToolTurnState(),
+    })) as Record<string, unknown>;
+    expect(order).toEqual(["whoop", "garmin"]);
+    expect(runGarminSyncMock).toHaveBeenCalledWith({ userId: 7 });
+    expect(result.success).toBe(true);
+    expect(result.garmin).toEqual({ success: true, new_activities: 1, linked_to_whoop: 1 });
+  });
+
+  it("still pulls Garmin when the Whoop sync is cooldown-skipped", async () => {
+    garminEnabledMock.mockReturnValue(true);
+    getLastSuccessfulSyncAtMock.mockReturnValue(new Date(Date.now() - 60_000));
+    runGarminSyncMock.mockResolvedValue(garminOk);
+    const result = (await executeTool("trigger_whoop_sync", null, {
+      userId: 1,
+      turnState: newToolTurnState(),
+    })) as Record<string, unknown>;
+    expect(runWhoopSyncMock).not.toHaveBeenCalled();
+    expect(result.skipped).toBe(true);
+    expect(runGarminSyncMock).toHaveBeenCalledTimes(1);
+    expect(result.garmin).toBeDefined();
+  });
+
+  it("pulls Garmin at most once per turn", async () => {
+    garminEnabledMock.mockReturnValue(true);
+    getLastSuccessfulSyncAtMock.mockReturnValue(null);
+    runWhoopSyncMock.mockResolvedValue(makeSuccessSyncResult());
+    runGarminSyncMock.mockResolvedValue(garminOk);
+    const turnState = newToolTurnState();
+    await executeTool("trigger_whoop_sync", null, { userId: 1, turnState });
+    const second = (await executeTool("trigger_whoop_sync", null, {
+      userId: 1,
+      turnState,
+    })) as Record<string, unknown>;
+    expect(runGarminSyncMock).toHaveBeenCalledTimes(1);
+    expect(second.garmin).toBeUndefined();
+  });
+
+  it("omits garmin for a user without Garmin connected, and flags a dead key", async () => {
+    garminEnabledMock.mockReturnValue(true);
+    getLastSuccessfulSyncAtMock.mockReturnValue(null);
+    runWhoopSyncMock.mockResolvedValue(makeSuccessSyncResult());
+    runGarminSyncMock.mockResolvedValueOnce({ ...garminOk, success: false, skipped: "not_connected" });
+    const none = (await executeTool("trigger_whoop_sync", null, {
+      userId: 1,
+      turnState: newToolTurnState(),
+    })) as Record<string, unknown>;
+    expect(none.garmin).toBeUndefined();
+
+    runGarminSyncMock.mockResolvedValueOnce({ ...garminOk, success: false, skipped: "needs_reauth" });
+    const dead = (await executeTool("trigger_whoop_sync", null, {
+      userId: 1,
+      turnState: newToolTurnState(),
+    })) as { garmin?: Record<string, unknown> };
+    expect(dead.garmin?.needs_reconnect).toBe(true);
+    expect(dead.garmin?.success).toBe(false);
+  });
 });

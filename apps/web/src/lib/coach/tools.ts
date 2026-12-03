@@ -38,6 +38,7 @@ import {
 import { PARTIAL_ERROR_FALLBACK } from "@/lib/sync-meta";
 import { getGarminMetricsForWorkouts, type GarminRunMetrics } from "@/lib/db/garmin";
 import { isGarminEnabled } from "@/lib/garmin-flag";
+import { runGarminSync } from "@/lib/garmin/sync";
 import { querySteps } from "./steps";
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
@@ -320,7 +321,8 @@ export const TOOLS: ToolSchema[] = [
       "{ success: true, ...sync details } on a fresh sync; " +
       "{ success: true, skipped: true, reason, last_sync_at, cooldown_window_seconds, next_sync_allowed_at } when a recent sync is still within the cooldown window — the DB may already have fresh rows; re-query before answering and use next_sync_allowed_at to tell the user when they can sync again; " +
       "{ success: false, already_synced: true, error } if this turn already attempted a sync; " +
-      "{ success: false, error, ... } on any other failure.",
+      "{ success: false, error, ... } on any other failure. " +
+      "When the user has a Garmin watch connected, the same call also pulls new Garmin activities (Garmin runs fill in sport, distance and pace) and adds a `garmin` object { success, new_activities, linked_to_whoop, needs_reconnect?, error? }; Garmin is pulled even when the Whoop part is cooldown-skipped.",
     input_schema: EMPTY_INPUT_SCHEMA,
     strict: true,
   },
@@ -512,9 +514,48 @@ type SyncToolAlreadyAttempted = {
   already_synced: true;
 };
 
-type SyncToolResult = SyncResult | SyncToolSkipped | SyncToolAlreadyAttempted;
+type SyncToolGarmin = {
+  success: boolean;
+  new_activities: number;
+  linked_to_whoop: number;
+  needs_reconnect?: true;
+  error?: string;
+};
 
+type SyncToolResult = (SyncResult | SyncToolSkipped | SyncToolAlreadyAttempted) & {
+  garmin?: SyncToolGarmin;
+};
+
+/**
+ * `trigger_whoop_sync` = the Whoop pull below, plus (GARMIN=1, Garmin
+ * connected) one Garmin pull per turn. Garmin's Personal API is pull-only, so
+ * without this a run recorded minutes ago is invisible to the Coach until the
+ * 30-minute keepalive tick. Garmin runs AFTER Whoop so the overlap match sees
+ * the fresh Whoop rows, and even when the Whoop pull is cooldown-skipped
+ * (Garmin has no cooldown coupling to Whoop's). runGarminSync never throws.
+ */
 async function handleTriggerWhoopSync(
+  userId: number,
+  turnState: ToolTurnState,
+  signal?: AbortSignal,
+  onProgress?: (e: SyncProgressEvent) => void,
+): Promise<SyncToolResult> {
+  const whoop: SyncToolResult = await handleTriggerWhoopOnly(userId, turnState, signal, onProgress);
+  if (!isGarminEnabled() || turnState.garminSynced) return whoop;
+  turnState.garminSynced = true;
+  const g = await runGarminSync({ userId });
+  if (g.skipped === "disabled" || g.skipped === "not_connected") return whoop;
+  const garmin: SyncToolGarmin = {
+    success: g.success,
+    new_activities: g.created,
+    linked_to_whoop: g.linked,
+  };
+  if (g.skipped === "needs_reauth") garmin.needs_reconnect = true;
+  if (g.error) garmin.error = g.error.slice(0, 300);
+  return { ...whoop, garmin };
+}
+
+async function handleTriggerWhoopOnly(
   userId: number,
   turnState: ToolTurnState,
   signal?: AbortSignal,
