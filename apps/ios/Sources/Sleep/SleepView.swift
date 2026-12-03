@@ -62,6 +62,7 @@ struct SleepView: View {
                         SleepPerformanceCard(
                             payload: payload,
                             baselineTrend: SleepLogic.baselineTrend(rangeDays: state.loadedRange?.days, current: payload.performanceTrend, fetched: baseline?.performanceTrend))
+                        SleepRegularityEntry()
                     }
                 } trailing: {
                     LedgerGroup {

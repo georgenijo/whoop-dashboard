@@ -277,6 +277,9 @@ enum ChatRecovery {
 }
 
 struct ChatInFlightTurn {
+    /// Identifies this marker. A reconciler that started on an earlier turn
+    /// must not clear the marker of a turn that replaced it.
+    let id = UUID()
     let baselineMessageId: Int?
     /// The question awaiting its reply, shown as the preview of the thread's
     /// row in the conversation list while the reply is in flight.

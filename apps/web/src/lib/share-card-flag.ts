@@ -1,3 +1,5 @@
+import { isFeatureEnabled } from "@/lib/feature-flags";
+
 /**
  * Server-side gate for the shareable daily snapshot card (`/share/today` and
  * its PNG download at `/api/share/today`). Off unless `SHARE_CARD=1`; read
@@ -6,5 +8,5 @@
  * entry renders.
  */
 export function isShareCardEnabled(): boolean {
-  return process.env.SHARE_CARD === "1";
+  return isFeatureEnabled("SHARE_CARD");
 }

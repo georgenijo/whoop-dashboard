@@ -25,6 +25,10 @@ export type WorkoutRow = {
   start_utc: string | null;
   end_utc: string | null;
   start_local?: string | null;
+  // Coach-tool boundary only: distance converted into the user's preferred
+  // unit (see lib/coach/distance-unit.ts).
+  distance_unit?: "km" | "mi";
+  distance_in_unit?: number | null;
   end_local?: string | null;
 };
 

@@ -11,6 +11,7 @@ import {
   UserRound,
 } from "lucide-react";
 import styles from "./settings.module.css";
+import { SettingRow, Toggle } from "./controls";
 import type { AnthropicModelOption } from "@/lib/coach/anthropic-model-options";
 
 type LocalSetting = {
@@ -113,53 +114,6 @@ function formatRelative(iso: string | null): string | null {
   return `${days}d ago`;
 }
 
-function Toggle({
-  checked,
-  onChange,
-  label,
-  disabled,
-}: {
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  label: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      className={styles.toggle}
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      data-checked={checked}
-      onClick={() => !disabled && onChange(!checked)}
-    >
-      <span className={styles.toggleThumb} />
-    </button>
-  );
-}
-
-function SettingRow({
-  label,
-  description,
-  children,
-}: {
-  label: string;
-  description: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className={styles.settingRow}>
-      <div className={styles.settingCopy}>
-        <h3>{label}</h3>
-        <p>{description}</p>
-      </div>
-      {children}
-    </div>
-  );
-}
-
 export default function SettingsPage() {
   const [localValues, setLocalValues] = useState<Record<string, boolean>>({});
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -206,6 +160,12 @@ export default function SettingsPage() {
   const [cursorByokError, setCursorByokError] = useState<ByokError | null>(
     null,
   );
+  const [distanceUnit, setDistanceUnit] = useState<"" | "km" | "mi">("");
+  const [distanceUnitSaving, setDistanceUnitSaving] = useState(false);
+  // Bumped when a unit save starts and again when it settles; a settings load
+  // that straddles a save drops its (possibly older) unit, like promptSaveSeqRef.
+  const distanceSaveSeqRef = useRef(0);
+  const [distanceUnitError, setDistanceUnitError] = useState<string | null>(null);
   const [modelPref, setModelPref] = useState("");
   // False until the effective selection (saved preference or the server-side
   // COACH_DEFAULT_MODEL default) arrives from GET /api/settings. While false
@@ -297,6 +257,7 @@ export default function SettingsPage() {
   const loadSettings = useCallback(async (): Promise<void> => {
     setModelPrefReloading(true);
     const promptSaveSeqAtIssue = promptSaveSeqRef.current;
+    const distanceSaveSeqAtIssue = distanceSaveSeqRef.current;
     try {
       const response = await fetch("/api/settings");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -304,6 +265,7 @@ export default function SettingsPage() {
         system_prompt: string;
         model_pref?: string;
         cursor_available?: boolean;
+        distance_unit?: string;
       };
       if (data === null || typeof data !== "object" || typeof data.model_pref !== "string") {
         throw new Error("malformed settings payload");
@@ -324,6 +286,11 @@ export default function SettingsPage() {
         setSavedSystemPrompt(data.system_prompt);
       }
       setModelPref(data.model_pref);
+      // A unit save that started or finished after this load was issued owns
+      // the picker; this response may predate it.
+      if (distanceSaveSeqRef.current === distanceSaveSeqAtIssue) {
+        setDistanceUnit(data.distance_unit === "mi" ? "mi" : "km");
+      }
       setModelPrefLoaded(true);
       setModelPrefLoadFailed(false);
     } catch {
@@ -647,6 +614,39 @@ export default function SettingsPage() {
     }
   }
 
+  async function saveDistanceUnit(next: string) {
+    if (next !== "km" && next !== "mi") return;
+    if (next === distanceUnit || distanceUnitSaving) return;
+    const previous = distanceUnit;
+    distanceSaveSeqRef.current += 1;
+    setDistanceUnit(next);
+    setDistanceUnitSaving(true);
+    setDistanceUnitError(null);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ distance_unit: next }),
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as
+          | { error?: string }
+          | null;
+        throw new Error(
+          data?.error || `Couldn't save units (HTTP ${response.status}).`,
+        );
+      }
+    } catch (error) {
+      setDistanceUnit(previous);
+      setDistanceUnitError(
+        error instanceof Error ? error.message : "Couldn't save units.",
+      );
+    } finally {
+      distanceSaveSeqRef.current += 1;
+      setDistanceUnitSaving(false);
+    }
+  }
+
   async function saveSystemPrompt() {
     promptSaveSeqRef.current += 1;
     setSaving(true);
@@ -865,6 +865,32 @@ export default function SettingsPage() {
           </div>
 
           <div className={styles.sectionBody}>
+            <SettingRow
+              label="Distance units"
+              description={
+                distanceUnitError ??
+                "Coach reports distances and paces in miles or kilometers."
+              }
+            >
+              <select
+                className={styles.select}
+                value={distanceUnit}
+                disabled={distanceUnitSaving || distanceUnit === ""}
+                aria-label="Coach distance units"
+                onChange={(event) => saveDistanceUnit(event.target.value)}
+              >
+                {distanceUnit === "" ? (
+                  <option value="" disabled>
+                    Loading…
+                  </option>
+                ) : null}
+                <option value="km">Kilometers</option>
+                <option value="mi">Miles</option>
+              </select>
+            </SettingRow>
+
+            <div className={styles.divider} />
+
             <SettingRow
               label="Model"
               description={modelDescription}

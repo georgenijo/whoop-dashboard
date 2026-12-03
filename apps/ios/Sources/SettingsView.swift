@@ -79,6 +79,8 @@ struct SettingsView: View {
     @State private var instructions: String?
     @State private var modelText: String?
     @State private var notifications = SettingsFormat.NotificationState.unknown
+    /// Non-nil only when the server confirmed this account is the admin.
+    @State private var featureFlags: [FeatureFlag]?
 
     enum SyncStatus {
         case ok(r: Int, s: Int, w: Int, ms: Int, at: Date)
@@ -95,6 +97,9 @@ struct SettingsView: View {
                 } trailing: {
                     section("Coach") { coach }
                     section("Notifications") { notificationsGroup }
+                    if let featureFlags {
+                        section("Features") { featuresGroup(featureFlags) }
+                    }
                     aboutGroup
                 }
                 .padding(.horizontal, Theme.Spacing.md)
@@ -115,6 +120,9 @@ struct SettingsView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
                 Task { await loadSummaries() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
+                Task { await loadFeatureFlags() }
             }
             .confirmationDialog(
                 "Sign out of Coach?",
@@ -243,6 +251,19 @@ struct SettingsView: View {
         .accessibilityHint("Opens iOS Settings")
     }
 
+    private func featuresGroup(_ flags: [FeatureFlag]) -> some View {
+        NavigationLink {
+            FeatureFlagsView(flags: flags)
+        } label: {
+            SettingsRow(icon: "flask", title: "Feature flags",
+                        detail: FeatureFlagsPresentation.summary(flags)) {
+                chevron
+            }
+        }
+        .buttonStyle(ChatPressStyle())
+        .coachLedgerOutline()
+    }
+
     private var aboutGroup: some View {
         VStack(spacing: 0) {
             SettingsRow(icon: "info.circle", title: "About Coach") {
@@ -360,6 +381,7 @@ struct SettingsView: View {
         async let connector: WhoopConnector? = try? WhoopConnectorService(api: api).fetch()
         async let settings: InstructionSettings? = try? api.get("/api/settings")
         async let selection: CoachModelSelection? = try? CoachModelSelectionService(api: api).load()
+        async let flagsTask: Void = loadFeatureFlags()
 
         if let last = await connector?.lastSyncAt {
             lastSyncAt = PlansPresentation.instant(last)
@@ -372,6 +394,18 @@ struct SettingsView: View {
             modelText = SettingsFormat.modelLabel(model: selection.triggerLabel, effort: effort)
         }
         await notificationsTask
+        await flagsTask
+    }
+
+    /// Hides the Features section for non-admins (the server 404s them) and
+    /// keeps the last known list on a transient failure.
+    @MainActor
+    private func loadFeatureFlags() async {
+        do {
+            featureFlags = try await FeatureFlagsService(api: api).load()
+        } catch {
+            if APIError.isCancellation(error) { return }
+        }
     }
 
     @MainActor

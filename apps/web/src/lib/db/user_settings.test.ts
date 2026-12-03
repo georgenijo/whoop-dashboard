@@ -517,6 +517,75 @@ describe("user_settings + vault", () => {
     expect(settings.getUserSettings(1)?.system_prompt).toBe(atCap);
   });
 
+  it("distance_unit is null on a bare row, round-trips, and clears with null", async () => {
+    const { settings } = await loadModules();
+    settings.upsertUserSettings({ user_id: 1, model_pref: "anthropic:x" });
+    expect(settings.getUserSettings(1)?.distance_unit).toBeNull();
+
+    settings.upsertUserSettings({ user_id: 1, distance_unit: "mi" });
+    expect(settings.getUserSettings(1)?.distance_unit).toBe("mi");
+
+    // Other writes leave it untouched.
+    settings.upsertUserSettings({ user_id: 1, model_pref: "anthropic:y" });
+    expect(settings.getUserSettings(1)?.distance_unit).toBe("mi");
+
+    settings.upsertUserSettings({ user_id: 1, distance_unit: "km" });
+    expect(settings.getUserSettings(1)?.distance_unit).toBe("km");
+
+    settings.upsertUserSettings({ user_id: 1, distance_unit: null });
+    expect(settings.getUserSettings(1)?.distance_unit).toBeNull();
+  });
+
+  it("rejects an invalid distance_unit at the write chokepoint and persists nothing", async () => {
+    const { settings } = await loadModules();
+    expect(() =>
+      settings.upsertUserSettings({
+        user_id: 1,
+        distance_unit: "furlongs" as unknown as "km",
+      }),
+    ).toThrow(settings.InvalidDistanceUnitError);
+    expect(settings.getUserSettings(1)).toBeNull();
+  });
+
+  it("adds distance_unit to a pre-existing user_settings table via the lazy ALTER", async () => {
+    const Database = (await import("better-sqlite3")).default;
+    const legacy = new Database(dbPath);
+    legacy.exec(`
+      CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT);
+      INSERT INTO users (id, email) VALUES (1, 'a@example.com');
+      CREATE TABLE user_settings (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id),
+        anthropic_key TEXT,
+        anthropic_key_version INTEGER,
+        cursor_key TEXT,
+        cursor_key_version INTEGER,
+        model_pref TEXT,
+        coach_effort TEXT,
+        cursor_model_params TEXT,
+        timezone TEXT,
+        monthly_token_cap INTEGER,
+        coach_goals TEXT,
+        onboarded_at TEXT,
+        tz TEXT,
+        system_prompt TEXT,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO user_settings (user_id, model_pref, updated_at)
+        VALUES (1, 'anthropic:old', '2026-01-01T00:00:00Z');
+    `);
+    legacy.close();
+
+    const { conn, settings } = await loadModules();
+    const db = conn.openWrite();
+    const cols = (
+      db?.prepare("PRAGMA table_info(user_settings)").all() as { name: string }[]
+    ).map((c) => c.name);
+    db?.close();
+    expect(cols).toContain("distance_unit");
+    expect(settings.getUserSettings(1)?.distance_unit).toBeNull();
+    expect(settings.getUserSettings(1)?.model_pref).toBe("anthropic:old");
+  });
+
   it("assertVaultKeyConfigured rejects wrong-length keys", async () => {
     const { vault } = await loadModules();
     const saved = process.env.VAULT_KEY;

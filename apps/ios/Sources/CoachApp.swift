@@ -174,6 +174,9 @@ struct CoachApp: App {
                     detail.messages,
                     afterMessageId: turn.baselineMessageId
                 ) {
+                    // The marker may have been resolved, or replaced by a newer
+                    // turn, while the fetch ran; only clear the one we checked.
+                    guard store.inFlight[id]?.id == turn.id else { continue }
                     store.inFlight.removeValue(forKey: id)
                     NotificationCenter.default.post(name: .chatThreadNeedsRefresh, object: id)
                 }

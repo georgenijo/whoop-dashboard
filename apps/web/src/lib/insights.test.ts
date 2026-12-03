@@ -36,6 +36,7 @@ const defaultCatalog = [
 
 import { openWrite } from "./db/connection";
 import { getLatestInsight, saveInsight } from "./db/summary";
+import { upsertUserSettings } from "./db/user_settings";
 import { getGenerationFailure } from "./db/ai-generation";
 import {
   INSIGHT_PREGENERATE_DELAY_MS,
@@ -297,6 +298,80 @@ describe("insight reliability", () => {
     });
     expect(getLatestInsight(2)?.insight).toBe("Fallback advice");
     expect(getInsightStatus(2, true).errorClass).toBeNull();
+  });
+
+  it("appends the user's distance unit directive and regenerates after a unit change", async () => {
+    bootstrap();
+    sdk.create.mockResolvedValue({ content: [{ type: "text", text: "Brief in km" }] });
+    await pageLoad();
+    expect(sdk.create.mock.calls[0][0].system).toContain("The user's distance unit is kilometers");
+    expect(getInsightStatus(2, true).isStale).toBe(false);
+
+    const createdAt = getLatestInsight(2)?.created_at;
+    expect(getLatestInsight(2)?.distance_unit).toBe("km");
+
+    upsertUserSettings({ user_id: 2, distance_unit: "mi" });
+    // A km-tagged brief is stale for a mi user; created_at is untouched.
+    expect(getInsightStatus(2, true).isStale).toBe(true);
+    expect(getLatestInsight(2)?.insight).toBe("Brief in km"); // fallback until regenerated
+    expect(getLatestInsight(2)?.created_at).toBe(createdAt);
+
+    sdk.create.mockResolvedValue({ content: [{ type: "text", text: "Brief in mi" }] });
+    await pageLoad();
+    const system = sdk.create.mock.calls[1][0].system as string;
+    expect(system).toContain("The user's distance unit is miles");
+    expect(system).not.toContain("distance unit is kilometers");
+    expect(getLatestInsight(2)?.insight).toBe("Brief in mi");
+    expect(getLatestInsight(2)?.distance_unit).toBe("mi");
+    expect(getInsightStatus(2, true).isStale).toBe(false);
+  });
+
+  it("treats a legacy untagged brief as km: fresh for km, stale for mi", () => {
+    bootstrap();
+    saveInsight(2, insightToday(2), "Legacy brief"); // no unit tag
+    expect(getLatestInsight(2)?.distance_unit).toBeNull();
+    expect(getInsightStatus(2, true).isStale).toBe(false);
+    upsertUserSettings({ user_id: 2, distance_unit: "mi" });
+    expect(getInsightStatus(2, true).isStale).toBe(true);
+  });
+
+  it("regenerates once in the new unit, holding the lock, when the unit changes mid-generation", async () => {
+    bootstrap();
+    let lockHeldDuringRetry: boolean | null = null;
+    sdk.create
+      .mockImplementationOnce(async () => {
+        upsertUserSettings({ user_id: 2, distance_unit: "mi" });
+        return { content: [{ type: "text", text: "Brief in km" }] };
+      })
+      .mockImplementationOnce(async () => {
+        lockHeldDuringRetry = getInsightStatus(2, true).isRegenerating;
+        return { content: [{ type: "text", text: "Brief in mi" }] };
+      });
+    await pageLoad();
+    expect(sdk.create).toHaveBeenCalledTimes(2);
+    expect(sdk.create.mock.calls[0][0].system).toContain("distance unit is kilometers");
+    expect(sdk.create.mock.calls[1][0].system).toContain("The user's distance unit is miles");
+    expect(lockHeldDuringRetry).toBe(true);
+    expect(getLatestInsight(2)).toMatchObject({ insight: "Brief in mi", distance_unit: "mi" });
+    expect(getInsightStatus(2, true)).toMatchObject({ isStale: false, errorClass: null });
+  });
+
+  it("retries at most once if the unit changes again during the retry", async () => {
+    bootstrap();
+    sdk.create
+      .mockImplementationOnce(async () => {
+        upsertUserSettings({ user_id: 2, distance_unit: "mi" });
+        return { content: [{ type: "text", text: "one" }] };
+      })
+      .mockImplementationOnce(async () => {
+        upsertUserSettings({ user_id: 2, distance_unit: "km" });
+        return { content: [{ type: "text", text: "two" }] };
+      });
+    await pageLoad();
+    expect(sdk.create).toHaveBeenCalledTimes(2);
+    // Tagged with the unit actually used, so the mismatch is caught next open.
+    expect(getLatestInsight(2)).toMatchObject({ insight: "two", distance_unit: "mi" });
+    expect(getInsightStatus(2, true).isStale).toBe(true);
   });
 
   it("sends the configured insight model unverified when the catalog probe fails", async () => {

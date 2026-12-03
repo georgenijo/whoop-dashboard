@@ -1,3 +1,5 @@
+import { isFeatureEnabled } from "@/lib/feature-flags";
+
 /**
  * Server-side gate for the Day detail page (`/day/[date]`). Off unless
  * `DAY_DETAIL=1`; read per call so tests (and a restart with a changed env)
@@ -5,5 +7,5 @@
  * read, and no link to it renders anywhere.
  */
 export function isDayDetailEnabled(): boolean {
-  return process.env.DAY_DETAIL === "1";
+  return isFeatureEnabled("DAY_DETAIL");
 }

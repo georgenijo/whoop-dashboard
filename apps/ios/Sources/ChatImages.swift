@@ -56,6 +56,15 @@ enum ChatComposerRules {
             )
     }
 
+    /// Submitting never waits for a reply: while one is running the message is queued.
+    static func canSubmit(text: String, imageCount: Int, isPreparingImages: Bool) -> Bool {
+        !isPreparingImages
+            && (
+                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || imageCount > 0
+            )
+    }
+
     /// Starter prompts are for an empty composer; once there is a draft they only crowd it.
     static func showsStarters(text: String, imageCount: Int) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageCount == 0

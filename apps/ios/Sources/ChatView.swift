@@ -31,6 +31,15 @@ struct ChatView: View {
     /// without touching rows or in-flight state.
     @State private var recoveryGeneration = 0
     @State private var isSending = false
+    /// History reloads still running. The queue waits for them so a follow-up
+    /// never starts against stale message IDs.
+    @State private var reloadsInFlight = 0
+    /// Set when a refresh after a recovered turn failed. Queued messages stay
+    /// put until a reload applies, so none starts against stale message IDs.
+    @State private var needsHistoryRefresh = false
+    /// Messages sent while a reply was running. Per ChatView instance; each
+    /// thread gets its own view, so leaving the thread discards the queue.
+    @State private var queue = ChatSendQueue<ChatDraft>()
     @State private var loadError: String?
     @State private var sendError: String?
     @State private var didLoadInitial = false
@@ -143,11 +152,14 @@ struct ChatView: View {
                     if let sendError {
                         sendErrorBanner(sendError)
                     }
+                    if queuePaused && !queue.isEmpty {
+                        queuePausedBar
+                    }
                     composer
                 }
                 .background(Theme.Palette.bg0.ignoresSafeArea())
                 .overlay(alignment: .top) {
-                    JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty) {
+                    JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty && queue.isEmpty) {
                         jumpRequest += 1
                     }
                     .offset(y: -54)
@@ -200,7 +212,24 @@ struct ChatView: View {
         .onReceive(NotificationCenter.default.publisher(for: .chatThreadNeedsRefresh)) { note in
             guard let id = note.object as? Int, id == threadId, !isSending else { return }
             endRecovery()
-            Task { await loadHistory() }
+            // Counted synchronously so the queue cannot start in the gap before
+            // the reload task begins; the marker is already gone by now.
+            reloadsInFlight += 1
+            Task {
+                let applied = await loadHistory()
+                reloadsInFlight -= 1
+                if !applied { needsHistoryRefresh = true }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // A stream that dropped in the background has no local recovery;
+            // restart it so queued messages are not blocked behind the marker.
+            guard phase == .active, !queue.isEmpty, hasUnresolvedTurn,
+                  recoveryStatus == nil, !isSending else { return }
+            Task { await reconcileDroppedTurn(baselineMessageId: recoveryBaselineMessageId) }
+        }
+        .onChange(of: drainReady) { _, ready in
+            if ready { Task { await sendNextQueued() } }
         }
         .onChange(of: photoPickerItems) { _, items in
             guard !items.isEmpty else { return }
@@ -265,6 +294,27 @@ struct ChatView: View {
         .background(Theme.Palette.accent.opacity(0.06))
     }
 
+    private var queuePausedBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "pause.circle")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.Palette.accent)
+            Text("Queued messages paused")
+                .font(Theme.FontStyle.sans(11.5))
+                .foregroundStyle(Theme.Palette.fg2)
+            Spacer()
+            Button("Resume") { Task { await resumeQueue() } }
+                .font(Theme.FontStyle.sans(11.5, weight: .medium))
+                .foregroundStyle(Theme.Palette.accent)
+            Button("Clear") { queue.clear() }
+                .font(Theme.FontStyle.sans(11.5, weight: .medium))
+                .foregroundStyle(Theme.Palette.fg3)
+        }
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, 7)
+        .background(Theme.Palette.accent.opacity(0.06))
+    }
+
     private func sendErrorBanner(_ text: String, onDismiss: (() -> Void)? = nil) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -301,9 +351,7 @@ struct ChatView: View {
     private static let scrollSpace = "chat-scroll"
 
 
-    @ViewBuilder
-    private var messagesList: some View {
-        if rows.isEmpty, let loadError {
+    private func loadErrorCard(_ loadError: String) -> some View {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Couldn’t load this conversation", systemImage: "exclamationmark.bubble")
                     .font(Theme.FontStyle.sans(15, weight: .semibold))
@@ -328,13 +376,19 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard()
             .padding(Theme.Spacing.md)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if rows.isEmpty && threadId != nil {
+    }
+
+    @ViewBuilder
+    private var messagesList: some View {
+        if rows.isEmpty, queue.isEmpty, let loadError {
+            loadErrorCard(loadError)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if rows.isEmpty && queue.isEmpty && threadId != nil {
             ChatLoadingPlaceholder()
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.top, Theme.Spacing.lg)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        } else if rows.isEmpty {
+        } else if rows.isEmpty && queue.isEmpty {
             ScrollView {
                 emptyAsk
             }
@@ -344,6 +398,9 @@ struct ChatView: View {
                 ScrollView {
                     let dayLabels = Self.dayLabels(for: rows)
                     LazyVStack(spacing: 14) {
+                        if rows.isEmpty, let loadError {
+                            loadErrorCard(loadError)
+                        }
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                             VStack(alignment: .leading, spacing: 0) {
                                 if let day = dayLabels[index] {
@@ -367,6 +424,15 @@ struct ChatView: View {
                                     removal: .opacity
                                 )
                             )
+                        }
+                        ForEach(queue.items) { item in
+                            QueuedMessageBubble(
+                                draft: item.payload,
+                                isPaused: queuePaused,
+                                onRemove: { queue.remove(item.id) }
+                            )
+                            .id("q-\(item.id.uuidString)")
+                            .padding(.top, 18)
                         }
                         Color.clear
                             .frame(height: 1)
@@ -404,6 +470,11 @@ struct ChatView: View {
                 .onChange(of: rows.last?.id) { _, newLastId in
                     if let newLastId, scrollState.isAtBottom {
                         withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(newLastId, anchor: .bottom) }
+                    }
+                }
+                .onChange(of: queue.count) { old, new in
+                    if new > old, scrollState.isAtBottom {
+                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom) }
                     }
                 }
                 .onChange(of: jumpRequest) { _, _ in
@@ -542,7 +613,6 @@ struct ChatView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .offset(x: 13, y: -13)
-                                    .disabled(isSending)
                                     .accessibilityLabel("Remove selected image")
                                 }
                                 .padding(.top, 13)
@@ -550,12 +620,6 @@ struct ChatView: View {
                             }
                         }
                     }
-                    Label(
-                        "Image analysis isn’t a medical diagnosis.",
-                        systemImage: "cross.case"
-                    )
-                    .font(Theme.FontStyle.sans(11))
-                    .foregroundStyle(Theme.Palette.fg3)
                 }
                 .padding(.horizontal, 2)
             }
@@ -579,7 +643,6 @@ struct ChatView: View {
                     .foregroundStyle(Theme.Palette.fg0)
                     .tint(Theme.Palette.accent)
                     .lineLimit(1...6)
-                    .disabled(isSending)
                     .textFieldStyle(.plain)
                     .focused($isComposerFocused)
                     .id(Int(composerFieldWidth.rounded()))
@@ -598,8 +661,8 @@ struct ChatView: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .disabled(isSending || isPreparingImages || pendingImages.count >= 3)
-                    .opacity(isSending || pendingImages.count >= 3 ? 0.4 : 1)
+                    .disabled(isPreparingImages || pendingImages.count >= 3)
+                    .opacity(pendingImages.count >= 3 ? 0.4 : 1)
                     .accessibilityLabel("Attach photos")
                     .accessibilityValue("\(pendingImages.count) of 3 selected")
 
@@ -608,20 +671,14 @@ struct ChatView: View {
                     CoachModelPicker(disabled: isSending)
 
                     Button {
-                        Task { await send() }
+                        submit()
                     } label: {
                         ZStack {
                             Circle()
                                 .fill(canSend ? Theme.Palette.accent : Theme.Palette.bg3)
-                            if isSending {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(Theme.Palette.fg2)
-                            } else {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(canSend ? Theme.Palette.bg0 : Theme.Palette.fg3)
-                            }
+                            Image(systemName: isBusy ? "text.append" : "arrow.up")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(canSend ? Theme.Palette.bg0 : Theme.Palette.fg3)
                         }
                         .frame(width: 34, height: 34)
                         .frame(width: 44, height: 44)
@@ -629,7 +686,7 @@ struct ChatView: View {
                     }
                     .buttonStyle(ChatPressStyle())
                     .disabled(!canSend)
-                    .accessibilityLabel(isSending ? "Sending" : "Send message")
+                    .accessibilityLabel(isBusy ? "Queue message" : "Send message")
                     .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
                 }
             }
@@ -659,13 +716,71 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        ChatComposerRules.canSend(
+        ChatComposerRules.canSubmit(
             text: input,
             imageCount: pendingImages.count,
+            isPreparingImages: isPreparingImages
+        )
+    }
+
+    private var queuePaused: Bool {
+        queue.isHalted || needsHistoryRefresh
+    }
+
+    /// Resuming after a failed reload re-runs it first; the queue stays paused
+    /// (with the history error shown) unless the transcript was applied.
+    @MainActor
+    private func resumeQueue() async {
+        let epoch = queue.epoch
+        if needsHistoryRefresh {
+            guard await loadHistory() else { return }
+        }
+        // Cleared or halted again while the reload ran: that is a different
+        // queue now, and it needs its own Resume.
+        guard queue.epoch == epoch else { return }
+        queue.resume()
+    }
+
+    private var isBusy: Bool {
+        queue.shouldQueueNewMessage(isSending: isSending, isRecovering: recoveryStatus != nil)
+    }
+
+    /// A turn that dropped while the app was backgrounded stays marked until it
+    /// is reconciled; sending another message over it could overlap the reply.
+    private var hasUnresolvedTurn: Bool {
+        guard let threadId else { return false }
+        return chatInFlight.inFlight[threadId] != nil
+    }
+
+    private var drainReady: Bool {
+        !hasUnresolvedTurn && reloadsInFlight == 0 && !needsHistoryRefresh && queue.shouldDrain(
             isSending: isSending,
             isRecovering: recoveryStatus != nil,
             isPreparingImages: isPreparingImages
         )
+    }
+
+    /// Sends now when idle; otherwise the message waits in the queue and the
+    /// composer is freed for the next one.
+    @MainActor
+    private func submit() {
+        guard canSend else { return }
+        let draft = ChatDraft(text: input, images: pendingImages)
+        input = ""
+        pendingImages = []
+        if isBusy {
+            queue.enqueue(draft)
+        } else {
+            sendError = nil
+            isSending = true
+            Task { await send(draft, fromQueue: false) }
+        }
+    }
+
+    @MainActor
+    private func sendNextQueued() async {
+        guard drainReady, let next = queue.popNext() else { return }
+        await send(next.payload, fromQueue: true)
     }
 
     @MainActor
@@ -721,18 +836,13 @@ struct ChatView: View {
         return turn.baselineMessageId
     }
 
-    private var optimisticDraft: ChatDraft? {
-        rows.reversed().compactMap { row -> ChatDraft? in
-            if case .optimistic(_, let content, let attachments) = row {
-                return ChatDraft(text: content, images: attachments)
-            }
-            return nil
-        }.first
-    }
-
+    /// Returns true only when the refreshed transcript was applied.
     @MainActor
-    private func loadHistory() async {
-        guard let threadId else { return }
+    @discardableResult
+    private func loadHistory() async -> Bool {
+        guard let threadId else { return false }
+        reloadsInFlight += 1
+        defer { reloadsInFlight -= 1 }
         loadError = nil
         do {
             let detail = try await ChatService(api: api).threadDetail(id: threadId)
@@ -743,24 +853,26 @@ struct ChatView: View {
             // cleared by CoachApp.reconcileInFlight once it is terminal. A bare
             // history fetch must not drop the marker — the turn may still be
             // running server-side, and clearing early would lose the reply.
+            needsHistoryRefresh = false
+            return true
         } catch APIError.unauthorized {
             loadError = "Session expired. Sign in again."
         } catch APIError.network(let err) {
             // A cancelled fetch (view went away mid-load) is not a failure.
-            if Task.isCancelled || (err as? URLError)?.code == .cancelled { return }
+            if Task.isCancelled || (err as? URLError)?.code == .cancelled { return false }
             loadError = "Network error: \(err.localizedDescription)"
         } catch APIError.serverError(let code) {
             loadError = "Server error (\(code))"
         } catch {
-            if Task.isCancelled { return }
+            if Task.isCancelled { return false }
             loadError = "Could not load thread"
         }
+        return false
     }
 
     @MainActor
-    private func send() async {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend else { return }
+    private func send(_ draft: ChatDraft, fromQueue: Bool) async {
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A previous done event can be complete locally while its history
         // reconciliation failed. Establish fresh server IDs before another
         // turn so dropped-stream recovery cannot mistake that older reply for
@@ -771,13 +883,14 @@ struct ChatView: View {
             guard !rows.contains(where: { if case .completed = $0 { return true }; return false }) else {
                 sendError = "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept."
                 isSending = false
+                placeFailedDraft(draft, fromQueue: fromQueue)
                 return
             }
         }
 
         sendError = nil
         endRecovery()
-        let sentDraft = ChatDraft(text: input, images: pendingImages)
+        let sentDraft = draft
         let baselineMessageId = latestPersistedMessageId
         let optimisticId = UUID()
         rows.append(
@@ -841,8 +954,6 @@ struct ChatView: View {
                     threadId = id
                     NotificationCenter.default.post(name: .chatThreadListChanged, object: id)
                     markInFlight(id)
-                    input = ""
-                    pendingImages = []
 
                 case .textDelta(let delta):
                     appendStreamingDelta(delta)
@@ -887,7 +998,7 @@ struct ChatView: View {
                     sawError = true
                     activeTools = []
                     sendError = message
-                    rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft)
+                    rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
                     clearInFlight()
                 }
             }
@@ -910,16 +1021,17 @@ struct ChatView: View {
                 } else {
                     handleUnconfirmedThreadDrop(
                         optimisticId: optimisticId,
-                        draft: sentDraft
+                        draft: sentDraft,
+                        fromQueue: fromQueue
                     )
                 }
             }
         } catch APIError.unauthorized {
-            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft)
+            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
         } catch APIError.serverError(let code) {
             sendError = ChatView.friendlySendError(forStatus: code)
-            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft)
+            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
         } catch is CancellationError {
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
@@ -939,14 +1051,15 @@ struct ChatView: View {
                 } else {
                     handleUnconfirmedThreadDrop(
                         optimisticId: optimisticId,
-                        draft: sentDraft
+                        draft: sentDraft,
+                        fromQueue: fromQueue
                     )
                 }
             } else if !sawDone && !sawError {
                 // Open succeeded but no event resolved the turn and the error is
                 // not a recognized transport drop: surface a generic banner.
                 sendError = "Could not send. Please try again."
-                rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft)
+                rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
                 clearInFlight()
             }
         }
@@ -1007,13 +1120,12 @@ struct ChatView: View {
                     detail.messages,
                     afterMessageId: baselineMessageId
                 ) {
-                    if let optimisticDraft {
-                        clearDraft(ifMatching: optimisticDraft)
-                    }
                     rows = detail.messages.map { .persisted($0) }
                     chatInFlight.inFlight.removeValue(forKey: threadId)
                     recoveryStatus = nil
                     loadError = nil
+                    // Canonical history was just applied, same as loadHistory().
+                    needsHistoryRefresh = false
                     return
                 }
             } catch {
@@ -1043,11 +1155,12 @@ struct ChatView: View {
         }
         endRecovery()
         sendError = "Stopped checking. The reply may still appear in thread history."
+        queue.halt()
     }
 
     @MainActor
-    private func handleUnconfirmedThreadDrop(optimisticId: UUID, draft: ChatDraft) {
-        rollbackOptimistic(optimisticId: optimisticId, restore: draft)
+    private func handleUnconfirmedThreadDrop(optimisticId: UUID, draft: ChatDraft, fromQueue: Bool) {
+        rollbackOptimistic(optimisticId: optimisticId, restore: draft, fromQueue: fromQueue)
         sendError = "Connection lost before the new thread could be confirmed. Check your threads before retrying."
     }
 
@@ -1153,7 +1266,7 @@ struct ChatView: View {
         }
     }
 
-    private func rollbackOptimistic(optimisticId: UUID, restore draft: ChatDraft) {
+    private func rollbackOptimistic(optimisticId: UUID, restore draft: ChatDraft, fromQueue: Bool) {
         streamFlushTask?.cancel()
         streamFlushTask = nil
         streamBuffer.pending = ""
@@ -1165,23 +1278,22 @@ struct ChatView: View {
             return false
         }
         streamingAssistant = nil
-        let restored = ChatComposerRules.restoring(
-            draft,
-            over: ChatDraft(text: input, images: pendingImages)
-        )
-        input = restored.text
-        pendingImages = restored.images
+        placeFailedDraft(draft, fromQueue: fromQueue)
     }
 
-    private func clearDraft(ifMatching draft: ChatDraft) {
-        if input.trimmingCharacters(in: .whitespacesAndNewlines)
-            == draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        {
-            input = ""
+    /// A failed message is never dropped. It goes back to an empty composer when
+    /// nothing else is waiting; otherwise it returns to the front of the queue,
+    /// and the queue pauses so nothing sends after the error.
+    private func placeFailedDraft(_ draft: ChatDraft, fromQueue: Bool) {
+        let composerIsEmpty = input.isEmpty && pendingImages.isEmpty
+        switch queue.failurePlacement(fromQueue: fromQueue, composerIsEmpty: composerIsEmpty) {
+        case .composer:
+            input = draft.text
+            pendingImages = draft.images
+        case .queueFront:
+            queue.requeueFront(.init(id: UUID(), payload: draft))
         }
-        if pendingImages == draft.images {
-            pendingImages = []
-        }
+        queue.halt()
     }
 }
 

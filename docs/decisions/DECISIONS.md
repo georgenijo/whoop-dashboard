@@ -15,6 +15,17 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 **Status:** active
 
 **References:** `apps/web/src/lib/garmin/`, `apps/web/src/lib/healthkit/match.ts`, `apps/web/README.md` (GARMIN)
+---
+
+## 2026-11-30: Feature flags get admin-only runtime overrides in app_settings
+
+**Decision:** User-facing feature flags (the registry in `apps/web/src/lib/feature-flags.ts`: the page/card gates such as `TRAINING_LOAD`, `RECOVERY_OUTLOOK`, `DATA_EXPORT`, `COMMAND_PALETTE`) keep their env var as the default, and the admin account can store an override in `app_settings` (`feature_flag:<ENV_VAR>` = `1`/`0`) from Settings → Features on web and iOS. Reset deletes the row. The admin gate is the existing `ADMIN_APPLE_SUB` identity check, fail-closed; `/api/feature-flags` answers 404 to everyone else and is not auth-exempt. Operational switches (`ENABLE_PUSH_DEBUG`, `COACH_HONO_API`, `COACH_KEY_PROBE`, `COACH_CURSOR_TRANSPORT`, `WHOOP_REAUTH_PUSH`, `COACH_FAILURE_ALERTS`, ...) stay env-only.
+
+**Rationale:** Flipping a product flag used to mean editing the root-owned systemd override and restarting the service. Overrides are global (one deployment, one operator), so a key/value row is enough; the read is one primary-key lookup on the shared read-only handle per gate call. Pure analytics modules keep their env-only `is…Enabled(env)` helpers; server call sites gate on `isFeatureEnabled(...)` so those modules stay DB-free.
+
+**Status:** active
+
+**References:** `apps/web/src/lib/feature-flags.ts`, `apps/web/src/lib/db/feature-flags.ts`, `apps/web/src/app/api/feature-flags/route.ts`, `apps/ios/Sources/FeatureFlags.swift`
 
 ---
 

@@ -5,8 +5,14 @@ import {
   getHealthContext,
   getLatestInsight,
   getLatestWhoopDataTimestamp,
+  getUserSettings,
   type InsightRow,
 } from "@/lib/db";
+import {
+  distanceUnitDirective,
+  resolveDistanceUnit,
+  type DistanceUnit,
+} from "@/lib/coach/distance-unit";
 import { getInsightToday as insightToday, saveInsight } from "@/lib/db/summary";
 import { getGenerationFailure, type GenerationErrorClass } from "@/lib/db/ai-generation";
 import { isSettingLockActive, releaseSettingLock, type SettingLock } from "@/lib/db/settings";
@@ -73,10 +79,21 @@ function parseTime(value: string | null): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function needsRegeneration(insight: InsightRow | null, latestDataAt: string | null, today: string): boolean {
+function currentDistanceUnit(userId: number) {
+  return resolveDistanceUnit(getUserSettings(userId)?.distance_unit);
+}
+
+function needsRegeneration(
+  insight: InsightRow | null,
+  latestDataAt: string | null,
+  today: string,
+  currentUnit: DistanceUnit,
+): boolean {
   if (!latestDataAt) return false;
   if (!insight) return true;
   if (insight.date !== today) return true;
+  // A brief written in another unit is stale; legacy NULL reads as km.
+  if (resolveDistanceUnit(insight.distance_unit) !== currentUnit) return true;
 
   const insightCreatedMs = parseTime(insight.created_at);
   const latestDataMs = parseTime(latestDataAt);
@@ -94,7 +111,7 @@ export function getInsightStatus(userId: number, hasData: boolean): InsightStatu
     userId,
     today,
     insight,
-    isStale: hasData && needsRegeneration(insight, latestDataAt, today),
+    isStale: hasData && needsRegeneration(insight, latestDataAt, today, currentDistanceUnit(userId)),
     isRegenerating: isSettingLockActive(generationLockKey(userId, "insight")),
     errorClass: failure?.error_class ?? null,
     nextRetryAt: failure ? retryAt(failure) : null,
@@ -224,26 +241,38 @@ export async function regenerateInsight(
     // fields through anthropicReasoningConfig so they are only sent to models
     // that accept them. Insight generation keeps the coach's default effort.
     const { model, option } = await resolveCatalogModel(apiKey, insightModel());
-    const response = await client.messages.create({
-      model,
-      max_tokens: INSIGHT_MAX_TOKENS,
-      system: SYSTEM_PROMPT,
-      messages: [
-        {
-          role: "user",
-          content: `Analyze my Whoop data and give me insights:\n\n${context}`,
-        },
-      ],
-      ...(option ? anthropicReasoningConfig(DEFAULT_COACH_EFFORT, option, INSIGHT_MAX_TOKENS) : {}),
-    }, { signal: AbortSignal.timeout(GENERATION_DEADLINE_MS) });
-    const insight = response.content
-      .filter((block) => block.type === "text")
-      .map((block) => block.text)
-      .join("")
-      .trim();
-
-    if (!insight) throw new Error("Empty insight response");
-    saveInsight(userId, date, insight);
+    // If the user switches units while a call is in flight, discard that
+    // result and generate once more (at most one retry) while still holding
+    // the lock, so the brief is never saved in a stale unit and isRegenerating
+    // stays true throughout.
+    let unit = currentDistanceUnit(userId);
+    let insight = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await client.messages.create({
+        model,
+        max_tokens: INSIGHT_MAX_TOKENS,
+        system: `${SYSTEM_PROMPT}\n\n${distanceUnitDirective(unit)}`,
+        messages: [
+          {
+            role: "user",
+            content: `Analyze my Whoop data and give me insights:\n\n${context}`,
+          },
+        ],
+        ...(option ? anthropicReasoningConfig(DEFAULT_COACH_EFFORT, option, INSIGHT_MAX_TOKENS) : {}),
+      }, { signal: AbortSignal.timeout(GENERATION_DEADLINE_MS) });
+      insight = response.content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("")
+        .trim();
+      if (!insight) throw new Error("Empty insight response");
+      const latest = currentDistanceUnit(userId);
+      if (latest === unit || attempt === 1) break;
+      unit = latest;
+    }
+    // Tagged with the unit actually used; if the user switched again during
+    // the retry, the tag mismatch makes the brief stale on the next open.
+    saveInsight(userId, date, insight, unit);
     clearGenerationFailure(userId, "insight");
   } catch (err) {
     recordGenerationFailure(userId, "insight", classifyGenerationError(err), apiKey);

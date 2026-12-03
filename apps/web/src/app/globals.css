@@ -1719,18 +1719,11 @@ body {
   cursor: pointer;
 }
 
-.coach-attachment-notice,
-.coach-medical-image-note,
 .coach-attachment-error {
   margin: 0 0 7px;
   font-family: var(--font-sans);
   font-size: 11px;
   line-height: 1.4;
-}
-
-.coach-attachment-notice,
-.coach-medical-image-note {
-  color: var(--fg-3);
 }
 
 .coach-attachment-error {

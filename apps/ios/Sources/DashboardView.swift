@@ -53,6 +53,9 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await load(showSpinner: false) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
+            Task { await load(showSpinner: false) }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
             guard !isLoading else { return }

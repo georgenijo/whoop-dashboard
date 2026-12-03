@@ -6,6 +6,13 @@ enum TrendsRoute: Hashable {
     case strain(DateRange)
     case steps(DateRange)
     case workouts(DateRange)
+    case healthAlerts(DateRange)
+    case day(DayDetailPayload)
+    case trainingLoad
+    case weekly
+    case healthReport
+    case dataHealth
+    case yearReview(YearReviewPayload)
 }
 
 /// One scrolling instrument panel: every key series readable in place, one
@@ -20,7 +27,13 @@ struct TrendsView: View {
     @State private var strain = TrendsCardState<StrainPayload>()
     @State private var steps = TrendsCardState<StepsPayload>()
     @State private var workouts = TrendsCardState<WorkoutsPayload>()
+    /// Nil until the server reports Health Alerts on (HEALTH_ALERTS=1).
+    @State private var healthAlerts: HealthAlertsPayload?
+    @State private var healthAlertsGeneration = 0
     @State private var generations: [Card: Int] = [:]
+    /// Today's Day detail, or nil while DAY_DETAIL is off (server 404s).
+    @State private var dayToday: DayDetailPayload?
+    @State private var dayProbeGeneration = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -28,7 +41,10 @@ struct TrendsView: View {
                 // Inner display: recovery signals on one side of the fold,
                 // sleep and training load on the other.
                 FoldColumns {
-                    LedgerGroup { recoveryCards }
+                    LedgerGroup {
+                        if let healthAlerts { HealthAlertsHubCard(payload: healthAlerts, range: range) }
+                        recoveryCards
+                    }
                 } trailing: {
                     LedgerGroup {
                         sleepCard
@@ -38,7 +54,15 @@ struct TrendsView: View {
                         stepsCard
                         LedgerRule()
                         workoutsCard
+                        TrainingLoadHubEntry()
+                        HealthReportTrendsEntry()
+                        DataHealthHubEntry()
                     }
+                    if let dayToday {
+                        link(.day(dayToday)) { DayDetailEntryCard(today: dayToday) }
+                    }
+                    WeeklyReviewEntry()
+                    YearReviewHubEntry()
                 }
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.top, Theme.Spacing.xs)
@@ -54,6 +78,9 @@ struct TrendsView: View {
             }
             .task(id: range) { await loadAll() }
             .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
+                Task { await loadAll() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
                 Task { await loadAll() }
             }
             .safeAreaInset(edge: .bottom) {
@@ -240,6 +267,13 @@ struct TrendsView: View {
         case .strain(let r): StrainView(initialRange: r)
         case .steps(let r): StepsView(initialRange: r)
         case .workouts(let r): WorkoutsView(initialRange: r)
+        case .healthAlerts(let r): HealthAlertsView(range: r)
+        case .day(let today): DayDetailView(preloaded: today)
+        case .trainingLoad: TrainingLoadView()
+        case .weekly: WeeklyView()
+        case .healthReport: HealthReportView()
+        case .dataHealth: DataHealthView()
+        case .yearReview(let r): YearReviewView(initial: r)
         }
     }
 
@@ -253,7 +287,39 @@ struct TrendsView: View {
         async let st: Void = load(.strain, $strain, range: range) { try await StrainService(api: api).load(range: $0) }
         async let sp: Void = load(.steps, $steps, range: range) { try await StepsService(api: api).load(range: $0) }
         async let w: Void = load(.workouts, $workouts, range: range) { try await WorkoutsService(api: api).load(range: $0) }
-        _ = await (r, s, st, sp, w)
+        async let ha: Void = loadHealthAlerts(api: api)
+        async let d: Void = probeDayDetail()
+        _ = await (r, s, st, sp, w, ha, d)
+    }
+
+    /// 404 (flag off) hides the row; other failures keep what was shown.
+    @MainActor
+    private func loadHealthAlerts(api: APIClient) async {
+        // A child of an already-superseded loadAll must not invalidate the
+        // live request.
+        guard !Task.isCancelled else { return }
+        healthAlertsGeneration += 1
+        let generation = healthAlertsGeneration
+        do {
+            let payload = try await HealthAlertsService(api: api).load()
+            // Only the newest request may commit, so a slow older 200 can't
+            // resurrect the row after a newer 404.
+            guard generation == healthAlertsGeneration, !Task.isCancelled else { return }
+            healthAlerts = payload
+        } catch {}
+    }
+
+    /// A 404 (flag off) hides the Day detail entry; any other failure keeps
+    /// it as it was. Main-actor isolated and generation-guarded so only the
+    /// newest probe commits when refreshes overlap.
+    @MainActor
+    private func probeDayDetail() async {
+        dayProbeGeneration += 1
+        let generation = dayProbeGeneration
+        do {
+            let probed = try await DayDetailService(api: api).probe()
+            if generation == dayProbeGeneration { dayToday = probed }
+        } catch {}
     }
 
     /// Each card owns its own state: one slow or failing endpoint never blanks

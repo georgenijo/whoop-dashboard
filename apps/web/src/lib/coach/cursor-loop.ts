@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { getUserSettings, type ChatMessageInsert } from "@/lib/db";
 import { dbPath } from "@/lib/db/connection";
 import { buildCursorSystemPrompt } from "./prompts";
+import { resolveDistanceUnit } from "./distance-unit";
 import { CursorAgentError, resolveCursorKey } from "./cursor-key";
 import { describeCursorExit, type CursorExitInfo } from "./cursor-errors";
 import type { DetailState, RunAnthropicOptions, Usage } from "./loop";
@@ -418,6 +419,7 @@ export function cursorSystemPromptForUser(userId: number): string {
     new Date(),
     userSettings?.coach_goals ?? null,
     userSettings?.system_prompt ?? null,
+    resolveDistanceUnit(userSettings?.distance_unit),
   );
 }
 

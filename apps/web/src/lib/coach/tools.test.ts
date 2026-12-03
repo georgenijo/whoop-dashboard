@@ -285,6 +285,7 @@ describe("query_workouts tool — timestamps", () => {
       onboarded_at: null,
       tz: "America/New_York",
       system_prompt: null,
+      distance_unit: null,
       updated_at: "2026-05-14T00:00:00.000Z",
     });
     getWorkoutsRangeMock.mockReturnValue({
@@ -326,6 +327,39 @@ describe("query_workouts tool — timestamps", () => {
     // 01:30Z in America/New_York is 21:30 the previous local day (EDT, -04:00).
     expect(row.start_local).toBe("2026-05-13T21:30:00");
     expect(row.end_local).toBe("2026-05-13T22:15:00");
+    // Unit unset -> km default, converted from distance_m.
+    expect(row.distance_unit).toBe("km");
+    expect(row.distance_in_unit).toBe(5);
+  });
+
+  it("adds distance_in_unit in miles when the user's distance_unit is mi", async () => {
+    getUserSettingsMock.mockReturnValue({
+      tz: "UTC",
+      distance_unit: "mi",
+    } as unknown as ReturnType<typeof getUserSettings>);
+    getWorkoutsRangeMock.mockReturnValue({
+      rows: [
+        { id: "w-1", date: "2026-05-13", distance_m: 16093.44, start_utc: null, end_utc: null },
+        { id: "w-2", date: "2026-05-13", distance_m: null, start_utc: null, end_utc: null },
+        { id: "w-3", date: "2026-05-13", distance_m: 100, start_utc: null, end_utc: null },
+      ] as never,
+      truncated: false,
+      total_count: 2,
+    });
+
+    const result = (await executeTool(
+      "query_workouts",
+      { start_date: "2026-05-13", end_date: "2026-05-13" },
+      { userId: 1, turnState: newToolTurnState() },
+    )) as { rows: Array<Record<string, unknown>> };
+
+    expect(result.rows[0].distance_unit).toBe("mi");
+    expect(result.rows[0].distance_in_unit).toBe(10);
+    expect(result.rows[0].distance_m).toBe(16093.44);
+    expect(result.rows[1].distance_in_unit).toBeNull();
+    // Enough precision that a pace computed from it stays accurate: 100 m is
+    // 0.0621 mi (2-decimal rounding would give 0.06 and a ~3% pace error).
+    expect(result.rows[2].distance_in_unit).toBe(0.0621);
   });
 
   it("falls back to UTC when the user has no tz captured yet", async () => {

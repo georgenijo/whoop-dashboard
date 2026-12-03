@@ -24,6 +24,7 @@ import type {
   CoachUserTurn,
 } from "./image-types";
 import { buildSystemPrompt, coachToday } from "./prompts";
+import { resolveDistanceUnit } from "./distance-unit";
 import { recentReadHasRows, selectRecentRead, withRecentRead } from "./recent-read";
 import { defaultChatModel } from "./model-defaults";
 import { AnthropicModelCatalogError, AnthropicModelUnavailableError, listAnthropicModelsForKey } from "./anthropic-models";
@@ -457,6 +458,7 @@ export async function runAnthropicSdk(
     now,
     userSettings?.coach_goals ?? null,
     userSettings?.system_prompt ?? null,
+    resolveDistanceUnit(userSettings?.distance_unit),
   );
   const messagesToPersist: ChatMessageInsert[] = accumulator ?? [];
   messagesToPersist.push({

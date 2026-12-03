@@ -3,6 +3,7 @@ import {
   MAX_SYSTEM_PROMPT_LENGTH,
   normalizeCustomInstructions,
 } from "@/lib/coach/prompts";
+import { isDistanceUnit, resolveDistanceUnit } from "@/lib/coach/distance-unit";
 import { requireAuth } from "@/lib/auth";
 import {
   CursorModelCatalogError,
@@ -35,6 +36,7 @@ function settingsPayload(userId: number) {
   );
   return {
     system_prompt: normalizeCustomInstructions(settings?.system_prompt) ?? "",
+    distance_unit: resolveDistanceUnit(settings?.distance_unit),
     model_pref: modelPrefForSelection(selection),
     coach_effort: parseCoachEffort(settings?.coach_effort),
     cursor_model_params: settings?.cursor_model_params ?? {},
@@ -118,7 +120,26 @@ export async function POST(req: Request) {
       model_pref?: string;
       coach_effort?: unknown;
       cursor_model_params?: unknown;
+      distance_unit?: unknown;
     };
+
+    // Every supplied field is validated first; writes are queued and only run
+    // once the whole request is known good, so a 400 never leaves a partial
+    // update behind.
+    const writes: Array<() => void> = [];
+
+    if (body.distance_unit !== undefined) {
+      if (!isDistanceUnit(body.distance_unit)) {
+        return Response.json(
+          { error: 'distance_unit must be "km" or "mi"' },
+          { status: 400 },
+        );
+      }
+      const nextUnit = body.distance_unit;
+      writes.push(() =>
+        upsertUserSettings({ user_id: user.id, distance_unit: nextUnit }),
+      );
+    }
 
     if (typeof body.system_prompt === "string") {
       // Trim first so a whitespace-only value clears to NULL below instead
@@ -135,10 +156,12 @@ export async function POST(req: Request) {
       }
       // Empty string clears the per-user override to NULL — no custom
       // instructions block is added — rather than pinning an empty prompt.
-      upsertUserSettings({
-        user_id: user.id,
-        system_prompt: trimmedSystemPrompt.length > 0 ? trimmedSystemPrompt : null,
-      });
+      writes.push(() =>
+        upsertUserSettings({
+          user_id: user.id,
+          system_prompt: trimmedSystemPrompt.length > 0 ? trimmedSystemPrompt : null,
+        }),
+      );
     }
 
     if (typeof body.model_pref === "string") {
@@ -164,7 +187,10 @@ export async function POST(req: Request) {
           }
           throw error;
         }
-        upsertUserSettings({ user_id: user.id, model_pref: body.model_pref });
+        const anthropicPref = body.model_pref;
+        writes.push(() =>
+          upsertUserSettings({ user_id: user.id, model_pref: anthropicPref }),
+        );
       } else {
         const cursorModel = cursorModelFromPref(body.model_pref);
         if (!cursorModel) {
@@ -196,10 +222,12 @@ export async function POST(req: Request) {
           throw error;
         }
 
-        upsertUserSettings({
-          user_id: user.id,
-          model_pref: `cursor:${cursorModel}`,
-        });
+        writes.push(() =>
+          upsertUserSettings({
+            user_id: user.id,
+            model_pref: `cursor:${cursorModel}`,
+          }),
+        );
       }
     }
 
@@ -210,10 +238,10 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-      upsertUserSettings({
-        user_id: user.id,
-        coach_effort: body.coach_effort,
-      });
+      const effort = body.coach_effort;
+      writes.push(() =>
+        upsertUserSettings({ user_id: user.id, coach_effort: effort }),
+      );
     }
 
     if (body.cursor_model_params !== undefined) {
@@ -260,15 +288,19 @@ export async function POST(req: Request) {
         throw error;
       }
 
-      const settings = getUserSettings(user.id);
-      upsertUserSettings({
-        user_id: user.id,
-        cursor_model_params: {
-          ...(settings?.cursor_model_params ?? {}),
-          [update.model_id]: update.params,
-        },
+      writes.push(() => {
+        const settings = getUserSettings(user.id);
+        upsertUserSettings({
+          user_id: user.id,
+          cursor_model_params: {
+            ...(settings?.cursor_model_params ?? {}),
+            [update.model_id]: update.params,
+          },
+        });
       });
     }
+
+    for (const write of writes) write();
 
     return Response.json(settingsPayload(user.id));
   } catch (err) {
