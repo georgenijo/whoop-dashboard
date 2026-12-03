@@ -4,6 +4,7 @@ import type { AuthSource } from "@/lib/auth";
 import {
   addChatLog,
   addChatMessages,
+  getUserSettings,
   setChatThreadContext,
   setChatThreadTitle,
   type ChatMessageInsert,
@@ -20,6 +21,7 @@ import {
 } from "./loop";
 import { titleModel } from "./model-defaults";
 import { TITLE_SYSTEM_PROMPT } from "./prompts";
+import { localDate, resolveCoachTimeZone } from "./local-time";
 import { anthropicReasoningConfig } from "./provider";
 import { deriveTitleFromText } from "./title";
 import { type ToolDetail, chatLogToolSummaries } from "./tools";
@@ -123,7 +125,7 @@ export async function runAndPersistCoachTurn(
   // Issue #489 — shadow routing. Default-off (COACH_TURN_ROUTING unset): no
   // router code runs. In shadow mode the plan is only recorded; the turn still
   // executes on the existing provider path below.
-  const routing = computeShadowRouting(turn, conversation);
+  const routing = computeShadowRouting(turn, conversation, process.env, shadowRoutingTimeZone(userId));
 
   const buildDetails = () =>
     JSON.stringify({
@@ -256,21 +258,28 @@ export async function runAndPersistCoachTurn(
   }
 }
 
+/** Routing is default-off; the settings read only happens in shadow mode. */
+function shadowRoutingTimeZone(userId: number): string | null {
+  if (coachTurnRoutingMode(process.env) !== "shadow") return null;
+  try {
+    return getUserSettings(userId)?.tz ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Never throws: a routing problem must not affect a live turn. */
 export function computeShadowRouting(
   turn: CoachUserTurn,
   conversation: CoachConversationMessage[],
   env: Record<string, string | undefined> = process.env,
+  timeZone: string | null = null,
 ): CoachRoutingReceipt | null {
   if (coachTurnRoutingMode(env) !== "shadow") return null;
   try {
-    // Same day frame the Cursor prefetch uses (cursor-loop.ts).
-    const today = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/New_York",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
+    // Same day frame the Cursor prefetch uses (cursor-loop.ts): the user's
+    // own timezone, America/New_York when unknown.
+    const today = localDate(new Date(), resolveCoachTimeZone(timeZone));
     return shadowRouteCoachTurn({
       text: turn.displayText,
       hasImages: turn.images.length > 0,

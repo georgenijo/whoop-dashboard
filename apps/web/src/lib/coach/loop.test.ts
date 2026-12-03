@@ -228,10 +228,12 @@ describe("runAnthropicSdk system prompt wiring (issue #498)", () => {
       system_prompt: "be terse",
     });
 
-    expect(system).toHaveLength(5);
+    expect(system).toHaveLength(6);
     expect(system[2].text).toContain("sleep better");
     expect(system[3].text).toContain("be terse");
-    expect(system[4].text).toContain("## Distance units");
+    expect(system[4].text).toMatch(/^Now: /);
+    expect(system[4]).not.toHaveProperty("cache_control");
+    expect(system[5].text).toContain("## Distance units");
   });
 
   // Cache protection: a user with a blank textarea must produce exactly the
@@ -248,8 +250,8 @@ describe("runAnthropicSdk system prompt wiring (issue #498)", () => {
     const actual = await runTurn({ system_prompt: value });
 
     expect(JSON.stringify(actual)).toBe(JSON.stringify(baseline));
-    // date + cached default + the always-present distance-unit block.
-    expect(actual).toHaveLength(3);
+    // date + cached default + clock + the always-present distance-unit block.
+    expect(actual).toHaveLength(4);
   });
 
   it("sends the miles directive when the user's distance_unit is mi", async () => {

@@ -5,7 +5,10 @@ vi.mock("server-only", () => ({}));
 import {
   buildCursorSystemPrompt,
   buildSystemPrompt,
+  coachToday,
   COACH_RESPONSE_GUIDANCE,
+  CURSOR_TIME_GUIDANCE,
+  TIME_GUIDANCE,
   CURSOR_SYSTEM_PROMPT,
   DEFAULT_SYSTEM_PROMPT,
   normalizeCustomInstructions,
@@ -56,7 +59,7 @@ describe("buildSystemPrompt", () => {
       new Date("2026-05-02T00:00:00Z"),
       ["sleep_better", "manage_stress"],
     );
-    expect(prompt).toHaveLength(4);
+    expect(prompt).toHaveLength(5);
     expect(prompt[2]).toEqual({
       type: "text",
       text: expect.stringContaining("sleep better, manage stress"),
@@ -64,9 +67,9 @@ describe("buildSystemPrompt", () => {
     expect(prompt[2]).not.toHaveProperty("cache_control");
   });
 
-  it("no-goals path returns exactly 2 blocks (byte-identical to pre-Phase-E.1)", () => {
+  it("no-goals path returns date, cached default, clock and unit blocks", () => {
     const prompt = buildSystemPrompt(new Date("2026-05-02T00:00:00Z"));
-    expect(prompt).toHaveLength(3);
+    expect(prompt).toHaveLength(4);
     expect(prompt[1].text).toBe(DEFAULT_SYSTEM_PROMPT);
   });
 
@@ -89,7 +92,7 @@ describe("buildSystemPrompt", () => {
       new Date("2026-05-02T00:00:00Z"),
       ["sleep_better", "this_is_not_a_real_goal"],
     );
-    expect(prompt).toHaveLength(4);
+    expect(prompt).toHaveLength(5);
     expect(prompt[2].text).toContain("sleep better");
     expect(prompt[2].text).not.toContain("this_is_not_a_real_goal");
   });
@@ -99,7 +102,7 @@ describe("buildSystemPrompt", () => {
       new Date("2026-05-02T00:00:00Z"),
       ["only_unknown_ids"],
     );
-    expect(prompt).toHaveLength(3);
+    expect(prompt).toHaveLength(4);
   });
 });
 
@@ -144,7 +147,7 @@ describe("buildSystemPrompt custom instructions (issue #498)", () => {
   it("appends the user's instructions as a trailing uncached block", () => {
     const prompt = buildSystemPrompt(NOW, null, "Always mention my HRV trend.");
 
-    expect(prompt).toHaveLength(4);
+    expect(prompt).toHaveLength(5);
     expect(prompt[2].text).toContain("Always mention my HRV trend.");
     expect(prompt[2]).not.toHaveProperty("cache_control");
   });
@@ -177,7 +180,7 @@ describe("buildSystemPrompt custom instructions (issue #498)", () => {
   it("orders blocks date -> default -> goals -> instructions", () => {
     const prompt = buildSystemPrompt(NOW, ["sleep_better"], "be terse");
 
-    expect(prompt).toHaveLength(5);
+    expect(prompt).toHaveLength(6);
     expect(prompt[0].text).toBe("Today's date is 2026-05-01.");
     expect(prompt[1].text).toBe(DEFAULT_SYSTEM_PROMPT);
     expect(prompt[2].text).toContain("sleep better");
@@ -507,3 +510,103 @@ describe("buildCursorSystemPrompt", () => {
     );
   });
 });
+
+
+// The Coach must reason in the user's own clock. The minute-level "Now:" line
+// is per-turn, so it must live in an UNCACHED block after the cached prompt (a
+// change ahead of the cache breakpoint would bust the cache every minute).
+describe("local time in the prompt", () => {
+  // Wednesday 23:37 in New York, already Thursday 13:37 in Tokyo.
+  const NOW = new Date("2026-12-03T04:37:00Z");
+  const nowBlock = (blocks: ReturnType<typeof buildSystemPrompt>) =>
+    blocks.find((block) => block.text.startsWith("Now: "));
+
+  it("states the user's local date, time, weekday and zone", () => {
+    const prompt = buildSystemPrompt(NOW, null, null, "km", "Asia/Tokyo");
+
+    expect(nowBlock(prompt)?.text).toBe(
+      "Now: Thursday 2026-12-03 13:37 Asia/Tokyo (UTC+09:00).",
+    );
+    // The date block agrees with the clock: the user's day, not New York's.
+    expect(prompt[0].text).toBe("Today's date is 2026-12-03.");
+  });
+
+  it.each([null, undefined, "", "Not/AZone"])(
+    "falls back to America/New_York when the user's tz is %j",
+    (tz) => {
+      const prompt = buildSystemPrompt(NOW, null, null, "km", tz as string | null);
+
+      expect(nowBlock(prompt)?.text).toBe(
+        "Now: Wednesday 2026-12-02 23:37 America/New_York (UTC-05:00).",
+      );
+      expect(prompt[0].text).toBe("Today's date is 2026-12-02.");
+    },
+  );
+
+  it("keeps the clock out of the cached block and after it", () => {
+    const prompt = buildSystemPrompt(NOW, ["sleep_better"], "be terse", "km", "Asia/Tokyo");
+    const cachedIndex = prompt.findIndex((block) => block.cache_control);
+
+    expect(cachedIndex).toBe(1);
+    expect(prompt[cachedIndex].text).toBe(DEFAULT_SYSTEM_PROMPT);
+    expect(prompt[cachedIndex].text).not.toMatch(/^Now: /m);
+    expect(prompt.findIndex((block) => block.text.startsWith("Now: "))).toBeGreaterThan(cachedIndex);
+    expect(nowBlock(prompt)).not.toHaveProperty("cache_control");
+    // Only the one breakpoint exists.
+    expect(prompt.filter((block) => block.cache_control)).toHaveLength(1);
+  });
+
+  it("changes only uncached blocks from minute to minute and zone to zone", () => {
+    const a = buildSystemPrompt(new Date("2026-12-03T04:37:00Z"), null, null, "km", NY_TZ);
+    const b = buildSystemPrompt(new Date("2026-12-03T04:38:00Z"), null, null, "km", NY_TZ);
+    const c = buildSystemPrompt(new Date("2026-12-03T04:37:00Z"), null, null, "km", "Europe/London");
+
+    // Same day and zone: everything up to and including the cached block is
+    // byte-identical, so the cache prefix survives the minute tick.
+    expect(JSON.stringify(a.slice(0, 2))).toBe(JSON.stringify(b.slice(0, 2)));
+    expect(nowBlock(a)?.text).not.toBe(nowBlock(b)?.text);
+    // The cached block itself never varies with the zone.
+    expect(c[1]).toEqual(a[1]);
+  });
+
+  it("tells both providers to use the *_local fields and never show UTC", () => {
+    expect(DEFAULT_SYSTEM_PROMPT).toContain(TIME_GUIDANCE);
+    expect(CURSOR_SYSTEM_PROMPT).toContain(CURSOR_TIME_GUIDANCE);
+    for (const rule of [TIME_GUIDANCE, CURSOR_TIME_GUIDANCE]) {
+      expect(rule).toContain("_local");
+      expect(rule).toMatch(/never (?:convert|show)/i);
+      expect(rule).toMatch(/UTC/);
+      expect(rule).toMatch(/tonight/);
+    }
+    // The rule is static: no clock inside the cached/fingerprinted text.
+    expect(TIME_GUIDANCE).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(CURSOR_TIME_GUIDANCE).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  it("coachToday follows the given zone and defaults to New York", () => {
+    expect(coachToday(NOW)).toBe("2026-12-02");
+    expect(coachToday(NOW, "Asia/Tokyo")).toBe("2026-12-03");
+  });
+
+  describe("Cursor", () => {
+    it("names the user's zone and local date in the fingerprinted system prompt", () => {
+      const prompt = buildCursorSystemPrompt(NOW, null, null, "km", "Asia/Tokyo");
+
+      expect(prompt).toContain("Today's date is 2026-12-03. The user's timezone is Asia/Tokyo.");
+      const fallback = buildCursorSystemPrompt(NOW);
+      expect(fallback).toContain(
+        "Today's date is 2026-12-02. The user's timezone is America/New_York.",
+      );
+    });
+
+    it("keeps the minute-level clock out of the system prompt so ACP sessions are not restarted", () => {
+      const a = buildCursorSystemPrompt(new Date("2026-12-03T04:37:00Z"), null, null, "km", NY_TZ);
+      const b = buildCursorSystemPrompt(new Date("2026-12-03T04:52:00Z"), null, null, "km", NY_TZ);
+
+      expect(a).not.toMatch(/Now: /);
+      expect(cursorPromptFingerprint(a)).toBe(cursorPromptFingerprint(b));
+    });
+  });
+});
+
+const NY_TZ = "America/New_York";

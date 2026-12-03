@@ -46,6 +46,7 @@ import {
   type WorkoutPlan,
 } from "@/lib/db";
 import { runWhoopSync } from "@/lib/sync";
+import { querySteps } from "./steps";
 import {
   captureToolInput,
   chatLogToolSummaries,
@@ -369,7 +370,7 @@ describe("query_workouts tool — timestamps", () => {
     expect(result.rows[2].distance_in_unit).toBe(0.0621);
   });
 
-  it("falls back to UTC when the user has no tz captured yet", async () => {
+  it("falls back to America/New_York when the user has no tz captured yet", async () => {
     getUserSettingsMock.mockReturnValue(null);
     getWorkoutsRangeMock.mockReturnValue({
       rows: [
@@ -403,8 +404,9 @@ describe("query_workouts tool — timestamps", () => {
       { userId: 1, turnState: newToolTurnState() },
     )) as { rows: Array<Record<string, unknown>> };
 
-    expect(result.rows[0].start_local).toBe("2026-05-13T12:00:00");
-    expect(result.rows[0].end_local).toBe("2026-05-13T12:30:00");
+    // 12:00Z is 08:00 EDT: the same fallback zone the prompt's "Now:" uses.
+    expect(result.rows[0].start_local).toBe("2026-05-13T08:00:00");
+    expect(result.rows[0].end_local).toBe("2026-05-13T08:30:00");
   });
 
   it("returns null start_local/end_local when start_utc/end_utc are missing", async () => {
@@ -647,7 +649,10 @@ describe("save_workout_plan tool", () => {
     expect(inputArg.plan.days).toHaveLength(2);
 
     expect(result.success).toBe(true);
-    expect(result.plan).toEqual(stored);
+    // The executeTool boundary adds `*_local` siblings but keeps every stored
+    // field, including the UTC timestamps.
+    expect(result.plan).toMatchObject(stored);
+    expect(result.plan).toHaveProperty("created_at_local");
   });
 
   it("dedupes an identical resubmission within the same turn", async () => {
@@ -733,7 +738,14 @@ describe("query_workout_plans tool", () => {
     });
 
     expect(getWorkoutPlansMock).toHaveBeenCalledWith(7);
-    expect(result).toEqual(plans);
+    // 2026-06-21T00:00Z is 20:00 on 06-20 in the America/New_York fallback.
+    expect(result).toEqual([
+      {
+        ...plans[0],
+        created_at_local: "2026-06-20T20:00:00",
+        updated_at_local: "2026-06-20T20:00:00",
+      },
+    ]);
   });
 });
 
@@ -885,5 +897,119 @@ describe("trigger_whoop_sync tool — Garmin pull", () => {
     })) as { garmin?: Record<string, unknown> };
     expect(dead.garmin?.needs_reconnect).toBe(true);
     expect(dead.garmin?.success).toBe(false);
+  });
+});
+
+// Every tool result crosses executeTool, which adds `<field>_local` beside each
+// UTC timestamp in the user's zone. The Anthropic loop, the Cursor prefetch and
+// the stdio MCP server all call executeTool, so this is the shared contract.
+describe("executeTool local timestamps", () => {
+  const stepsRow = {
+    date: "2026-11-26",
+    steps: 4200,
+    cycle_start: "2026-11-26T07:49:03.850Z",
+    cycle_end: null,
+    updated_at: "2026-11-26T14:14:00.000Z",
+    fetched_at: "2026-11-26T14:15:30.000Z",
+  };
+
+  beforeEach(() => {
+    getUserSettingsMock.mockReset();
+    vi.mocked(querySteps).mockReset();
+    vi.mocked(querySteps).mockResolvedValue({
+      rows: [stepsRow],
+      _meta: { source: "whoop", refresh: "updated", fetched_at: "2026-11-26T14:15:30.000Z" },
+    } as never);
+  });
+
+  const call = (name: string, input: unknown = { start_date: "2026-11-26", end_date: "2026-11-26" }) =>
+    executeTool(name, input, { userId: 1, turnState: newToolTurnState() }) as Promise<{
+      rows: Array<Record<string, unknown>>;
+      _meta: Record<string, unknown>;
+    }>;
+
+  it("adds *_local fields to query_steps rows and _meta using the user's tz", async () => {
+    getUserSettingsMock.mockReturnValue({ tz: "America/Los_Angeles" } as never);
+
+    const result = await call("query_steps");
+
+    expect(result.rows[0]).toMatchObject({
+      cycle_start: "2026-11-26T07:49:03.850Z",
+      cycle_start_local: "2026-11-25T23:49:03",
+      updated_at_local: "2026-11-26T06:14:00",
+      fetched_at_local: "2026-11-26T06:15:30",
+      cycle_end: null,
+      date: "2026-11-26",
+    });
+    expect(result.rows[0]).not.toHaveProperty("cycle_end_local");
+    expect(result.rows[0]).not.toHaveProperty("date_local");
+    expect(result._meta.fetched_at_local).toBe("2026-11-26T06:15:30");
+  });
+
+  it("falls back to America/New_York without a stored tz", async () => {
+    getUserSettingsMock.mockReturnValue(null);
+
+    const result = await call("query_steps");
+
+    expect(result.rows[0].cycle_start_local).toBe("2026-11-26T02:49:03");
+  });
+
+  it("falls back to America/New_York when the settings read throws", async () => {
+    getUserSettingsMock.mockImplementation(() => {
+      throw new Error("db unavailable");
+    });
+
+    const result = await call("query_steps");
+
+    expect(result.rows[0].cycle_start_local).toBe("2026-11-26T02:49:03");
+  });
+
+  it("decorates query_daily_snapshot sections without duplicating query_workouts' own fields", async () => {
+    getUserSettingsMock.mockReturnValue({ tz: "America/New_York" } as never);
+    getWorkoutsRangeMock.mockReturnValue({
+      rows: [
+        {
+          id: "w-1",
+          date: "2026-11-26",
+          sport: "running",
+          start_utc: "2026-11-26T12:00:00.000Z",
+          end_utc: "2026-11-26T12:30:00.000Z",
+          distance_m: null,
+        },
+      ],
+      truncated: false,
+      total_count: 1,
+    } as never);
+
+    const snapshot = (await executeTool(
+      "query_daily_snapshot",
+      { start_date: "2026-11-26", end_date: "2026-11-26" },
+      { userId: 1, turnState: newToolTurnState() },
+    )) as {
+      steps: { rows: Array<Record<string, unknown>> };
+      workouts: { rows: Array<Record<string, unknown>> };
+    };
+
+    const workout = snapshot.workouts.rows[0];
+    expect(workout.start_local).toBe("2026-11-26T07:00:00");
+    expect(workout.end_local).toBe("2026-11-26T07:30:00");
+    expect(workout).not.toHaveProperty("start_utc_local");
+    expect(Object.keys(workout).filter((key) => key === "start_local")).toHaveLength(1);
+    expect(snapshot.steps.rows[0].cycle_start_local).toBe("2026-11-26T02:49:03");
+  });
+
+  it("keeps the decorated result JSON-serialisable with the UTC fields intact", async () => {
+    getUserSettingsMock.mockReturnValue({ tz: "Asia/Kolkata" } as never);
+
+    const parsed = JSON.parse(JSON.stringify(await call("query_steps")));
+
+    expect(parsed.rows[0].cycle_start).toBe("2026-11-26T07:49:03.850Z");
+    expect(parsed.rows[0].cycle_start_local).toBe("2026-11-26T13:19:03");
+  });
+
+  it("does not decorate errors", async () => {
+    getUserSettingsMock.mockReturnValue({ tz: "America/New_York" } as never);
+
+    await expect(call("query_steps", { start_date: "nope", end_date: "2026-11-26" })).rejects.toThrow();
   });
 });

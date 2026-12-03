@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { getUserSettings, type ChatMessageInsert } from "@/lib/db";
 import { dbPath } from "@/lib/db/connection";
 import { buildCursorSystemPrompt } from "./prompts";
+import { formatNowLine, localDate, resolveCoachTimeZone } from "./local-time";
 import { resolveDistanceUnit } from "./distance-unit";
 import { CursorAgentError, resolveCursorKey } from "./cursor-key";
 import { describeCursorExit, type CursorExitInfo } from "./cursor-errors";
@@ -364,9 +365,7 @@ export async function preloadRecentContext(
 ): Promise<CursorPreloadedContext | null> {
   const toolName = selectRecentPrefetchTool(newUserText);
   if (!toolName) return null;
-  const today = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York",
-  }).format(new Date());
+  const today = localDate(new Date(), resolveCoachTimeZone(getUserSettings(userId)?.tz));
   const needsPreviousDay = /\b(last night|this morning)\b/i.test(newUserText);
   const dateRange = {
     start_date: needsPreviousDay ? previousIsoDate(today) : today,
@@ -387,6 +386,7 @@ export function buildCursorPrompt(
   preloadedContext: CursorPreloadedContext | null,
   includeBootstrap = true,
   bootstrapPrompt?: string,
+  now: Date = new Date(),
 ): string {
   // Issue #498 — the user's Settings "Instructions" apply on the Cursor path
   // too, appended additively (see buildCursorSystemPrompt). One settings read
@@ -409,6 +409,9 @@ export function buildCursorPrompt(
     includeBootstrap && transcript
       ? `\n\n## Conversation so far\n${transcript}`
       : "",
+    // Per turn (also on persistent-session follow-ups where the bootstrap is
+    // skipped): the clock is not part of the fingerprinted system prompt.
+    `\n\n${formatNowLine(now, resolveCoachTimeZone(getUserSettings(userId)?.tz))}.`,
     `\n\n## Current request\n${[...currentImageMarkers, turn.modelText].join("\n")}`,
   ].join("");
 }
@@ -420,6 +423,7 @@ export function cursorSystemPromptForUser(userId: number): string {
     userSettings?.coach_goals ?? null,
     userSettings?.system_prompt ?? null,
     resolveDistanceUnit(userSettings?.distance_unit),
+    userSettings?.tz ?? null,
   );
 }
 

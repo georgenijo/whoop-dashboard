@@ -389,6 +389,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       ["sleep_better"],
       "Always mention my HRV trend.",
       "km",
+      null,
     );
 
     child.stdout.end();
@@ -410,6 +411,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       null,
       null,
       "km",
+      null,
     );
 
     child.stdout.end();
@@ -431,6 +433,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       null,
       null,
       "mi",
+      null,
     );
 
     child.stdout.end();
