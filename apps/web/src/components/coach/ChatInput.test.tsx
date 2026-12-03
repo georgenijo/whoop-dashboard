@@ -81,16 +81,8 @@ describe("ChatInput image attachments", () => {
     expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Attach images" })).toBeDisabled();
     expect(screen.getByText("3 image limit reached")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Images are stored with this thread and sent to your selected Coach provider.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Image analysis can be wrong and isn’t a medical diagnosis.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/medical diagnosis/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Images are stored/)).not.toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Remove selected image 2" }),

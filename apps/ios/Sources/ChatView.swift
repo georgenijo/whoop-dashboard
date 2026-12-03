@@ -620,12 +620,6 @@ struct ChatView: View {
                             }
                         }
                     }
-                    Label(
-                        "Image analysis isn’t a medical diagnosis.",
-                        systemImage: "cross.case"
-                    )
-                    .font(Theme.FontStyle.sans(11))
-                    .foregroundStyle(Theme.Palette.fg3)
                 }
                 .padding(.horizontal, 2)
             }
