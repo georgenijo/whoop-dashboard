@@ -151,13 +151,6 @@ export default function ChatInput({
               </div>
             ))}
           </div>
-          <p className="coach-attachment-notice">
-            Images are stored with this thread and sent to your selected Coach
-            provider.
-          </p>
-          <p className="coach-medical-image-note">
-            Image analysis can be wrong and isn’t a medical diagnosis.
-          </p>
         </>
       ) : null}
       {attachmentError ? (
