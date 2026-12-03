@@ -16,6 +16,8 @@ import {
   monthEnd,
 } from "@/lib/analytics/similarWorkouts";
 import { isSimilarWorkoutsEnabled } from "@/lib/similar-workouts-flag";
+import { getGarminMetricsForWorkout } from "@/lib/db/garmin";
+import { isGarminEnabled } from "@/lib/garmin-flag";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { isDayDetailEnabled } from "@/lib/day-detail-flag";
 import {
@@ -45,6 +47,14 @@ function formatDuration(sec: number | null): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+// m:ss per km from seconds-per-km.
+function paceLabel(secPerKm: number): string {
+  const total = Math.round(secPerKm);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
 }
 
 function formatDate(date: string): string {
@@ -154,6 +164,10 @@ export default async function WorkoutDetailPage({
   const hasSignal = !!series && series.bpm.some((b) => b != null);
   // Provenance: HealthKit-only rows (no Whoop parent) must not claim "Whoop".
   const isHealthKitOnly = detail.source === "healthkit";
+  // GARMIN=1 only: Garmin run metrics for a merged or Garmin-only workout.
+  // Flag off = no read and no Garmin UI.
+  const garmin = isGarminEnabled() ? getGarminMetricsForWorkout(user.id, workout.id) : null;
+  const isGarminOnly = detail.source === "garmin";
 
   // Profile max HR drives zone boundaries, the curve y-scale, time-above-90% and
   // TRIMP. Prefer the measured profile max, fall back to this workout's own peak.
@@ -235,13 +249,19 @@ export default async function WorkoutDetailPage({
               <span className="mark" />
               HealthKit
             </span>
-          ) : (
+          ) : isGarminOnly ? null : (
             <span className="source-badge">
               <span className="mark" />
               Whoop
             </span>
           )}
-          {hasSignal && !isHealthKitOnly ? (
+          {garmin ? (
+            <span className="source-badge healthkit">
+              <span className="mark" />
+              Garmin
+            </span>
+          ) : null}
+          {hasSignal && !isHealthKitOnly && !isGarminOnly ? (
             <span className="source-badge healthkit">
               <span className="mark" />
               HealthKit HR
@@ -364,10 +384,36 @@ export default async function WorkoutDetailPage({
           }
           sub={
             workout.distance_m != null && workout.distance_m > 0
-              ? undefined
+              ? garmin?.avg_pace_sec_per_km != null
+                ? `${paceLabel(garmin.avg_pace_sec_per_km)} /km`
+                : undefined
               : "not recorded"
           }
         />
+        {garmin?.avg_cadence_spm != null ? (
+          <StatCell
+            label="Cadence"
+            value={
+              <>
+                {Math.round(garmin.avg_cadence_spm)}
+                <span className="u">spm</span>
+              </>
+            }
+            sub="Garmin"
+          />
+        ) : null}
+        {garmin?.elevation_gain_m != null ? (
+          <StatCell
+            label="Elevation"
+            value={
+              <>
+                {Math.round(garmin.elevation_gain_m)}
+                <span className="u">m</span>
+              </>
+            }
+            sub="gain · Garmin"
+          />
+        ) : null}
       </div>
 
       <div className="grid-main">

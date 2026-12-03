@@ -1,6 +1,8 @@
 import "server-only";
 import { openWrite, safeQuery, type DB } from "@/lib/db/connection";
 import { MATCH_WINDOW_MS, SQL_WINDOW_MS, sportsCompatible } from "@/lib/healthkit/match";
+import { isGarminEnabled } from "@/lib/garmin-flag";
+import { reconcileGarminForWorkout, repointGarminLink } from "@/lib/garmin/store";
 import { upsertWhoopCycleSteps } from "./cycle-steps";
 
 export { upsertWhoopCycleSteps } from "./cycle-steps";
@@ -479,6 +481,14 @@ export function upsertWorkout(record: WhoopWorkoutRecord, userId: number, tz: st
       record.sport_name ?? null,
       userId,
     );
+    // Garmin overlay (default-off): the REPLACE above reset sport/distance to
+    // Whoop's values, so re-stamp the linked Garmin activity's, or adopt a
+    // Garmin-only row that arrived before this workout.
+    if (isGarminEnabled()) {
+      reconciledDates = reconciledDates.concat(
+        reconcileGarminForWorkout(db, userId, record.id, record.start, record.end, durationSec),
+      );
+    }
   } finally {
     db.close();
   }
@@ -554,6 +564,8 @@ export function reconcileHealthKitDuplicate(
       max_hr: c.max_hr,
     });
     del.run(c.id, userId);
+    // A Garmin activity linked to the HK row now belongs to the surviving row.
+    repointGarminLink(db, userId, c.id, whoopId);
     dates.push(c.date);
   }
   return dates;

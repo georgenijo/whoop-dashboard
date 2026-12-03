@@ -34,6 +34,7 @@ import { isWeeklyReviewEnabled } from "./weekly-flag";
 import { yearReviewEnabled } from "./year-review-flag";
 import { isCommandPaletteEnabled } from "./ui/command-palette-flag";
 import { isDataExportEnabled } from "./export/flag";
+import { isGarminEnabled } from "./garmin-flag";
 import { isRecoveryOutlookEnabled } from "./analytics/recoveryOutlook";
 import { isRecoveryCalendarEnabled } from "./analytics/recoveryCalendar";
 import { isRecoveryDriversEnabled } from "./analytics/recoveryDrivers";
@@ -61,6 +62,7 @@ const GATES: [FeatureFlagKey, () => boolean][] = [
   ["YEAR_REVIEW", yearReviewEnabled],
   ["COMMAND_PALETTE", () => isCommandPaletteEnabled()],
   ["DATA_EXPORT", isDataExportEnabled],
+  ["GARMIN", isGarminEnabled],
   // Pure analytics gates: overrides arrive through the globalThis hook that
   // importing lib/feature-flags registers.
   ["RECOVERY_OUTLOOK", () => isRecoveryOutlookEnabled()],

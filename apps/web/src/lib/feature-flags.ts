@@ -54,6 +54,7 @@ export const FEATURE_FLAGS = [
   { key: "SIMILAR_WORKOUTS", group: "card", label: "Similar workouts", description: "The similar-workouts card on a workout and the \"vs usual\" chip." },
   { key: "COMMAND_PALETTE", group: "card", label: "Command palette", description: "The Cmd/Ctrl-K quick-jump palette." },
   { key: "DATA_EXPORT", group: "card", label: "Data export", description: "GET /api/export and the Export my data card in Settings." },
+  { key: "GARMIN", group: "card", label: "Garmin activities", description: "Garmin Personal API activities: the connector card in Settings, the sync after each Whoop sync, and Garmin sport/distance on merged workouts." },
 ] as const satisfies readonly FeatureFlagDefinition[];
 
 export type FeatureFlagKey = (typeof FEATURE_FLAGS)[number]["key"];

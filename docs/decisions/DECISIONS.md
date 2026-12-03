@@ -6,6 +6,17 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-02: Garmin Personal API is an activity source; Garmin wins sport/distance/run metrics on overlap
+
+**Decision:** Garmin activities are ingested through Garmin's official Personal API behind `GARMIN=1` (default off). Scope is activities only; Whoop keeps owning sleep, recovery, HRV, steps, strain and kJ. When a Garmin activity overlaps a Whoop (or HealthKit) workout by at least 50% of the shorter session, the dashboard and Coach show Garmin's sport and distance, plus Garmin's run metrics (pace, cadence, elevation gain, HR zones) from a new tenant-scoped `garmin_activities` table. An activity with no match becomes its own `garmin:<id>` workout row, and a Whoop workout that arrives later absorbs it. The personal key is stored per user, encrypted in `integrations` (`provider='garmin'`); the 24h bearer token is cached in memory only.
+
+**Rationale:** George wears the Garmin for runs alongside the Whoop, and Whoop filed a two-hour run as a generic `activity`. The Whoop and Garmin clocks differ (starts 160 s apart, 137 vs 128 min), so the ±60 s start match used for HealthKit cannot pair them; overlap can. The Whoop sync rewrites workouts with `INSERT OR REPLACE` every run, so the link lives in `garmin_activities` and the sport/distance overlay is re-applied after each Whoop write instead of being stored on the row. The same investigation found that HealthKit rows with a generic sport (`workout`) never merged into Whoop's generic `activity`, and that the bulk sync path never ran the HealthKit reverse reconcile; both are fixed (a generic sport label is compatible with any sport, and `persistAll` now reconciles).
+
+**Status:** active
+
+**References:** `apps/web/src/lib/garmin/`, `apps/web/src/lib/healthkit/match.ts`, `apps/web/README.md` (GARMIN)
+---
+
 ## 2026-11-30: Feature flags get admin-only runtime overrides in app_settings
 
 **Decision:** User-facing feature flags (the registry in `apps/web/src/lib/feature-flags.ts`: the page/card gates such as `TRAINING_LOAD`, `RECOVERY_OUTLOOK`, `DATA_EXPORT`, `COMMAND_PALETTE`) keep their env var as the default, and the admin account can store an override in `app_settings` (`feature_flag:<ENV_VAR>` = `1`/`0`) from Settings → Features on web and iOS. Reset deletes the row. The admin gate is the existing `ADMIN_APPLE_SUB` identity check, fail-closed; `/api/feature-flags` answers 404 to everyone else and is not auth-exempt. Operational switches (`ENABLE_PUSH_DEBUG`, `COACH_HONO_API`, `COACH_KEY_PROBE`, `COACH_CURSOR_TRANSPORT`, `WHOOP_REAUTH_PUSH`, `COACH_FAILURE_ALERTS`, ...) stay env-only.

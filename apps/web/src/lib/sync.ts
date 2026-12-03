@@ -18,6 +18,7 @@ import { getValidAccessToken } from "@/lib/whoop/token";
 import {
   cycleSummaryDate,
   parseDate,
+  reconcileHealthKitDuplicate,
   recoverySummaryDate,
   sleepSummaryDate,
   toLocalIso,
@@ -31,6 +32,8 @@ import {
   type WhoopSleepRecord,
   type WhoopWorkoutRecord,
 } from "@/lib/whoop/upsert";
+import { isGarminEnabled } from "@/lib/garmin-flag";
+import { reconcileGarminForWorkout } from "@/lib/garmin/store";
 import { forModule } from "@/lib/logger";
 
 const log = forModule("sync");
@@ -369,6 +372,8 @@ function persistAll(
   };
   let sleepMissingEndSkipped = 0;
   const skippedSleepRecords: { sleep_id: string; err: string }[] = [];
+  const extraSummaryDates = new Set<string>();
+  const garminOn = isGarminEnabled();
   const db = openWrite();
   if (!db) throw new Error("DB unavailable (no whoop_data.db at expected path)");
   try {
@@ -525,10 +530,38 @@ function persistAll(
           raw: JSON.stringify(r),
         });
         counts.workouts += 1;
+        // Reverse-dedup, same as the webhook path (`upsertWorkout`): fold a
+        // HealthKit-only duplicate of this session onto the Whoop row. This
+        // bulk path used to skip it, so any HK row that predated the Whoop
+        // record (or lost the sport check) stayed double-counted forever.
+        for (const d of reconcileHealthKitDuplicate(
+          db,
+          r.id,
+          r.start,
+          r.sport_name ?? null,
+          userId,
+        )) {
+          extraSummaryDates.add(d);
+        }
+        // Garmin overlay (default-off): the REPLACE above reset sport and
+        // distance to Whoop's values; re-stamp the linked Garmin activity's.
+        if (garminOn) {
+          for (const d of reconcileGarminForWorkout(
+            db,
+            userId,
+            r.id,
+            r.start,
+            r.end,
+            durationSec,
+          )) {
+            extraSummaryDates.add(d);
+          }
+        }
       }
       checkAborted(signal);
-      // Recompute daily_summary for all dates touched by this sync.
-      for (const date of syncedDates(data, tz)) {
+      // Recompute daily_summary for all dates touched by this sync (plus any
+      // day a merged duplicate row was deleted from).
+      for (const date of new Set([...syncedDates(data, tz), ...extraSummaryDates])) {
         const row = summarySelect.get(
           date,
           date,

@@ -36,6 +36,16 @@ export function canonSport(sport: string | null | undefined): string {
   return SPORT_ALIASES[norm] ?? norm;
 }
 
+/** Labels that say "some workout" without naming a sport: Whoop files an
+ *  unclassified session as `activity` (sport_id -1), HealthKit as `workout`
+ *  (HKWorkoutActivityType.other). A generic label carries no sport claim, so it
+ *  cannot contradict a specific one. */
+const GENERIC_SPORTS = new Set(["activity", "workout", "other", "unknown"]);
+
+export function isGenericSport(sport: string | null | undefined): boolean {
+  return GENERIC_SPORTS.has(canonSport(sport));
+}
+
 export function sportsCompatible(
   a: string | null | undefined,
   b: string | null | undefined,
@@ -43,5 +53,10 @@ export function sportsCompatible(
   const ca = canonSport(a);
   const cb = canonSport(b);
   if (!ca || !cb) return false;
-  return ca === cb;
+  if (ca === cb) return true;
+  // Whoop `activity` vs HealthKit `workout` (or either vs a named sport) is the
+  // same session when the times line up — the caller's start-time window is the
+  // real match test. Without this the generic pair never merged and a
+  // dual-recorded run was double-counted.
+  return GENERIC_SPORTS.has(ca) || GENERIC_SPORTS.has(cb);
 }

@@ -663,3 +663,40 @@ Server-side env flag, off by default, read per request
 
 To enable it in production, add `Environment=RECOVERY_DRIVERS_PAGE=1` to the
 `whoop-web` service environment and restart the service.
+
+## Feature flag: `GARMIN=1` — Garmin activities (Personal API)
+
+Server-side env flag, off by default, read per call
+(`src/lib/garmin-flag.ts`); only the exact value `1` enables it.
+
+- **Off (default):** `/api/connectors/garmin` returns 404 before auth,
+  `/api/sync` never touches Garmin, the Settings page has no Garmin card, and
+  the Whoop write paths skip the Garmin overlay, so behavior is identical to a
+  build without the feature.
+- **On:** Garmin activities are pulled through Garmin's official Personal API
+  and merged into `workouts`. Whoop stays the source for sleep, recovery, HRV,
+  steps, strain and kJ; Garmin supplies sport, distance and run metrics (pace,
+  cadence, elevation gain, Garmin HR zones). Activities only.
+  - **Connect:** paste the personal API key in Settings → Garmin. It is
+    validated with a token exchange (`POST …/personal-api-key/token` with
+    `Authorization: ApiKey <key>`; the 24h JWT comes back as plain text), then
+    stored encrypted in `integrations` (`provider='garmin'`) with the Whoop
+    vault. Tokens are cached in memory only; the key is never logged or
+    returned.
+  - **Sync:** `runGarminSync({ userId })` (`src/lib/garmin/sync.ts`) runs after
+    the Whoop sync in `/api/sync` (in `after()`, so it cannot delay or fail the
+    Whoop result) and from the Settings card. First run backfills 90 days,
+    later runs re-read 14. Each run writes a `sync_logs` row with
+    `source='garmin'`.
+  - **Matching:** a Garmin activity is merged into a Whoop/HealthKit workout
+    when the two overlap by at least 50% of the shorter session. No match =
+    a Garmin-only `garmin:<id>` workout row; if the Whoop workout arrives
+    later it absorbs that row.
+  - **Storage:** `garmin_activities` (tenant-scoped, `(user_id, activity_id)`)
+    holds Garmin's record and the link to the workout. Garmin's sport and
+    distance are re-stamped onto the workout after every Whoop write, because
+    the Whoop sync rewrites the row with `INSERT OR REPLACE`.
+
+To enable it in production, add `Environment=GARMIN=1` to the `whoop-web`
+service environment and restart the service. The host needs outbound HTTPS to
+`personal.connectapi.garmin.com`.

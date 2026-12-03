@@ -946,6 +946,43 @@ function migrateSchema(db: DB): void {
       "CREATE INDEX IF NOT EXISTS idx_workouts_external ON workouts(user_id, external_id)"
     );
 
+    // Garmin Personal API activities. Kept in their own table (never in
+    // `workouts`) because the Whoop sync re-upserts workouts with INSERT OR
+    // REPLACE every run and would wipe anything written onto that row. The
+    // `workout_id` link lives here, so it survives; the Garmin sport/distance
+    // overlay is re-applied after every Whoop write (lib/garmin/store.ts).
+    //   workout_id: the `workouts.id` this activity is merged into, or a
+    //               `garmin:<activity_id>` row for a Garmin-only activity.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS garmin_activities (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        activity_id TEXT NOT NULL,
+        start_utc TEXT NOT NULL,
+        duration_sec REAL NOT NULL,
+        type_key TEXT,
+        sport TEXT,
+        name TEXT,
+        distance_m REAL,
+        avg_hr REAL,
+        max_hr REAL,
+        avg_speed_mps REAL,
+        avg_cadence_spm REAL,
+        elevation_gain_m REAL,
+        calories REAL,
+        hr_zones JSON,
+        workout_id TEXT,
+        raw JSON,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, activity_id)
+      );
+    `);
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_garmin_activities_user_start ON garmin_activities(user_id, start_utc)"
+    );
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_garmin_activities_workout ON garmin_activities(user_id, workout_id)"
+    );
+
     // Apple Health daily steps — separate from Whoop daily_summary so Whoop
     // recomputes never clobber HealthKit-only metrics.
     db.exec(`

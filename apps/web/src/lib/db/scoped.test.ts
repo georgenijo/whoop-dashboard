@@ -142,6 +142,7 @@ const DOMAIN_TABLES = [
   "daily_steps",
   "whoop_cycle_steps",
   "body_measurements",
+  "garmin_activities",
 ];
 
 const STATEMENT_RE = new RegExp(
@@ -172,6 +173,11 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   // through forUser(); insert/enrich writes go through openWrite() directly.
   "src/lib/healthkit/ingest.ts",
   "src/lib/healthkit/steps-ingest.ts",
+  // Garmin Personal API activities: the write helper binds user_id on the
+  // caller's write connection; the read module routes through forUser().
+  "src/lib/garmin/store.ts",
+  "src/lib/garmin/sync.ts",
+  "src/lib/db/garmin.ts",
   // Domain read modules — all SQL flows through forUser(...).
   "src/lib/db/recovery.ts",
   "src/lib/db/steps.ts",
