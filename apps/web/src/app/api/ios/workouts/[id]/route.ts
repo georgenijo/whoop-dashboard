@@ -5,7 +5,12 @@ import {
   getWorkoutSource,
   getBodyMeasurements,
   getRecoveryTrend,
+  getWorkoutSourceMarkers,
 } from "@/lib/db";
+import { getGarminMetricsForWorkout, getGarminStreamsForWorkout } from "@/lib/db/garmin";
+import { isGarminEnabled } from "@/lib/garmin-flag";
+import { buildIosGarminPayload, type IosGarminPayload } from "@/lib/ios/garmin-payload";
+import { classifyWorkoutSources, type WorkoutSource } from "@/lib/workout-sources";
 import {
   parseHrSeries,
   recoveryRate,
@@ -55,6 +60,11 @@ type WorkoutDetailResponse = {
   hr_series: HrSeriesPayload | null;
   profile: { max_hr: number | null; resting_hr: number | null };
   derived: DerivedPayload | null;
+  /** GARMIN=1 and a linked Garmin activity only; absent otherwise. */
+  garmin?: IosGarminPayload;
+  /** Data origins of this row, same classification as the web badges. Present
+   *  only with GARMIN=1 (a non-Garmin user's payload is unchanged). */
+  sources?: WorkoutSource[];
 };
 
 /**
@@ -224,6 +234,21 @@ export async function GET(
       profile: { max_hr: maxHr, resting_hr: restingHr },
       derived,
     };
+
+    // GARMIN=1 only: run metrics + streams (series, route, laps, feel/RPE) of
+    // the linked Garmin activity. The route is the athlete's own GPS track for
+    // their own signed-in app; it is never logged.
+    if (isGarminEnabled()) {
+      const metrics = getGarminMetricsForWorkout(user.id, workout.id);
+      if (metrics) {
+        out.garmin = buildIosGarminPayload(
+          metrics,
+          getGarminStreamsForWorkout(user.id, workout.id),
+        );
+      }
+      const marker = getWorkoutSourceMarkers(user.id, workout.date, workout.date).get(workout.id);
+      out.sources = classifyWorkoutSources(workout.id, marker, metrics != null);
+    }
     return Response.json(out);
   } catch (err) {
     if (err instanceof Response) return err;

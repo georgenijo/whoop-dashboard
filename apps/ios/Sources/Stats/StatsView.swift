@@ -181,6 +181,9 @@ private struct StatsContent: View {
                 }
                 .opacity(isRefreshing ? 0.45 : 1)
                 .animation(.snappy, value: isRefreshing)
+                if !payload.garminVo2max.isEmpty {
+                    Vo2MaxTrendCard(rows: payload.garminVo2max, rangeLabel: payload.rangeLabel)
+                }
                 if !payload.records.isEmpty {
                     RecordsCard(records: payload.records)
                 }

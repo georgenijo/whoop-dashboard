@@ -8,6 +8,8 @@ import {
   getWorkoutHistoryFloor,
   type YoyMetric,
 } from "@/lib/db";
+import { getGarminVo2Max, type GarminVo2MaxRow } from "@/lib/db/garmin";
+import { isGarminEnabled } from "@/lib/garmin-flag";
 import { parseRange, rangeLabel, localToday } from "@/lib/ios/range";
 import { resolveRangeWindow } from "@/lib/range";
 import { sportColor } from "@/lib/sport-color";
@@ -62,6 +64,9 @@ type StatsResponse = {
    *  "today" from their own clock. */
   window_start: string;
   window_end: string;
+  /** Garmin's daily VO2 max estimate over the window, oldest first. Present
+   *  only with GARMIN=1 and at least one stored estimate. */
+  garmin_vo2max?: GarminVo2MaxRow[];
 };
 
 function fmtInt(n: number): string {
@@ -221,6 +226,10 @@ export async function GET(req: Request) {
       window_start: window.start,
       window_end: window.end,
     };
+    if (isGarminEnabled()) {
+      const vo2 = getGarminVo2Max(user.id, window.start, window.end);
+      if (vo2.length > 0) out.garmin_vo2max = vo2;
+    }
     return Response.json(out);
   } catch (err) {
     if (err instanceof Response) return err;

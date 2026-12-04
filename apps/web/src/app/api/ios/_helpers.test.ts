@@ -31,6 +31,24 @@ export type IosTestDb = {
   seedCycle: (date: string, opts?: CycleOpts) => void;
   seedWorkout: (id: string, date: string, opts?: WorkoutOpts) => void;
   seedSteps: (date: string, steps: number, source?: string, userId?: number) => void;
+  seedGarmin: (workoutId: string, opts?: GarminOpts) => void;
+  seedVo2: (date: string, sport: string, value: number, userId?: number) => void;
+};
+
+export type GarminOpts = {
+  activityId?: string;
+  userId?: number;
+  /** garmin_activities.raw (the stored activity-list item). */
+  raw?: Record<string, unknown>;
+  hrZones?: number[] | null;
+  avgSpeedMps?: number | null;
+  /** Inserts a garmin_activity_streams row with status 'ok'. */
+  streams?: {
+    series?: unknown;
+    route?: unknown;
+    laps?: unknown;
+    session?: unknown;
+  };
 };
 
 type RecoveryOpts = {
@@ -100,6 +118,13 @@ export function initIosTestDb(prefix: string): IosTestDb {
     try {
       for (const t of ["recovery", "sleep", "cycles", "workouts", "daily_steps"]) {
         d.prepare(`DELETE FROM ${t} WHERE user_id = 1`).run();
+      }
+      for (const t of ["garmin_activities", "garmin_activity_streams", "garmin_vo2max"]) {
+        try {
+          d.prepare(`DELETE FROM ${t}`).run();
+        } catch {
+          // table not created yet (a suite that never opened the DB)
+        }
       }
     } finally {
       d.close();
@@ -221,7 +246,70 @@ export function initIosTestDb(prefix: string): IosTestDb {
     }
   }
 
-  return { dbFile, tmpRoot, db, reset, seedRecovery, seedSleep, seedCycle, seedWorkout, seedSteps };
+  function seedGarmin(workoutId: string, opts: GarminOpts = {}) {
+    const d = db();
+    try {
+      const userId = opts.userId ?? 1;
+      const activityId = opts.activityId ?? `act-${workoutId}`;
+      d.prepare("INSERT OR IGNORE INTO users (id, timezone) VALUES (?, 'UTC')").run(userId);
+      d.prepare(
+        `INSERT OR REPLACE INTO garmin_activities (
+           user_id, activity_id, start_utc, duration_sec, type_key, distance_m, avg_hr, max_hr,
+           avg_speed_mps, avg_cadence_spm, elevation_gain_m, hr_zones, workout_id, raw, synced_at
+         ) VALUES (?, ?, '2026-12-03T23:10:00Z', 3600, 'running', 10000, 150, 172, ?, 170, 42, ?, ?, ?, '2026-12-04T00:00:00Z')`,
+      ).run(
+        userId,
+        activityId,
+        opts.avgSpeedMps === undefined ? 2.5 : opts.avgSpeedMps,
+        opts.hrZones ? JSON.stringify(opts.hrZones) : null,
+        workoutId,
+        JSON.stringify(opts.raw ?? {}),
+      );
+      if (opts.streams) {
+        const j = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
+        d.prepare(
+          `INSERT OR REPLACE INTO garmin_activity_streams (
+             user_id, activity_id, parser_version, status, record_count, series, route, laps, parsed_at, session
+           ) VALUES (?, ?, 2, 'ok', 100, ?, ?, ?, '2026-12-04T00:00:00Z', ?)`,
+        ).run(
+          userId,
+          activityId,
+          j(opts.streams.series),
+          j(opts.streams.route),
+          j(opts.streams.laps),
+          j(opts.streams.session),
+        );
+      }
+    } finally {
+      d.close();
+    }
+  }
+
+  function seedVo2(date: string, sport: string, value: number, userId = 1) {
+    const d = db();
+    try {
+      d.prepare("INSERT OR IGNORE INTO users (id, timezone) VALUES (?, 'UTC')").run(userId);
+      d.prepare(
+        "INSERT OR REPLACE INTO garmin_vo2max (user_id, calendar_date, sport, value_precise, value, synced_at) VALUES (?, ?, ?, ?, ?, '2026-12-04T00:00:00Z')",
+      ).run(userId, date, sport, value, Math.round(value));
+    } finally {
+      d.close();
+    }
+  }
+
+  return {
+    dbFile,
+    tmpRoot,
+    db,
+    reset,
+    seedRecovery,
+    seedSleep,
+    seedCycle,
+    seedWorkout,
+    seedSteps,
+    seedGarmin,
+    seedVo2,
+  };
 }
 
 export function makeIosRequest(pathAndQuery: string, headers: Record<string, string> = {}): Request {

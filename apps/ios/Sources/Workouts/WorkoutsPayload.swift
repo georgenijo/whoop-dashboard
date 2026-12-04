@@ -8,6 +8,9 @@ struct WorkoutsPayload: Decodable {
     let zoneBreakdownRecent: [ZoneBreakdown]
     let distanceRecent: [DistanceRow]
     let workouts: [WorkoutRow]
+    /// Data origins per workout id ("whoop" / "healthkit" / "garmin"); absent
+    /// unless the server has GARMIN=1.
+    var sources: [String: [String]]? = nil
 
     struct SportFreq: Decodable, Identifiable {
         let sport: String
@@ -106,5 +109,6 @@ struct WorkoutsPayload: Decodable {
         case zoneBreakdownRecent = "zone_breakdown_recent"
         case distanceRecent = "distance_recent"
         case workouts
+        case sources
     }
 }

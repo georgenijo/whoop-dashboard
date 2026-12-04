@@ -2,6 +2,8 @@ import SwiftUI
 
 struct WorkoutsTableView: View {
     let workouts: [WorkoutsPayload.WorkoutRow]
+    /// Origins per workout id; nil/empty hides the chips (older servers, GARMIN off).
+    var sources: [String: [String]]? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,7 +31,7 @@ struct WorkoutsTableView: View {
                         NavigationLink {
                             WorkoutDetailView(id: workout.id)
                         } label: {
-                            WorkoutRow(workout: workout)
+                            WorkoutRow(workout: workout, sources: WorkoutSourceKind.parse(sources?[workout.id]))
                         }
                         .buttonStyle(.plain)
                         if workout.id != workouts.last?.id {
@@ -47,6 +49,7 @@ struct WorkoutsTableView: View {
 
 private struct WorkoutRow: View {
     let workout: WorkoutsPayload.WorkoutRow
+    var sources: [WorkoutSourceKind] = []
 
     var body: some View {
         HStack(spacing: 10) {
@@ -65,6 +68,12 @@ private struct WorkoutRow: View {
                 }
                 .font(Theme.FontStyle.mono(11))
                 .foregroundStyle(Theme.Palette.fg3)
+                if !sources.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(sources, id: \.self) { WorkoutSourceChip(kind: $0) }
+                    }
+                    .padding(.top, 1)
+                }
             }
             Spacer()
             if let strain = workout.strain {
