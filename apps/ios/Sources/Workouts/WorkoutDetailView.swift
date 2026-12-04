@@ -1,7 +1,7 @@
 import SwiftUI
 import Charts
 
-private enum WD {
+enum WD {
     // Whoop HR zone palette (Z0..Z5) — shared by the curve and the zone bar.
     static let zoneColors: [Color] = [
         Color(hex: "#1e3a8a"),
@@ -117,10 +117,29 @@ struct WorkoutDetailView: View {
                 FoldColumns {
                     HeaderCard(workout: workout)
                     StatStripCard(workout: workout)
+                    if let garmin = workout.garmin {
+                        GarminRunMetricsSection(extras: garmin.extras, session: garmin.session)
+                    }
                     EffortSection(workout: workout)
                 } trailing: {
                     HRCurveSection(workout: workout)
-                    ZonesSection(workout: workout)
+                    if let route = workout.garmin?.route {
+                        GarminRouteSection(route: route)
+                    }
+                    if let series = workout.garmin?.series {
+                        GarminChartsSection(series: series)
+                    }
+                    if let laps = workout.garmin?.laps, !laps.isEmpty {
+                        GarminSplitsSection(laps: laps)
+                    }
+                    // A Garmin-linked run shows Garmin's time-in-zone (the same
+                    // watch that supplies the HR curve); every other workout
+                    // keeps Whoop's.
+                    if let zones = workout.garmin?.hrZoneSeconds, GarminFormat.hasZones(zones) {
+                        GarminZonesSection(seconds: zones)
+                    } else {
+                        ZonesSection(workout: workout)
+                    }
                 }
                 .padding(Theme.Spacing.md)
             }
@@ -158,6 +177,12 @@ struct WorkoutDetailView: View {
     }
 }
 
+/// On a Garmin-linked workout the watch's HR beats HealthKit's ~1 point per
+/// 5 s (as on web).
+private func effectiveHRSeries(_ workout: WorkoutDetail) -> WorkoutDetail.HRSeries? {
+    workout.garmin?.hrSeries ?? workout.hrSeries
+}
+
 private func effectiveMaxHr(_ workout: WorkoutDetail) -> Double? {
     if let p = workout.profile?.maxHr { return Double(p) }
     if let m = workout.maxHr { return Double(m) }
@@ -170,6 +195,7 @@ private struct HeaderCard: View {
     let workout: WorkoutDetail
 
     private var isHealthKit: Bool { workout.source?.lowercased() == "healthkit" }
+    private var hasGarminHR: Bool { workout.garmin?.hrSeries != nil }
     private var hasHRSeries: Bool {
         guard let s = workout.hrSeries else { return false }
         return s.bpm.contains { $0 != nil }
@@ -202,9 +228,16 @@ private struct HeaderCard: View {
             .foregroundStyle(Theme.Palette.fg3)
 
             HStack(spacing: 6) {
-                SourceBadge(label: isHealthKit ? "HealthKit" : "Whoop",
-                            color: isHealthKit ? Theme.Palette.info : Theme.Palette.brandStrain)
-                if hasHRSeries && !isHealthKit {
+                let kinds = workout.sourceKinds
+                if kinds.isEmpty {
+                    SourceBadge(label: isHealthKit ? "HealthKit" : "Whoop",
+                                color: isHealthKit ? Theme.Palette.info : Theme.Palette.brandStrain)
+                } else {
+                    ForEach(kinds, id: \.self) { SourceBadge(label: $0.label, color: $0.color) }
+                }
+                if hasGarminHR {
+                    SourceBadge(label: "Garmin HR", color: WorkoutSourceKind.garmin.color)
+                } else if hasHRSeries && !isHealthKit && !kinds.contains(.healthkit) {
                     SourceBadge(label: "HealthKit HR", color: Theme.Palette.info)
                 }
             }
@@ -280,6 +313,20 @@ private struct StatStripCard: View {
             StatCell(label: "DISTANCE", value: distance.value,
                      unit: (workout.distanceM ?? 0) > 0 ? distance.sub : nil,
                      sub: (workout.distanceM ?? 0) > 0 ? nil : distance.sub, accent: nil)
+            if let g = workout.garmin {
+                if let pace = g.avgPaceSecPerKm {
+                    StatCell(label: "AVG PACE", value: GarminFormat.pace(pace), unit: "/km",
+                             sub: "Garmin", accent: nil)
+                }
+                if let cad = g.avgCadenceSpm {
+                    StatCell(label: "CADENCE", value: "\(Int(cad.rounded()))", unit: "spm",
+                             sub: "Garmin", accent: nil)
+                }
+                if let gain = g.elevationGainM {
+                    StatCell(label: "ELEV GAIN", value: "\(Int(gain.rounded()))", unit: "m",
+                             sub: "Garmin", accent: nil)
+                }
+            }
         }
         .glassCard(padding: Theme.Spacing.md)
     }
@@ -430,7 +477,7 @@ private struct HRCurveSection: View {
     let workout: WorkoutDetail
 
     var body: some View {
-        if let series = workout.hrSeries,
+        if let series = effectiveHRSeries(workout),
            let plot = buildHRPlot(series: series, maxHr: effectiveMaxHr(workout)) {
             loaded(plot)
         } else {

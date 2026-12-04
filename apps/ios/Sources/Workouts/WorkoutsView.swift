@@ -52,7 +52,7 @@ struct WorkoutsView: View {
                     WorkoutZoneChartView(rows: payload.zoneBreakdownRecent)
                     WorkoutDistanceChartView(rows: payload.distanceRecent)
                 } trailing: {
-                    WorkoutsTableView(workouts: payload.workouts)
+                    WorkoutsTableView(workouts: payload.workouts, sources: payload.sources)
                 }
                 .padding(Theme.Spacing.md)
             }

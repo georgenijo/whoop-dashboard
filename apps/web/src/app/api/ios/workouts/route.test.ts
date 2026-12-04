@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initIosTestDb, makeIosRequest } from "../_helpers.test";
 import { rmSync } from "node:fs";
 import { localToday } from "@/lib/ios/range";
@@ -34,6 +34,10 @@ beforeAll(async () => {
 beforeEach(() => {
   authShouldReject = false;
   testDb.reset();
+});
+
+afterEach(() => {
+  delete process.env.GARMIN;
 });
 
 afterAll(() => {
@@ -140,5 +144,43 @@ describe("GET /api/ios/workouts", () => {
     expect(body.zone_breakdown_recent).toEqual([]);
     expect(body.distance_recent).toEqual([]);
     expect(body.workouts).toEqual([]);
+  });
+});
+
+describe("GET /api/ios/workouts — source badges (GARMIN)", () => {
+  const list = async () => {
+    const res = await route.GET(makeIosRequest("/api/ios/workouts?range=30d"));
+    return (await res.json()) as { sources?: Record<string, string[]>; workouts: { id: string }[] };
+  };
+
+  it("flag off: no sources field", async () => {
+    testDb.seedWorkout("w1", localToday(), { sport: "running" });
+    testDb.seedGarmin("w1");
+    expect(await list()).not.toHaveProperty("sources");
+  });
+
+  it("flag on: per-row origins, Garmin-linked and Garmin-only rows badged", async () => {
+    process.env.GARMIN = "1";
+    const today = localToday();
+    testDb.seedWorkout("plain", today, { sport: "cycling" });
+    testDb.seedWorkout("linked", today, { sport: "running" });
+    testDb.seedWorkout("garmin:9", today, { sport: "running" });
+    testDb.seedWorkout("hk:abc", today, { sport: "yoga" });
+    testDb.seedGarmin("linked");
+    testDb.seedGarmin("garmin:9", { activityId: "9" });
+    const body = await list();
+    expect(body.sources).toEqual({
+      plain: ["whoop"],
+      linked: ["whoop", "garmin"],
+      "garmin:9": ["garmin"],
+      "hk:abc": ["healthkit"],
+    });
+  });
+
+  it("flag on: another user's Garmin link does not badge my row", async () => {
+    process.env.GARMIN = "1";
+    testDb.seedWorkout("w1", localToday(), { sport: "running" });
+    testDb.seedGarmin("w1", { userId: 2 });
+    expect((await list()).sources).toEqual({ w1: ["whoop"] });
   });
 });

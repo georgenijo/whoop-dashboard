@@ -17,6 +17,14 @@ struct WorkoutDetail: Decodable {
     let hrSeries: HRSeries?
     let profile: Profile?
     let derived: Derived?
+    /// Garmin run data (GARMIN=1 and a linked activity); absent otherwise.
+    /// Decoded leniently: a malformed section hides itself, never the screen.
+    private let garminBox: Lossy<GarminWorkout>?
+    /// Origins of this row ("whoop" / "healthkit" / "garmin"); absent unless GARMIN=1.
+    let sources: [String]?
+
+    var garmin: GarminWorkout? { garminBox?.value }
+    var sourceKinds: [WorkoutSourceKind] { WorkoutSourceKind.parse(sources) }
 
     struct Zones: Decodable {
         let z0Ms: Double
@@ -76,7 +84,8 @@ struct WorkoutDetail: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, date, sport, source, strain, kilojoule, zones, profile, derived
+        case id, date, sport, source, strain, kilojoule, zones, profile, derived, sources
+        case garminBox = "garmin"
         case startLocal = "start_local"
         case endLocal = "end_local"
         case durationSec = "duration_sec"

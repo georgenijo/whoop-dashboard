@@ -12,6 +12,22 @@ struct StatsPayload: Decodable {
     /// Optional: older servers don't send it.
     var windowStart: String? = nil
     var windowEnd: String? = nil
+    /// Garmin VO2 max estimates in the window, oldest first. Present only when
+    /// the server has GARMIN=1 and stored some; decoded leniently.
+    var garminVo2maxBox: Lossy<[Vo2Row]>? = nil
+
+    var garminVo2max: [Vo2Row] { garminVo2maxBox?.value ?? [] }
+
+    struct Vo2Row: Decodable, Identifiable, Equatable {
+        /// yyyy-MM-dd
+        let date: String
+        /// "running" | "cycling"
+        let sport: String
+        /// ml/kg/min
+        let vo2max: Double
+
+        var id: String { "\(date)|\(sport)" }
+    }
 
     struct AllTime: Decodable {
         let workouts: Int
@@ -104,6 +120,7 @@ struct StatsPayload: Decodable {
         case historyFloor = "history_floor"
         case windowStart = "window_start"
         case windowEnd = "window_end"
+        case garminVo2maxBox = "garmin_vo2max"
     }
 
     func window(fallbackDays days: Int) -> StatsFormat.Window {
