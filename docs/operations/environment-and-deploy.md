@@ -1,8 +1,8 @@
 # Environment and deployment
 
 This is the canonical production runbook. Production runs on Fleet node
-`opti`; the retired Oracle host `whoop-vm` was decommissioned 2026-08-10 and
-is not part of the deploy path (see the legacy appendix at the end of this
+`opti`; the Oracle VM that used to host it (`whoop-vm`) stopped serving
+Whoop Dashboard on 2026-08-10 and is not part of the deploy path (see the legacy appendix at the end of this
 document). Never paste secret values into this document, an issue, a pull
 request, or a command log.
 
@@ -435,16 +435,31 @@ restore a database file while `whoop-web` is running.
 pull requests and pushes to `main`. CI does not possess Fleet, Cloudflare,
 application-secret, or database credentials and does not deploy production.
 
-## Legacy: `whoop-vm` (decommissioned)
+## Legacy: the Oracle VM (`whoop-vm`, now Fleet node `oracle`)
 
-Production ran on an Oracle Cloud VM (`whoop-vm`, two-user SSH access,
-nginx + certbot, public IP) until it was fully migrated to `opti` on
-2026-08-10. All production data, secrets, and traffic now live on `opti`;
-`whoop-vm`'s services are stopped and disabled, and the VM is powered off
-pending termination. A final archive of the VM's state (database, env,
-configs) is retained at `opti:/home/george/archives/whoop-vm-2026-08-10/`.
-`infra/terraform/` still describes the retired VM for historical/audit
-reference only — never `terraform apply` it against production.
+Production ran on an Oracle Cloud free-tier VM (`whoop-vm`, nginx + certbot,
+public IP) until it was migrated to `opti` on 2026-08-10. All Whoop Dashboard
+data, secrets, and traffic now live on `opti`. A final archive of the VM's
+Whoop state (database, env, configs) is retained at
+`opti:/home/george/archives/whoop-vm-2026-08-10/`.
+
+The VM itself was **not** terminated. It is still running and enrolled in
+Fleet as `oracle` (the old `whoop-vm` Fleet entry is stale and offline). It
+now hosts unrelated services — the Margin lesson server
+(`margin.georgenijo.com`, which resolves directly to the VM's public IP) and a
+T3 Code / CPA worker — and has nothing to do with Whoop Dashboard:
+
+- `whoop-web` is installed but disabled, and no Whoop checkout or database is
+  on the box.
+- Its nginx still has a `coach` site proxying `coach.georgenijo.com` and
+  `coach-api.georgenijo.com` to `localhost:8501`, where nothing listens. It is
+  dead config: both hostnames are proxied by Cloudflare to the `opti-murmur`
+  tunnel and never reach this VM. Don't mistake it for a live path or a
+  fallback.
+
+`infra/terraform/` still describes the original VM for historical/audit
+reference only — never `terraform apply` or `destroy` it, since the same
+instance now runs other services.
 
 The detailed migration procedure that was originally planned for this cutover
 (a `releases/`/`current` symlink deploy under `/home/george/services/`,

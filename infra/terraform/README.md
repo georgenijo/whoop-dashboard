@@ -7,7 +7,8 @@ Do not run `terraform apply` to provision or update production. Current
 production runs on Fleet node `opti` behind Cloudflare Tunnel; see
 [`docs/operations/environment-and-deploy.md`](../../docs/operations/environment-and-deploy.md).
 
-After the production SQLite database and environment have been recovered and
-verified on `opti`, retire the Oracle resources from the owning Oracle account.
-Do not use an unchecked Terraform destroy from this historical directory as a
-substitute for reviewing the exact cloud resources first.
+The VM was not terminated after the 2026-08-10 migration. It is still running
+as Fleet node `oracle` and hosts unrelated services (the Margin lesson server
+and a T3 Code worker), so **do not `terraform destroy` from this directory**
+either. Whoop Dashboard no longer uses it; see the legacy section of the
+runbook for its current state.
