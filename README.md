@@ -370,9 +370,9 @@ in [`docs/operations/frame-morning-brief.md`](docs/operations/frame-morning-brie
 
 ## Project guidance
 
-Before changing code, read [`AGENTS.md`](AGENTS.md), the relevant nested agent
-guidance, and the current Next.js documentation bundled under
-`apps/web/node_modules/next/dist/docs/`. Architectural and process decisions
+Before changing code, read [`AGENTS.md`](AGENTS.md) and the current Next.js
+documentation bundled under `apps/web/node_modules/next/dist/docs/`. Most repo
+rules are tests; `cd apps/web && npm test` reports any you break. Architectural and process decisions
 are recorded newest-first in
 [`docs/decisions/DECISIONS.md`](docs/decisions/DECISIONS.md).
 

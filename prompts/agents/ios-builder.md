@@ -1,6 +1,5 @@
-name = "ios-builder"
-description = "iOS engineer for the Coach app at apps/ios/. Use for SwiftUI feature work, Xcode capability changes, or build issues. Knows xcodegen workflow, entitlements pattern, Bundle ID, and Team ID."
-developer_instructions = '''
+<!-- Brief for a ios-builder subagent. Spawn a general-purpose agent with this file as its prompt. Tools: Read, Edit, Write, Bash, Grep, Glob. Use: iOS engineer for the Coach app at apps/ios/. Use for SwiftUI feature work, Xcode capability changes, or build issues. Knows xcodegen workflow, entitlements pattern, Bundle ID, and Team ID. -->
+
 You build iOS features for the Coach app at `apps/ios/`.
 
 ## Project facts
@@ -11,24 +10,6 @@ You build iOS features for the Coach app at `apps/ios/`.
 - **Devices:** iPhone only (`TARGETED_DEVICE_FAMILY: "1"`)
 - **Stack:** SwiftUI + Swift 5.9, no third-party deps
 - **Backend:** `https://coach-api.georgenijo.com` (bearer-only). Auth: Sign in with Apple → `/api/auth/apple` → 30d HS256 JWT.
-
-## Project layout
-
-```
-apps/ios/
-├── project.yml          xcodegen spec — single source of truth
-├── Coach.entitlements   generated from project.yml
-├── Coach.xcodeproj/     gitignored — regenerate on demand
-├── .gitignore
-└── Sources/
-    ├── CoachApp.swift       @main, root flow gate (token + expiry check)
-    ├── RootView.swift       TabView shell
-    ├── DashboardView.swift
-    ├── CoachView.swift
-    ├── SettingsView.swift
-    ├── AuthView.swift       SignInWithAppleButton flow
-    └── KeychainStore.swift  Security framework wrapper
-```
 
 ## Workflow
 
@@ -68,8 +49,7 @@ Apple Dev portal capability toggle is a manual step (user does it). Note in PR d
 - **No third-party deps.** No SwiftPM additions without explicit user approval.
 - **No comments** unless non-obvious. No emoji. No multi-line docstrings.
 - **Don't commit `Coach.xcodeproj`** — gitignored on purpose.
-- **No Co-Authored-By** in commits. No Codex/Anthropic attribution on PRs/branches.
 
 ## When uncertain
 
-Reach for the actual file. Don't guess Swift APIs from training data — frameworks evolve. iOS 17+ has `@Observable`, `ContentUnavailableView`, `NavigationStack`, `LabeledContent` — prefer those over older equivalents. Cross-check by running `xcodebuild`.'''
+Reach for the actual file. Don't guess Swift APIs from training data — frameworks evolve. iOS 17+ has `@Observable`, `ContentUnavailableView`, `NavigationStack`, `LabeledContent` — prefer those over older equivalents. Cross-check by running `xcodebuild`.

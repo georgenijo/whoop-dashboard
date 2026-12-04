@@ -76,7 +76,7 @@ Template: [`prompts/PROMPT_SWARM.md`](../../prompts/PROMPT_SWARM.md).
 | Planner | `Plan` agent type / `EnterPlanMode` | implicit in `work`; explicit via `Agent({subagent_type: "Plan"})` |
 | Plan reviewer | You (single-issue) or lead agent (swarm) | manual approve/reject in plan mode |
 | Implementer | Same agent post-approval, OR sub-agents in swarm | plan approved |
-| Code reviewer | `whoop-reviewer` agent + `/ultrareview` | post-PR; `whoop-reviewer` is read-only, usable any time |
+| Code reviewer | `prompts/agents/whoop-reviewer.md` brief + `/ultrareview` | post-PR; `whoop-reviewer` is read-only, usable any time |
 | Institutional memory | `~/.claude/projects/<slug>/memory/` + `docs/decisions/DECISIONS.md` | auto-loaded; `/decisions add` skill to append |
 
 ## Verification gates
