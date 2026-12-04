@@ -2481,3 +2481,39 @@ a.sport-row:focus-visible { outline: 2px solid #00d4aa; outline-offset: 1px; }
 @media (max-width: 420px) {
   .coach-context-meter-limit { display: none; }
 }
+
+/* ===== Garmin route map, stream charts and splits (workout detail) ===== */
+.route-map { position:relative; width:100%; aspect-ratio:16 / 10; min-height:240px; border-radius:12px; overflow:hidden;
+  background:#0b0b10; border:1px solid rgba(255,255,255,.06); }
+.route-map .route-map-gl { position:absolute; inset:0; opacity:0; transition:opacity .35s ease; }
+.route-map .route-map-fallback { position:absolute; inset:0; width:100%; height:100%; transition:opacity .35s ease; }
+.route-map[data-map-ready="true"] .route-map-gl { opacity:1; }
+.route-map[data-map-ready="true"] .route-map-fallback { opacity:0; pointer-events:none; }
+.route-map .maplibregl-ctrl-attrib { background:rgba(12,12,18,.7); color:var(--fg-3); }
+.route-map .maplibregl-ctrl-attrib a { color:var(--fg-2); }
+
+.gstream + .gstream { margin-top:14px; }
+.gstream-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:4px; }
+.gstream-title { display:flex; align-items:center; gap:6px; font-family:var(--font-mono); font-size:10px;
+  letter-spacing:0.1em; text-transform:uppercase; color:var(--fg-2); }
+.gstream-title i { width:8px; height:8px; border-radius:2px; }
+.gstream-avg { font-family:var(--font-mono); font-size:10.5px; color:var(--fg-3); }
+.gstream-avg b { font-family:var(--font-display); font-weight:600; color:var(--fg-1); font-variant-numeric:tabular-nums; }
+.gstream-plot { width:100%; height:120px; }
+
+.splits-wrap { width:100%; overflow-x:auto; }
+.splits-table { width:100%; border-collapse:collapse; font-family:var(--font-mono); font-size:12px;
+  font-variant-numeric:tabular-nums; }
+.splits-table th { text-align:right; font-weight:500; font-size:9px; letter-spacing:0.1em; text-transform:uppercase;
+  color:var(--fg-3); padding:0 8px 8px; white-space:nowrap; }
+.splits-table td { text-align:right; color:var(--fg-1); padding:8px 8px; white-space:nowrap;
+  border-top:1px solid rgba(255,255,255,.05); }
+.splits-table th:first-child, .splits-table td:first-child { text-align:left; padding-left:0; color:var(--fg-3); }
+.splits-table th:last-child, .splits-table td:last-child { padding-right:0; }
+.splits-table .sub { color:var(--fg-3); }
+.splits-table tr.fastest td { color:#00d4aa; }
+@media (max-width:768px) {
+  .route-map { aspect-ratio:4 / 3; min-height:220px; }
+  .splits-table { font-size:11px; }
+  .splits-table th, .splits-table td { padding-left:5px; padding-right:5px; }
+}

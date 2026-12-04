@@ -696,7 +696,29 @@ Server-side env flag, off by default, read per call
     holds Garmin's record and the link to the workout. Garmin's sport and
     distance are re-stamped onto the workout after every Whoop write, because
     the Whoop sync rewrites the row with `INSERT OR REPLACE`.
+  - **Original files, streams, route, laps:** each sync also downloads the
+    activity's original file (`GET …/download-service/files/activity/{id}`, a
+    zip holding one `.fit`), at most 10 per run (newest first; the rest, and
+    activities stored before this existed, follow on later runs). The file is
+    kept as downloaded in `garmin_activity_files`; `garmin_activity_streams`
+    holds what is derived from it with `@garmin/fitsdk`: HR / speed / altitude /
+    cadence / power / distance on a 5 s grid (at most 1,500 points), the route
+    simplified to at most 2,000 points plus its bbox, and the laps. A 404 or an
+    undecodable file leaves a tombstone row (`status` `no_file` /
+    `parse_error`) so it is not retried every tick; a newer
+    `GARMIN_STREAMS_PARSER_VERSION` re-derives from the stored file with no
+    download. A file failure never fails the sync.
+  - **Workout page:** a Garmin-linked workout shows Garmin's HR curve (in place
+    of the HealthKit one), a route map, pace / elevation / cadence / power
+    charts and a lap splits table. The map is MapLibre GL JS over
+    [OpenFreeMap](https://openfreemap.org) vector tiles (free, no key); the
+    viewer's browser fetches style, glyphs and tiles from
+    `tiles.openfreemap.org`, and falls back to the bare route shape (SVG) when
+    WebGL or the tiles are unavailable. Coordinates are shown only on this
+    authenticated page, never in the share card. The Coach's `query_workouts`
+    gets a compact `laps` array on the `garmin` object (no GPS).
 
 To enable it in production, add `Environment=GARMIN=1` to the `whoop-web`
 service environment and restart the service. The host needs outbound HTTPS to
-`personal.connectapi.garmin.com`.
+`personal.connectapi.garmin.com`; viewers' browsers need it to
+`tiles.openfreemap.org` for the map.

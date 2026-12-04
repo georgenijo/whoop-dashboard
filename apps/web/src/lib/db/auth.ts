@@ -130,6 +130,10 @@ export const USER_FK_CONFLICT_TABLES = [
   // Garmin Personal API activities, PK (user_id, activity_id). Both accounts
   // can hold the same Garmin activity (same watch, two sign-ins); survivor wins.
   "garmin_activities",
+  // The original file and derived streams of those activities, PK
+  // (user_id, activity_id) too; survivor wins for the same reason.
+  "garmin_activity_files",
+  "garmin_activity_streams",
 ] as const;
 
 /**

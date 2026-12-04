@@ -16,17 +16,33 @@ import {
   recomputeDailySummary,
 } from "@/lib/whoop/upsert";
 import {
+  downloadActivityFile,
   exchangePersonalKey,
   GarminApiError,
   listActivities,
   type GarminToken,
 } from "./client";
+import { parseFitActivity } from "./fit";
 import { normalizeGarminActivity } from "./match";
 import { placeGarminActivity, upsertGarminActivityRow } from "./store";
+import {
+  countActivitiesNeedingStreams,
+  getStoredActivityFile,
+  listActivitiesNeedingStreams,
+  saveActivityFile,
+  saveParsedStreams,
+  saveStreamsFailure,
+} from "./streams-store";
+import { unpackActivityFile } from "./zip";
 
 const log = forModule("garmin-sync");
 
 export const GARMIN_PROVIDER = "garmin";
+/** Original files fetched/derived per sync run. The rest wait for later runs,
+ *  so the 30-minute keepalive tick (and a 90-day first backfill) stays fast. */
+export const GARMIN_MAX_FILES_PER_RUN = 10;
+/** Wall-clock budget for the file phase of one run. */
+const FILE_PHASE_BUDGET_MS = 90_000;
 /** First run (nothing stored yet) pulls this far back. */
 export const GARMIN_BACKFILL_DAYS = 90;
 /** Later runs re-read this window; activities are edited/renamed after upload. */
@@ -101,6 +117,12 @@ export type GarminSyncResult = {
   refreshed: number;
   /** HealthKit duplicates folded into a Whoop row as a result of this run. */
   hk_merged: number;
+  /** Original files derived into streams this run (downloaded or re-derived). */
+  files_synced: number;
+  /** Files that failed this run (transient errors retry next run). */
+  files_failed: number;
+  /** Activities still waiting for their file after this run. */
+  files_pending: number;
   backfill: boolean;
   duration_ms: number;
 };
@@ -113,10 +135,95 @@ function emptyResult(extra: Partial<GarminSyncResult> = {}): GarminSyncResult {
     created: 0,
     refreshed: 0,
     hk_merged: 0,
+    files_synced: 0,
+    files_failed: 0,
+    files_pending: 0,
     backfill: false,
     duration_ms: 0,
     ...extra,
   };
+}
+
+export type FileSyncOutcome = { synced: number; failed: number; pending: number };
+
+/**
+ * Fetch and derive the original file of up to `limit` activities that lack
+ * streams (new ones, and existing ones from before this feature — that is the
+ * backfill), newest first. Never throws: a file failure is counted, a missing
+ * file (404) or an undecodable one leaves a tombstone so it is not retried every
+ * tick, and a rejected credential or rate limit ends the phase quietly.
+ */
+export async function syncActivityFiles(opts: {
+  userId: number;
+  accessToken: string;
+  fetchImpl: typeof fetch;
+  limit?: number;
+  budgetMs?: number;
+}): Promise<FileSyncOutcome> {
+  const { userId, accessToken, fetchImpl } = opts;
+  const limit = opts.limit ?? GARMIN_MAX_FILES_PER_RUN;
+  const deadline = Date.now() + (opts.budgetMs ?? FILE_PHASE_BUDGET_MS);
+  const out: FileSyncOutcome = { synced: 0, failed: 0, pending: 0 };
+
+  const withDb = <T>(fn: (db: NonNullable<ReturnType<typeof openWrite>>) => T): T => {
+    const db = openWrite();
+    if (!db) throw new Error("DB unavailable");
+    try {
+      return fn(db);
+    } finally {
+      db.close();
+    }
+  };
+
+  try {
+    const ids = withDb((db) => listActivitiesNeedingStreams(db, userId, limit));
+    for (const activityId of ids) {
+      if (Date.now() >= deadline) break;
+      // Only a decode failure is permanent; a network/DB error is transient.
+      let decoding = false;
+      try {
+        let bytes = withDb((db) => getStoredActivityFile(db, userId, activityId))?.bytes;
+        if (!bytes) {
+          bytes = await downloadActivityFile(accessToken, activityId, fetchImpl);
+          decoding = true;
+          const unpacked = unpackActivityFile(bytes);
+          decoding = false;
+          const toSave = bytes;
+          withDb((db) => saveActivityFile(db, userId, activityId, unpacked.format, toSave));
+        }
+        decoding = true;
+        const parsed = parseFitActivity(unpackActivityFile(bytes).fit);
+        decoding = false;
+        withDb((db) => saveParsedStreams(db, userId, activityId, parsed));
+        out.synced += 1;
+      } catch (err) {
+        const status = err instanceof GarminApiError ? err.status : null;
+        if (status === 401 || status === 403 || status === 429) break; // credential/rate limit: stop, retry next run
+        out.failed += 1;
+        // Messages carry no payload bytes and no coordinates.
+        const message = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+        try {
+          if (status === 404 || status === 204 || status === 410) {
+            withDb((db) => saveStreamsFailure(db, userId, activityId, "no_file", message));
+          } else if (decoding) {
+            // Downloaded but unusable (corrupt zip / FIT): the original is kept
+            // when it unpacked; only the tombstone stops the retry loop.
+            withDb((db) => saveStreamsFailure(db, userId, activityId, "parse_error", message));
+          }
+        } catch {
+          // Tombstone is best-effort; the next run simply retries.
+        }
+        log.warn({ user_id: userId, activity_id: activityId, err: message }, "garmin file failed");
+      }
+    }
+    out.pending = withDb((db) => countActivitiesNeedingStreams(db, userId));
+  } catch (err) {
+    log.error(
+      { user_id: userId, err: (err instanceof Error ? err.message : String(err)).slice(0, 200) },
+      "garmin file phase failed",
+    );
+  }
+  return out;
 }
 
 function isoDateDaysAgo(days: number, now = new Date()): string {
@@ -231,6 +338,13 @@ export async function runGarminSync(opts: {
     // Created / removed rows change a day's workout count.
     for (const date of touchedDates) recomputeDailySummary(date, userId);
 
+    // Original files (HR / pace / route / laps). Bounded per run; a failure here
+    // never fails the sync — the activities above are already stored.
+    const files = await syncActivityFiles({ userId, accessToken, fetchImpl });
+    result.files_synced = files.synced;
+    result.files_failed = files.failed;
+    result.files_pending = files.pending;
+
     result.success = true;
     result.duration_ms = Date.now() - t0;
     addSyncLog({
@@ -253,6 +367,9 @@ export async function runGarminSync(opts: {
         created: result.created,
         refreshed: result.refreshed,
         hk_merged: result.hk_merged,
+        files_synced: result.files_synced,
+        files_failed: result.files_failed,
+        files_pending: result.files_pending,
       }),
       partial: false,
     });

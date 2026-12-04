@@ -10,6 +10,7 @@ import "server-only";
 export const GARMIN_API_BASE = "https://personal.connectapi.garmin.com";
 const TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token";
 const ACTIVITY_SEARCH_PATH = "/activitylist-service/activities/search/activities";
+const ACTIVITY_FILE_PATH = "/download-service/files/activity";
 
 export class GarminApiError extends Error {
   readonly status: number | null;
@@ -72,6 +73,45 @@ export async function exchangePersonalKey(
     throw new GarminApiError(`Garmin token exchange failed (HTTP ${res.status})`, res.status);
   }
   return parseTokenResponse(await res.text());
+}
+
+/** Upper bound on a downloaded original file (zip). A day-long activity is a
+ *  few MB zipped; anything bigger is not something we want to store. */
+const MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024;
+
+/**
+ * Download an activity's original file (a zip holding `<id>_ACTIVITY.fit`).
+ * Throws `GarminApiError` with the HTTP status on a non-2xx answer (404 = the
+ * activity has no file, e.g. a manual entry) and on an empty or oversized body.
+ */
+export async function downloadActivityFile(
+  accessToken: string,
+  activityId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Buffer> {
+  // The id lands in the URL path: accept digits only.
+  if (!/^\d{1,20}$/.test(activityId)) {
+    throw new GarminApiError("Garmin activity id is not numeric");
+  }
+  const res = await fetchImpl(
+    `${GARMIN_API_BASE}${ACTIVITY_FILE_PATH}/${activityId}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: "*/*" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(60_000),
+    },
+  );
+  if (!res.ok) {
+    throw new GarminApiError(`Garmin activity file failed (HTTP ${res.status})`, res.status);
+  }
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
+    throw new GarminApiError("Garmin activity file is too large");
+  }
+  const body = Buffer.from(await res.arrayBuffer());
+  if (body.length === 0) throw new GarminApiError("Garmin activity file was empty", 204);
+  if (body.length > MAX_DOWNLOAD_BYTES) throw new GarminApiError("Garmin activity file is too large");
+  return body;
 }
 
 /** One item of the activity-search response — only the fields we read. */

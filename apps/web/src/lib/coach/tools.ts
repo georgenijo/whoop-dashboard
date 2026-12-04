@@ -36,7 +36,12 @@ import {
   type SyncResult,
 } from "@/lib/sync";
 import { PARTIAL_ERROR_FALLBACK } from "@/lib/sync-meta";
-import { getGarminMetricsForWorkouts, type GarminRunMetrics } from "@/lib/db/garmin";
+import {
+  getGarminLapsForWorkouts,
+  getGarminMetricsForWorkouts,
+  type GarminRunMetrics,
+} from "@/lib/db/garmin";
+import { paceFromSpeed, type GarminLap } from "@/lib/garmin/streams";
 import { isGarminEnabled } from "@/lib/garmin-flag";
 import { runGarminSync } from "@/lib/garmin/sync";
 import { querySteps } from "./steps";
@@ -44,7 +49,47 @@ import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./loca
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
  *  merged with a Garmin activity (flag on). */
-type CoachWorkoutRow = WorkoutRow & { garmin?: GarminRunMetrics };
+type CoachWorkoutRow = WorkoutRow & { garmin?: CoachGarmin };
+
+/** One Garmin lap as the Coach sees it: no GPS, no per-second data, nulls dropped. */
+export type CoachLap = {
+  n: number;
+  distance_m?: number;
+  duration_s?: number;
+  pace_s_per_km?: number;
+  avg_hr?: number;
+  max_hr?: number;
+  elev_gain_m?: number;
+  elev_loss_m?: number;
+  avg_cadence_spm?: number;
+  avg_power_w?: number;
+};
+
+/** Laps ride along for at most this many Garmin workouts per call (the most
+ *  recent ones); older rows only carry `lap_count`. Keeps a month-long query
+ *  from returning hundreds of laps. */
+const COACH_LAPS_MAX_WORKOUTS = 10;
+const COACH_LAPS_MAX_PER_WORKOUT = 60;
+
+type CoachGarmin = GarminRunMetrics & { lap_count?: number; laps?: CoachLap[] };
+
+export function compactLap(l: GarminLap): CoachLap {
+  const out: CoachLap = { n: l.index };
+  const pace = paceFromSpeed(l.avg_speed_mps);
+  const set = <K extends keyof CoachLap>(k: K, v: number | null) => {
+    if (v != null) out[k] = v as CoachLap[K];
+  };
+  set("distance_m", l.distance_m == null ? null : Math.round(l.distance_m));
+  set("duration_s", l.duration_sec == null ? null : Math.round(l.duration_sec));
+  set("pace_s_per_km", pace == null ? null : Math.round(pace));
+  set("avg_hr", l.avg_hr);
+  set("max_hr", l.max_hr);
+  set("elev_gain_m", l.elev_gain_m);
+  set("elev_loss_m", l.elev_loss_m);
+  set("avg_cadence_spm", l.avg_cadence_spm);
+  set("avg_power_w", l.avg_power_w);
+  return out;
+}
 
 export type CoachToolName =
   | "query_recovery"
@@ -238,7 +283,7 @@ export const TOOLS: ToolSchema[] = [
   {
     name: "query_workouts",
     description:
-      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones.",
+      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones, plus `lap_count` and a compact `laps` array (n, distance_m, duration_s, pace_s_per_km, avg_hr, max_hr, elev_gain_m, elev_loss_m, avg_cadence_spm, avg_power_w; no GPS or per-second data) for the 10 most recent Garmin workouts in the range, so use a narrow date range when you need the splits of a specific run.",
     input_schema: DATE_RANGE_SCHEMA,
     strict: true,
   },
@@ -417,6 +462,19 @@ function buildWorkoutsPayload(
         result.rows.map((r) => r.id),
       )
     : null;
+  const laps = garmin
+    ? getGarminLapsForWorkouts(
+        userId,
+        result.rows.filter((r) => garmin.has(r.id)).map((r) => r.id),
+      )
+    : null;
+  // Laps for the most recent Garmin workouts only (rows are newest-first).
+  const withLaps = new Set(
+    result.rows
+      .filter((r) => laps?.has(r.id))
+      .slice(0, COACH_LAPS_MAX_WORKOUTS)
+      .map((r) => r.id),
+  );
   const rows: CoachWorkoutRow[] = result.rows.map((r) => {
     const row: CoachWorkoutRow = {
       ...r,
@@ -431,7 +489,18 @@ function buildWorkoutsPayload(
           : Math.round(metersToUnit(r.distance_m, unit) * 10_000) / 10_000,
     };
     const g = garmin?.get(r.id);
-    if (g) row.garmin = g;
+    if (g) {
+      const l = laps?.get(r.id);
+      row.garmin = l
+        ? {
+            ...g,
+            lap_count: l.length,
+            ...(withLaps.has(r.id)
+              ? { laps: l.slice(0, COACH_LAPS_MAX_PER_WORKOUT).map(compactLap) }
+              : {}),
+          }
+        : g;
+    }
     return row;
   });
   const _meta: {

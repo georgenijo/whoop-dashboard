@@ -67,6 +67,16 @@
  * page reload per route) before flipping any directive to enforcing.
  */
 
+/**
+ * OpenFreeMap (https://openfreemap.org): free vector tiles, no API key, no
+ * account. The workout page's route map (MapLibre GL JS) fetches its style,
+ * sprites, glyphs and tiles from this one host, so the viewer's browser sends
+ * it the tile coordinates of the area the route covers. The route's own
+ * coordinates are never sent: they stay in our DB and are drawn client-side.
+ * See docs/decisions/DECISIONS.md (2026-12-04).
+ */
+export const MAP_TILE_HOST = "https://tiles.openfreemap.org";
+
 /** Directives that are safe to enforce on day one. */
 const ENFORCED_DIRECTIVES = [
   // NOTE: `upgrade-insecure-requests` is appended to this list for production
@@ -183,12 +193,16 @@ export function buildReportOnlyCsp(nonce: string, isDev: boolean): string {
     // at build time. No fonts.gstatic.com request is ever made.
     "font-src 'self'",
 
-    // Every fetch the browser makes is same-origin (/api/*). Anthropic and
-    // Cursor are called server-side only.
-    "connect-src 'self'",
+    // Fetches are same-origin (/api/*) except the workout route map: MapLibre
+    // reads the style, sprites, glyphs and vector tiles from OpenFreeMap, a
+    // single host (see MAP_TILE_HOST). Anthropic and Cursor are called
+    // server-side only.
+    `connect-src 'self' ${MAP_TILE_HOST}`,
 
     "media-src 'none'",
-    "worker-src 'none'",
+    // MapLibre GL JS runs its tile parser in a Web Worker it builds from a
+    // Blob. Nothing else in the app starts a worker.
+    "worker-src blob:",
     "manifest-src 'self'",
     "frame-src 'none'",
 

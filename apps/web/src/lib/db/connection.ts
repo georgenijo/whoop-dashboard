@@ -983,6 +983,45 @@ function migrateSchema(db: DB): void {
       "CREATE INDEX IF NOT EXISTS idx_garmin_activities_workout ON garmin_activities(user_id, workout_id)"
     );
 
+    // Garmin original activity files and the streams derived from them. Both
+    // live outside `workouts` for the same reason as garmin_activities (the
+    // Whoop sync's INSERT OR REPLACE would wipe them) and are keyed by the
+    // Garmin activity, not the workout row, so they follow the link.
+    //   garmin_activity_files:   the zip/FIT exactly as downloaded, so nothing
+    //                            is lost and streams can be re-derived offline.
+    //   garmin_activity_streams: chart-ready series, simplified route + bbox
+    //                            and laps. `status` 'ok' | 'no_file' |
+    //                            'parse_error' (a tombstone, so a dead activity
+    //                            is not retried every tick); an older
+    //                            `parser_version` is re-derived from the file.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS garmin_activity_files (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        activity_id TEXT NOT NULL,
+        format TEXT NOT NULL,
+        bytes BLOB NOT NULL,
+        sha256 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, activity_id)
+      );
+    `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS garmin_activity_streams (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        activity_id TEXT NOT NULL,
+        parser_version INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        error TEXT,
+        record_count INTEGER,
+        series JSON,
+        route JSON,
+        laps JSON,
+        parsed_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, activity_id)
+      );
+    `);
+
     // Apple Health daily steps — separate from Whoop daily_summary so Whoop
     // recomputes never clobber HealthKit-only metrics.
     db.exec(`
