@@ -18,7 +18,9 @@ import {
 import { isSimilarWorkoutsEnabled } from "@/lib/similar-workouts-flag";
 import GarminRouteMap from "@/components/workouts/GarminRouteMap";
 import GarminSplitsCard from "@/components/workouts/GarminSplitsCard";
+import GarminRunMetricsCard from "@/components/workouts/GarminRunMetricsCard";
 import GarminStreamCharts from "@/components/workouts/GarminStreamCharts";
+import GarminZonesCard, { hasGarminZones } from "@/components/workouts/GarminZonesCard";
 import { getGarminMetricsForWorkout, getGarminStreamsForWorkout } from "@/lib/db/garmin";
 import { isGarminEnabled } from "@/lib/garmin-flag";
 import { requireAuthOrSignin } from "@/lib/auth";
@@ -504,15 +506,25 @@ export default async function WorkoutDetailPage({
 
           {streams && streams.laps.length > 0 ? <GarminSplitsCard laps={streams.laps} /> : null}
 
-          <ZonesCard
-            workout={workout}
-            totalZoneMs={totalZoneMs}
-            zonesPresent={zonesPresent}
-            maxHr={maxHr}
-          />
+          {/* A Garmin-linked run shows Garmin's time-in-zone (the same watch
+              that supplies the HR curve); every other workout keeps Whoop's. */}
+          {hasGarminZones(garmin?.hr_zone_seconds) ? (
+            <GarminZonesCard seconds={garmin.hr_zone_seconds} />
+          ) : (
+            <ZonesCard
+              workout={workout}
+              totalZoneMs={totalZoneMs}
+              zonesPresent={zonesPresent}
+              maxHr={maxHr}
+            />
+          )}
         </div>
 
         <div className="col">
+          {garmin ? (
+            <GarminRunMetricsCard extras={garmin.extras} session={streams?.session ?? null} />
+          ) : null}
+
           {hasSignal && series ? (
             <EffortRecoveryCard
               series={series}

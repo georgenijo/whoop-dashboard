@@ -85,6 +85,32 @@ describe("parseFitActivity (synthetic FIT built with Garmin's encoder)", () => {
     expect(indoor.series!.speed).not.toBeNull();
   });
 
+  it("reads the feel and RPE the athlete entered (RPE is stored x10), and the stride series", () => {
+    const run = parseFitActivity(
+      buildSyntheticFit({ seconds: 120, stepLengthMm: 870, workoutFeel: 75, workoutRpe: 70 }),
+    );
+    expect(run.session).toEqual({ feel: 75, rpe: 7 });
+    // Millimetres per step, bucket-averaged like the other channels.
+    expect(run.series!.stride).toHaveLength(run.series!.hr!.length);
+    expect(run.series!.stride![3]).toBe(870);
+  });
+
+  it("has no session effort or stride channel when the watch recorded none", () => {
+    expect(parsed.session).toBeNull();
+    expect(parsed.series!.stride).toBeNull();
+  });
+
+  it("keeps feel when only feel was answered, and RPE when only RPE was", () => {
+    expect(parseFitActivity(buildSyntheticFit({ seconds: 30, workoutFeel: 25 })).session).toEqual({
+      feel: 25,
+      rpe: null,
+    });
+    expect(parseFitActivity(buildSyntheticFit({ seconds: 30, workoutRpe: 85 })).session).toEqual({
+      feel: null,
+      rpe: 8.5,
+    });
+  });
+
   it("rejects bytes that are not a FIT file", () => {
     expect(() => parseFitActivity(new Uint8Array([1, 2, 3, 4, 5]))).toThrow(FitParseError);
     expect(() => parseFitActivity(new Uint8Array(0))).toThrow(FitParseError);

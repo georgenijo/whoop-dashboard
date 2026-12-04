@@ -18,6 +18,9 @@ import {
   statsRangePillLabel,
 } from "@/lib/stats-range";
 import MonthlyTrendChart from "@/components/stats/MonthlyTrendChart";
+import Vo2MaxTrendCard from "@/components/stats/Vo2MaxTrendCard";
+import { getGarminVo2Max } from "@/lib/db/garmin";
+import { isGarminEnabled } from "@/lib/garmin-flag";
 
 export const dynamic = "force-dynamic";
 
@@ -186,6 +189,9 @@ export default async function StatsPage({
   const sports = getSportBreakdown(user.id, sel.start, sel.end);
   const records = getPersonalRecords(user.id);
   const months = getMonthlyRollup(user.id, sel.start, sel.end);
+  // GARMIN=1 only: Garmin's VO2 max estimate over the selected range. Flag off,
+  // or nothing stored yet = no read result and no card.
+  const vo2Rows = isGarminEnabled() ? getGarminVo2Max(user.id, sel.start, sel.end) : [];
 
   // ---- All-time totals ----
   const totals = [
@@ -410,6 +416,9 @@ export default async function StatsPage({
           ))}
         </div>
       </section>
+
+      {/* GARMIN VO2 MAX */}
+      <Vo2MaxTrendCard rows={vo2Rows} rangeLabel={sel.label} />
 
       {/* YoY TREND */}
       <section className="card">

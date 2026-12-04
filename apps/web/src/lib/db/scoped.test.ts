@@ -157,6 +157,7 @@ const DOMAIN_TABLES = [
   "garmin_activities",
   "garmin_activity_files",
   "garmin_activity_streams",
+  "garmin_vo2max",
 ];
 
 const STATEMENT_RE = new RegExp(

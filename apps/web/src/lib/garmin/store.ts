@@ -1,5 +1,6 @@
 import "server-only";
 import { hasTable, type DB } from "@/lib/db/connection";
+import type { GarminVo2MaxPoint } from "./client";
 import {
   MIN_OVERLAP_RATIO,
   overlapRatio,
@@ -362,4 +363,45 @@ export function reconcileGarminForWorkout(
   }
   applyGarminOverlay(db, userId, workoutId);
   return dates;
+}
+
+// ---- VO2 max ------------------------------------------------------------------
+
+/** Upsert daily VO2 max estimates for `userId` (idempotent on
+ *  user/date/sport; a re-sync refreshes the value). Returns rows written. */
+export function upsertVo2Max(db: DB, userId: number, points: GarminVo2MaxPoint[]): number {
+  if (points.length === 0) return 0;
+  const stmt = db.prepare(
+    `INSERT INTO garmin_vo2max
+       (user_id, calendar_date, sport, value_precise, value, synced_at)
+     VALUES (@user_id, @calendar_date, @sport, @value_precise, @value, @synced_at)
+     ON CONFLICT(user_id, calendar_date, sport) DO UPDATE SET
+       value_precise = excluded.value_precise,
+       value = excluded.value,
+       synced_at = excluded.synced_at`,
+  );
+  const syncedAt = new Date().toISOString();
+  db.transaction(() => {
+    for (const p of points) {
+      stmt.run({
+        user_id: userId,
+        calendar_date: p.calendar_date,
+        sport: p.sport,
+        value_precise: p.value_precise,
+        value: p.value,
+        synced_at: syncedAt,
+      });
+    }
+  })();
+  return points.length;
+}
+
+/** Newest stored VO2 max day for `userId`, or null when nothing is stored (or
+ *  the table does not exist yet). Decides backfill vs. incremental window. */
+export function latestVo2MaxDate(db: DB, userId: number): string | null {
+  if (!hasTable(db, "garmin_vo2max")) return null;
+  const row = db
+    .prepare("SELECT MAX(calendar_date) AS d FROM garmin_vo2max WHERE user_id = ?")
+    .get(userId) as { d: string | null };
+  return row.d;
 }

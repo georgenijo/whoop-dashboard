@@ -18,13 +18,20 @@ import {
 import {
   downloadActivityFile,
   exchangePersonalKey,
+  fetchVo2MaxWindow,
   GarminApiError,
   listActivities,
+  VO2_MAX_WINDOW_DAYS,
   type GarminToken,
 } from "./client";
 import { parseFitActivity } from "./fit";
 import { normalizeGarminActivity } from "./match";
-import { placeGarminActivity, upsertGarminActivityRow } from "./store";
+import {
+  latestVo2MaxDate,
+  placeGarminActivity,
+  upsertGarminActivityRow,
+  upsertVo2Max,
+} from "./store";
 import {
   countActivitiesNeedingStreams,
   getStoredActivityFile,
@@ -52,9 +59,21 @@ export const GARMIN_INCREMENTAL_DAYS = 14;
 const tokenCache = new Map<number, GarminToken>();
 const TOKEN_EXPIRY_BUFFER_MS = 5 * 60_000;
 
+/** VO2 max: the first sync of a user with nothing stored pulls this far back
+ *  (13 whole 28-day windows, about a year). */
+export const GARMIN_VO2_BACKFILL_DAYS = 364;
+/** Later syncs re-read this window (the estimate is revised after new runs). */
+export const GARMIN_VO2_INCREMENTAL_DAYS = 28;
+/** A user with no VO2 max at all (no qualifying runs, or no Garmin support)
+ *  would otherwise re-run the ~13-request backfill on every 30-minute tick;
+ *  retry the long backfill at most this often per process. */
+const VO2_BACKFILL_RETRY_MS = 24 * 3_600_000;
+const vo2BackfillAttempt = new Map<number, number>();
+
 /** Test hook. */
 export function clearGarminTokenCache(): void {
   tokenCache.clear();
+  vo2BackfillAttempt.clear();
 }
 
 async function getBearer(
@@ -123,6 +142,8 @@ export type GarminSyncResult = {
   files_failed: number;
   /** Activities still waiting for their file after this run. */
   files_pending: number;
+  /** VO2 max day-rows written this run (new or refreshed). */
+  vo2_synced: number;
   backfill: boolean;
   duration_ms: number;
 };
@@ -138,6 +159,7 @@ function emptyResult(extra: Partial<GarminSyncResult> = {}): GarminSyncResult {
     files_synced: 0,
     files_failed: 0,
     files_pending: 0,
+    vo2_synced: 0,
     backfill: false,
     duration_ms: 0,
     ...extra,
@@ -226,8 +248,75 @@ export async function syncActivityFiles(opts: {
   return out;
 }
 
+/**
+ * Pull Garmin's daily VO2 max estimates into `garmin_vo2max`. The endpoint is
+ * range-limited, so the window is cut into <= VO2_MAX_WINDOW_DAYS chunks,
+ * newest first (recent data lands even if an older chunk fails). The first run
+ * for a user with nothing stored backfills a year; later runs re-read the recent
+ * window. Never throws: a rejected credential or rate limit ends the phase
+ * quietly, any other failure is logged by status and retried next tick.
+ */
+export async function syncVo2Max(opts: {
+  userId: number;
+  accessToken: string;
+  fetchImpl: typeof fetch;
+  now?: Date;
+}): Promise<{ synced: number; backfill: boolean }> {
+  const { userId, accessToken, fetchImpl } = opts;
+  const now = opts.now ?? new Date();
+  const today = isoDateDaysAgo(0, now);
+  let synced = 0;
+  let backfill = false;
+  try {
+    const db = openWrite();
+    if (!db) throw new Error("DB unavailable");
+    let hasData: boolean;
+    try {
+      hasData = latestVo2MaxDate(db, userId) != null;
+    } finally {
+      db.close();
+    }
+    const lastAttempt = vo2BackfillAttempt.get(userId) ?? 0;
+    backfill = !hasData && now.getTime() - lastAttempt >= VO2_BACKFILL_RETRY_MS;
+    if (backfill) vo2BackfillAttempt.set(userId, now.getTime());
+    const from = isoDateDaysAgo(
+      (backfill ? GARMIN_VO2_BACKFILL_DAYS : GARMIN_VO2_INCREMENTAL_DAYS) - 1,
+      now,
+    );
+
+    for (let end = today; end >= from; end = shiftIsoDate(end, -VO2_MAX_WINDOW_DAYS)) {
+      const windowStart = shiftIsoDate(end, -(VO2_MAX_WINDOW_DAYS - 1));
+      const start = windowStart < from ? from : windowStart;
+      const points = await fetchVo2MaxWindow(accessToken, start, end, fetchImpl);
+      if (points.length > 0) {
+        const wdb = openWrite();
+        if (!wdb) throw new Error("DB unavailable");
+        try {
+          synced += upsertVo2Max(wdb, userId, points);
+        } finally {
+          wdb.close();
+        }
+      }
+    }
+  } catch (err) {
+    const status = err instanceof GarminApiError ? err.status : null;
+    if (status !== 401 && status !== 403 && status !== 429) {
+      log.warn(
+        { user_id: userId, status, err: (err instanceof Error ? err.message : String(err)).slice(0, 200) },
+        "garmin vo2max failed",
+      );
+    }
+  }
+  return { synced, backfill };
+}
+
 function isoDateDaysAgo(days: number, now = new Date()): string {
   return new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** `YYYY-MM-DD` shifted by whole days (UTC calendar arithmetic, no DST). */
+function shiftIsoDate(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /**
@@ -338,6 +427,11 @@ export async function runGarminSync(opts: {
     // Created / removed rows change a day's workout count.
     for (const date of touchedDates) recomputeDailySummary(date, userId);
 
+    // VO2 max history. Cheap (one request when nothing is new), and like the
+    // file phase it can never fail the sync.
+    const vo2 = await syncVo2Max({ userId, accessToken, fetchImpl, now: opts.now });
+    result.vo2_synced = vo2.synced;
+
     // Original files (HR / pace / route / laps). Bounded per run; a failure here
     // never fails the sync — the activities above are already stored.
     const files = await syncActivityFiles({ userId, accessToken, fetchImpl });
@@ -370,6 +464,7 @@ export async function runGarminSync(opts: {
         files_synced: result.files_synced,
         files_failed: result.files_failed,
         files_pending: result.files_pending,
+        vo2_synced: result.vo2_synced,
       }),
       partial: false,
     });

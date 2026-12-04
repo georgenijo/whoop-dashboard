@@ -44,7 +44,10 @@ vi.mock("@/lib/db", () => ({
   getMonthlyRollup: vi.fn(() => []),
 }));
 
+vi.mock("@/lib/db/garmin", () => ({ getGarminVo2Max: vi.fn(() => []) }));
+
 import * as db from "@/lib/db";
+import * as garminDb from "@/lib/db/garmin";
 import StatsPage from "./page";
 
 async function render() {
@@ -92,5 +95,37 @@ describe("Stats page Year in review link", () => {
     const html = await render();
     expect(html).toContain("No workouts logged yet");
     expect(html).toContain('href="/year"');
+  });
+});
+
+describe("Stats page Garmin VO2 max card", () => {
+  const rows = [
+    { date: "2026-11-01", sport: "running", vo2max: 43.2 },
+    { date: "2026-11-25", sport: "running", vo2max: 44.3 },
+  ];
+
+  it("shows the labelled trend for the selected range with GARMIN=1 and data", async () => {
+    vi.stubEnv("GARMIN", "1");
+    vi.mocked(garminDb.getGarminVo2Max).mockClear().mockReturnValueOnce(rows);
+    const html = renderToStaticMarkup(
+      await StatsPage({ searchParams: Promise.resolve({ range: "90d" }) }),
+    );
+    expect(html).toContain("Garmin VO2 max (est.)");
+    expect(html).toContain("44.3");
+    // Scoped to the signed-in user and the selected window (90 days to today).
+    expect(garminDb.getGarminVo2Max).toHaveBeenCalledWith(1, "2026-08-30", "2026-11-27");
+  });
+
+  it("is absent, and never reads the table, with the flag off", async () => {
+    vi.stubEnv("GARMIN", "");
+    vi.mocked(garminDb.getGarminVo2Max).mockClear().mockReturnValue(rows);
+    expect(await render()).not.toContain("Garmin VO2 max");
+    expect(garminDb.getGarminVo2Max).not.toHaveBeenCalled();
+  });
+
+  it("is absent with the flag on but nothing stored yet", async () => {
+    vi.stubEnv("GARMIN", "1");
+    vi.mocked(garminDb.getGarminVo2Max).mockClear().mockReturnValue([]);
+    expect(await render()).not.toContain("Garmin VO2 max");
   });
 });

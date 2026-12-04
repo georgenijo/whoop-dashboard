@@ -4,7 +4,7 @@
 
 /** Bump when the derivation changes; rows with an older version are re-derived
  *  from the stored original file on a later sync (no new download needed). */
-export const GARMIN_STREAMS_PARSER_VERSION = 1;
+export const GARMIN_STREAMS_PARSER_VERSION = 2;
 
 /** Time-aligned series on one uniform grid: point `i` is `i * step_sec` seconds
  *  after the first record. A `null` entry is a gap (sensor dropout, timer
@@ -23,6 +23,9 @@ export type GarminSeries = {
   pwr: (number | null)[] | null;
   /** cumulative metres */
   dist: (number | null)[] | null;
+  /** millimetres per step (FIT `step_length`); null/absent when the watch recorded none
+   *  (absent on streams derived before parser version 2) */
+  stride?: (number | null)[] | null;
 };
 
 /** Route in degrees, simplified (Douglas-Peucker). `bbox` is computed from the
@@ -47,6 +50,15 @@ export type GarminLap = {
   avg_power_w: number | null;
 };
 
+/** How the athlete rated the session on the watch (FIT session message). Both
+ *  are optional: the prompt appears only when the user answers it. */
+export type GarminSessionEffort = {
+  /** Garmin's 0-100 "how did it feel" scale: 0 very weak ... 100 very strong. */
+  feel: number | null;
+  /** Rating of perceived exertion, 1-10 (FIT stores it x10, 10-100). */
+  rpe: number | null;
+};
+
 export type ParsedGarminActivity = {
   start_utc: string;
   duration_sec: number;
@@ -55,6 +67,7 @@ export type ParsedGarminActivity = {
   series: GarminSeries | null;
   route: GarminRoute | null;
   laps: GarminLap[];
+  session: GarminSessionEffort | null;
 };
 
 /** What the workout page and Coach read back. */
@@ -64,9 +77,18 @@ export type GarminStreams = {
   series: GarminSeries | null;
   route: GarminRoute | null;
   laps: GarminLap[];
+  session: GarminSessionEffort | null;
 };
 
 /** Pace (seconds per km) from speed (m/s); null when standing still. */
 export function paceFromSpeed(mps: number | null | undefined): number | null {
   return mps != null && Number.isFinite(mps) && mps > 0.3 ? 1000 / mps : null;
+}
+
+const FEEL_LABELS = ["Very weak", "Weak", "Normal", "Strong", "Very strong"] as const;
+
+/** Garmin's feel value (0-100 in steps of 25) as its label. */
+export function feelLabel(feel: number | null | undefined): string | null {
+  if (feel == null || !Number.isFinite(feel) || feel < 0 || feel > 100) return null;
+  return FEEL_LABELS[Math.min(4, Math.round(feel / 25))];
 }

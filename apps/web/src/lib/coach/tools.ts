@@ -39,9 +39,11 @@ import { PARTIAL_ERROR_FALLBACK } from "@/lib/sync-meta";
 import {
   getGarminLapsForWorkouts,
   getGarminMetricsForWorkouts,
+  getGarminSessionsForWorkouts,
+  getGarminVo2Max,
   type GarminRunMetrics,
 } from "@/lib/db/garmin";
-import { paceFromSpeed, type GarminLap } from "@/lib/garmin/streams";
+import { feelLabel, paceFromSpeed, type GarminLap, type GarminSessionEffort } from "@/lib/garmin/streams";
 import { isGarminEnabled } from "@/lib/garmin-flag";
 import { runGarminSync } from "@/lib/garmin/sync";
 import { querySteps } from "./steps";
@@ -71,7 +73,48 @@ export type CoachLap = {
 const COACH_LAPS_MAX_WORKOUTS = 10;
 const COACH_LAPS_MAX_PER_WORKOUT = 60;
 
-type CoachGarmin = GarminRunMetrics & { lap_count?: number; laps?: CoachLap[] };
+type CoachGarmin = Omit<GarminRunMetrics, "extras"> & {
+  /** Training effect / load, stride, steps, fastest splits, moving vs elapsed
+   *  time, Body Battery change, sweat loss and the run's VO2 max — only the
+   *  ones Garmin reported. */
+  run_metrics?: Record<string, number | string>;
+  /** Feel the athlete entered on the watch (0-100) and its label. */
+  feel?: number;
+  feel_label?: string;
+  /** Perceived exertion the athlete entered, 1-10. */
+  rpe?: number;
+  lap_count?: number;
+  laps?: CoachLap[];
+};
+
+/** Coach view of one Garmin run: extras without their nulls, feel/RPE flattened. */
+export function compactGarminRun(g: GarminRunMetrics, session?: GarminSessionEffort): CoachGarmin {
+  const { extras, ...rest } = g;
+  const out: CoachGarmin = { ...rest };
+  const run_metrics: Record<string, number | string> = {};
+  for (const [k, v] of Object.entries(extras)) {
+    if (v != null) run_metrics[k] = v;
+  }
+  if (Object.keys(run_metrics).length > 0) out.run_metrics = run_metrics;
+  if (session?.feel != null) {
+    out.feel = session.feel;
+    const label = feelLabel(session.feel);
+    if (label) out.feel_label = label;
+  }
+  if (session?.rpe != null) out.rpe = session.rpe;
+  return out;
+}
+
+/** Garmin VO2 max estimate rows ride along with query_workouts for at most this
+ *  many days x sports; a year of daily rows is already ~700 small objects. */
+const COACH_VO2_MAX_ROWS = 400;
+
+type CoachVo2Max = {
+  label: "Garmin VO2 max (est.)";
+  unit: "ml/kg/min";
+  rows: { date: string; sport: string; vo2max: number }[];
+  truncated?: true;
+};
 
 export function compactLap(l: GarminLap): CoachLap {
   const out: CoachLap = { n: l.index };
@@ -283,7 +326,7 @@ export const TOOLS: ToolSchema[] = [
   {
     name: "query_workouts",
     description:
-      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones, plus `lap_count` and a compact `laps` array (n, distance_m, duration_s, pace_s_per_km, avg_hr, max_hr, elev_gain_m, elev_loss_m, avg_cadence_spm, avg_power_w; no GPS or per-second data) for the 10 most recent Garmin workouts in the range, so use a narrow date range when you need the splits of a specific run.",
+      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones, a `run_metrics` object (aerobic_te / anaerobic_te training effect 0-5 with te_label and the *_message texts, training_load, avg_stride_length_cm, steps, fastest_1k_s / fastest_mile_s / fastest_5k_s, moving_duration_s vs elapsed_duration_s, body_battery_delta, water_ml sweat-loss estimate, vo2max; only the ones Garmin reported), the athlete's own `feel` (0-100) / `feel_label` and `rpe` (1-10) when they entered them on the watch, plus `lap_count` and a compact `laps` array (n, distance_m, duration_s, pace_s_per_km, avg_hr, max_hr, elev_gain_m, elev_loss_m, avg_cadence_spm, avg_power_w; no GPS or per-second data) for the 10 most recent Garmin workouts in the range, so use a narrow date range when you need the splits of a specific run. When Garmin is connected the result also carries `garmin_vo2max` { label, unit, rows: [{ date, sport, vo2max }] }: Garmin's daily VO2 max estimate (an estimate from outdoor runs, so call it 'Garmin VO2 max (est.)') for the dates in the range, so use a wide date range to see the trend.",
     input_schema: DATE_RANGE_SCHEMA,
     strict: true,
   },
@@ -445,7 +488,11 @@ function buildWorkoutsPayload(
   userId: number,
   startDate: string,
   endDate: string,
-): { rows: CoachWorkoutRow[]; _meta: { truncated: boolean; total_count: number; returned: number; note?: string } } {
+): {
+  rows: CoachWorkoutRow[];
+  _meta: { truncated: boolean; total_count: number; returned: number; note?: string };
+  garmin_vo2max?: CoachVo2Max;
+} {
   const result = getWorkoutsRange(userId, startDate, endDate);
   // Resolve the user's IANA tz once per call; fall back to America/New_York
   // if unset (new users pre-/welcome haven't captured a tz) — the same
@@ -475,6 +522,12 @@ function buildWorkoutsPayload(
       .slice(0, COACH_LAPS_MAX_WORKOUTS)
       .map((r) => r.id),
   );
+  const sessions = garmin
+    ? getGarminSessionsForWorkouts(
+        userId,
+        result.rows.filter((r) => garmin.has(r.id)).map((r) => r.id),
+      )
+    : null;
   const rows: CoachWorkoutRow[] = result.rows.map((r) => {
     const row: CoachWorkoutRow = {
       ...r,
@@ -491,15 +544,16 @@ function buildWorkoutsPayload(
     const g = garmin?.get(r.id);
     if (g) {
       const l = laps?.get(r.id);
+      const base = compactGarminRun(g, sessions?.get(r.id));
       row.garmin = l
         ? {
-            ...g,
+            ...base,
             lap_count: l.length,
             ...(withLaps.has(r.id)
               ? { laps: l.slice(0, COACH_LAPS_MAX_PER_WORKOUT).map(compactLap) }
               : {}),
           }
-        : g;
+        : base;
     }
     return row;
   });
@@ -516,7 +570,23 @@ function buildWorkoutsPayload(
   if (result.truncated) {
     _meta.note = `Showing the ${rows.length} most recent workouts in this range. Total in range: ${result.total_count}.`;
   }
-  return { rows, _meta };
+  const payload: ReturnType<typeof buildWorkoutsPayload> = { rows, _meta };
+  // Garmin's daily VO2 max estimates for the same date range, when the flag is
+  // on and any are stored. They exist per day, not per workout, so they ride
+  // beside the rows rather than inside them.
+  if (garmin) {
+    const vo2 = getGarminVo2Max(userId, startDate, endDate);
+    if (vo2.length > 0) {
+      const kept = vo2.length > COACH_VO2_MAX_ROWS ? vo2.slice(-COACH_VO2_MAX_ROWS) : vo2;
+      payload.garmin_vo2max = {
+        label: "Garmin VO2 max (est.)",
+        unit: "ml/kg/min",
+        rows: kept.map((v) => ({ ...v, vo2max: Math.round(v.vo2max * 10) / 10 })),
+        ...(kept.length < vo2.length ? { truncated: true as const } : {}),
+      };
+    }
+  }
+  return payload;
 }
 
 /**

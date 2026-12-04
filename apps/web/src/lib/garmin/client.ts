@@ -11,6 +11,7 @@ export const GARMIN_API_BASE = "https://personal.connectapi.garmin.com";
 const TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token";
 const ACTIVITY_SEARCH_PATH = "/activitylist-service/activities/search/activities";
 const ACTIVITY_FILE_PATH = "/download-service/files/activity";
+const VO2_MAX_PATH = "/metrics-service/metrics/maxmet/daily";
 
 export class GarminApiError extends Error {
   readonly status: number | null;
@@ -112,6 +113,77 @@ export async function downloadActivityFile(
   if (body.length === 0) throw new GarminApiError("Garmin activity file was empty", 204);
   if (body.length > MAX_DOWNLOAD_BYTES) throw new GarminApiError("Garmin activity file is too large");
   return body;
+}
+
+/** One day's VO2 max estimate for one sport. */
+export type GarminVo2MaxPoint = {
+  /** YYYY-MM-DD (Garmin's calendar day for the estimate). */
+  calendar_date: string;
+  /** Lowercase Garmin sport, e.g. "running" or "cycling". */
+  sport: string;
+  /** ml/kg/min with one more decimal than the rounded value, when given. */
+  value_precise: number | null;
+  /** Garmin's rounded value. */
+  value: number | null;
+};
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function vo2Entry(v: unknown, fallbackSport: string): GarminVo2MaxPoint | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const date = o.calendarDate;
+  if (typeof date !== "string" || !DATE_RE.test(date)) return null;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : null);
+  const precise = num(o.vo2MaxPreciseValue);
+  const rounded = num(o.vo2MaxValue);
+  if (precise == null && rounded == null) return null;
+  const sport = typeof o.sport === "string" && o.sport.trim() ? o.sport.trim().toLowerCase() : fallbackSport;
+  return { calendar_date: date, sport, value_precise: precise, value: rounded };
+}
+
+/** Parse the maxmet/daily response: `[{ generic: {...}|null, cycling: {...}|null }]`.
+ *  Unknown shapes and entries without a date or value are skipped. */
+export function parseVo2MaxResponse(body: unknown): GarminVo2MaxPoint[] {
+  if (!Array.isArray(body)) return [];
+  const out: GarminVo2MaxPoint[] = [];
+  for (const item of body) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const g = vo2Entry(o.generic, "running");
+    if (g) out.push(g);
+    const c = vo2Entry(o.cycling, "cycling");
+    if (c) out.push(c);
+  }
+  return out;
+}
+
+/** Longest window one maxmet request may span. The endpoint is range-limited;
+ *  28 days is conservative, and callers chunk longer ranges. */
+export const VO2_MAX_WINDOW_DAYS = 28;
+
+/** Daily VO2 max estimates for `[from, to]` (inclusive YYYY-MM-DD, at most
+ *  VO2_MAX_WINDOW_DAYS apart). Throws `GarminApiError` with the HTTP status on
+ *  a non-2xx answer. */
+export async function fetchVo2MaxWindow(
+  accessToken: string,
+  from: string,
+  to: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<GarminVo2MaxPoint[]> {
+  // Both dates land in the URL path: accept only the exact shape.
+  if (!DATE_RE.test(from) || !DATE_RE.test(to)) {
+    throw new GarminApiError("Garmin VO2 max dates must be YYYY-MM-DD");
+  }
+  const res = await fetchImpl(`${GARMIN_API_BASE}${VO2_MAX_PATH}/${from}/${to}`, {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) {
+    throw new GarminApiError(`Garmin VO2 max failed (HTTP ${res.status})`, res.status);
+  }
+  return parseVo2MaxResponse((await res.json()) as unknown);
 }
 
 /** One item of the activity-search response — only the fields we read. */

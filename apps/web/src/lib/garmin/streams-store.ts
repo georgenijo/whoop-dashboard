@@ -98,6 +98,7 @@ export function saveParsedStreams(
     series: parsed.series ? JSON.stringify(parsed.series) : null,
     route: parsed.route ? JSON.stringify(parsed.route) : null,
     laps: JSON.stringify(parsed.laps),
+    session: parsed.session ? JSON.stringify(parsed.session) : null,
   });
 }
 
@@ -117,6 +118,7 @@ export function saveStreamsFailure(
     series: null,
     route: null,
     laps: null,
+    session: null,
   });
 }
 
@@ -131,15 +133,16 @@ function writeStreamsRow(
     series: string | null;
     route: string | null;
     laps: string | null;
+    session: string | null;
   },
 ): void {
   db.prepare(
     `INSERT INTO garmin_activity_streams
        (user_id, activity_id, parser_version, status, error, record_count,
-        series, route, laps, parsed_at)
+        series, route, laps, parsed_at, session)
      VALUES
        (@user_id, @activity_id, @parser_version, @status, @error, @record_count,
-        @series, @route, @laps, @parsed_at)
+        @series, @route, @laps, @parsed_at, @session)
      ON CONFLICT(user_id, activity_id) DO UPDATE SET
        parser_version = excluded.parser_version,
        status = excluded.status,
@@ -148,7 +151,8 @@ function writeStreamsRow(
        series = excluded.series,
        route = excluded.route,
        laps = excluded.laps,
-       parsed_at = excluded.parsed_at`,
+       parsed_at = excluded.parsed_at,
+       session = excluded.session`,
   ).run({
     user_id: userId,
     activity_id: activityId,
