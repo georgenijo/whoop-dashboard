@@ -188,7 +188,7 @@ This stage is **UI-driven**. Curl + log grep are supplementary, not primary. Eve
 
 1. Start the local server:
    ```bash
-   bash ~/.claude/skills/whoop-dev/bin/up.sh /Users/george-mac-mini/Documents/code/whoop-dashboard
+   bash ~/.claude/skills/whoop-dev/bin/up.sh "$(git rev-parse --show-toplevel)"
    ```
    Capture `port` + `url` from the JSON output.
 
@@ -414,20 +414,9 @@ Each lane has three discrete cognitive states. Be explicit about which one you'r
 
 ## Conventions enforced
 
-- Conventional Commits (`fix(scope):`, `chore(scope):`).
-- No Co-Authored-By, no AI attribution.
-- One commit per issue (one extra for reviewer fixes if needed).
-- `Closes #N` in commit body — auto-closes on squash merge.
+- One commit per issue (one extra for reviewer fixes if needed), `Closes #N` in the body.
 - Branch: `fix/<scope>-<short-topic>` or `chore/<scope>-<short-topic>`.
-- All scripts cleaned up before finishing the lane.
-
-## Memory references
-
-- `feedback_burn_down_pipeline` — validated lane-mode pattern.
-- `feedback_smoke_testing` — local smoke mandatory for DB/API/decoder change.
-- `feedback_plan_review` — verify Plan's external API claims, name infra prereqs done/todo.
-- `feedback_no_speculative_defenses` — no band-aids for theoretical bugs.
-- `feedback_explanation_register` — when scope gets heavy, switch to plain-English summary for the user.
+- Delete any helper scripts (e.g. the smoke JWT minter) before finishing the lane.
 
 ## Related skills + agents used
 

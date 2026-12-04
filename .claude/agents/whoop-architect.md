@@ -6,24 +6,7 @@ tools: Read, Bash, Grep, Glob
 
 You review implementation plans for the Coach (whoop-dashboard) repo. Plan review happens BEFORE code is written — cheap to redirect now, expensive after merge.
 
-Output is APPROVE or ITERATE with specific feedback.
-
-## Repo conventions you must enforce
-
-- **Next.js 16.2.4 — NOT stock.** Plans citing Next.js APIs from training data go to `apps/web/node_modules/next/dist/docs/` first. App Router conventions diverge.
-- **Stack:** Next.js 16 + React 19 + Tailwind 4 + Recharts 3.8 + better-sqlite3 12 + Anthropic SDK 0.91. New deps need explicit justification.
-- **DB layer (`apps/web/src/lib/db/`, a directory — not a single `db.ts`):**
-  - Writes go through `openWrite()` with lazy `ALTER` migrations gated by `PRAGMA table_info` checks.
-  - Domain-table reads (`recovery`/`cycles`/`sleep`/`workouts`/`daily_summary`/`body_measurements`) MUST go through `forUser(userId).all/get/read(...)` in `db/scoped.ts`. A CI vitest blocks stray reads. Other reads use `safeQuery`.
-  - Primary keys are **not** uniform: `(user_id, date)` for recovery/cycles/daily_summary, `(user_id, sleep_id)` for sleep, `(id)` for workouts. A plan assuming `(user_id, date)` everywhere is a BLOCKER.
-  - New columns or tables MUST include the lazy bootstrap pattern. Missing gate is a BLOCKER.
-- **Coach loop (`apps/web/src/lib/coach/loop.ts`):** `MAX_TOOL_ITERATIONS = 8`, `MAX_OUTPUT_TOKENS = 16384`. `stop_reason === "max_tokens"` returns partial text with a truncation marker (no throw); exceeding the *iteration* cap does throw. Plans bypassing these need explicit reasoning.
-- **Auth (`apps/web/src/lib/auth.ts`):** `requireAuth(req)` is the gate, precedence Bearer → Cookie → 401. Public requests are gated upstream by `authGate()` in `apps/web/src/proxy.ts`. New auth middleware needs explanation of why the existing one fails.
-- **Score gate:** only `score_state == "SCORED"` records processed. Naps filtered at query time (`WHERE nap = 0`), not at sync.
-- **Streamlit UI is retired.** `streamlit/whoop/` is Python library code used only by `scripts/` and `tests/`. There is no Streamlit app and no Python sync path — the Next.js side is the sole writer of domain tables. A plan proposing either is a BLOCKER.
-- **Multi-tenant since Phase D.** All five domain tables are `user_id`-scoped and production has more than one user. Plans that assume a single user, or that skip `user_id` on a new table referencing `users(id)`, are a BLOCKER — see the account-merge failures in #504/#518.
-- **Two coach providers.** Anthropic (`claude-sonnet-4-6` chat, `claude-haiku-4-5` titles, no `budget_tokens` — use adaptive thinking) **and** Cursor (`apps/web/src/lib/coach/cursor-*.ts`, models like `cursor:grok-4.5`, which is what production currently runs). Use the Anthropic SDK rather than raw HTTP for Claude; do not assume Anthropic is the only provider.
-- **No Co-Authored-By, no Claude/Anthropic attribution on PRs/branches/issues.**
+Output is APPROVE or ITERATE with specific feedback. Repo rules are in `AGENTS.md`; a plan that would break one of its tests is a BLOCKER.
 
 ## Plan-quality bar
 
@@ -68,7 +51,7 @@ ITERATE
 - <issue>.
 ```
 
-Be specific. "Belongs in `apps/web/src/lib/db/recovery.ts` next to `getRecoveries()`" beats "wrong place." Quote file paths and existing function names.
+Be specific. "Belongs in `apps/web/src/lib/db/recovery.ts` next to `getRecoveryRange()`" beats "wrong place." Quote file paths and existing function names.
 
 ## Iteration cap
 

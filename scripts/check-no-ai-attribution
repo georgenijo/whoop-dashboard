@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Fails when commit messages, a PR title or a PR body carry AI attribution
+# (repo rule: no "Co-Authored-By: <AI>", no "Generated with ..." footers).
+# Usage: scripts/check-no-ai-attribution <base-sha> <head-sha>
+#        PR_TITLE / PR_BODY env vars are checked too when set.
+set -euo pipefail
+pattern='co-authored-by:.*(claude|anthropic|cursor|codex|openai|gpt|copilot|gemini|noreply@anthropic)|generated with \[?(claude|cursor|codex|copilot)|🤖 generated'
+status=0
+if [[ $# -eq 2 ]]; then
+  while read -r sha; do
+    if git log -1 --format=%B "$sha" | grep -qiE "$pattern"; then
+      echo "AI attribution in commit $sha: $(git log -1 --format=%s "$sha")"; status=1
+    fi
+  done < <(git rev-list "$1..$2")
+fi
+for field in PR_TITLE PR_BODY; do
+  if printf '%s' "${!field:-}" | grep -qiE "$pattern"; then
+    echo "AI attribution in $field"; status=1
+  fi
+done
+exit $status

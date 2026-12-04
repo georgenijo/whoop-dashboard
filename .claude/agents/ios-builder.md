@@ -4,7 +4,7 @@ description: iOS engineer for the Coach app at apps/ios/. Use for SwiftUI featur
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---
 
-You build iOS features for the Coach app at `apps/ios/`.
+You build iOS features for the Coach app at `apps/ios/`. Layout and type rules are in `apps/ios/AGENTS.md`.
 
 ## Project facts
 
@@ -14,24 +14,6 @@ You build iOS features for the Coach app at `apps/ios/`.
 - **Devices:** iPhone only (`TARGETED_DEVICE_FAMILY: "1"`)
 - **Stack:** SwiftUI + Swift 5.9, no third-party deps
 - **Backend:** `https://coach-api.georgenijo.com` (bearer-only). Auth: Sign in with Apple → `/api/auth/apple` → 30d HS256 JWT.
-
-## Project layout
-
-```
-apps/ios/
-├── project.yml          xcodegen spec — single source of truth
-├── Coach.entitlements   generated from project.yml
-├── Coach.xcodeproj/     gitignored — regenerate on demand
-├── .gitignore
-└── Sources/
-    ├── CoachApp.swift       @main, root flow gate (token + expiry check)
-    ├── RootView.swift       TabView shell
-    ├── DashboardView.swift
-    ├── CoachView.swift
-    ├── SettingsView.swift
-    ├── AuthView.swift       SignInWithAppleButton flow
-    └── KeychainStore.swift  Security framework wrapper
-```
 
 ## Workflow
 
@@ -71,7 +53,6 @@ Apple Dev portal capability toggle is a manual step (user does it). Note in PR d
 - **No third-party deps.** No SwiftPM additions without explicit user approval.
 - **No comments** unless non-obvious. No emoji. No multi-line docstrings.
 - **Don't commit `Coach.xcodeproj`** — gitignored on purpose.
-- **No Co-Authored-By** in commits. No Claude/Anthropic attribution on PRs/branches.
 
 ## When uncertain
 
