@@ -26,9 +26,18 @@ import { open, prepareCached, type DB } from "./connection";
 // ---------------------------------------------------------------------------
 
 const USER_ID_BEFORE_LAST_PLACEHOLDER_RE = /\buser_id\s*=\s*$/i;
+// LIMIT/OFFSET can't be a placeholder after `user_id = ?`, so callers inline
+// them. Whatever they inline must already be an integer literal.
+const NON_INTEGER_LIMIT_RE = /\bLIMIT\b(?!\s+\d+(?:\s+OFFSET\s+\d+)?\s*(?:\)|$))/i;
 
 function assertUserIdPlaceholder(sql: string): void {
   if (process.env.NODE_ENV === "production") return;
+  if (NON_INTEGER_LIMIT_RE.test(sql)) {
+    throw new Error(
+      `[scoped] LIMIT/OFFSET must be an inlined integer literal; clamp and ` +
+        `Math.trunc the value before building the SQL. Got: ${sql}`,
+    );
+  }
   const lastQ = sql.lastIndexOf("?");
   if (lastQ === -1 || !USER_ID_BEFORE_LAST_PLACEHOLDER_RE.test(sql.slice(0, lastQ))) {
     throw new Error(

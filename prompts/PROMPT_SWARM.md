@@ -47,7 +47,7 @@ Read these files silently before doing anything else (paths are relative to your
 - CLAUDE.md — project overview, architecture, conventions
 - README.md — setup and run commands
 
-Also read `apps/web/AGENTS.md` and the files under `apps/web/src/` that your work touches. Next.js here is 16.2.4; read the relevant guide in `apps/web/node_modules/next/dist/docs/` before touching routing, caching or rendering.
+Also read the files under `apps/web/src/` that your work touches. Next.js here is 16.2.4; read the relevant guide in `apps/web/node_modules/next/dist/docs/` before touching routing, caching or rendering.
 
 ## Your Assignment
 <issue body>

@@ -23,7 +23,7 @@ from this app instead of Streamlit.
 
 ## Data
 
-`src/lib/db.ts` defaults to `../../shared/whoop_data.db` via `better-sqlite3`;
+`src/lib/db/connection.ts` defaults to `../../shared/whoop_data.db` via `better-sqlite3`;
 `WHOOP_DB_PATH` can override that default. Read-only dashboard queries use the
 schema defined in `streamlit/whoop/db.py`, while app-owned tables such as chat,
 settings, and sync logs are opened read-write. Deployments should not mount the
@@ -263,7 +263,7 @@ Server-side env flags; anything other than the exact value `1` is off.
 
 - `src/app/theme.css` — verbatim copy of the Whoop+ design kit's
   `colors_and_type.css` (minus the Google Fonts `@import`, since Geist is
-  loaded via `next/font/google` in `src/app/layout.tsx`). Kept byte-identical
+  loaded via `next/font/google` in `src/app/(dashboard)/layout.tsx`). Kept byte-identical
   to the kit source so future kit refreshes diff cleanly.
 - `src/app/globals.css` — aurora / glass / layout / card / chart styles
   ported from the kit's `ui_kits/dashboard/styles.css`.

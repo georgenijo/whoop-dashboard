@@ -4,13 +4,7 @@ You are starting a new session on the Whoop Dashboard project. Follow these step
 
 ## 1. Load Context
 
-Read these files silently:
-- `CLAUDE.md` — project overview, architecture, key conventions (may already be loaded)
-- `README.md` — setup, features, run commands
-- `apps/web/AGENTS.md` — Next.js 16 reinforcement notes (the APIs diverge from training data)
-- Any file in `apps/web/src/lib/` relevant to your ticket (`db/connection.ts`, `db/scoped.ts`, `sync.ts`, `coach/tools.ts`, `auth.ts`, `crypto/vault.ts`, `whoop/webhook-handler.ts`)
-- The relevant component(s) under `apps/web/src/app/` (App Router pages) or `apps/web/src/components/` — these are per-feature, no shared types layer
-- `streamlit/whoop/` modules are only used by `scripts/` + `tests/`. Do NOT modify them for web features
+Read `AGENTS.md` (may already be loaded) and the code relevant to your ticket.
 
 ## 2. Health Check (silent)
 
@@ -24,13 +18,7 @@ The issue to work on is injected at the end of this prompt — title, number, an
 
 Enter plan mode (use the `EnterPlanMode` tool). While in plan mode:
 - Read all files relevant to the ticket
-- Design your approach by reusing existing patterns:
-  - DB reads on domain tables go through `forUser(userId).all/get(...)` (`apps/web/src/lib/db/scoped.ts`) — `user_id = ?` is the trailing positional placeholder
-  - DB writes: `safeWriteQuery` or `openWrite()` directly; schema migrations are lazy ALTERs in `openWrite()` gated by `PRAGMA table_info`
-  - DB reads outside domain tables: `safeQuery` (read-only open)
-  - Auth: `requireAuth(req)` → `{ userId, source }`; precedence is Bearer → Cookie → 401
-  - Coach tools: extend `apps/web/src/lib/coach/tools.ts`; tool fns receive `userId` from `executeTool({ userId })`
-  - Only Whoop records with `score_state === "SCORED"`; naps filtered at query time (`WHERE nap = 0`)
+- Design your approach by reusing the existing patterns in the code you read
 - Write a plan covering: which ticket (issue number + name), files to change, approach, and any risks
 - Exit plan mode for user approval
 
@@ -44,20 +32,14 @@ After approval, implement exactly what was planned. No scope creep — do not re
 
 ## 6. Verify
 
-Before committing, from `apps/web/`:
-- `npm run build` — Next.js typecheck + Turbopack bundle. Must pass.
-- `npm test` — vitest. The load-bearing test is `scoped.test.ts` which blocks unscoped domain SQL; if you touched any read path against `recovery`/`cycles`/`sleep`/`workouts`/`daily_summary`/`body_measurements`, this is your safety net.
-- For runtime correctness on data/UI changes: use `whoop-dev` skill (see step 5) — typecheck alone is NOT sufficient.
-
-For Python helper changes (rare — `streamlit/whoop/`, `scripts/`, `tests/`):
-- `pytest tests/`
+Before committing, run the checks listed in `AGENTS.md`, plus `pytest tests/` if you touched Python. For data or UI changes, also verify live (step 5).
 
 If any check fails, fix the issue before proceeding.
 
 ## 7. Commit and PR
 
 1. Stage and commit with a conventional commit message (`feat:`, `fix:`, `chore:`, `refactor:`, `docs:` etc.).
-2. Do NOT add `Co-Authored-By` lines or Claude/Anthropic attribution to the commit, branch name, PR title, or PR body.
+2. No AI attribution in commits or the PR (CI rejects it).
 3. Push the branch: `git push -u origin <branch-name>`
 4. Open a PR:
    ```bash

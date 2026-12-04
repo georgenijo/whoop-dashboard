@@ -15,7 +15,7 @@ Exit plan mode.
 
 ## 2. Architect review (soft cap 3)
 
-Spawn the `whoop-architect` agent (subagent_type: `whoop-architect`) with the plan as input.
+Spawn a read-only general-purpose agent with `prompts/agents/whoop-architect.md` as its brief and the plan as input.
 
 - **APPROVE** → step 3
 - **ITERATE** → revise plan, re-submit
@@ -32,7 +32,7 @@ If a step is mid-way and not yet runnable, that's fine — commit it as `wip:` o
 
 ## 4. Reviewer loop (soft cap 3)
 
-Spawn the `whoop-reviewer` agent on the diff.
+Spawn a read-only general-purpose agent with `prompts/agents/whoop-reviewer.md` as its brief, on the diff.
 
 - Address every BLOCK and WARN.
 - NITs at your discretion.

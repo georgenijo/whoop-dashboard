@@ -46,7 +46,7 @@ Trigger phrases: `/burn-pipeline`, "burn the backlog", "drain the issues", "burn
 - Single bug or single feature (just work it directly; ceremony has no payoff).
 - Architecture / design work (use `Plan` agent, no shipping).
 - Issues need DB migration or schema change (manual deploy with snapshot — see CLAUDE.md "Deploy").
-- iOS submission / TestFlight push (use `ios-builder` directly).
+- iOS submission / TestFlight push (use `ios-builder` (brief: `prompts/agents/ios-builder.md`) directly).
 
 ## Shape
 
@@ -166,7 +166,7 @@ After each commit:
 
 ### 2c. Lane reviewer mode
 
-Spawn `whoop-reviewer` against the lane diff:
+Spawn a read-only general-purpose agent briefed with `prompts/agents/whoop-reviewer.md` against the lane diff:
 ```bash
 git diff main..HEAD
 ```
@@ -188,7 +188,7 @@ This stage is **UI-driven**. Curl + log grep are supplementary, not primary. Eve
 
 1. Start the local server:
    ```bash
-   bash ~/.claude/skills/whoop-dev/bin/up.sh /Users/george-mac-mini/Documents/code/whoop-dashboard
+   bash ~/.claude/skills/whoop-dev/bin/up.sh "$(git rev-parse --show-toplevel)"
    ```
    Capture `port` + `url` from the JSON output.
 
@@ -382,7 +382,7 @@ Each lane has three discrete cognitive states. Be explicit about which one you'r
 
 ### Reviewer mode
 
-**Agents:** `whoop-reviewer`.
+**Agents:** `whoop-reviewer` (brief: `prompts/agents/whoop-reviewer.md`).
 **Output:** BLOCK/WARN/NIT punch list. New commits fixing BLOCK + selected WARN. Cleared diff.
 **Forbidden:** speculative defensive coding, scope expansion, comment-only commits.
 
@@ -400,7 +400,7 @@ Each lane has three discrete cognitive states. Be explicit about which one you'r
 | `agent-browser eval` returns wrong measurement | the CSS rule didn't land — check specificity, check whether the bundle was regenerated (Next dev hot-reload is mostly reliable but exceptions happen — restart `whoop-dev`) |
 | Screenshot reveals regression outside the fix area | another lane interacted with this one; serialize the lanes more aggressively or split the lane |
 | CI red after push | new commit fixing, push, wait again. NEVER force-push |
-| opti deploy build fails | inspect deploy output and `journalctl --user`; see the legacy-named `vm-ops` skill |
+| opti deploy build fails | inspect deploy output and `sudo journalctl -u whoop-web`; see `docs/operations/environment-and-deploy.md` |
 | **Prod smoke fails** | **STOP pipeline.** Surface rollback recipe. No auto-rollback. No next lane. |
 
 ## What this skill does NOT do
@@ -414,20 +414,9 @@ Each lane has three discrete cognitive states. Be explicit about which one you'r
 
 ## Conventions enforced
 
-- Conventional Commits (`fix(scope):`, `chore(scope):`).
-- No Co-Authored-By, no AI attribution.
-- One commit per issue (one extra for reviewer fixes if needed).
-- `Closes #N` in commit body — auto-closes on squash merge.
+- One commit per issue (one extra for reviewer fixes if needed), `Closes #N` in the body.
 - Branch: `fix/<scope>-<short-topic>` or `chore/<scope>-<short-topic>`.
-- All scripts cleaned up before finishing the lane.
-
-## Memory references
-
-- `feedback_burn_down_pipeline` — validated lane-mode pattern.
-- `feedback_smoke_testing` — local smoke mandatory for DB/API/decoder change.
-- `feedback_plan_review` — verify Plan's external API claims, name infra prereqs done/todo.
-- `feedback_no_speculative_defenses` — no band-aids for theoretical bugs.
-- `feedback_explanation_register` — when scope gets heavy, switch to plain-English summary for the user.
+- Delete any helper scripts (e.g. the smoke JWT minter) before finishing the lane.
 
 ## Related skills + agents used
 
@@ -441,7 +430,7 @@ Each lane has three discrete cognitive states. Be explicit about which one you'r
 | 2c | `whoop-reviewer` | Repo-aware pre-merge diff audit |
 | 2d | `whoop-dev` | Local dev server with prod DB snapshot |
 | 2d | `agent-browser` | **Primary UI test driver** — navigate, click, fill, snapshot, eval, screenshot. Every fix gets exercised in a headless Chromium, not just curled. |
-| 2g | `vm-ops` | Fleet + user systemd + SQLite + Cloudflare Tunnel |
+| 2g | `docs/operations/environment-and-deploy.md` | Fleet + systemd + SQLite + Cloudflare Tunnel runbook |
 | 2c, 3 | `decisions` | Log any architectural choice made during the burn |
 
 ## Example session

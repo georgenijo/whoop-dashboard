@@ -50,6 +50,18 @@ function seedRecovery(userId: number, date: string, score: number): void {
 }
 
 describe("forUser wrapper", () => {
+  it("rejects an inlined LIMIT/OFFSET that is not an integer literal", () => {
+    const sql = (n: unknown) =>
+      `SELECT recovery_score FROM recovery WHERE user_id = ? ORDER BY date DESC LIMIT ${n}`;
+    expect(() => scoped.forUser(1).all(sql(10))).not.toThrow();
+    for (const bad of ["1.5", "NaN", "undefined", "-1", "1 UNION SELECT 1"]) {
+      expect(() => scoped.forUser(1).all(sql(bad)), bad).toThrow(/integer literal/);
+    }
+    expect(() =>
+      scoped.forUser(1).all("SELECT 1 FROM recovery WHERE user_id = ? LIMIT 5 OFFSET x"),
+    ).toThrow(/integer literal/);
+  });
+
   it("all(): binds userId as the trailing param", () => {
     seedRecovery(1, "2025-04-12", 70);
     seedRecovery(2, "2025-04-12", 55);
