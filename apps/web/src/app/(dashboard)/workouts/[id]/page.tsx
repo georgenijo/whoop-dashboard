@@ -16,7 +16,10 @@ import {
   monthEnd,
 } from "@/lib/analytics/similarWorkouts";
 import { isSimilarWorkoutsEnabled } from "@/lib/similar-workouts-flag";
-import { getGarminMetricsForWorkout } from "@/lib/db/garmin";
+import GarminRouteMap from "@/components/workouts/GarminRouteMap";
+import GarminSplitsCard from "@/components/workouts/GarminSplitsCard";
+import GarminStreamCharts from "@/components/workouts/GarminStreamCharts";
+import { getGarminMetricsForWorkout, getGarminStreamsForWorkout } from "@/lib/db/garmin";
 import { isGarminEnabled } from "@/lib/garmin-flag";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { isDayDetailEnabled } from "@/lib/day-detail-flag";
@@ -160,13 +163,25 @@ export default async function WorkoutDetailPage({
   // hr_series is added by the HealthKit ingest migration (T1); read tolerates a
   // missing column and returns null. The page renders the full HR-curve +
   // derived-metrics layout when present, and a tasteful fallback otherwise.
-  const series = parseHrSeries(detail.hrSeries);
+  // GARMIN=1 only: Garmin run metrics, and the streams (HR / pace / elevation
+  // series, route, laps) derived from the original activity file. Flag off = no
+  // read and no Garmin UI.
+  const garmin = isGarminEnabled() ? getGarminMetricsForWorkout(user.id, workout.id) : null;
+  const streams = garmin ? getGarminStreamsForWorkout(user.id, workout.id) : null;
+  // On a Garmin-linked workout the watch's per-second HR beats HealthKit's
+  // ~1 point per 5 s, and it is not wiped by a Whoop re-sync.
+  const garminHr = streams?.series?.hr
+    ? parseHrSeries({
+        interval_sec: streams.series.step_sec,
+        start_offset_sec: 0,
+        bpm: streams.series.hr,
+      })
+    : null;
+  const series = garminHr ?? parseHrSeries(detail.hrSeries);
+  const hrSource: "Garmin" | "HealthKit" = garminHr ? "Garmin" : "HealthKit";
   const hasSignal = !!series && series.bpm.some((b) => b != null);
   // Provenance: HealthKit-only rows (no Whoop parent) must not claim "Whoop".
   const isHealthKitOnly = detail.source === "healthkit";
-  // GARMIN=1 only: Garmin run metrics for a merged or Garmin-only workout.
-  // Flag off = no read and no Garmin UI.
-  const garmin = isGarminEnabled() ? getGarminMetricsForWorkout(user.id, workout.id) : null;
   const isGarminOnly = detail.source === "garmin";
 
   // Profile max HR drives zone boundaries, the curve y-scale, time-above-90% and
@@ -261,7 +276,7 @@ export default async function WorkoutDetailPage({
               Garmin
             </span>
           ) : null}
-          {hasSignal && !isHealthKitOnly && !isGarminOnly ? (
+          {hasSignal && hrSource === "HealthKit" && !isHealthKitOnly && !isGarminOnly ? (
             <span className="source-badge healthkit">
               <span className="mark" />
               HealthKit HR
@@ -421,6 +436,7 @@ export default async function WorkoutDetailPage({
           {hasSignal && series ? (
             <HrCurveCard
               series={series}
+              source={hrSource}
               maxHr={maxHr}
               avgHr={workout.avg_hr}
               peakHr={workout.max_hr}
@@ -466,6 +482,27 @@ export default async function WorkoutDetailPage({
               </div>
             </section>
           )}
+
+          {streams?.route ? (
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <div className="card-title">
+                    <span className="dot" style={{ background: "#ffaa00", color: "#ffaa00" }} />
+                    Route
+                  </div>
+                  <div className="card-sub" style={{ marginTop: 4 }}>
+                    Garmin GPS · map by OpenFreeMap
+                  </div>
+                </div>
+              </div>
+              <GarminRouteMap route={streams.route} />
+            </section>
+          ) : null}
+
+          {streams?.series ? <GarminStreamCharts series={streams.series} /> : null}
+
+          {streams && streams.laps.length > 0 ? <GarminSplitsCard laps={streams.laps} /> : null}
 
           <ZonesCard
             workout={workout}
@@ -522,7 +559,7 @@ export default async function WorkoutDetailPage({
             </>
           )}
 
-          {hasSignal ? <RouteCard /> : null}
+          {hasSignal && !streams?.route ? <RouteCard /> : null}
 
           {similarResult ? <SimilarWorkoutsCard result={similarResult} /> : null}
         </div>
@@ -555,11 +592,13 @@ function StatCell({
 
 function HrCurveCard({
   series,
+  source,
   maxHr,
   avgHr,
   peakHr,
 }: {
   series: HrSeries;
+  source: "Garmin" | "HealthKit";
   maxHr: number | null;
   avgHr: number | null;
   peakHr: number | null;
@@ -694,7 +733,7 @@ function HrCurveCard({
             Heart Rate
           </div>
           <div className="card-sub" style={{ marginTop: 4 }}>
-            HealthKit · {nn.length.toLocaleString()} samples
+            {source} · {nn.length.toLocaleString()} samples
           </div>
         </div>
         <div className="peakavg">

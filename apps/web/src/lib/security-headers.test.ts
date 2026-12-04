@@ -4,6 +4,7 @@ import {
   buildReportOnlyCsp,
   enforcedCsp,
   generateNonce,
+  MAP_TILE_HOST,
   staticSecurityHeaders,
 } from "./security-headers";
 
@@ -127,6 +128,28 @@ describe("buildReportOnlyCsp", () => {
     expect(imgSrc.sort()).toEqual(["'self'", "blob:", "data:"]);
     expect(imgSrc.some((s) => s.startsWith("http"))).toBe(false);
     expect(imgSrc).not.toContain("*");
+  });
+
+  it("allows only the OpenFreeMap host for the route map, and a blob worker", () => {
+    // The workout route map (MapLibre GL JS + OpenFreeMap) is the only reason
+    // connect-src and worker-src are wider than 'self' / 'none'. Anything more
+    // permissive than one named https host (or a wildcard) is a regression.
+    const d = parse(buildReportOnlyCsp("n", false));
+    expect(d.get("connect-src")).toEqual(["'self'", MAP_TILE_HOST]);
+    expect(MAP_TILE_HOST).toBe("https://tiles.openfreemap.org");
+    expect(d.get("worker-src")).toEqual(["blob:"]);
+    // Nothing else was loosened to make the map work.
+    expect(d.get("script-src")!.join(" ")).not.toContain("openfreemap");
+    expect(d.get("default-src")).toEqual(["'self'"]);
+    expect(d.get("frame-src")).toEqual(["'none'"]);
+    expect(d.get("media-src")).toEqual(["'none'"]);
+    expect(d.get("font-src")).toEqual(["'self'"]);
+  });
+
+  it("does not put the map host in the enforcing policy", () => {
+    expect(enforcedCsp(false)).not.toContain("openfreemap");
+    expect(enforcedCsp(false)).not.toContain("worker-src");
+    expect(enforcedCsp(false)).not.toContain("connect-src");
   });
 
   it("keeps a nonce out of style-src", () => {

@@ -143,6 +143,8 @@ const DOMAIN_TABLES = [
   "whoop_cycle_steps",
   "body_measurements",
   "garmin_activities",
+  "garmin_activity_files",
+  "garmin_activity_streams",
 ];
 
 const STATEMENT_RE = new RegExp(
@@ -177,6 +179,7 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   // caller's write connection; the read module routes through forUser().
   "src/lib/garmin/store.ts",
   "src/lib/garmin/sync.ts",
+  "src/lib/garmin/streams-store.ts",
   "src/lib/db/garmin.ts",
   // Domain read modules — all SQL flows through forUser(...).
   "src/lib/db/recovery.ts",
