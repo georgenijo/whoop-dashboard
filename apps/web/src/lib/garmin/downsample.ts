@@ -15,6 +15,7 @@ export type RawSample = {
   cad: number | null;
   pwr: number | null;
   dist: number | null;
+  stride?: number | null;
 };
 
 function round(v: number, decimals: number): number {
@@ -38,7 +39,7 @@ export function downsampleSeries(
   const step = Math.max(MIN_STEP_SEC, Math.ceil(span / Math.max(1, maxPoints - 1)));
   const n = Math.floor(span / step) + 1;
 
-  const keys = ["hr", "speed", "alt", "cad", "pwr"] as const;
+  const keys = ["hr", "speed", "alt", "cad", "pwr", "stride"] as const;
   const sums = Object.fromEntries(keys.map((k) => [k, new Float64Array(n)])) as Record<
     (typeof keys)[number],
     Float64Array
@@ -83,6 +84,7 @@ export function downsampleSeries(
     cad: channel("cad", 0),
     pwr: channel("pwr", 0),
     dist: distOut,
+    stride: channel("stride", 0),
   };
   const hasAny = Object.values(series).some((v) => Array.isArray(v));
   return hasAny ? series : null;

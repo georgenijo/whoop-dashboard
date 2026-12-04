@@ -717,6 +717,22 @@ Server-side env flag, off by default, read per call
     WebGL or the tiles are unavailable. Coordinates are shown only on this
     authenticated page, never in the share card. The Coach's `query_workouts`
     gets a compact `laps` array on the `garmin` object (no GPS).
+  - **Run metrics:** the workout page's "Run metrics" card shows training
+    effect / load, stride length, steps, fastest 1 km / mile / 5 km, moving vs
+    elapsed time, Body Battery change, estimated sweat loss, the run's VO2 max,
+    and the feel / RPE the athlete entered on the watch (FIT session message).
+    The list fields are read from `garmin_activities.raw` (`lib/garmin/run-metrics.ts`),
+    so every stored activity has them with no re-fetch; a missing value hides
+    its cell. A Garmin-linked run shows Garmin's time-in-zone; other workouts
+    keep Whoop's zones. A stride-length chart sits beside cadence. The Coach
+    gets the same values as `run_metrics`, `feel` and `rpe` on the `garmin` object.
+  - **VO2 max:** each sync reads Garmin's daily VO2 max estimate
+    (`GET …/metrics-service/metrics/maxmet/daily/{from}/{to}`) into
+    `garmin_vo2max` — a 364-day backfill in 28-day windows when nothing is stored
+    (retried at most once a day per process while the user has none), then the
+    last 28 days. `/stats` shows a "Garmin VO2 max (est.)" trend for the selected
+    range, and `query_workouts` returns it as `garmin_vo2max` for the queried
+    dates. A failure here never fails the sync.
 
 To enable it in production, add `Environment=GARMIN=1` to the `whoop-web`
 service environment and restart the service. The host needs outbound HTTPS to

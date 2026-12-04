@@ -1018,7 +1018,31 @@ function migrateSchema(db: DB): void {
         route JSON,
         laps JSON,
         parsed_at TEXT NOT NULL,
+        session JSON,
         PRIMARY KEY (user_id, activity_id)
+      );
+    `);
+    // `session`: feel / RPE from the FIT session message ({feel, rpe}), added
+    // after the table first shipped — databases that already have it replay this.
+    const streamCols = db
+      .prepare("PRAGMA table_info(garmin_activity_streams)")
+      .all() as { name: string }[];
+    if (!streamCols.some((c) => c.name === "session")) {
+      db.exec("ALTER TABLE garmin_activity_streams ADD COLUMN session JSON");
+    }
+
+    // Garmin's daily VO2 max estimate (metrics-service maxmet/daily), one row
+    // per calendar day and sport. `value_precise` carries the extra decimal
+    // Garmin reports alongside the rounded `value`.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS garmin_vo2max (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        calendar_date TEXT NOT NULL,
+        sport TEXT NOT NULL,
+        value_precise REAL,
+        value REAL,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, calendar_date, sport)
       );
     `);
 

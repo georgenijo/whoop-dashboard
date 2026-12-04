@@ -12,6 +12,8 @@ type Point = {
   alt: number | null;
   cad: number | null;
   pwr: number | null;
+  /** centimetres per step */
+  stride: number | null;
   distKm: number | null;
 };
 
@@ -20,7 +22,8 @@ const PACE_SMOOTH_SEC = 30;
 
 export function buildPoints(series: GarminSeries): Point[] {
   const { step_sec: step, speed } = series;
-  const n = (series.hr ?? series.speed ?? series.alt ?? series.cad ?? series.pwr ?? series.dist ?? []).length;
+  const n = (series.hr ?? series.speed ?? series.alt ?? series.cad ?? series.pwr ?? series.dist ?? series.stride ?? [])
+    .length;
   const win = Math.max(1, Math.round(PACE_SMOOTH_SEC / step));
   const pts: Point[] = [];
   for (let i = 0; i < n; i++) {
@@ -43,6 +46,8 @@ export function buildPoints(series: GarminSeries): Point[] {
       alt: series.alt?.[i] ?? null,
       cad: series.cad?.[i] ?? null,
       pwr: series.pwr?.[i] ?? null,
+      // FIT records step length in millimetres; the chart reads centimetres.
+      stride: series.stride?.[i] != null ? (series.stride[i] as number) / 10 : null,
       distKm: series.dist?.[i] != null ? (series.dist[i] as number) / 1000 : null,
     });
   }
@@ -74,7 +79,7 @@ const TOOLTIP_STYLE = {
 };
 
 type ChannelDef = {
-  key: "pace" | "alt" | "cad" | "pwr";
+  key: "pace" | "alt" | "cad" | "stride" | "pwr";
   title: string;
   unit: string;
   color: string;
@@ -88,6 +93,7 @@ const CHANNELS: ChannelDef[] = [
   { key: "pace", title: "Pace", unit: "/km", color: "#7b61ff", format: paceLabel, reversed: true },
   { key: "alt", title: "Elevation", unit: "m", color: "#00d4aa", format: (v) => `${Math.round(v)}`, area: true },
   { key: "cad", title: "Cadence", unit: "spm", color: "#4db8f0", format: (v) => `${Math.round(v)}` },
+  { key: "stride", title: "Stride length", unit: "cm", color: "#b48cff", format: (v) => v.toFixed(0) },
   { key: "pwr", title: "Power", unit: "W", color: "#ffaa00", format: (v) => `${Math.round(v)}` },
 ];
 
@@ -100,7 +106,7 @@ function MiniChart({ def, points }: { def: ChannelDef; points: Point[] }) {
   if (sorted[sorted.length - 1] <= 0) return null;
   // Pace spikes (a stop, a walk break) would flatten the whole run: clip the
   // axis to the 3rd..97th percentile and clamp the data into it.
-  const clip = def.key === "pace" || def.key === "cad";
+  const clip = def.key === "pace" || def.key === "cad" || def.key === "stride";
   const lo = clip ? percentile(sorted, 0.03) : sorted[0];
   const hi = clip ? percentile(sorted, 0.97) : sorted[sorted.length - 1];
   const pad = Math.max((hi - lo) * 0.08, def.key === "alt" ? 2 : 1);

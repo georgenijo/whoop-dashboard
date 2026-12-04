@@ -6,7 +6,7 @@ import {
   simplifyRoute,
   type RawSample,
 } from "./downsample";
-import type { GarminLap, GarminRoute, ParsedGarminActivity } from "./streams";
+import type { GarminLap, GarminRoute, GarminSessionEffort, ParsedGarminActivity } from "./streams";
 
 // FIT activity file -> chart-ready streams. Parsing uses Garmin's official
 // decoder; everything here is derivation (units, cadence convention, route and
@@ -64,6 +64,18 @@ function round(v: number | null, decimals: number): number | null {
   return Math.round(v * f) / f;
 }
 
+/** Feel / RPE from the FIT session message. Both are user-entered and absent
+ *  unless the watch asked and the athlete answered. Out-of-range values (a
+ *  FIT "invalid" sentinel decodes to null, but be defensive) are dropped. */
+function sessionEffort(session: Record<string, unknown> | undefined): GarminSessionEffort | null {
+  if (!session) return null;
+  const feel = num(session.workoutFeel);
+  const rpeRaw = num(session.workoutRpe);
+  const feelOk = feel != null && feel >= 0 && feel <= 100 ? Math.round(feel) : null;
+  const rpe = rpeRaw != null && rpeRaw >= 10 && rpeRaw <= 100 ? round(rpeRaw / 10, 1) : null;
+  return feelOk == null && rpe == null ? null : { feel: feelOk, rpe };
+}
+
 export function parseFitActivity(fit: Uint8Array): ParsedGarminActivity {
   let decoded: ReturnType<Decoder["read"]>;
   try {
@@ -104,6 +116,7 @@ export function parseFitActivity(fit: Uint8Array): ParsedGarminActivity {
       cad: cad == null ? null : (cad + (num(r.fractionalCadence) ?? 0)) * cadenceFactor,
       pwr: num(r.power),
       dist: num(r.distance),
+      stride: positive(r.stepLength),
     });
     const p = validPoint(r.positionLat, r.positionLong);
     if (p) track.push(p);
@@ -154,5 +167,6 @@ export function parseFitActivity(fit: Uint8Array): ParsedGarminActivity {
     series: downsampleSeries(samples),
     route,
     laps,
+    session: sessionEffort(decoded.messages.sessionMesgs?.[0] as Record<string, unknown> | undefined),
   };
 }

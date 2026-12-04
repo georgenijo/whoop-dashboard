@@ -2512,6 +2512,23 @@ a.sport-row:focus-visible { outline: 2px solid #00d4aa; outline-offset: 1px; }
 .splits-table th:last-child, .splits-table td:last-child { padding-right:0; }
 .splits-table .sub { color:var(--fg-3); }
 .splits-table tr.fastest td { color:#00d4aa; }
+
+/* Garmin run metrics card: a grid of label / value / sub cells. */
+.gmetrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 14px; }
+.gmetric { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.gmetric .lbl { font-family:var(--font-mono); font-size:9px; letter-spacing:0.1em; text-transform:uppercase; color:var(--fg-3); }
+.gmetric .val { font-family:var(--font-display); font-size:20px; font-weight:600; color:var(--fg-1);
+  font-variant-numeric:tabular-nums; }
+.gmetric .val .u { font-family:var(--font-mono); font-size:10.5px; font-weight:400; color:var(--fg-3); margin-left:3px; }
+.gmetric .sub { font-family:var(--font-mono); font-size:10.5px; color:var(--fg-3); line-height:1.4; overflow-wrap:anywhere; }
+.gmetric.wide { grid-column:1 / -1; }
+.zone-legend.zone-legend-5 { grid-template-columns:repeat(5,1fr); }
+.vo2-note { font-family:var(--font-mono); font-size:10.5px; color:var(--fg-3); margin-top:10px; line-height:1.5; }
+.vo2-plot { width:100%; height:220px; }
+@media (max-width:768px) {
+  .zone-legend.zone-legend-5 { grid-template-columns:repeat(3,1fr); }
+  .vo2-plot { height:180px; }
+}
 @media (max-width:768px) {
   .route-map { aspect-ratio:4 / 3; min-height:220px; }
   .splits-table { font-size:11px; }

@@ -134,6 +134,8 @@ export const USER_FK_CONFLICT_TABLES = [
   // (user_id, activity_id) too; survivor wins for the same reason.
   "garmin_activity_files",
   "garmin_activity_streams",
+  // Daily VO2 max estimates, PK (user_id, calendar_date, sport); survivor wins.
+  "garmin_vo2max",
 ] as const;
 
 /**

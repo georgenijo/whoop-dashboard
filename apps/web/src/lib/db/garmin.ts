@@ -1,5 +1,12 @@
 import "server-only";
-import type { GarminLap, GarminRoute, GarminSeries, GarminStreams } from "@/lib/garmin/streams";
+import { parseRunExtras, type GarminRunExtras } from "@/lib/garmin/run-metrics";
+import type {
+  GarminLap,
+  GarminRoute,
+  GarminSeries,
+  GarminSessionEffort,
+  GarminStreams,
+} from "@/lib/garmin/streams";
 import { forUser } from "./scoped";
 
 // Read side of the Garmin activity source (scoped.test.ts allowlists this file;
@@ -23,15 +30,19 @@ export type GarminRunMetrics = {
   calories: number | null;
   /** Seconds in Garmin HR zones 1..5. */
   hr_zone_seconds: number[] | null;
+  /** Training effect / load / stride / fastest splits / ... read from the
+   *  stored activity-list item. Every field is nullable. */
+  extras: GarminRunExtras;
 };
 
-type Row = Omit<GarminRunMetrics, "avg_pace_sec_per_km" | "hr_zone_seconds"> & {
+type Row = Omit<GarminRunMetrics, "avg_pace_sec_per_km" | "hr_zone_seconds" | "extras"> & {
   workout_id: string;
   hr_zones: string | null;
+  raw: string | null;
 };
 
 const COLUMNS =
-  "activity_id, workout_id, type_key, name, distance_m, avg_hr, max_hr, avg_speed_mps, avg_cadence_spm, elevation_gain_m, calories, hr_zones";
+  "activity_id, workout_id, type_key, name, distance_m, avg_hr, max_hr, avg_speed_mps, avg_cadence_spm, elevation_gain_m, calories, hr_zones, raw";
 
 function shape(r: Row): GarminRunMetrics {
   let zones: number[] | null = null;
@@ -43,11 +54,12 @@ function shape(r: Row): GarminRunMetrics {
       zones = null;
     }
   }
-  const { workout_id: _workoutId, hr_zones: _hrZones, ...rest } = r;
+  const { workout_id: _workoutId, hr_zones: _hrZones, raw, ...rest } = r;
   void _workoutId;
   void _hrZones;
   return {
     ...rest,
+    extras: parseRunExtras(raw),
     avg_pace_sec_per_km:
       r.avg_speed_mps != null && r.avg_speed_mps > 0 ? 1000 / r.avg_speed_mps : null,
     hr_zone_seconds: zones,
@@ -127,7 +139,7 @@ function toSeries(raw: unknown): GarminSeries | null {
   const step = o.step_sec;
   if (typeof step !== "number" || !Number.isFinite(step) || step <= 0) return null;
   // The first non-null channel fixes the grid length; the rest must match it.
-  const first = ["hr", "speed", "alt", "cad", "pwr", "dist"]
+  const first = ["hr", "speed", "alt", "cad", "pwr", "dist", "stride"]
     .map((k) => o[k])
     .find((v) => Array.isArray(v)) as unknown[] | undefined;
   if (!first || first.length === 0) return null;
@@ -140,6 +152,7 @@ function toSeries(raw: unknown): GarminSeries | null {
     cad: channel(o.cad, n),
     pwr: channel(o.pwr, n),
     dist: channel(o.dist, n),
+    stride: channel(o.stride, n),
   };
   return Object.values(series).some((v) => Array.isArray(v)) ? series : null;
 }
@@ -209,7 +222,16 @@ type StreamsRow = {
   series: string | null;
   route: string | null;
   laps: string | null;
+  session: string | null;
 };
+
+function toSession(raw: unknown): GarminSessionEffort | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const feel = typeof o.feel === "number" && Number.isFinite(o.feel) ? o.feel : null;
+  const rpe = typeof o.rpe === "number" && Number.isFinite(o.rpe) ? o.rpe : null;
+  return feel == null && rpe == null ? null : { feel, rpe };
+}
 
 /** The Garmin streams of one workout, or null (no linked activity, no file yet,
  *  an unusable file, or a DB that never ran the Garmin migration). */
@@ -219,7 +241,7 @@ export function getGarminStreamsForWorkout(
 ): GarminStreams | null {
   try {
     const r = forUser(userId).get<StreamsRow>(
-      `SELECT g.workout_id, g.activity_id, s.record_count, s.series, s.route, s.laps
+      `SELECT g.workout_id, g.activity_id, s.record_count, s.series, s.route, s.laps, s.session
        FROM garmin_activities g
        JOIN garmin_activity_streams s
          ON s.user_id = g.user_id AND s.activity_id = g.activity_id
@@ -233,9 +255,83 @@ export function getGarminStreamsForWorkout(
       series: toSeries(parseJson(r.series)),
       route: toRoute(parseJson(r.route)),
       laps: toLaps(parseJson(r.laps)),
+      session: toSession(parseJson(r.session)),
     };
   } catch {
     return null; // "no such table"
+  }
+}
+
+/** Feel / RPE the athlete entered on the watch, for several workouts (keyed by
+ *  `workouts.id`; only those that have one). Kept apart from the metrics read
+ *  so a database without the `session` column degrades just this field. */
+export function getGarminSessionsForWorkouts(
+  userId: number,
+  workoutIds: string[],
+): Map<string, GarminSessionEffort> {
+  const out = new Map<string, GarminSessionEffort>();
+  if (workoutIds.length === 0) return out;
+  try {
+    const placeholders = workoutIds.map(() => "?").join(", ");
+    const rows = forUser(userId).all<{ workout_id: string; session: string | null }>(
+      `SELECT g.workout_id, s.session
+       FROM garmin_activities g
+       JOIN garmin_activity_streams s
+         ON s.user_id = g.user_id AND s.activity_id = g.activity_id
+       WHERE g.workout_id IN (${placeholders}) AND s.status = 'ok' AND s.session IS NOT NULL
+         AND g.user_id = ?`,
+      ...workoutIds,
+    );
+    for (const r of rows) {
+      const session = toSession(parseJson(r.session));
+      if (session) out.set(r.workout_id, session);
+    }
+  } catch {
+    // "no such table / column"
+  }
+  return out;
+}
+
+// ---- VO2 max -------------------------------------------------------------------
+
+export type GarminVo2MaxRow = {
+  /** YYYY-MM-DD */
+  date: string;
+  /** "running" | "cycling" */
+  sport: string;
+  /** ml/kg/min: the precise estimate when Garmin gave one, else the rounded. */
+  vo2max: number;
+};
+
+/** Daily VO2 max estimates in `[startDate, endDate]` (inclusive YYYY-MM-DD),
+ *  oldest first. Empty when nothing is stored or the table does not exist. */
+export function getGarminVo2Max(
+  userId: number,
+  startDate: string,
+  endDate: string,
+): GarminVo2MaxRow[] {
+  try {
+    const rows = forUser(userId).all<{
+      calendar_date: string;
+      sport: string;
+      value_precise: number | null;
+      value: number | null;
+    }>(
+      `SELECT calendar_date, sport, value_precise, value
+       FROM garmin_vo2max
+       WHERE calendar_date >= ? AND calendar_date <= ? AND user_id = ?
+       ORDER BY calendar_date ASC, sport ASC`,
+      startDate,
+      endDate,
+    );
+    const out: GarminVo2MaxRow[] = [];
+    for (const r of rows) {
+      const v = r.value_precise ?? r.value;
+      if (v != null && Number.isFinite(v)) out.push({ date: r.calendar_date, sport: r.sport, vo2max: v });
+    }
+    return out;
+  } catch {
+    return []; // "no such table"
   }
 }
 

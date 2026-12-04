@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSyntheticFit, buildZip, SYNTH_CENTER } from "./__fixtures__/synthetic-activity";
+import { GARMIN_STREAMS_PARSER_VERSION } from "./streams";
 
 vi.mock("server-only", () => ({}));
 
@@ -154,7 +155,7 @@ describe("Garmin original file ingest", () => {
     expect(Buffer.from(file.bytes).equals(g.zip)).toBe(true); // nothing is lost
     expect(file.sha256).toBe(createHash("sha256").update(g.zip).digest("hex"));
     expect(file.size_bytes).toBe(g.zip.length);
-    expect(streamRows()).toEqual([{ activity_id: "501", status: "ok", parser_version: 1 }]);
+    expect(streamRows()).toEqual([{ activity_id: "501", status: "ok", parser_version: GARMIN_STREAMS_PARSER_VERSION }]);
 
     const wid = rows<{ workout_id: string }>("SELECT workout_id FROM garmin_activities")[0].workout_id;
     const s = m.garminDb.getGarminStreamsForWorkout(1, wid)!;
@@ -200,7 +201,7 @@ describe("Garmin original file ingest", () => {
     const r = await m.sync.runGarminSync({ userId: 1, fetchImpl: later.fetchImpl });
     expect(r).toMatchObject({ success: true, fetched: 0, files_synced: 1 });
     expect(later.fileCalls).toEqual(["77"]);
-    expect(streamRows()).toEqual([{ activity_id: "77", status: "ok", parser_version: 1 }]);
+    expect(streamRows()).toEqual([{ activity_id: "77", status: "ok", parser_version: GARMIN_STREAMS_PARSER_VERSION }]);
   });
 
   it("a file failure does not fail the sync; a transient one is retried, a 404 is not", async () => {
@@ -213,8 +214,8 @@ describe("Garmin original file ingest", () => {
     // The activities themselves are stored regardless.
     expect(rows("SELECT activity_id FROM garmin_activities")).toHaveLength(4);
     expect(streamRows()).toEqual([
-      { activity_id: "2", status: "no_file", parser_version: 1 },
-      { activity_id: "4", status: "ok", parser_version: 1 },
+      { activity_id: "2", status: "no_file", parser_version: GARMIN_STREAMS_PARSER_VERSION },
+      { activity_id: "4", status: "ok", parser_version: GARMIN_STREAMS_PARSER_VERSION },
     ]);
 
     const again = await m.sync.runGarminSync({ userId: 1, fetchImpl: g.fetchImpl });
@@ -227,7 +228,7 @@ describe("Garmin original file ingest", () => {
     await connect(g.fetchImpl);
     const r = await m.sync.runGarminSync({ userId: 1, fetchImpl: g.fetchImpl });
     expect(r).toMatchObject({ success: true, files_failed: 1, files_pending: 0 });
-    expect(streamRows()).toEqual([{ activity_id: "9", status: "parse_error", parser_version: 1 }]);
+    expect(streamRows()).toEqual([{ activity_id: "9", status: "parse_error", parser_version: GARMIN_STREAMS_PARSER_VERSION }]);
     await m.sync.runGarminSync({ userId: 1, fetchImpl: g.fetchImpl });
     expect(g.fileCalls).toEqual(["9"]);
     const wid = rows<{ workout_id: string }>("SELECT workout_id FROM garmin_activities")[0].workout_id;
@@ -262,7 +263,7 @@ describe("Garmin original file ingest", () => {
     const r = await m.sync.runGarminSync({ userId: 1, fetchImpl: g.fetchImpl });
     expect(r).toMatchObject({ files_synced: 1, files_pending: 0 });
     expect(g.fileCalls).toEqual(["5"]); // still only the original download
-    expect(streamRows()).toEqual([{ activity_id: "5", status: "ok", parser_version: 1 }]);
+    expect(streamRows()).toEqual([{ activity_id: "5", status: "ok", parser_version: GARMIN_STREAMS_PARSER_VERSION }]);
     expect(rows<{ series: string }>("SELECT series FROM garmin_activity_streams")[0].series).toContain("step_sec");
   });
 

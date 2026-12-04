@@ -20,6 +20,11 @@ export type SyntheticFitOptions = {
   gps?: boolean;
   /** Emit HR on records. */
   hr?: boolean;
+  /** Emit per-record step length (mm). */
+  stepLengthMm?: number;
+  /** Session feel (0-100) and RPE (x10, 10-100), as the watch stores them. */
+  workoutFeel?: number;
+  workoutRpe?: number;
 };
 
 export function buildSyntheticFit(opts: SyntheticFitOptions = {}): Uint8Array {
@@ -52,6 +57,7 @@ export function buildSyntheticFit(opts: SyntheticFitOptions = {}): Uint8Array {
       fractionalCadence: 0.5,
       power: 230,
     };
+    if (opts.stepLengthMm != null) rec.stepLength = opts.stepLengthMm;
     if (withHr) rec.heartRate = 120 + Math.round(40 * (s / seconds));
     if (gps) {
       rec.positionLat = Math.round((SYNTH_CENTER.lat + radiusDeg * Math.sin(angle)) * SEMI_PER_DEG);
@@ -84,6 +90,8 @@ export function buildSyntheticFit(opts: SyntheticFitOptions = {}): Uint8Array {
     totalTimerTime: seconds,
     sport,
     subSport: "generic",
+    ...(opts.workoutFeel != null ? { workoutFeel: opts.workoutFeel } : {}),
+    ...(opts.workoutRpe != null ? { workoutRpe: opts.workoutRpe } : {}),
   });
   return enc.close();
 }

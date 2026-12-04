@@ -5,10 +5,12 @@ vi.mock("server-only", () => ({}));
 
 import {
   exchangePersonalKey,
+  fetchVo2MaxWindow,
   GarminApiError,
   jwtExpiryIso,
   listActivities,
   parseTokenResponse,
+  parseVo2MaxResponse,
 } from "./client";
 
 function jwt(expSec: number): string {
@@ -92,5 +94,72 @@ describe("listActivities", () => {
   it("throws on a non-array body", async () => {
     const fetchMock = vi.fn(async () => Response.json({ message: "x" }));
     await expect(listActivities("t", {}, fetchMock as unknown as typeof fetch)).rejects.toThrow(GarminApiError);
+  });
+});
+
+describe("VO2 max (maxmet/daily)", () => {
+  // Shape verified against a real account: generic = running, cycling null or an object.
+  const body = [
+    {
+      generic: { calendarDate: "2026-11-30", vo2MaxPreciseValue: 44.3, vo2MaxValue: 44.0, sport: "RUNNING", subSport: "GENERIC" },
+      cycling: null,
+    },
+    {
+      generic: { calendarDate: "2026-12-01", vo2MaxPreciseValue: 44.6, vo2MaxValue: 45.0, sport: "RUNNING", subSport: "GENERIC" },
+      cycling: { calendarDate: "2026-12-01", vo2MaxPreciseValue: 51.2, vo2MaxValue: 51.0, sport: "CYCLING", subSport: "GENERIC" },
+    },
+  ];
+
+  it("parses running (generic) and cycling entries, lowercasing the sport", () => {
+    expect(parseVo2MaxResponse(body)).toEqual([
+      { calendar_date: "2026-11-30", sport: "running", value_precise: 44.3, value: 44 },
+      { calendar_date: "2026-12-01", sport: "running", value_precise: 44.6, value: 45 },
+      { calendar_date: "2026-12-01", sport: "cycling", value_precise: 51.2, value: 51 },
+    ]);
+  });
+
+  it("falls back to the slot's sport and tolerates a missing precise value", () => {
+    expect(
+      parseVo2MaxResponse([{ generic: { calendarDate: "2026-12-02", vo2MaxValue: 46 }, cycling: null }]),
+    ).toEqual([{ calendar_date: "2026-12-02", sport: "running", value_precise: null, value: 46 }]);
+  });
+
+  it("skips entries with no usable date or value, and non-array bodies", () => {
+    expect(
+      parseVo2MaxResponse([
+        { generic: null, cycling: null },
+        { generic: { calendarDate: "12/01/2026", vo2MaxValue: 44 } },
+        { generic: { calendarDate: "2026-12-01", vo2MaxValue: 0 } },
+        { generic: { calendarDate: "2026-12-01" } },
+        "x",
+        null,
+      ]),
+    ).toEqual([]);
+    expect(parseVo2MaxResponse({ message: "nope" })).toEqual([]);
+    expect(parseVo2MaxResponse(null)).toEqual([]);
+  });
+
+  it("GETs the dated path with a Bearer token", async () => {
+    const fetchMock = vi.fn(async () => Response.json(body));
+    const out = await fetchVo2MaxWindow("tok", "2026-11-30", "2026-12-01", fetchMock as unknown as typeof fetch);
+    expect(out).toHaveLength(3);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(
+      "https://personal.connectapi.garmin.com/metrics-service/metrics/maxmet/daily/2026-11-30/2026-12-01",
+    );
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
+  });
+
+  it("rejects a malformed date before it reaches the URL, and reports the HTTP status", async () => {
+    const fetchMock = vi.fn(async () => new Response("no", { status: 429 }));
+    await expect(
+      fetchVo2MaxWindow("tok", "2026-11-30/../x", "2026-12-01", fetchMock as unknown as typeof fetch),
+    ).rejects.toThrow(GarminApiError);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const err = await fetchVo2MaxWindow("tok", "2026-11-30", "2026-12-01", fetchMock as unknown as typeof fetch).catch(
+      (e) => e,
+    );
+    expect(err.status).toBe(429);
+    expect(err.message).not.toContain("tok");
   });
 });
