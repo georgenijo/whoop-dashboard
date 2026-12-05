@@ -302,19 +302,20 @@ assets, and build-only `/api/health`.
 
 ## Production and deployment
 
-Production lives entirely on the Optiplex Fleet node `opti`. A user-level
-`whoop-web.service` listens only on `127.0.0.1:8501`; a user-level
-`whoop-cloudflared.service` publishes both public hostnames through an
-outbound-only Cloudflare Tunnel. Sign in with Apple and the app JWT protect the
-application. No inbound port, nginx, or Oracle VM is part of the active path.
+Production lives entirely on the Optiplex Fleet node `opti`. The system
+`whoop-web.service` runs `next start` on `127.0.0.1:8501` from a plain git
+checkout at `/home/george/Documents/whoop-dashboard`; the box's shared
+`cloudflared.service` tunnel (`opti-murmur`) publishes both public hostnames
+outbound-only. Sign in with Apple and the app JWT protect the application. No
+inbound port, nginx, or Oracle VM is part of the active path.
 
 GitHub Actions is CI only: it runs install, test, build, and deploy-script
 syntax checks. Deployment is an explicit operator action from a trusted
-machine with the Fleet CLI. `scripts/deploy` sends the exact revision to
-`opti`, builds there with Node 20.20.2, backs up the live SQLite database using
-the online backup API, switches an immutable release symlink, restarts the user
-services, and verifies local and public health. A host-side lock serializes
-deployments.
+machine with the Fleet CLI. `scripts/deploy` takes a host-side lock, backs up
+the live SQLite database with the online backup API, resets the checkout to
+the exact revision, installs and builds in place with the Node version from
+`.nvmrc` (keeping the previous build in `.next.prev`), restarts the service,
+and verifies the running SHA and public health.
 
 Manual operator commands:
 
@@ -324,10 +325,10 @@ scripts/deploy --ref <full-sha>     # deploy the CI-validated revision
 ```
 
 Do not reproduce the deploy sequence with ad hoc SSH or Git commands. Runtime
-secrets, the tunnel token, and the canonical database stay under
-`/home/george/services/whoop-dashboard` on `opti`; releases and CI never contain
-them. The one-time Oracle retirement and rollback procedure is documented in
-the operations guide below.
+secrets (`apps/web/.env.local` plus a root-owned systemd drop-in) and the
+canonical database stay on `opti`; CI never contains them. The full runbook,
+including the status of the former Oracle VM, is
+[`docs/operations/environment-and-deploy.md`](docs/operations/environment-and-deploy.md).
 
 ## Operations and debugging
 
@@ -360,11 +361,14 @@ in [`docs/operations/frame-morning-brief.md`](docs/operations/frame-morning-brie
   vault/integration wire format.
 - `tokens.json` is not read by the active application. It exists only as an
   input to the one-shot encrypted-token migration.
-- `systemd/whoop-web.service` and `systemd/whoop-cloudflared.service` are the
-  only active production units. Retired Streamlit, Python sync, nginx, and
+- `systemd/whoop-web.service` is the active production unit, with the
+  `whoop-web-refresh` keepalive timer installed alongside it.
+  `systemd/whoop-cloudflared.service` is historical; ingress now uses `opti`'s
+  shared `cloudflared.service`. Retired Streamlit, Python sync, nginx, and
   Oracle service definitions remain available only in Git history.
 - `infra/terraform/` is the retired Oracle baseline. Do not apply it to create
-  or modify the current production environment.
+  or modify the current production environment. The VM it describes is still
+  running other, unrelated services, so do not destroy it from here either.
 - The rebuild documents under `docs/archive/rebuild/` describe historical migration
   work, not current implementation guidance.
 
