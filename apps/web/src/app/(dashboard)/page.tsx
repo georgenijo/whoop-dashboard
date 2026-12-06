@@ -25,6 +25,11 @@ import { scheduleInsightRegeneration } from "@/lib/insights";
 import { resolveRangeWindow } from "@/lib/range";
 import { localToday } from "@/lib/date";
 import { readOverviewMorningBriefInputs } from "@/lib/db/morning-brief";
+import TodayHome from "@/components/today/TodayHome";
+import { todayInTz } from "@/lib/analytics/dayDetail";
+import { isDayDetailEnabled } from "@/lib/day-detail-flag";
+import { isTodayHomeEnabled } from "@/lib/today-home-flag";
+import { loadTodayHome } from "@/lib/today-home";
 import { composeMorningBrief, isMorningBriefEnabled } from "@/lib/analytics/morningBrief";
 
 export const dynamic = "force-dynamic";
@@ -75,7 +80,7 @@ export default async function OverviewPage({
   );
   const hasInsightData =
     data.latestRecovery !== null || data.latestCycle !== null || data.latestSleep !== null;
-  return (
+  const banners = (
     <>
       <TzBackfill userId={user.id} />
       {!whoopStatus.exists ? (
@@ -91,6 +96,49 @@ export default async function OverviewPage({
           />
         </Suspense>
       ) : null}
+    </>
+  );
+
+  // TODAY_HOME=1: a dated page for the user's current local day only. Reads
+  // are bounded to `today`, so nothing from an older date can show, and the
+  // page empties itself when the local date rolls over.
+  if (isTodayHomeEnabled()) {
+    const tz = userSettings.tz ?? "UTC";
+    const todayData = loadTodayHome(user.id, todayInTz(new Date(), tz), tz);
+    return (
+      <>
+        {banners}
+        <TodayHome
+          data={todayData}
+          dayDetailEnabled={isDayDetailEnabled()}
+          insight={
+            <Suspense key={`insight:${window.start}:${window.end}`} fallback={<InsightSkeleton />}>
+              <InsightSection userId={user.id} hasInsightData={hasInsightData} />
+            </Suspense>
+          }
+          history={
+            <>
+              <Suspense key={`trend:${window.start}:${window.end}`} fallback={<TrendSkeleton />}>
+                <TrendSection
+                  userId={user.id}
+                  start={window.start}
+                  end={window.end}
+                  rangeLabel={window.label}
+                />
+              </Suspense>
+              <Suspense key={`prs:${window.start}:${window.end}`} fallback={<PRStatsSkeleton />}>
+                <PRStatsSection userId={user.id} />
+              </Suspense>
+            </>
+          }
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      {banners}
       <div className="hero">
         <RecoveryHero
           score={latestRecovery?.recovery_score ?? null}

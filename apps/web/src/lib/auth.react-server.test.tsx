@@ -117,6 +117,7 @@ vi.mock("@/components/overview/PRsCard", () => stub("PRsCard"));
 vi.mock("@/components/overview/SetupCard", () => stub("SetupCard"));
 vi.mock("@/components/overview/NeedsReconnectBanner", () => stub("NeedsReconnectBanner"));
 vi.mock("@/components/onboarding/TzBackfill", () => stub("TzBackfill"));
+vi.mock("@/components/today/TodayHome", () => stub("TodayHome"));
 
 // --- env + DB -----------------------------------------------------------------
 const tmpRoot = mkdtempSync(path.join(tmpdir(), "auth-react-server-test-"));

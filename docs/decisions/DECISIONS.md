@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-06: The web home becomes a dated Today page for the current local day only
+
+**Decision:** Behind `TODAY_HOME=1`, `/` shows a dated Today page: the user's current local date, with recovery, last night's sleep, strain so far, steps and workouts for exactly that date, plus any journal entries. There is no fallback to an older reading: a value that has not arrived yet shows a quiet empty state ("Not scored yet", "Waiting for today's data", "No workouts yet today."), and the page empties itself when the user's local date rolls over. Earlier days are reached through `/day/<date>` (a "← Yesterday" link and an earlier-days picker, shown only when `DAY_DETAIL=1`). The AI recommendation stays near the top; the recovery trend and personal records move into a collapsed History disclosure. With the flag off the home page renders exactly as before.
+
+**Rationale:** The old home showed the latest recovery and KPIs, falling back to older dates, and had no workouts at all, so a finished workout never appeared and yesterday's numbers could read as today's. The iOS Today brief (2026-11-14) already puts current advice ahead of dated measurements; the web home now follows the same rule. Reuse over new SQL: the page reads `loadDayDetail(user, today, today)` plus the existing steps and workout-source readers, all user-scoped and bounded to one date.
+
+**Status:** active
+
+**References:** `apps/web/src/app/(dashboard)/page.tsx`, `apps/web/src/components/today/`, `apps/web/src/lib/today-home.ts`, `apps/web/src/lib/today-home-flag.ts`, `apps/web/src/lib/day-detail.ts`
+
+---
+
 ## 2026-12-04: Whoop stays the all-day source; Garmin supplies per-run detail and VO2 max
 
 **Decision:** Behind `GARMIN=1`, Garmin adds three things and nothing else. (1) More per-run metrics on Garmin-linked workouts: training effect (aerobic / anaerobic, label and message), training load, average stride length, steps, fastest 1 km / mile / 5 km, moving vs elapsed time, Body Battery change, estimated sweat loss and the run's own VO2 max, all read at query time from the stored activity-list item (`garmin_activities.raw`, so existing rows show them with no re-fetch and no new columns); the athlete's feel (0-100) and RPE (FIT stores it x10) from the FIT session message; a per-record stride-length series charted beside cadence; and Garmin's time-in-zone in place of Whoop's zones card on a Garmin-linked run (Whoop zones stay everywhere else). Feel/RPE and the stride series live with the derived streams, so the stream parser version went to 2 and existing activities are re-derived from their stored files on later syncs (no download). (2) VO2 max over time: Garmin's daily estimate (`metrics-service/metrics/maxmet/daily`) in a new tenant-scoped `garmin_vo2max` table, backfilled 364 days on the first sync in 28-day windows (the endpoint is range-limited), then the last 28 days on every sync; shown as a "Garmin VO2 max (est.)" trend card on `/stats` and returned to the Coach as `garmin_vo2max` beside the rows of `query_workouts` (and so `query_daily_snapshot`). (3) Not doing: Garmin steps, stress, Body Battery, sleep, HRV or resting HR as daily metrics. Whoop remains the source for all of them.

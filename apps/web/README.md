@@ -413,6 +413,26 @@ Server-side env flag, off by default, read per request.
   (`src/lib/analytics/dayDetail.ts`). No tables, migrations, AI calls or
   network calls.
 
+## Feature flag: `TODAY_HOME=1` — Today home page (`/`)
+
+Server-side env flag, off by default, read per request; also toggleable in
+Settings → Features.
+
+- **Off (default):** `/` renders the overview exactly as before.
+- **On:** `/` shows the user's current local date only (timezone from their
+  settings, UTC if unset): the AI recommendation, then today's recovery,
+  last night's sleep, strain so far and steps (each linking to its page),
+  today's workouts newest first (each linking to `/workouts/<id>`), and
+  today's journal entries when there are any. Nothing falls back to an older
+  date; missing values show an empty state, and the page empties itself at
+  local midnight. The recovery trend and personal records sit in a
+  collapsed History section. With `DAY_DETAIL=1` the header also links to
+  yesterday and offers an earlier-days picker; without it no `/day` link
+  renders.
+- Reads go through the existing user-scoped readers only
+  (`src/lib/today-home.ts` → `loadDayDetail`, `getStepsRange`,
+  `getWorkoutSourceMarkers`). No tables, migrations or network calls.
+
 ## Feature flag: `CHART_MARKERS=1` — event markers on the recovery charts
 
 Server-side env flag, off by default, read per request.
