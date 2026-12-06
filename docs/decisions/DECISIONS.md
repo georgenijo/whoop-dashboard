@@ -150,6 +150,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-06: List today's workouts on iOS Today, dated by the user's timezone and dropped at device midnight
+
+**Decision:** `/api/ios/dashboard` returns `today: { date, workouts }`, dated in the user's saved timezone (`todayInTz`), with workouts serialized by the helper `/api/ios/strain` shares. The Today tab shows them only while `today.date` equals the device's current local date, reloads on `NSCalendarDayChanged`, and links to Day detail for yesterday and earlier days while DAY_DETAIL is on.
+
+**Rationale:** A workout just done never appeared on Today, and a session left open past midnight must not show yesterday's workouts as today's. When the device zone differs from the saved zone (travel), the workouts section is hidden rather than guessing which day is current; the readings and the earlier-days link stay.
+
+**Status:** active
+
+**References:** apps/web/src/app/api/ios/dashboard/route.ts, apps/web/src/lib/ios/today-workouts.ts, apps/ios/Sources/Dashboard/TodayWorkoutsSection.swift
+
+---
+
 ## 2026-11-14: Organize native iOS around a dated daily brief
 
 **Decision:** Use Today, Coach, Activity, and Plans as the four native destinations. Keep Trends, Progress, and Workouts within Activity and account settings behind Today’s account control. Present current recommendations before supporting measurements; dated historical readings and advice must not imply current readiness.

@@ -10,19 +10,9 @@ import { parseRange, rangeLabel, localToday } from "@/lib/ios/range";
 import { resolveRangeWindow } from "@/lib/range";
 import { rollingMean } from "@/lib/analytics/trends";
 import { kJToKcal } from "@/lib/format";
+import { toTodayWorkout, type TodayWorkout } from "@/lib/ios/today-workouts";
 
 export const dynamic = "force-dynamic";
-
-type TodayWorkout = {
-  id: string;
-  sport: string | null;
-  start_time_iso: string | null;
-  duration_sec: number | null;
-  distance_m: number | null;
-  avg_hr: number | null;
-  max_hr: number | null;
-  strain: number | null;
-};
 
 type TrendPoint = { date: string; raw: number | null; ma7: number | null };
 
@@ -71,18 +61,7 @@ export async function GET(req: Request) {
       ma7: hrMa7[i],
     }));
 
-    const workouts: TodayWorkout[] = todayWorkouts.map((w) => ({
-      id: w.id,
-      sport: w.sport,
-      // TodayWorkoutRow's `start_time` is sourced from raw JSON. Surface it
-      // as an ISO string for the iOS client.
-      start_time_iso: w.start_time ?? w.start_utc ?? null,
-      duration_sec: w.duration_sec,
-      distance_m: w.distance_m,
-      avg_hr: w.avg_hr,
-      max_hr: w.max_hr,
-      strain: w.strain,
-    }));
+    const workouts: TodayWorkout[] = todayWorkouts.map(toTodayWorkout);
 
     const body: StrainResponse = {
       range_label: rangeLabel(parsed.range),
