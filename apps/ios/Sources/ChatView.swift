@@ -25,6 +25,8 @@ struct ChatView: View {
     /// height it measured at its first width, so a draft injected while the
     /// screen is still settling would leave it too tall.
     @State private var composerFieldWidth: CGFloat = 0
+    /// Bumped on submit to rebuild the field; see `submit()`.
+    @State private var composerResetCount = 0
     @State private var hasSideRail = false
     /// Identifies the running dropped-reply recovery. Bumping it (on a send, a
     /// history refresh or "Stop waiting") makes an older probe loop stand down
@@ -645,7 +647,7 @@ struct ChatView: View {
                     .lineLimit(1...6)
                     .textFieldStyle(.plain)
                     .focused($isComposerFocused)
-                    .id(Int(composerFieldWidth.rounded()))
+                    .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount))
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("chat-message-input")
 
@@ -768,6 +770,12 @@ struct ChatView: View {
         let draft = ChatDraft(text: input, images: pendingImages)
         input = ""
         pendingImages = []
+        // A vertical TextField can keep showing text it has not finalised
+        // (dictation, an inline prediction) after its binding is cleared, so the
+        // sent message stays visible in the composer. A fresh field starts empty.
+        let hadFocus = isComposerFocused
+        composerResetCount &+= 1
+        if hadFocus { Task { @MainActor in isComposerFocused = true } }
         if isBusy {
             queue.enqueue(draft)
         } else {
@@ -1295,6 +1303,11 @@ struct ChatView: View {
         }
         queue.halt()
     }
+}
+
+private struct ComposerFieldIdentity: Hashable {
+    let width: Int
+    let resets: Int
 }
 
 private struct MessageBubble: View {
