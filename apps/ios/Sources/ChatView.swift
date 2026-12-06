@@ -172,7 +172,8 @@ struct ChatView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             ChatLayoutRules.hasSideRail(
                 insets: proxy.safeAreaInsets,
-                regularWidth: sizeClass == .regular
+                regularWidth: sizeClass == .regular,
+                isPad: UIDevice.current.userInterfaceIdiom == .pad
             )
         } action: { hasSideRail = $0 }
         .navigationTitle(currentTitle ?? initialTitle ?? "New chat")
@@ -452,6 +453,8 @@ struct ChatView: View {
                     .padding(.horizontal, Theme.Spacing.md)
                     .padding(.top, Theme.Spacing.md)
                     .padding(.bottom, Theme.Spacing.sm)
+                    .frame(maxWidth: ChatLayoutRules.readingColumn)
+                    .frame(maxWidth: .infinity)
                 }
                 .scrollContentBackground(.hidden)
                 .coordinateSpace(name: Self.scrollSpace)
@@ -570,8 +573,8 @@ struct ChatView: View {
         .padding(.horizontal, Theme.Spacing.lg)
         .padding(.top, Theme.Spacing.xl)
         .padding(.bottom, Theme.Spacing.md)
-        .frame(maxWidth: 640, alignment: .topLeading)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: ChatLayoutRules.readingColumn, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 
     private var composer: some View {
@@ -711,6 +714,8 @@ struct ChatView: View {
         .padding(.horizontal, Theme.Spacing.sm)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .frame(maxWidth: ChatLayoutRules.readingColumn)
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer")
     }

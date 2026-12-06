@@ -117,6 +117,8 @@ final class CoachRefineTests: XCTestCase {
         // A floating tab bar along the bottom keeps its inset so the composer sits above it.
         XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: EdgeInsets(top: 24, leading: 0, bottom: 83, trailing: 0), regularWidth: true))
         XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: EdgeInsets(top: 0, leading: 0, bottom: 70, trailing: 104), regularWidth: false))
+        // iPad's short bottom inset is the home indicator, not a rail.
+        XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0), regularWidth: true, isPad: true))
     }
 
     // MARK: Plans

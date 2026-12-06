@@ -20,6 +20,11 @@ struct ChatDraft: Equatable {
 }
 
 enum ChatLayoutRules {
+    /// Widest the conversation and its composer grow. On a wide pane (iPad,
+    /// a large Stage Manager window) they share one centered reading column
+    /// instead of the text hugging the leading edge under a full-width field.
+    static let readingColumn: CGFloat = 760
+
     /// A horizontal inset wider than a landscape iPhone's sensor housing
     /// (about 60 pt) is the system side rail on iPhone Duo.
     static let sideRailMinimumInset: CGFloat = 80
@@ -33,8 +38,10 @@ enum ChatLayoutRules {
     /// bottom edge, so the bottom safe area has no home indicator to clear.
     /// A bottom inset that holds a bar is never dropped: the composer would
     /// slide under the tab bar.
-    static func hasSideRail(insets: EdgeInsets, regularWidth: Bool) -> Bool {
-        guard insets.bottom < bottomBarMinimumInset else { return false }
+    /// iPad never draws its bars on a rail: a short bottom inset there is the
+    /// home indicator, which the composer must still clear.
+    static func hasSideRail(insets: EdgeInsets, regularWidth: Bool, isPad: Bool = false) -> Bool {
+        guard !isPad, insets.bottom < bottomBarMinimumInset else { return false }
         return regularWidth || max(insets.leading, insets.trailing) >= sideRailMinimumInset
     }
 }

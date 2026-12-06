@@ -124,7 +124,7 @@ struct DashboardView: View {
                 case .error(let message):
                     ScrollView {
                         errorCard(message)
-                            .inLeadingFoldColumn()
+                            .foldAwareLoneCard()
                             .padding(.horizontal, Theme.Spacing.md)
                             .padding(.top, Theme.Spacing.xs)
                             .frame(width: viewport.size.width, alignment: .leading)
@@ -190,21 +190,12 @@ struct DashboardView: View {
     }
 
     private func historyDisclosure(_ payload: DashboardPayload) -> some View {
-        DisclosureGroup(isExpanded: $showsHistory) {
+        TodayHistorySection(isExpanded: $showsHistory) {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 RecoveryTrendCardView(points: payload.recoveryTrend)
                 records(payload.prs)
             }
-            .padding(.top, Theme.Spacing.sm)
-        } label: {
-            Text("History & personal records")
-                .font(Theme.FontStyle.sans(13, weight: .medium))
-                .foregroundStyle(Theme.Palette.fg2)
-                .frame(minHeight: 44, alignment: .leading)
         }
-        .tint(Theme.Palette.fg3)
-        .overlay(alignment: .top) { LedgerRule() }
-        .accessibilityIdentifier("today-history")
     }
 
     private struct Record: Identifiable {
@@ -425,4 +416,48 @@ struct DashboardView: View {
 
 #Preview {
     DashboardView()
+}
+
+/// History & personal records. On a phone it is a collapsed disclosure so the
+/// readings stay on screen; where Today has two columns (iPad, a wide Stage
+/// Manager window) the trailing column has room, so it is shown open instead
+/// of leaving half the screen empty behind a tap.
+private struct TodayHistorySection<Content: View>: View {
+    @Binding var isExpanded: Bool
+    @ViewBuilder var content: () -> Content
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.foldGeometry) private var fold
+
+    private var showsInline: Bool {
+        sizeClass == .regular && FoldSplit.compute(fold: fold, inset: Theme.Spacing.md) != nil
+    }
+
+    var body: some View {
+        Group {
+            if showsInline {
+                VStack(alignment: .leading, spacing: 0) {
+                    label
+                    content()
+                        .padding(.top, Theme.Spacing.xxs)
+                }
+            } else {
+                DisclosureGroup(isExpanded: $isExpanded) {
+                    content()
+                        .padding(.top, Theme.Spacing.sm)
+                } label: {
+                    label
+                }
+                .tint(Theme.Palette.fg3)
+            }
+        }
+        .overlay(alignment: .top) { LedgerRule() }
+        .accessibilityIdentifier("today-history")
+    }
+
+    private var label: some View {
+        Text("History & personal records")
+            .font(Theme.FontStyle.sans(13, weight: .medium))
+            .foregroundStyle(Theme.Palette.fg2)
+            .frame(minHeight: 44, alignment: .leading)
+    }
 }
