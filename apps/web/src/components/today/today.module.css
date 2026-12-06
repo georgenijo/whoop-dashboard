@@ -1,7 +1,5 @@
 .root { display: block; min-width: 0; }
-.head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s4); margin-bottom: var(--s5); }
-.title { margin: 0; font-size: var(--t-xl); font-weight: 500; color: var(--fg); }
-.date { margin: var(--s1) 0 0; color: var(--fg-2); font-size: var(--t-sm); }
+.head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: var(--s4); margin-bottom: var(--s5); }
 .nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .btn { display: inline-flex; align-items: center; gap: var(--s1); padding: 6px 12px; border-radius: 8px; border: var(--stroke) solid var(--rule); color: var(--fg-2); font-size: var(--t-sm); text-decoration: none; background: transparent; font: inherit; cursor: pointer; }
 .btn:hover { color: var(--fg); }
@@ -43,5 +41,5 @@
 }
 @media (max-width: 480px) {
   .tiles { gap: var(--s3); }
-  .head { align-items: flex-start; }
+  .head { align-items: flex-start; justify-content: flex-start; }
 }

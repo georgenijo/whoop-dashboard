@@ -426,7 +426,8 @@ Settings → Features.
   today's journal entries when there are any. Nothing falls back to an older
   date; missing values show an empty state, and the page empties itself at
   local midnight. The recovery trend and personal records sit in a
-  collapsed History section. With `DAY_DETAIL=1` the header also links to
+  collapsed History section. The top bar, sidebar and bottom nav call the
+  page "Today", and the top bar hides its range picker there. With `DAY_DETAIL=1` the header also links to
   yesterday and offers an earlier-days picker; without it no `/day` link
   renders.
 - Reads go through the existing user-scoped readers only

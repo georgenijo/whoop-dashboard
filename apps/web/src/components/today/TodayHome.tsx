@@ -24,17 +24,6 @@ const dash = "—";
 const fixed = (v: number | null, digits = 0, unit = "") =>
   v === null ? dash : `${v.toFixed(digits)}${unit}`;
 
-/** "Sunday, December 6" — formatted in UTC so the calendar day never shifts. */
-export function formatTodayLong(date: string): string {
-  const [y, m, d] = date.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
-    timeZone: "UTC",
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  });
-}
-
 function Tile({
   id,
   label,
@@ -95,12 +84,9 @@ export default function TodayHome({
 
   return (
     <div className={styles.root} data-testid="today-home">
-      <header className={styles.head}>
-        <div>
-          <h1 className={styles.title}>Today</h1>
-          <p className={styles.date}>{formatTodayLong(today)}</p>
-        </div>
-        {dayDetailEnabled ? (
+      {/* The top bar carries the "Today" title and date (TODAY_HOME relabels it). */}
+      {dayDetailEnabled ? (
+        <header className={styles.head}>
           <nav className={styles.nav} aria-label="Earlier days">
             <Link className={styles.btn} href={`/day/${yesterday}`} aria-label={`Yesterday, ${formatDayShort(yesterday)}`}>
               ← Yesterday
@@ -124,8 +110,8 @@ export default function TodayHome({
               </form>
             ) : null}
           </nav>
-        ) : null}
-      </header>
+        </header>
+      ) : null}
 
       <div className={styles.insight}>{insight}</div>
 

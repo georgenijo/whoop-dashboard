@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import Sidebar from "@/components/chrome/Sidebar";
 import TopBar from "@/components/chrome/TopBar";
+import { isTodayHomeEnabled } from "@/lib/today-home-flag";
 import BottomNav from "@/components/chrome/BottomNav";
 import CommandPalette from "@/components/chrome/CommandPalette";
 import { isCommandPaletteEnabled } from "@/lib/ui/command-palette-flag";
@@ -111,6 +112,7 @@ export default async function RootLayout({
   const showDataHealth = isDataHealthEnabled();
   const showShareCard = isShareCardEnabled();
   const showBaselines = isBaselinesPageEnabled();
+  const todayHome = isTodayHomeEnabled();
 
   const route = requestHeaders.get("x-whoop-route-log-route");
   const startedAt = requestHeaders.get("x-whoop-route-log-started-at");
@@ -167,13 +169,14 @@ export default async function RootLayout({
               showDataHealth={showDataHealth}
               showShareCard={showShareCard}
               showBaselines={showBaselines}
+              todayHome={todayHome}
             />
           </Suspense>
           <main className="main">
             <Suspense fallback={null}>
               {/* COMMAND_PALETTE=1 only: flag off never references the client
                   component, so no chunk, key listener or header button. */}
-              <TopBar trailing={isCommandPaletteEnabled() ? <CommandPalette /> : null} />
+              <TopBar trailing={isCommandPaletteEnabled() ? <CommandPalette /> : null} todayHome={todayHome} />
             </Suspense>
             <div className="content">
               <ErrorBoundary>{children}</ErrorBoundary>
@@ -191,6 +194,7 @@ export default async function RootLayout({
             showDataHealth={showDataHealth}
             showShareCard={showShareCard}
             showBaselines={showBaselines}
+            todayHome={todayHome}
           />
         </Suspense>
       </body>

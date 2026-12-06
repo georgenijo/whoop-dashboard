@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildDayDetail, type DayDetailInput } from "@/lib/analytics/dayDetail";
 import type { TodayHomeData } from "@/lib/today-home";
-import TodayHome, { formatTodayLong } from "./TodayHome";
+import TodayHome from "./TodayHome";
 
 const TODAY = "2026-12-06"; // a Sunday
 
@@ -58,14 +58,10 @@ const FULL: Partial<DayDetailInput> = {
 };
 
 describe("TodayHome", () => {
-  it("formats the long local date", () => {
-    expect(formatTodayLong("2026-12-06")).toBe("Sunday, December 6");
-  });
-
-  it("renders the header, readings tiles linking to their pages, and the slots", () => {
+  it("renders the readings tiles linking to their pages, and the slots", () => {
     view(data(FULL, { steps: { count: 8421, source: "whoop" } }));
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Today");
-    expect(screen.getByText("Sunday, December 6")).toBeTruthy();
+    // The top bar carries the "Today" title; the page adds no second h1.
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(screen.getByTestId("insight-slot")).toBeTruthy();
     expect(screen.getByTestId("history-slot")).toBeTruthy();
 

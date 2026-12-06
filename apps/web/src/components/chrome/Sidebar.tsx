@@ -58,6 +58,7 @@ export default function Sidebar({
   showDataHealth = false,
   showShareCard = false,
   showBaselines = false,
+  todayHome = false,
 }: {
   showWeekly?: boolean;
   compareEnabled?: boolean;
@@ -68,9 +69,11 @@ export default function Sidebar({
   showDataHealth?: boolean;
   showShareCard?: boolean;
   showBaselines?: boolean;
+  /** TODAY_HOME=1: the home entry is the Today page. */
+  todayHome?: boolean;
 } = {}) {
   const items = [
-    ...nav,
+    ...(todayHome ? nav.map((n) => (n.href === "/" ? { ...n, label: "Today" } : n)) : nav),
     ...(compareEnabled ? [compareItem] : []),
     ...(showRecords ? [RECORDS_ITEM] : []),
     ...(showTrainingLoad ? [TRAINING_LOAD_ITEM] : []),
