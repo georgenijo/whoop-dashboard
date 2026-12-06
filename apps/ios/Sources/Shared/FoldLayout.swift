@@ -98,7 +98,7 @@ struct FoldColumns<Leading: View, Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        if let split = split {
+        if let split = split, split.alignsToHinge {
             HStack(alignment: .top, spacing: split.gutter) {
                 VStack(alignment: .leading, spacing: spacing, content: leading)
                     .frame(width: split.leading, alignment: .topLeading)
@@ -106,6 +106,16 @@ struct FoldColumns<Leading: View, Trailing: View>: View {
                     .frame(width: split.trailing, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let split = split {
+            // No hinge to line up with (iPad): equal columns that take the
+            // width actually offered, so a measurement that lags a resize
+            // (a sheet settling, a Stage Manager drag) cannot overflow it.
+            HStack(alignment: .top, spacing: split.gutter) {
+                VStack(alignment: .leading, spacing: spacing, content: leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: spacing, content: trailing)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
         } else {
             VStack(alignment: .leading, spacing: spacing) {
                 leading()
@@ -125,6 +135,9 @@ struct FoldSplit: Equatable {
     var leading: CGFloat
     var gutter: CGFloat
     var trailing: CGFloat
+    /// True when the gutter is the hinge band and the columns must keep
+    /// their exact widths; false for the equal columns of a fold-less display.
+    var alignsToHinge = false
 
     /// Columns narrower than this read as cramped phone cards; below it the
     /// layout stays single-column even on a regular width.
@@ -143,7 +156,8 @@ struct FoldSplit: Equatable {
             let leading = hinge.lowerBound - inset
             let trailing = fold.width - inset - hinge.upperBound
             if leading >= minimumColumn, trailing >= minimumColumn {
-                return FoldSplit(leading: leading, gutter: hinge.upperBound - hinge.lowerBound, trailing: trailing)
+                return FoldSplit(leading: leading, gutter: hinge.upperBound - hinge.lowerBound, trailing: trailing,
+                                 alignsToHinge: true)
             }
         }
         let column = (fold.width - inset * 2 - defaultGutter) / 2
@@ -159,5 +173,34 @@ extension View {
     /// scroll view padded by `inset`.
     func inLeadingFoldColumn(inset: CGFloat = Theme.Spacing.md) -> some View {
         FoldColumns(inset: inset) { self } trailing: { EmptyView() }
+    }
+}
+
+extension View {
+    /// Places a lone empty or error card: on the leading side of a hinge (as
+    /// `inLeadingFoldColumn`), centered at a readable width on a wide display
+    /// without one (iPad), and full width on a compact width. A message
+    /// pinned to the left half of an iPad screen reads as a broken layout.
+    func foldAwareLoneCard(inset: CGFloat = Theme.Spacing.md) -> some View {
+        modifier(FoldAwareLoneCard(inset: inset))
+    }
+}
+
+private struct FoldAwareLoneCard: ViewModifier {
+    let inset: CGFloat
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.foldGeometry) private var fold
+
+    /// Readable width for a centered lone card.
+    static let maxWidth: CGFloat = 560
+
+    func body(content: Content) -> some View {
+        if sizeClass == .regular, fold.hinge == nil, fold.width > 0 {
+            content
+                .frame(maxWidth: Self.maxWidth)
+                .frame(maxWidth: .infinity)
+        } else {
+            content.inLeadingFoldColumn(inset: inset)
+        }
     }
 }

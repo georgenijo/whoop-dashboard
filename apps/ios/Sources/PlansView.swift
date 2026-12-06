@@ -41,7 +41,7 @@ struct PlansView: View {
             if result.plans.isEmpty {
                 ScrollView {
                     emptyState
-                        .inLeadingFoldColumn()
+                        .foldAwareLoneCard()
                         .padding(.horizontal, Theme.Spacing.md)
                 }
                 .measuresFold()
@@ -55,7 +55,7 @@ struct PlansView: View {
                 InlineErrorCard(title: "Couldn't load plans", message: message) {
                     Task { await load(showSpinner: true) }
                 }
-                .inLeadingFoldColumn()
+                .foldAwareLoneCard()
                 .padding(Theme.Spacing.md)
             }
             .measuresFold()

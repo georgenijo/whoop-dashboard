@@ -23,6 +23,7 @@ struct RootView: View {
                 .tabItem { Label("Plans", systemImage: "figure.strengthtraining.traditional") }
                 .tag(Tab.plans)
         }
+        .background { keyboardShortcuts }
         .environment(\.appNavigation, navigation)
         .tint(Theme.Palette.accent)
         .background(Theme.Palette.bg0)
@@ -31,6 +32,7 @@ struct RootView: View {
                 showsSettings = false
                 onSignOut()
             })
+            .pageSizedSheet()
         }
         .onAppear { applyPendingPushRoute() }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
@@ -40,6 +42,26 @@ struct RootView: View {
             navigation.composeRequest = CoachComposeRequest(draft: note.object as? String)
             tab = .coach
         }
+    }
+
+    /// Hardware-keyboard commands (iPad, and any iPhone with a keyboard).
+    /// Holding ⌘ lists them in the system shortcut overlay by these titles.
+    private var keyboardShortcuts: some View {
+        Group {
+            Button("Today") { tab = .home }.keyboardShortcut("1", modifiers: .command)
+            Button("Coach") { tab = .coach }.keyboardShortcut("2", modifiers: .command)
+            Button("Activity") { tab = .activity }.keyboardShortcut("3", modifiers: .command)
+            Button("Plans") { tab = .plans }.keyboardShortcut("4", modifiers: .command)
+            Button("New Chat") {
+                navigation.composeRequest = CoachComposeRequest(draft: nil)
+                tab = .coach
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            Button("Settings") { showsSettings = true }.keyboardShortcut(",", modifiers: .command)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 
     /// A tapped push (#287) can arrive before this view exists (cold launch),
@@ -84,5 +106,19 @@ struct ActivityView: View {
         }
         .background(Theme.Palette.bg0)
         .measuresFold()
+    }
+}
+
+private extension View {
+    /// On iPad a default form sheet is a narrow column, too tight for
+    /// Settings' two sections side by side. Page sizing gives it the larger
+    /// sheet; on iPhone sheets are full width either way.
+    @ViewBuilder
+    func pageSizedSheet() -> some View {
+        if #available(iOS 18.0, *) {
+            presentationSizing(.page)
+        } else {
+            self
+        }
     }
 }
