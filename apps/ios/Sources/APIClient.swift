@@ -7,6 +7,13 @@ enum APIError: Error {
     case serverError(Int)
     case decode(Error)
     case badResponse
+    /// The Coach Lab bridge answered 403: the pairing key is missing or wrong.
+    /// Deliberately not `unauthorized`, so it never signs the user out.
+    case bridgeKeyRejected
+}
+
+enum BridgeMessages {
+    static let keyWrong = "Bridge pairing key is wrong"
 }
 
 extension APIError {
@@ -110,19 +117,38 @@ private extension Data {
 }
 
 final class APIClient {
+    #if COACH_LAB
+    /// Coach Lab: the lab server (sanitized copy of the data). Coach chat goes
+    /// to the bridge instead; see `BridgeSettings`.
+    static let productionBaseURL = URL(string: "https://georges-mac-mini-1.tail1fdfb0.ts.net:8790")!
+    #else
     static let productionBaseURL = URL(string: "https://coach-api.georgenijo.com")!
+    #endif
     static var defaultBaseURL: URL { DebugSession.apiBase ?? productionBaseURL }
 
-    let baseURL: URL
+    private let baseURLProvider: () -> URL
+    var baseURL: URL { baseURLProvider() }
+    /// Non-nil only on the Coach Lab bridge client. It supplies the
+    /// `X-Bridge-Key` header and makes a 403 mean "pairing key is wrong".
+    private let bridgeKey: (() -> String?)?
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
-    init(
+    convenience init(
         baseURL: URL = APIClient.defaultBaseURL,
         session: URLSession = .shared
     ) {
-        self.baseURL = baseURL
+        self.init(baseURLProvider: { baseURL }, bridgeKey: nil, session: session)
+    }
+
+    init(
+        baseURLProvider: @escaping () -> URL,
+        bridgeKey: (() -> String?)?,
+        session: URLSession = .shared
+    ) {
+        self.baseURLProvider = baseURLProvider
+        self.bridgeKey = bridgeKey
         self.session = session
 
         let decoder = JSONDecoder()
@@ -239,6 +265,8 @@ final class APIClient {
                 await handleUnauthorized()
             }
             throw APIError.unauthorized
+        case 403 where bridgeKey != nil:
+            throw APIError.bridgeKeyRejected
         default:
             throw APIError.serverError(http.statusCode)
         }
@@ -279,6 +307,8 @@ final class APIClient {
                 await handleUnauthorized()
             }
             throw APIError.unauthorized
+        case 403 where bridgeKey != nil:
+            throw APIError.bridgeKeyRejected
         default:
             var preview = ""
             var count = 0
@@ -299,7 +329,7 @@ final class APIClient {
         }
     }
 
-    private func makeRequest(
+    func makeRequest(
         path: String,
         query: [URLQueryItem]?,
         method: String,
@@ -329,6 +359,9 @@ final class APIClient {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         #endif
+        if let key = bridgeKey?(), !key.isEmpty {
+            request.setValue(key, forHTTPHeaderField: "X-Bridge-Key")
+        }
         request.httpBody = bodyData
         return request
     }
@@ -383,6 +416,8 @@ final class APIClient {
                 await handleUnauthorized()
             }
             throw APIError.unauthorized
+        case 403 where bridgeKey != nil:
+            throw APIError.bridgeKeyRejected
         default:
             if path != "/api/log/client", !quietStatuses.contains(http.statusCode) {
                 let bodyPreview = String(data: data.prefix(500), encoding: .utf8) ?? ""
@@ -410,9 +445,20 @@ private struct APIClientKey: EnvironmentKey {
     static let defaultValue = APIClient()
 }
 
+private struct ChatAPIClientKey: EnvironmentKey {
+    static let defaultValue: APIClient? = nil
+}
+
 extension EnvironmentValues {
     var api: APIClient {
         get { self[APIClientKey.self] }
         set { self[APIClientKey.self] = newValue }
+    }
+
+    /// The client Coach chat (threads and `/api/chat`) talks to. nil outside
+    /// Coach Lab builds, where chat uses `api` like everything else.
+    var chatAPI: APIClient? {
+        get { self[ChatAPIClientKey.self] }
+        set { self[ChatAPIClientKey.self] = newValue }
     }
 }

@@ -95,8 +95,13 @@ struct SettingsView: View {
                     section("Connections") { connections }
                     section("Data") { data }
                 } trailing: {
+                    #if COACH_LAB
+                    section("Claude on your computer") { BridgeSettingsSection() }
+                    #endif
                     section("Coach") { coach }
+                    #if !COACH_LAB
                     section("Notifications") { notificationsGroup }
+                    #endif
                     if let featureFlags {
                         section("Features") { featuresGroup(featureFlags) }
                     }
@@ -148,6 +153,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             WhoopConnectorCard()
                 .padding(Theme.Spacing.md)
+            #if !COACH_LAB
             CoachLedgerRule()
             Button {
                 if let url = URL(string: "x-apple-health://") { openURL(url) }
@@ -161,6 +167,7 @@ struct SettingsView: View {
             }
             .buttonStyle(ChatPressStyle())
             .accessibilityHint("Opens the Health app")
+            #endif
         }
         .coachLedgerOutline()
     }
@@ -211,6 +218,7 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(ChatPressStyle())
+            #if !COACH_LAB
             CoachLedgerRule()
             SettingsRow(icon: "sparkle", title: "Default model",
                         detail: "Change it from the message box in any chat.") {
@@ -229,6 +237,7 @@ struct SettingsView: View {
                 SettingsRow(icon: "key", title: "Provider keys") { chevron }
             }
             .buttonStyle(ChatPressStyle())
+            #endif
         }
         .coachLedgerOutline()
     }
@@ -266,7 +275,7 @@ struct SettingsView: View {
 
     private var aboutGroup: some View {
         VStack(spacing: 0) {
-            SettingsRow(icon: "info.circle", title: "About Coach") {
+            SettingsRow(icon: "info.circle", title: aboutTitle) {
                 Text(versionString)
                     .font(Theme.FontStyle.mono(13))
                     .foregroundStyle(Theme.Palette.fg2)
@@ -285,6 +294,14 @@ struct SettingsView: View {
         }
         .coachLedgerOutline()
         .padding(.top, Theme.Spacing.md)
+    }
+
+    private var aboutTitle: String {
+        #if COACH_LAB
+        return "About Coach Lab"
+        #else
+        return "About Coach"
+        #endif
     }
 
     private var chevron: some View {
@@ -380,7 +397,11 @@ struct SettingsView: View {
         async let notificationsTask: Void = refreshNotifications()
         async let connector: WhoopConnector? = try? WhoopConnectorService(api: api).fetch()
         async let settings: InstructionSettings? = try? api.get("/api/settings")
+        #if COACH_LAB
+        let selection: CoachModelSelection? = nil
+        #else
         async let selection: CoachModelSelection? = try? CoachModelSelectionService(api: api).load()
+        #endif
         async let flagsTask: Void = loadFeatureFlags()
 
         if let last = await connector?.lastSyncAt {
