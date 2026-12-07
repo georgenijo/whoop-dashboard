@@ -1326,6 +1326,9 @@ private struct MessageBubble: View {
     var body: some View {
         switch row {
         case .persisted(let message), .completed(_, let message):
+            if message.role == .assistant && message.status == .error {
+                failedTurnNotice(message.content)
+            } else {
             bubble(
                 role: message.role,
                 content: message.content,
@@ -1336,6 +1339,7 @@ private struct MessageBubble: View {
                 dimmed: false,
                 createdAt: message.createdAt
             )
+            }
         case .optimistic(_, let content, let attachments):
             bubble(
                 role: .user,
@@ -1365,6 +1369,21 @@ private struct MessageBubble: View {
         case .typing:
             LiveCoachWorkView(tools: activeTools)
         }
+    }
+
+    /// A stored failed-turn notice: the server's explanation, not a Coach answer.
+    private func failedTurnNotice(_ content: String) -> some View {
+        Label {
+            Text(content)
+                .font(Theme.FontStyle.sans(14))
+                .foregroundStyle(Theme.Palette.fg2)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(Theme.Palette.fg3)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
