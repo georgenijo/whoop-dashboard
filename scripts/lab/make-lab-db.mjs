@@ -36,6 +36,7 @@ export const WIPE_TABLES = [
   "client_logs",
   "route_logs",
   "perf_metrics",
+  "tokens", // legacy pre-multi-user Whoop OAuth tokens (access/refresh); present on production, not created by current migrations
 ];
 
 /** Columns set to NULL on the kept user's row(s): table -> columns. */
