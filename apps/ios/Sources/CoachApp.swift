@@ -6,7 +6,7 @@ enum DebugSession {
     /// launch argument, which iOS exposes through UserDefaults' argument
     /// domain. Launch-argument support lets device harnesses that only
     /// forward arguments drive the same bypass.
-    private static func override(_ key: String) -> String? {
+    static func override(_ key: String) -> String? {
         #if DEBUG
         let value = ProcessInfo.processInfo.environment[key]
             ?? UserDefaults.standard.string(forKey: key)
@@ -20,7 +20,7 @@ enum DebugSession {
     static var token: String? {
         #if DEBUG
         guard
-            let token = override("COACH_DEBUG_TOKEN")
+            let token = override("COACH_DEBUG_TOKEN") ?? LabDebug.sessionToken
         else {
             return nil
         }
@@ -62,6 +62,7 @@ struct CoachApp: App {
         #if DEBUG
         // Local-test bypass: launch with SIMCTL_CHILD_COACH_DEBUG_TOKEN=<jwt> to
         // skip Sign in with Apple in the simulator. DEBUG-only; never shipped.
+        LabDebug.applyAtLaunch()
         if let dbg = DebugSession.token {
             _ = KeychainStore.saveSessionToken(dbg)
             _ = KeychainStore.saveSessionExpiresAt(Date().addingTimeInterval(60 * 60 * 24 * 30))
@@ -80,6 +81,14 @@ struct CoachApp: App {
     }()
 
     private let api = APIClient()
+    /// Coach Lab only: chat talks to the bridge on the user's computer.
+    private let chatAPI: APIClient? = {
+        #if COACH_LAB
+        return BridgeSettings.makeClient()
+        #else
+        return nil
+        #endif
+    }()
     private let isDebugSession = DebugSession.isActive
     @State private var chatInFlight = ChatInFlightStore()
     @State private var wasBackgrounded = false
@@ -101,6 +110,7 @@ struct CoachApp: App {
         WindowGroup {
             content
                 .environment(\.api, api)
+                .environment(\.chatAPI, chatAPI)
                 .environment(\.chatInFlight, chatInFlight)
                 .onReceive(NotificationCenter.default.publisher(for: .apiUnauthorized)) { _ in
                     isSignedIn = false
@@ -110,10 +120,12 @@ struct CoachApp: App {
                     // Apple's secure permission sheets reliably. A Debug
                     // session uses production-backed data and deliberately
                     // skips device-only bootstrap prompts.
+                    #if !COACH_LAB
                     if isSignedIn && !isDebugSession {
                         PushService.shared.requestAuthorizationIfNeeded()
                         Task { await HealthKitService.shared.bootstrap() }
                     }
+                    #endif
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
@@ -122,11 +134,13 @@ struct CoachApp: App {
                         if wasBackgrounded {
                             wasBackgrounded = false
                             let store = chatInFlight
-                            let client = api
+                            let client = chatAPI ?? api
                             Task { await Self.reconcileInFlight(store: store, api: client) }
+                            #if !COACH_LAB
                             if isSignedIn && !isDebugSession {
                                 Task { await HealthKitService.shared.sync() }
                             }
+                            #endif
                         }
                     case .background:
                         wasBackgrounded = true
@@ -148,10 +162,12 @@ struct CoachApp: App {
             AuthView(onSignedIn: {
                 isSignedIn = true
                 ClientLogger.shared.lifecycle("signin")
+                #if !COACH_LAB
                 if !isDebugSession {
                     PushService.shared.requestAuthorizationIfNeeded()
                     Task { await HealthKitService.shared.bootstrap() }
                 }
+                #endif
             })
         }
     }

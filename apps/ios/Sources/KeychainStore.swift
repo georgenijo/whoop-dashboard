@@ -5,6 +5,7 @@ enum KeychainStore {
     private static let service = "com.georgenijo.coach"
     private static let sessionTokenAccount = "session_token"
     private static let sessionExpiresAtAccount = "session_expires_at"
+    private static let bridgeKeyAccount = "coach_lab_bridge_key"
 
     @discardableResult
     static func saveSessionToken(_ token: String) -> Bool {
@@ -43,6 +44,23 @@ enum KeychainStore {
     static func deleteSessionToken() {
         delete(account: sessionTokenAccount)
         delete(account: sessionExpiresAtAccount)
+    }
+
+    // Coach Lab bridge pairing key. Independent of the session token so
+    // signing out does not forget which computer this app is paired with.
+    @discardableResult
+    static func saveBridgeKey(_ key: String) -> Bool {
+        guard let data = key.data(using: .utf8) else { return false }
+        return save(data: data, account: bridgeKeyAccount)
+    }
+
+    static func loadBridgeKey() -> String? {
+        guard let data = load(account: bridgeKeyAccount) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func deleteBridgeKey() {
+        delete(account: bridgeKeyAccount)
     }
 
     private static func save(data: Data, account: String) -> Bool {

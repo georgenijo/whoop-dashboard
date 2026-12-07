@@ -11,6 +11,7 @@ struct ChatView: View {
     let initialTitle: String?
 
     @Environment(\.api) private var api
+    @Environment(\.chatAPI) private var chatAPI
     @Environment(\.chatInFlight) private var chatInFlight
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -673,7 +674,11 @@ struct ChatView: View {
 
                     Spacer(minLength: 4)
 
+                    #if !COACH_LAB
+                    // Lab chat runs on the user's own Claude plan via the bridge,
+                    // so the server-side model picker has nothing to choose.
                     CoachModelPicker(disabled: isSending)
+                    #endif
 
                     Button {
                         submit()
@@ -858,7 +863,7 @@ struct ChatView: View {
         defer { reloadsInFlight -= 1 }
         loadError = nil
         do {
-            let detail = try await ChatService(api: api).threadDetail(id: threadId)
+            let detail = try await ChatService(api: chatAPI ?? api).threadDetail(id: threadId)
             rows = detail.messages.map { .persisted($0) }
             currentTitle = detail.thread.title
             // In-flight removal is NOT owned here. The live turn clears it in
@@ -870,6 +875,8 @@ struct ChatView: View {
             return true
         } catch APIError.unauthorized {
             loadError = "Session expired. Sign in again."
+        } catch APIError.bridgeKeyRejected {
+            loadError = BridgeMessages.keyWrong
         } catch APIError.network(let err) {
             // A cancelled fetch (view went away mid-load) is not a failure.
             if Task.isCancelled || (err as? URLError)?.code == .cancelled { return false }
@@ -950,7 +957,7 @@ struct ChatView: View {
         }
 
         do {
-            let stream = ChatService(api: api).send(
+            let stream = ChatService(api: chatAPI ?? api).send(
                 threadId: threadId,
                 content: trimmed,
                 images: sentDraft.images
@@ -1042,6 +1049,10 @@ struct ChatView: View {
         } catch APIError.unauthorized {
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
+        } catch APIError.bridgeKeyRejected {
+            sendError = BridgeMessages.keyWrong
+            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
+            clearInFlight()
         } catch APIError.serverError(let code) {
             sendError = ChatView.friendlySendError(forStatus: code)
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
@@ -1127,7 +1138,7 @@ struct ChatView: View {
             }
 
             do {
-                let detail = try await ChatService(api: api).threadDetail(id: threadId)
+                let detail = try await ChatService(api: chatAPI ?? api).threadDetail(id: threadId)
                 guard ownsRecovery() else { return }
                 if ChatRecovery.hasNewAssistantReply(
                     detail.messages,

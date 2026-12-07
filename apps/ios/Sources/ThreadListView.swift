@@ -12,6 +12,7 @@ struct ThreadListView: View {
     var previewThreads: [ChatThread]? = nil
 
     @Environment(\.api) private var api
+    @Environment(\.chatAPI) private var chatAPI
     @Environment(\.chatInFlight) private var inFlight
     @Environment(\.foldGeometry) private var fold
     @State private var deletingThread: ChatThread?
@@ -42,6 +43,9 @@ struct ThreadListView: View {
         content
             .navigationTitle("Coach")
             .toolbar {
+                #if COACH_LAB
+                ToolbarItem(placement: .topBarLeading) { LabBadge() }
+                #endif
                 // On a regular width New chat lives on the conversation's
                 // toolbar, which iPhone Duo places on the side rail.
                 if !isPane {
@@ -301,7 +305,7 @@ struct ThreadListView: View {
         isDeleting = true
         defer { isDeleting = false; deletingThread = nil }
         do {
-            let _: APIEmptyResponse = try await api.delete("/api/threads/\(thread.id)")
+            let _: APIEmptyResponse = try await (chatAPI ?? api).delete("/api/threads/\(thread.id)")
             threads.removeAll { $0.id == thread.id }
             if case .thread(let id, _) = selection, id == thread.id {
                 selection = nil
@@ -317,12 +321,14 @@ struct ThreadListView: View {
     private func load() async {
         guard previewThreads == nil else { return }
         do {
-            threads = try await ChatService(api: api).listThreads()
+            threads = try await ChatService(api: chatAPI ?? api).listThreads()
             phase = .loaded
         } catch is CancellationError {
             return
         } catch APIError.unauthorized {
             phase = .error("Session expired. Sign in again.")
+        } catch APIError.bridgeKeyRejected {
+            phase = .error(BridgeMessages.keyWrong)
         } catch APIError.network(let err) {
             if (err as NSError).code == NSURLErrorCancelled { return }
             phase = .error("Network error: \(err.localizedDescription)")

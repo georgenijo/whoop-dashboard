@@ -59,17 +59,18 @@ targets:
     entitlements:
       path: Coach.entitlements
       properties:
-        aps-environment: development
+        # Lab: Sign in with Apple only. No HealthKit, no push (see COACH_LAB guards).
         com.apple.developer.applesignin:
           - Default
-        com.apple.developer.healthkit: true
-        com.apple.developer.healthkit.background-delivery: true
     dependencies:
       - sdk: AuthenticationServices.framework
       - sdk: HealthKit.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.georgenijo.coach
+        PRODUCT_BUNDLE_IDENTIFIER: com.georgenijo.coach.lab
+        # Lab clone: builds never request HealthKit or push, and route Coach chat
+        # to the user's own computer (the bridge). Production never sets this.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) COACH_LAB"
         DEVELOPMENT_TEAM: P2U3P8B923
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -79,15 +80,13 @@ targets:
         # of the letterboxed iPhone compatibility window.
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
-        INFOPLIST_KEY_CFBundleDisplayName: Coach
+        INFOPLIST_KEY_CFBundleDisplayName: Coach Lab
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         # Xcode's per-idiom keys are `_iPad` / `_iPhone`; a `~ipad` suffix is not
         # a build setting and was silently dropped (App Store ITMS-90474).
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSHealthShareUsageDescription: "Coach reads your workouts, heart rate, and step counts from Health to enrich your training stats."
-        INFOPLIST_KEY_NSHealthUpdateUsageDescription: "Coach does not write to Health; this access is declared only because the HealthKit entitlement requires it."
   CoachTests:
     type: bundle.unit-test
     platform: iOS
@@ -97,7 +96,7 @@ targets:
       - target: Coach
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.georgenijo.coach.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.georgenijo.coach.lab.tests
         DEVELOPMENT_TEAM: P2U3P8B923
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
