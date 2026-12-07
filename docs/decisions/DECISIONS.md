@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-07: Cursor turn wall scales with reasoning effort; the iOS 130s coupling is retired
+
+**Decision:** The Cursor per-turn wall (the subprocess/ACP reaper) is no longer a fixed 120s duplicated in `cursor-loop.ts` (`MAX_CURSOR_WALL_MS`) and `cursor-acp-runtime.ts` (`CURSOR_ACP_WALL_MS`). Both transports now take it from `cursorWallMs(modelParameters)` in `lib/coach/cursor-wall.ts`: 120s by default (low, medium, no effort parameter), 300s when the reasoning/effort parameter is `high`, `xhigh`, `extra-high` or `max`. The wall still kills a stuck process; it only stops cutting off legitimate work. The Anthropic path has no wall of its own (bounded by `MAX_TOOL_ITERATIONS` and the SDK's request timeout), so nothing changes there. The iOS client is unchanged.
+
+**Rationale:** A real turn on 2026-12-07 (Cursor, gemini-4-neon, effort high, 300k context) did legitimate work (8 tool calls, 22 tool_call_updates, 19 thought chunks, 10 message chunks, first text at 11.8s) and was killed at about 127s with "Cursor coach timed out". The 2026-07-28 entry locked the wall to 120s because of the iOS `timeoutInterval = 130`. That premise no longer holds: `URLRequest.timeoutInterval` is an idle timeout between bytes, not a total-duration limit. `APIClient` uses `URLSession.shared` (resource timeout 7 days) and sets no `timeoutIntervalForResource`, and since 2026-06-21 `api/chat/route.ts` emits a `: hb` frame after 8s of silence, so the stream never idles for 130s while the turn is alive. The same heartbeat keeps Cloudflare's roughly 100s idle window fed. So a longer server wall is not an invisible client-side drop: if the wall fires it is still a logged `chat_logs` error. 300s for high effort is about 2.4x the observed 127s, enough headroom for slower turns with more tool round trips while still reaping a wedged process within 5 minutes; the 120s default is kept for lower efforts, which have not been seen to exceed it. If a client-side total limit is ever added, it must exceed 300s plus the 5s kill grace.
+
+**Status:** active; supersedes the "`MAX_CURSOR_WALL_MS` (120s) coupled to iOS `timeoutInterval = 130`" part of the 2026-07-28 deploy-verification decision (the rest of that entry stays active)
+
+**References:** `apps/web/src/lib/coach/cursor-wall.ts`, `cursor-loop.ts`, `cursor-acp-runtime.ts`, `cursor-acp-turn.ts`, `apps/web/src/app/api/chat/route.ts` (`HEARTBEAT_IDLE_MS`), `apps/ios/Sources/APIClient.swift`
+
+---
+
 ## 2026-12-06: The web home becomes a dated Today page for the current local day only
 
 **Decision:** Behind `TODAY_HOME=1`, `/` shows a dated Today page: the user's current local date, with recovery, last night's sleep, strain so far, steps and workouts for exactly that date, plus any journal entries. There is no fallback to an older reading: a value that has not arrived yet shows a quiet empty state ("Not scored yet", "Waiting for today's data", "No workouts yet today."), and the page empties itself when the user's local date rolls over. Earlier days are reached through `/day/<date>` (a "← Yesterday" link and an earlier-days picker, shown only when `DAY_DETAIL=1`). The AI recommendation stays near the top; the recovery trend and personal records move into a collapsed History disclosure. The app chrome calls the page "Today" and drops the range picker on it, since it shows one day. With the flag off the home page renders exactly as before.
@@ -604,7 +616,7 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 
 **Rationale:** Prod ran three commits behind `main` for a day while the merged fix for a live coach-timeout bug sat undeployed; nine of the last hundred coach turns were failing and the only signal was a user noticing blank messages. Every failure mode here was *invisible rather than hard*: no build identity, a build that survives a dropped ssh session and holds its lock, a `~/.cursor/projects` entry leaked per turn (123 accumulated on the agent box, 60 on prod), and a test suite red on `main` for 7 tests — which meant "tests pass" had stopped being a usable signal. Fixing the observability is what makes the next incident cheap; the timeout fix itself was already merged.
 
-**Status:** active
+**Status:** active (the `MAX_CURSOR_WALL_MS` / iOS 130s coupling is superseded by the 2026-12-07 wall-cap decision)
 
 **References:** `scripts/deploy`, `apps/web/src/app/api/health/route.ts`, `apps/web/src/lib/build-info.ts`, `apps/web/next.config.ts`, `apps/web/src/proxy.ts`, `apps/web/src/lib/coach/cursor-loop.ts`; supersedes the manual deploy recipe in `CLAUDE.md`; see also the 2026-07-26 Cursor latency decision.
 

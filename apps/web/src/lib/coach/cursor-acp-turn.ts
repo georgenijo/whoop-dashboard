@@ -32,6 +32,7 @@ import {
 } from "./cursor-acp-registry";
 import { canonicalCoachToolName } from "./cursor-acp-runtime";
 import { CursorAgentError } from "./cursor-errors";
+import { cursorWallMs } from "./cursor-wall";
 
 const MAX_CURSOR_TOOL_CALLS = 12;
 const MAX_CURSOR_HISTORY_ROWS = 30;
@@ -678,6 +679,7 @@ export async function runCursorAcpTurn(
                   break;
               }
             },
+            cursorWallMs(modelParameters),
           );
         } catch (error) {
           if (toolCapError) throw toolCapError;

@@ -47,19 +47,10 @@ import {
   type CursorModelParameterSelection,
 } from "./cursor-model-params";
 import cursorLauncherTools from "./cursor-launcher-tools.json";
+import { cursorWallMs } from "./cursor-wall";
 
-// Hard reaper for the cursor-agent subprocess tree, NOT a quality-of-answer
-// policy. cursor-agent is spawned detached (own process group) and spawns the
-// MCP server as a grandchild; nothing in the request lifecycle reaps that
-// tree, so a wedged CLI would otherwise live forever against a service capped
-// at 512M. Only two things can kill it: client abort, or this timer.
-//
-// COUPLED TO THE iOS CLIENT: `apps/ios/Sources/APIClient.swift` sets
-// `request.timeoutInterval = 130`. This wall must stay BELOW that, so an
-// over-running turn dies server-side as a logged `chat_logs` row instead of
-// vanishing as an un-attributable client-side drop. Raising this without
-// raising the iOS timeout first just moves the failure somewhere invisible.
-const MAX_CURSOR_WALL_MS = 120_000;
+// The per-turn wall (the subprocess reaper) comes from `cursorWallMs` in
+// `cursor-wall.ts`: nothing else reaps a wedged cursor-agent process tree.
 const MAX_CURSOR_TOOL_CALLS = 12;
 const MAX_TRANSCRIPT_CHARS = 8_000;
 const RECENT_REFERENCE_PATTERN =
@@ -924,7 +915,7 @@ export async function runCursorTurn(
       const killTimer = setTimeout(() => {
         timedOut = true;
         terminate();
-      }, MAX_CURSOR_WALL_MS);
+      }, cursorWallMs(modelParameters));
 
       const onAbort = () => terminate();
       options.signal?.addEventListener("abort", onAbort, { once: true });

@@ -20,6 +20,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { CursorAgentError, type CursorKeyOrigin } from "./cursor-errors";
 import { CURSOR_AGENT_BIN, cursorAgentChildPath } from "./cursor-loop";
+import { CURSOR_WALL_DEFAULT_MS } from "./cursor-wall";
 import type { CursorModelParameterSelection } from "./cursor-model-params";
 import {
   cursorAcpConfigValue,
@@ -35,7 +36,6 @@ import type { CoachMcpAuditEvent } from "@/coach-mcp/audit-events";
 import type { CursorMcpAuditListener } from "./cursor-mcp-audit";
 import { COACH_MCP_TOOL_NAMES } from "@/coach-mcp/tool-policy";
 
-const CURSOR_ACP_WALL_MS = 120_000;
 const CURSOR_ACP_STARTUP_MS = 30_000;
 const CURSOR_ACP_REQUEST_MS = 15_000;
 const CURSOR_ACP_CANCEL_GRACE_MS = 5_000;
@@ -676,6 +676,7 @@ export class CursorAcpRuntime {
     text: string,
     signal: AbortSignal | undefined,
     onUpdate: (notification: SessionNotification) => void,
+    wallMs: number = CURSOR_WALL_DEFAULT_MS,
   ): Promise<PromptResponse> {
     if (!this.isHealthy()) {
       throw new CursorAgentError("agent", "Cursor ACP session is not healthy");
@@ -715,7 +716,7 @@ export class CursorAcpRuntime {
     const wallTimer = setTimeout(() => {
       timedOut = true;
       cancel(new CursorAgentError("timeout", "Cursor coach timed out"));
-    }, CURSOR_ACP_WALL_MS);
+    }, wallMs);
     wallTimer.unref?.();
 
     try {
