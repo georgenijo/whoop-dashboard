@@ -31,14 +31,32 @@ struct ChatMessage: Decodable, Identifiable, Hashable {
     let attachments: [ChatAttachment]
     let workLog: CoachWorkLog?
     let presentationBlocks: [CoachPresentationBlock]
+    let status: Status
 
     enum Role: String, Decodable, Hashable {
         case user
         case assistant
     }
 
+    /// Server-side outcome of the row. `error` is a stored failed-turn notice
+    /// (terminal: the turn ended without an answer). Missing or unknown values
+    /// decode as `complete` so a newer server never breaks history.
+    enum Status: Hashable {
+        case complete
+        case aborted
+        case error
+
+        init(raw: String?) {
+            switch raw {
+            case "aborted": self = .aborted
+            case "error": self = .error
+            default: self = .complete
+            }
+        }
+    }
+
     enum CodingKeys: String, CodingKey {
-        case id, role, content, attachments
+        case id, role, content, attachments, status
         case createdAt = "created_at"
         case workLog = "work_log"
         case presentationBlocks = "presentation_blocks"
@@ -51,8 +69,10 @@ struct ChatMessage: Decodable, Identifiable, Hashable {
         createdAt: Date,
         attachments: [ChatAttachment] = [],
         workLog: CoachWorkLog? = nil,
-        presentationBlocks: [CoachPresentationBlock] = []
+        presentationBlocks: [CoachPresentationBlock] = [],
+        status: Status = .complete
     ) {
+        self.status = status
         self.id = id
         self.role = role
         self.content = content
@@ -68,6 +88,7 @@ struct ChatMessage: Decodable, Identifiable, Hashable {
         role = try container.decode(Role.self, forKey: .role)
         content = try container.decode(String.self, forKey: .content)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
+        status = Status(raw: try? container.decodeIfPresent(String.self, forKey: .status))
         attachments = try container.decodeIfPresent(
             [ChatAttachment].self,
             forKey: .attachments

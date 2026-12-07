@@ -202,6 +202,86 @@ describe("getChatThreadConversation", () => {
   });
 });
 
+describe("failed and aborted turns", () => {
+  const failed = (threadId: number, text: string) =>
+    coach.addChatMessages(
+      threadId,
+      [
+        { role: "user", content: text, blocks: [{ type: "text", text }] },
+        {
+          role: "assistant",
+          content: "This reply didn't finish.",
+          blocks: [{ type: "text", text: "This reply didn't finish." }],
+        },
+      ],
+      "error",
+    );
+  const texts = (conversation: ReturnType<typeof coach.getChatThreadConversation>) =>
+    conversation.map((m) => `${m.role}:${(m.contentBlocks[0] as { text: string }).text}`);
+
+  it("stores only the assistant row as error and exposes the status", () => {
+    const threadId = insertThread(1);
+    failed(threadId, "question");
+
+    expect(coach.getChatThreadMessages(1, threadId).map((m) => [m.role, m.status])).toEqual([
+      ["user", "complete"],
+      ["assistant", "error"],
+    ]);
+    // Scoped to the owner: another user sees nothing.
+    expect(coach.getChatThreadMessages(2, threadId)).toEqual([]);
+  });
+
+  it("keeps the failed prompt and error row out of model context", () => {
+    const threadId = insertThread(1);
+    insertMessage(threadId, "user", "first");
+    insertMessage(threadId, "assistant", "answer");
+    failed(threadId, "lost question");
+
+    expect(texts(coach.getChatThreadConversation(1, threadId))).toEqual([
+      "user:first",
+      "assistant:answer",
+    ]);
+  });
+
+  it("leaves no consecutive user turns after a retry of a failed first turn", () => {
+    const threadId = insertThread(1);
+    failed(threadId, "same question");
+    // The retry reads history before it runs, so it sees an empty thread.
+    expect(coach.getChatThreadConversation(1, threadId)).toEqual([]);
+    insertMessage(threadId, "user", "same question");
+    insertMessage(threadId, "assistant", "real answer");
+    const next = coach.getChatThreadConversation(1, threadId);
+    expect(texts(next)).toEqual(["user:same question", "assistant:real answer"]);
+    expect(() => buildAnthropicConversation(next, {
+      displayText: "follow-up", modelText: "follow-up", images: [],
+    })).not.toThrow();
+  });
+
+  it("does not use an error row as the thread preview", () => {
+    const threadId = insertThread(1);
+    failed(threadId, "my question");
+    const [summary] = coach.getChatThreads(1);
+    expect(summary.last_preview).toBe("my question");
+  });
+
+  it("keeps the aborted path: partial reply stays aborted and out of context", () => {
+    const threadId = insertThread(1);
+    coach.addChatMessages(
+      threadId,
+      [
+        { role: "user", content: "q", blocks: [{ type: "text", text: "q" }] },
+        { role: "assistant", content: "partial", blocks: [{ type: "text", text: "partial" }] },
+      ],
+      "aborted",
+    );
+    expect(coach.getChatThreadMessages(1, threadId).map((m) => m.status)).toEqual([
+      "complete",
+      "aborted",
+    ]);
+    expect(texts(coach.getChatThreadConversation(1, threadId))).toEqual(["user:q"]);
+  });
+});
+
 describe("chat attachment persistence", () => {
   const attachment = {
     id: "10000000-0000-4000-8000-000000000001",

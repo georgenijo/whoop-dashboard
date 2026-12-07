@@ -72,12 +72,45 @@ final class ChatRecoveryTests: XCTestCase {
         )
     }
 
-    private func message(id: Int, role: ChatMessage.Role) -> ChatMessage {
+    func testStoredErrorReplyCompletesDroppedTurn() {
+        let messages = [
+            message(id: 1, role: .user),
+            message(id: 2, role: .assistant, status: .error),
+        ]
+
+        XCTAssertTrue(
+            ChatRecovery.hasNewAssistantReply(messages, afterMessageId: nil)
+        )
+    }
+
+    func testMessageStatusDecodesTolerantly() throws {
+        func status(_ fragment: String) throws -> ChatMessage.Status {
+            let json = """
+            {"id":1,"role":"assistant","content":"x","created_at":"2026-12-07T10:00:00Z"\(fragment)}
+            """
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(ChatMessage.self, from: Data(json.utf8)).status
+        }
+        XCTAssertEqual(try status(""), .complete)
+        XCTAssertEqual(try status(",\"status\":\"complete\""), .complete)
+        XCTAssertEqual(try status(",\"status\":\"error\""), .error)
+        XCTAssertEqual(try status(",\"status\":\"aborted\""), .aborted)
+        XCTAssertEqual(try status(",\"status\":\"something_new\""), .complete)
+        XCTAssertEqual(try status(",\"status\":null"), .complete)
+    }
+
+    private func message(
+        id: Int,
+        role: ChatMessage.Role,
+        status: ChatMessage.Status = .complete
+    ) -> ChatMessage {
         ChatMessage(
             id: id,
             role: role,
             content: "content",
-            createdAt: Date(timeIntervalSince1970: 0)
+            createdAt: Date(timeIntervalSince1970: 0),
+            status: status
         )
     }
 }

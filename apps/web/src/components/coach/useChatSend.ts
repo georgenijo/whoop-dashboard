@@ -27,7 +27,7 @@ import {
   type SetStateAction,
 } from "react";
 
-export type ChatMessageStatus = "complete" | "aborted";
+export type ChatMessageStatus = "complete" | "aborted" | "error";
 export type ChatAttachment = {
   id: string;
   url: string;
@@ -450,6 +450,9 @@ async function storedFailedTurn(
     return { kind: "absent" };
   }
   const reply = persisted[lastUserIndex + 1];
+  // The server stored the failure itself (user prompt + error row): nothing
+  // answered it, so a resend is the right move.
+  if (reply?.status === "error") return { kind: "absent" };
   return reply?.role === "assistant" && reply.status !== "aborted"
     ? { kind: "answered", messages: persisted }
     : { kind: "interrupted", messages: persisted };

@@ -371,6 +371,8 @@ export async function POST(req: Request) {
             "non-stream turn failed",
           );
         }
+        // The failed turn is stored in history, so a new thread needs its title.
+        if (shouldAutoTitle) persistDeterministicTitle(thread.id, titleSeed);
         const payload: Record<string, unknown> = {
           error: classified.message,
           kind: classified.kind,
@@ -493,6 +495,9 @@ export async function POST(req: Request) {
         } catch (err) {
           if (!abortController.signal.aborted) {
             const classified = classifyChatError(err);
+            // The failed turn is already stored (before this terminal event),
+            // so a new thread needs its title like a successful one.
+            if (shouldAutoTitle) persistDeterministicTitle(thread.id, titleSeed);
             if (classified.kind !== "bad_api_key") {
               chatLog.error(
                 {

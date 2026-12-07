@@ -52,6 +52,7 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
   // streaming re-renders never replay the entrance.
   const [entering] = useState(isBrowser);
   const isAborted = !isUser && !msg.streaming && msg.status === "aborted";
+  const isFailedTurn = !isUser && !msg.streaming && msg.status === "error";
   // Parsing + sanitizing the whole message is the expensive part of a
   // streamed delta, so a streaming bubble re-renders it at most once per
   // animation frame; a finished message renders its final text at once.
@@ -131,6 +132,12 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
               <div className="coach-user-message-text">{msg.content}</div>
             ) : null}
           </>
+        ) : isFailedTurn ? (
+          // Stored notice for a turn that failed server-side: not Coach output,
+          // so no markdown, copy action or work log.
+          <div className="coach-message-error" role="note">
+            <p className="coach-message-error-detail">{msg.content}</p>
+          </div>
         ) : (
           <>
             {msg.workLog ? (

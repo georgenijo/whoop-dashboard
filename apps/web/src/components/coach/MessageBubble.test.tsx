@@ -164,6 +164,21 @@ xychart-beta
     expect(container.querySelector(".coach-message-stopped")?.nextElementSibling).toHaveClass("coach-message-actions");
   });
 
+  it("renders a stored failed turn as a notice, not a Coach answer", () => {
+    const { container } = render(
+      <MessageBubble
+        msg={{
+          role: "assistant",
+          content: "This reply didn't finish. The Coach took too long to answer. Send your message again to retry.",
+          status: "error",
+        }}
+      />,
+    );
+    expect(container.querySelector(".coach-message-error")).toHaveTextContent("didn't finish");
+    expect(container.querySelector(".prose-coach")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Message actions" })).not.toBeInTheDocument();
+  });
+
   it("strips the standard XSS vectors from streamed assistant content", () => {
     const html = browserHtml(XSS);
 

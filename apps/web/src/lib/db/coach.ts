@@ -53,7 +53,12 @@ export type ChatThreadSummary = {
   last_preview: string | null;
 };
 
-export type ChatMessageStatus = "complete" | "aborted";
+/**
+ * `aborted`: the user stopped the turn; the row holds the partial reply.
+ * `error`: the turn failed server-side; the row holds a short user-facing
+ * explanation, not model output, and is never fed back to the model.
+ */
+export type ChatMessageStatus = "complete" | "aborted" | "error";
 
 export type ChatMessage = {
   id: number;
@@ -92,9 +97,9 @@ function visibleChatMessageClause(alias: string): string {
   return `${alias}.content != '[tool_result]' AND NOT (${alias}.role = 'assistant' AND ${alias}.blocks LIKE '%"type":"tool_use"%')`;
 }
 
-/** Like visibleChatMessageClause but also excludes aborted assistant messages (used for last_preview). */
+/** Like visibleChatMessageClause but also excludes aborted/error assistant messages (used for last_preview). */
 function visibleChatPreviewClause(alias: string): string {
-  return `${visibleChatMessageClause(alias)} AND (${alias}.status IS NULL OR ${alias}.status != 'aborted' OR ${alias}.role != 'assistant')`;
+  return `${visibleChatMessageClause(alias)} AND (${alias}.status IS NULL OR ${alias}.status NOT IN ('aborted', 'error') OR ${alias}.role != 'assistant')`;
 }
 
 type MessageWithWorkLog = Pick<
@@ -406,7 +411,8 @@ export function getChatThreadMessages(userId: number, threadId: number): ChatMes
         role: row.role,
         content: row.content,
         created_at: row.created_at,
-        status: row.status === "aborted" ? "aborted" : "complete",
+        status:
+          row.status === "aborted" || row.status === "error" ? row.status : "complete",
         attachments: attachmentMap.get(row.id) ?? [],
         work_log: parseCoachWorkLog(row.work_log),
         presentation_blocks: (() => {
@@ -420,6 +426,22 @@ export function getChatThreadMessages(userId: number, threadId: number): ChatMes
       return withoutDuplicatedWorkNotes(messages);
     }) ?? []
   );
+}
+
+/**
+ * A failed turn is stored as the user's prompt followed by an `error`
+ * assistant row. Neither goes back to the model: the error text is not model
+ * output, and the user resends a failed prompt, so keeping it would duplicate
+ * the question and leave two user turns in a row.
+ */
+function withoutFailedTurns<T extends { role: string; status: string | null }>(rows: T[]): T[] {
+  const drop = new Set<number>();
+  rows.forEach((row, index) => {
+    if (row.role !== "assistant" || row.status !== "error") return;
+    drop.add(index);
+    if (rows[index - 1]?.role === "user") drop.add(index - 1);
+  });
+  return drop.size === 0 ? rows : rows.filter((_, index) => !drop.has(index));
 }
 
 export function getChatThreadConversation(
@@ -436,7 +458,7 @@ export function getChatThreadConversation(
       }
       const rows = db
         .prepare(
-          "SELECT id, role, content, blocks, work_log FROM chat_messages WHERE thread_id = ? AND (status IS NULL OR status != 'aborted') ORDER BY id DESC LIMIT ?"
+          "SELECT id, role, content, blocks, work_log, status FROM chat_messages WHERE thread_id = ? AND (status IS NULL OR status != 'aborted') ORDER BY id DESC LIMIT ?"
         )
         .all(threadId, MAX_HISTORY_ROWS) as {
           id: number;
@@ -444,10 +466,11 @@ export function getChatThreadConversation(
           content: string;
           blocks: string | null;
           work_log: string | null;
+          status: string | null;
         }[];
       rows.reverse();
       const historyRows = withoutDuplicatedWorkNotes(
-        rows.map((row) => ({
+        withoutFailedTurns(rows).map((row) => ({
           ...row,
           work_log: parseCoachWorkLog(row.work_log),
         })),
@@ -547,11 +570,11 @@ export function addChatMessages(
       "INSERT INTO chat_message_attachments (message_id, attachment_id, ordinal) VALUES (?, ?, ?)"
     );
     const touch = db.prepare("UPDATE chat_threads SET updated_at = datetime('now') WHERE id = ?");
-    // When status='aborted', only the final assistant row in the batch
-    // represents the interrupted reply; earlier rows (user prompt, prior
-    // tool turns) were completed normally and stay 'complete'.
+    // When status is 'aborted' or 'error', only the final assistant row in the
+    // batch carries it; earlier rows (user prompt, prior tool turns) were
+    // completed normally and stay 'complete'.
     const lastAssistantIdx = (() => {
-      if (status !== "aborted") return -1;
+      if (status === "complete") return -1;
       for (let i = messages.length - 1; i >= 0; i -= 1) {
         if (messages[i].role === "assistant") return i;
       }
@@ -569,7 +592,7 @@ export function addChatMessages(
           message.work_log === undefined ? null : JSON.stringify(message.work_log),
           message.presentation_blocks === undefined ? null : JSON.stringify(message.presentation_blocks),
           new Date().toISOString(),
-          idx === lastAssistantIdx ? "aborted" : "complete"
+          idx === lastAssistantIdx ? status : "complete"
         );
         const messageId = Number(inserted.lastInsertRowid);
         message.attachments?.forEach((attachment, ordinal) => {

@@ -351,6 +351,42 @@ describe("POST /api/chat — SSE wiring", () => {
     expect(testState.afterCallbacks).toHaveLength(0);
   });
 
+  it("titles a new thread before the SSE error event when the turn fails", async () => {
+    testState.thread = { id: 42, title: null };
+    let titledBeforeFailure = false;
+    runAndPersistImpl = async () => {
+      titledBeforeFailure = vi.mocked(setChatThreadTitle).mock.calls.length > 0;
+      throw new Error("boom");
+    };
+
+    const res = await POST(
+      makeRequest({ messages: [{ role: "user", content: "How did I sleep?" }], thread_id: 42 }),
+    );
+    const text = await readEntireStream(res.body as ReadableStream<Uint8Array>);
+
+    expect(titledBeforeFailure).toBe(false);
+    expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
+    expect(text).toContain("event: error");
+    // Failed turns never get the LLM-refined title.
+    expect(titleChatThread).not.toHaveBeenCalled();
+    for (const callback of testState.afterCallbacks) await callback();
+    expect(titleChatThread).not.toHaveBeenCalled();
+  });
+
+  it("titles a new thread when the non-stream turn fails", async () => {
+    testState.thread = { id: 42, title: null };
+    runAndPersistImpl = async () => {
+      throw new Error("boom");
+    };
+
+    const res = await POST(
+      makeRequest({ messages: [{ role: "user", content: "How did I sleep?" }], thread_id: 42 }, "stream=false"),
+    );
+
+    expect(res.status).toBe(500);
+    expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
+  });
+
   it("keeps a successful turn terminal when deterministic title persistence fails", async () => {
     testState.thread = { id: 42, title: null };
     vi.mocked(setChatThreadTitle).mockImplementationOnce(() => {

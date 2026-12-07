@@ -901,3 +901,13 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **References:** issue #274b, issue #274c, PR #283 (APNs foundation), `memory/project_direction.md`
 
 ---
+
+## 2026-12-07: Persist failed Coach turns as an `error` assistant row
+
+**Decision:** When a Coach turn fails (error or timeout, not a user abort), `runAndPersistCoachTurn` stores the user's prompt plus an assistant row with `chat_messages.status = 'error'` and a short plain-language explanation, before the SSE `error` event is sent. A new thread also gets its deterministic title on failure (stream and non-stream). `getChatThreadConversation` drops error rows and the user prompt they answered, so a retry never reaches the model with a duplicated or consecutive user turn; `last_preview` skips error rows. `/api/threads/[id]` exposes `status: "error"`. User aborts keep the `status='aborted'` partial-persist path unchanged.
+
+**Rationale:** A failed turn used to persist nothing. A client that lost the SSE connection (iOS backgrounded) never saw the `error` event, and its recovery (assistant row after the baseline) waited forever on "Replying…" while the question was lost. A stored terminal row fixes every client at once. The `status` column already existed, so no schema change. The web Retry still resends, and treats a stored error row as "absent" so it does not duplicate the prompt.
+
+**Status:** active
+
+**References:** `apps/web/src/lib/coach/persistence.ts`, `apps/web/src/lib/db/coach.ts`, `apps/web/src/app/api/chat/route.ts`, issue #316 (aborted path)

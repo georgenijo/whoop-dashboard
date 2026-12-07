@@ -11,7 +11,7 @@ import {
   type ChatThreadContext,
 } from "@/lib/db";
 import type { ApiKeyOrigin } from "./api-key";
-import { classifyChatError } from "./error-mapping";
+import { classifyChatError, type ClassifiedChatError } from "./error-mapping";
 import { resolveCatalogModel } from "./model-resolution";
 import {
   type DetailState,
@@ -71,6 +71,70 @@ export function createCoachTurnHandle(threadId: number): CoachTurnHandle {
       addChatMessages(threadId, accumulator, "aborted");
     },
   };
+}
+
+/**
+ * Plain-language body of the assistant row stored for a failed turn. It is
+ * what history shows on every client, including one whose connection dropped
+ * before the SSE `error` event.
+ */
+export function failedTurnMessage(classified: ClassifiedChatError): string {
+  const actionable =
+    classified.kind === "bad_api_key" ||
+    classified.kind === "quota_exceeded" ||
+    classified.reason === "missing_key" ||
+    classified.reason === "out_of_memory" ||
+    classified.reason === "model_unavailable";
+  const why =
+    classified.reason === "timeout"
+      ? "The Coach took too long to answer."
+      : actionable
+        ? classified.message
+        : "Something went wrong on the server.";
+  return `This reply didn't finish. ${why} Send your message again to retry.`;
+}
+
+/**
+ * Make a failed turn terminal in thread history: the user's prompt plus an
+ * `error` assistant row. Without it a client that lost the SSE connection
+ * never learns the turn ended. Never throws; the original failure must still
+ * reach the caller.
+ */
+function persistFailedCoachTurn(
+  threadId: number,
+  turn: CoachUserTurn,
+  classified: ClassifiedChatError,
+  handle: CoachTurnHandle | undefined,
+): void {
+  try {
+    const notice = failedTurnMessage(classified);
+    addChatMessages(
+      threadId,
+      [
+        {
+          role: "user",
+          content: turn.displayText,
+          blocks: turn.displayText ? [{ type: "text", text: turn.displayText }] : [],
+          attachments: turn.images,
+        },
+        {
+          role: "assistant",
+          content: notice,
+          // Non-null blocks: history queries hide rows whose blocks are NULL.
+          blocks: [{ type: "text", text: notice }],
+        },
+      ],
+      "error",
+    );
+    // The turn is stored; a later disconnect must not also flush the partial
+    // accumulator as an aborted turn.
+    handle?.markCommitted();
+  } catch (err) {
+    console.warn("[coach] failed-turn persist failed", {
+      thread_id: threadId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 export async function runAndPersistCoachTurn(
@@ -234,11 +298,12 @@ export async function runAndPersistCoachTurn(
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    let failure: ClassifiedChatError | null = null;
     if (options.signal?.aborted) {
       errorClass = "aborted";
     } else {
-      const classified = classifyChatError(err);
-      errorClass = classified.reason ?? classified.kind;
+      failure = classifyChatError(err);
+      errorClass = failure.reason ?? failure.kind;
     }
     addChatLog({
       user_id: userId,
@@ -254,6 +319,9 @@ export async function runAndPersistCoachTurn(
       details: buildDetails(),
       thread_id: thread.id,
     });
+    // A user abort keeps its own path (`flushAborted` stores the partial
+    // reply); every other failure is stored so history shows it ended.
+    if (failure) persistFailedCoachTurn(thread.id, turn, failure, handle);
     throw err;
   }
 }
