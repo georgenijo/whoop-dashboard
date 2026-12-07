@@ -860,6 +860,13 @@ struct ChatView: View {
         do {
             let detail = try await ChatService(api: api).threadDetail(id: threadId)
             rows = detail.messages.map { .persisted($0) }
+            // A turn still running server-side is not persisted yet; keep the
+            // user's own message visible until history catches up.
+            if !isSending,
+               let pending = ChatRecovery.pendingUserText(
+                   history: detail.messages, turn: chatInFlight.inFlight[threadId]) {
+                rows.append(.optimistic(id: UUID(), content: pending, attachments: []))
+            }
             currentTitle = detail.thread.title
             // In-flight removal is NOT owned here. The live turn clears it in
             // send() on done/error; a turn recovered after backgrounding is

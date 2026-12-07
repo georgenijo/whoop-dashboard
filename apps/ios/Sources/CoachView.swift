@@ -85,7 +85,10 @@ struct CoachView: View {
         .onChange(of: selection) { old, new in
             // Once the blank conversation has been used and left, the next
             // empty detail column must be a genuinely new chat.
-            if case .new(let id, _) = old, id == blankChat, new != old {
+            if CoachIdentity.shouldResetBlankChat(
+                old: old, new: new, blankChat: blankChat,
+                blankChatHasThread: createdThreads[blankChat] != nil
+            ) {
                 blankChat = UUID()
             }
         }
@@ -93,9 +96,11 @@ struct CoachView: View {
             guard let created = note.object as? ChatThreadCreated else { return }
             createdThreads[created.conversation] = created.threadId
             if selection == nil, created.conversation == blankChat {
-                // The blank chat now has a thread: select it so the list
-                // highlights it and a collapsed layout keeps showing it.
-                selection = .new(id: blankChat, draft: nil)
+                // Leave `selection` nil: flipping it to .new(blankChat) while
+                // the turn streams re-hosts the detail column and replaces the
+                // live ChatView with a fresh one that cannot see the stream.
+                // The list highlight comes from createdThreads, and the
+                // compact column keeps a collapsed layout on the chat.
                 compactColumn = .detail
             }
         }

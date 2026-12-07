@@ -295,6 +295,48 @@ enum ChatRecovery {
         else { return false }
         return last.id > currentUser.id
     }
+
+    /// The question of a turn still running server-side that `history` does not
+    /// contain yet. The server persists a turn's messages when it finishes, so
+    /// a view rebuilt mid-turn would otherwise show no sign of the user's own
+    /// message. Nil once history has a user message past the turn's baseline.
+    static func pendingUserText(
+        history: [ChatMessage],
+        turn: ChatInFlightTurn?
+    ) -> String? {
+        guard
+            let turn,
+            let text = turn.pendingText?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !text.isEmpty
+        else { return nil }
+        let hasCurrentUser = history.contains { message in
+            guard message.role == .user else { return false }
+            guard let baseline = turn.baselineMessageId else { return true }
+            return message.id > baseline
+        }
+        return hasCurrentUser ? nil : text
+    }
+}
+
+/// How CoachView's selection and blank-chat identity change around a new
+/// chat. The blank chat's view must keep one identity from its first send to
+/// the end of the turn, so its selection is left alone when the server assigns
+/// it a thread: the list highlight and the collapsed layout follow `createdThreads`
+/// and the compact column instead.
+enum CoachIdentity {
+    /// Whether the blank chat must become a fresh conversation. True once it
+    /// has been used (it has a thread) and the person moves to anything else,
+    /// or when a selection that was the blank chat is left.
+    static func shouldResetBlankChat(
+        old: CoachSelection?,
+        new: CoachSelection?,
+        blankChat: UUID,
+        blankChatHasThread: Bool
+    ) -> Bool {
+        guard old != new else { return false }
+        if case .new(let id, _) = old, id == blankChat { return true }
+        return old == nil && new != nil && blankChatHasThread
+    }
 }
 
 struct ChatInFlightTurn {
