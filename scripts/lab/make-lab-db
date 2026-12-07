@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# LAB ONLY. Launcher for make-lab-db.mjs: builds a sanitized single-user copy of
+# a database for the Coach Lab server. See scripts/lab/README.md.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec node "$here/make-lab-db.mjs" "$@"

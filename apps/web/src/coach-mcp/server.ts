@@ -16,7 +16,6 @@
 // cursor-agent speaks). stdout carries ONLY protocol frames — all diagnostics
 // go to stderr, or cursor-agent will fail to parse the stream.
 import {
-  TOOLS,
   captureToolInput,
   captureToolResponse,
   countToolRows,
@@ -31,6 +30,7 @@ import {
   type CoachMcpAuditEvent,
 } from "./audit-events";
 import { viewChatImage } from "./chat-image-tool";
+import { coachToolDefinitions } from "./tool-definitions";
 import { COACH_MCP_TOOL_NAMES, isCoachMcpToolName } from "./tool-policy";
 import { CoachMcpTurnState } from "./turn-state";
 
@@ -102,15 +102,7 @@ async function emitAudit(event: CoachMcpAuditEvent): Promise<void> {
 }
 
 function listTools() {
-  const tools: Array<{
-    name: string;
-    description: string;
-    inputSchema: unknown;
-  }> = TOOLS.filter((t) => COACH_MCP_TOOL_NAMES.has(t.name)).map((t) => ({
-    name: t.name,
-    description: t.description,
-    inputSchema: t.input_schema,
-  }));
+  const tools = coachToolDefinitions(COACH_MCP_TOOL_NAMES);
   tools.push({
     name: "view_chat_image",
     description:

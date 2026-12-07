@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# LAB ONLY. Thin launcher for mint-lab-session.mts (see that file).
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LAB_CALLER_CWD="$PWD"
+cd "$here/../../apps/web"
+exec node --conditions=react-server --import tsx "$here/mint-lab-session.mts" "$@"
