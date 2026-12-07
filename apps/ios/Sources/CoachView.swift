@@ -119,6 +119,12 @@ struct CoachView: View {
         Binding(
             get: { selection },
             set: { newValue in
+                // Clearing a nil selection means the blank chat's own thread
+                // went away (the list deletes the highlighted thread this
+                // way). Selection doesn't change, so reset the blank chat here.
+                if newValue == nil, selection == nil, createdThreads[blankChat] != nil {
+                    blankChat = UUID()
+                }
                 selection = newValue
                 if newValue != nil { compactColumn = .detail }
             }
