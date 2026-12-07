@@ -48,7 +48,9 @@ const TITLES: Record<string, string> = {
 
 // Nested routes (`/stats/Running`, `/workouts/<id>`) inherit their section's
 // title instead of falling through to "Overview".
-export function titleForPath(pathname: string): string {
+// With TODAY_HOME=1 the home page is the dated Today page, not the overview.
+export function titleForPath(pathname: string, todayHome = false): string {
+  if (todayHome && pathname === "/") return "Today";
   if (TITLES[pathname]) return TITLES[pathname];
   const section = "/" + (pathname.split("/")[1] ?? "");
   return TITLES[section] ?? "Overview";
@@ -64,11 +66,14 @@ function formatToday(): string {
   }).replace(",", " ·");
 }
 
-export default function TopBar({ trailing }: { trailing?: ReactNode } = {}) {
+export default function TopBar({
+  trailing,
+  todayHome = false,
+}: { trailing?: ReactNode; todayHome?: boolean } = {}) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const title = titleForPath(pathname);
+  const title = titleForPath(pathname, todayHome);
   const range = (searchParams.get("range") as Range) ?? "30d";
   const subtitle = useMemo(() => formatToday(), []);
   const [syncing, setSyncing] = useState(false);
@@ -120,8 +125,9 @@ export default function TopBar({ trailing }: { trailing?: ReactNode } = {}) {
     }
   }
 
+  // The Today home shows one day, so a range picker there would only mislead.
   const showRangePicker =
-    pathname === "/" ||
+    (pathname === "/" && !todayHome) ||
     pathname === "/recovery" ||
     pathname === "/sleep" ||
     pathname === "/strain" ||

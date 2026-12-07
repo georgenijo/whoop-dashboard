@@ -29,6 +29,7 @@ import { isRecoveryDriversPageEnabled } from "./recovery-drivers-page-flag";
 import { isShareCardEnabled } from "./share-card-flag";
 import { isSimilarWorkoutsEnabled } from "./similar-workouts-flag";
 import { isSleepRegularityEnabled } from "./sleep-regularity-flag";
+import { isTodayHomeEnabled } from "./today-home-flag";
 import { isTrainingLoadEnabled } from "./training-load-flag";
 import { isWeeklyReviewEnabled } from "./weekly-flag";
 import { yearReviewEnabled } from "./year-review-flag";
@@ -57,6 +58,7 @@ const GATES: [FeatureFlagKey, () => boolean][] = [
   ["SHARE_CARD", isShareCardEnabled],
   ["SIMILAR_WORKOUTS", isSimilarWorkoutsEnabled],
   ["SLEEP_REGULARITY", isSleepRegularityEnabled],
+  ["TODAY_HOME", isTodayHomeEnabled],
   ["TRAINING_LOAD", isTrainingLoadEnabled],
   ["WEEKLY_REVIEW", isWeeklyReviewEnabled],
   ["YEAR_REVIEW", yearReviewEnabled],

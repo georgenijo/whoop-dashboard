@@ -60,6 +60,7 @@ export default function BottomNav({
   showDataHealth = false,
   showShareCard = false,
   showBaselines = false,
+  todayHome = false,
 }: {
   showWeekly?: boolean;
   compareEnabled?: boolean;
@@ -70,6 +71,8 @@ export default function BottomNav({
   showDataHealth?: boolean;
   showShareCard?: boolean;
   showBaselines?: boolean;
+  /** TODAY_HOME=1: the home entry is the Today page. */
+  todayHome?: boolean;
 } = {}) {
   const moreItems = showDataHealth
     ? more.flatMap((m) => (m.href === "/logs" ? [DATA_HEALTH_ITEM, m] : [m]))
@@ -88,6 +91,7 @@ export default function BottomNav({
   const params = useSearchParams();
   const range = params.get("range");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const tabItems = todayHome ? tabs.map((t) => (t.href === "/" ? { ...t, label: "Today" } : t)) : tabs;
   // Close the drawer on navigation. Adjusting state during render (rather
   // than in an effect) per the documented "store prevProp, compare, adjust"
   // pattern (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes)
@@ -132,7 +136,7 @@ export default function BottomNav({
 
       <nav className="bottom-nav" aria-label="Primary navigation">
         <div className="bn-tabs">
-          {tabs.map((t) => {
+          {tabItems.map((t) => {
             const Icon = NAV_ICONS[t.icon];
             return (
               <Link
