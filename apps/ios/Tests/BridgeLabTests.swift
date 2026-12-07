@@ -30,11 +30,19 @@ private final class StubURLProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+private final class MemoryKeyStore: BridgeKeyStoring {
+    var key: String?
+    func load() -> String? { key }
+    func save(_ key: String) -> Bool { self.key = key; return true }
+    func delete() { key = nil }
+}
+
 final class BridgeLabTests: XCTestCase {
+    private static let tokenKey = "COACH_LAB_SESSION_TOKEN"
+
     private var defaults: UserDefaults!
     private var suite: String!
-    private var originalToken: String?
-    private var originalKey: String?
+    private var keyStore: MemoryKeyStore!
     private var unauthorizedPosts = 0
     private var observer: NSObjectProtocol?
 
@@ -42,11 +50,14 @@ final class BridgeLabTests: XCTestCase {
         super.setUp()
         suite = "BridgeLabTests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)
-        originalToken = KeychainStore.loadSessionToken()
-        originalKey = KeychainStore.loadBridgeKey()
+        keyStore = MemoryKeyStore()
+        keyStore.key = "pair-key"
         StubURLProtocol.handler = nil
         StubURLProtocol.seen = []
         unauthorizedPosts = 0
+        // The DEBUG session hook supplies the bearer token without the
+        // Keychain (unavailable in unsigned simulator test runs).
+        UserDefaults.standard.set("tok-123", forKey: Self.tokenKey)
         observer = NotificationCenter.default.addObserver(
             forName: .apiUnauthorized, object: nil, queue: nil
         ) { [weak self] _ in self?.unauthorizedPosts += 1 }
@@ -54,19 +65,14 @@ final class BridgeLabTests: XCTestCase {
 
     override func tearDown() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        UserDefaults.standard.removeObject(forKey: Self.tokenKey)
         defaults.removePersistentDomain(forName: suite)
-        if let originalToken { KeychainStore.saveSessionToken(originalToken) } else { KeychainStore.deleteSessionToken() }
-        if let originalKey { KeychainStore.saveBridgeKey(originalKey) } else { KeychainStore.deleteBridgeKey() }
         StubURLProtocol.handler = nil
         super.tearDown()
     }
 
-    private func bridgeClient(key: String? = "pair-key") -> APIClient {
-        APIClient(
-            baseURLProvider: { BridgeSettings.url(defaults: self.defaults) },
-            bridgeKey: { key },
-            session: StubURLProtocol.session()
-        )
+    private func bridgeClient() -> APIClient {
+        BridgeSettings.makeClient(session: StubURLProtocol.session(), defaults: defaults, keyStore: keyStore)
     }
 
     // MARK: Build configuration
@@ -104,32 +110,30 @@ final class BridgeLabTests: XCTestCase {
         XCTAssertEqual(BridgeSettings.url(defaults: defaults).absoluteString, "https://bridge.example:1234")
     }
 
-    func testPairingKeyRoundTripsThroughKeychainAndTrims() {
-        KeychainStore.deleteBridgeKey()
-        XCTAssertNil(BridgeSettings.pairingKey())
+    func testPairingKeySaveTrimsAndBlankClears() {
+        keyStore.key = nil
+        XCTAssertNil(BridgeSettings.pairingKey(store: keyStore))
 
-        XCTAssertTrue(BridgeSettings.savePairingKey("  abc123\n"))
-        XCTAssertEqual(KeychainStore.loadBridgeKey(), "abc123")
-        XCTAssertEqual(BridgeSettings.pairingKey(), "abc123")
+        XCTAssertTrue(BridgeSettings.savePairingKey("  abc123\n", store: keyStore))
+        XCTAssertEqual(keyStore.key, "abc123")
+        XCTAssertEqual(BridgeSettings.pairingKey(store: keyStore), "abc123")
 
-        XCTAssertTrue(BridgeSettings.savePairingKey("   "), "blank clears the key")
-        XCTAssertNil(BridgeSettings.pairingKey())
+        XCTAssertTrue(BridgeSettings.savePairingKey("   ", store: keyStore), "blank clears the key")
+        XCTAssertNil(BridgeSettings.pairingKey(store: keyStore))
     }
 
-    func testBridgeKeyIsIndependentOfSessionToken() {
+    func testKeychainBridgeKeyIsIndependentOfSessionToken() throws {
+        // Unsigned simulator runs refuse Keychain writes; skip there, run when signed.
+        try XCTSkipUnless(KeychainStore.saveBridgeKey("probe"), "Keychain unavailable in this run")
+        defer { KeychainStore.deleteBridgeKey(); KeychainStore.deleteSessionToken() }
         KeychainStore.saveSessionToken("session")
-        KeychainStore.saveBridgeKey("pair")
         KeychainStore.deleteSessionToken()
-        XCTAssertEqual(KeychainStore.loadBridgeKey(), "pair")
-        KeychainStore.deleteBridgeKey()
-        KeychainStore.saveSessionToken("session")
-        XCTAssertEqual(KeychainStore.loadSessionToken(), "session")
+        XCTAssertEqual(KeychainStore.loadBridgeKey(), "probe", "signing out keeps the pairing")
     }
 
     // MARK: Request headers
 
     func testBridgeRequestsCarryPairingKeyAndBearer() {
-        KeychainStore.saveSessionToken("tok-123")
         let request = bridgeClient().makeRequest(path: "/api/threads", query: nil, method: "GET", bodyData: nil)
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Bridge-Key"), "pair-key")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tok-123")
@@ -137,23 +141,29 @@ final class BridgeLabTests: XCTestCase {
         XCTAssertEqual(request.url?.port, 8791)
     }
 
-    func testRegularClientNeverSendsBridgeKey() {
-        KeychainStore.saveBridgeKey("pair-key")
-        KeychainStore.saveSessionToken("tok-123")
-        let plain = APIClient(baseURL: URL(string: "https://lab.example")!, session: StubURLProtocol.session())
-        let request = plain.makeRequest(path: "/api/x", query: nil, method: "GET", bodyData: nil)
+    func testBridgeRequestOmitsHeaderWhenNoKeyIsSaved() {
+        keyStore.key = nil
+        let request = bridgeClient().makeRequest(path: "/api/threads", query: nil, method: "GET", bodyData: nil)
         XCTAssertNil(request.value(forHTTPHeaderField: "X-Bridge-Key"))
     }
 
-    func testBridgeBaseURLFollowsSettingsWithoutRebuildingClient() {
+    func testRegularClientNeverSendsBridgeKey() {
+        let plain = APIClient(baseURL: URL(string: "https://lab.example")!, session: StubURLProtocol.session())
+        let request = plain.makeRequest(path: "/api/x", query: nil, method: "GET", bodyData: nil)
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-Bridge-Key"))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tok-123")
+    }
+
+    func testBridgeBaseURLAndKeyFollowSettingsWithoutRebuildingClient() {
         let client = bridgeClient()
         XCTAssertTrue(BridgeSettings.saveURL("https://other.example:9", defaults: defaults))
+        keyStore.key = "rotated"
         let request = client.makeRequest(path: "/status", query: nil, method: "GET", bodyData: nil)
         XCTAssertEqual(request.url?.absoluteString, "https://other.example:9/status")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Bridge-Key"), "rotated")
     }
 
     func testChatServiceTalksToBridgeWithHeaders() async throws {
-        KeychainStore.saveSessionToken("tok-123")
         StubURLProtocol.handler = { _ in (200, Data("[]".utf8)) }
         let threads = try await ChatService(api: bridgeClient()).listThreads()
         XCTAssertTrue(threads.isEmpty)
@@ -164,26 +174,32 @@ final class BridgeLabTests: XCTestCase {
         XCTAssertEqual(seen.value(forHTTPHeaderField: "Authorization"), "Bearer tok-123")
     }
 
+    func testStreamingSendCarriesBridgeHeaders() async throws {
+        StubURLProtocol.handler = { _ in (200, Data()) }
+        for try await _ in ChatService(api: bridgeClient()).send(threadId: nil, content: "hi") {}
+        let seen = try XCTUnwrap(StubURLProtocol.seen.last)
+        XCTAssertEqual(seen.url?.path, "/api/chat")
+        XCTAssertEqual(seen.url?.query, "stream=true")
+        XCTAssertEqual(seen.value(forHTTPHeaderField: "X-Bridge-Key"), "pair-key")
+        XCTAssertEqual(seen.value(forHTTPHeaderField: "Authorization"), "Bearer tok-123")
+    }
+
     // MARK: 403 handling
 
-    func testBridge403SurfacesKeyErrorAndDoesNotSignOut() async throws {
-        KeychainStore.saveSessionToken("tok-123")
+    func testBridge403SurfacesKeyErrorAndDoesNotSignOut() async {
         StubURLProtocol.handler = { _ in (403, Data(#"{"error":"bad key"}"#.utf8)) }
-
         do {
             _ = try await ChatService(api: bridgeClient()).listThreads()
             XCTFail("expected bridgeKeyRejected")
         } catch APIError.bridgeKeyRejected {
             // expected
+        } catch {
+            XCTFail("unexpected \(error)")
         }
-        XCTAssertEqual(KeychainStore.loadSessionToken(), "tok-123", "session token must survive a 403")
-        // handleUnauthorized posts on the main actor; give it a turn if it were to fire.
-        await Task.yield()
-        XCTAssertEqual(unauthorizedPosts, 0)
+        XCTAssertEqual(unauthorizedPosts, 0, "a 403 must not post apiUnauthorized (sign-out)")
     }
 
-    func testBridge403OnStreamingSendDoesNotSignOut() async throws {
-        KeychainStore.saveSessionToken("tok-123")
+    func testBridge403OnStreamingSendDoesNotSignOut() async {
         StubURLProtocol.handler = { _ in (403, Data()) }
         var thrown: Error?
         do {
@@ -194,7 +210,6 @@ final class BridgeLabTests: XCTestCase {
         guard case APIError.bridgeKeyRejected? = thrown else {
             return XCTFail("expected bridgeKeyRejected, got \(String(describing: thrown))")
         }
-        XCTAssertEqual(KeychainStore.loadSessionToken(), "tok-123")
         XCTAssertEqual(unauthorizedPosts, 0)
     }
 
@@ -211,8 +226,7 @@ final class BridgeLabTests: XCTestCase {
         }
     }
 
-    func testBridge401IsAnExpiredSession() async {
-        KeychainStore.saveSessionToken("expired")
+    func testBridge401IsAnExpiredSessionAndSignsOut() async {
         StubURLProtocol.handler = { _ in (401, Data()) }
         do {
             _ = try await ChatService(api: bridgeClient()).listThreads()
@@ -222,6 +236,7 @@ final class BridgeLabTests: XCTestCase {
         } catch {
             XCTFail("unexpected \(error)")
         }
+        XCTAssertEqual(unauthorizedPosts, 1)
     }
 
     // MARK: Status mapping

@@ -47,34 +47,53 @@ enum BridgeSettings {
     // MARK: Pairing key
 
     /// In DEBUG a launch override wins so the simulator needs no Keychain write.
-    static func pairingKey() -> String? {
+    static func pairingKey(store: BridgeKeyStoring = KeychainBridgeKeyStore()) -> String? {
         if let override = LabDebug.bridgeKey { return override }
-        guard let key = KeychainStore.loadBridgeKey(), !key.isEmpty else { return nil }
+        guard let key = store.load(), !key.isEmpty else { return nil }
         return key
     }
 
     /// Stores the trimmed key; an empty key clears it.
     @discardableResult
-    static func savePairingKey(_ raw: String) -> Bool {
+    static func savePairingKey(_ raw: String, store: BridgeKeyStoring = KeychainBridgeKeyStore()) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            KeychainStore.deleteBridgeKey()
+            store.delete()
             return true
         }
-        return KeychainStore.saveBridgeKey(trimmed)
+        return store.save(trimmed)
     }
 
     // MARK: Client
 
-    /// The client Coach chat uses in lab builds. The base URL is read on every
-    /// request so changing it in Settings takes effect without a relaunch.
-    static func makeClient(session: URLSession = .shared) -> APIClient {
+    /// The client Coach chat uses in lab builds. The base URL and key are read
+    /// on every request so changing them in Settings takes effect without a
+    /// relaunch.
+    static func makeClient(
+        session: URLSession = .shared,
+        defaults: UserDefaults = .standard,
+        keyStore: BridgeKeyStoring = KeychainBridgeKeyStore()
+    ) -> APIClient {
         APIClient(
-            baseURLProvider: { url() },
-            bridgeKey: { pairingKey() },
+            baseURLProvider: { url(defaults: defaults) },
+            bridgeKey: { pairingKey(store: keyStore) },
             session: session
         )
     }
+}
+
+/// Where the pairing key lives. The Keychain in the app; a fake in tests,
+/// because unsigned simulator test runs have no Keychain access.
+protocol BridgeKeyStoring {
+    func load() -> String?
+    func save(_ key: String) -> Bool
+    func delete()
+}
+
+struct KeychainBridgeKeyStore: BridgeKeyStoring {
+    func load() -> String? { KeychainStore.loadBridgeKey() }
+    func save(_ key: String) -> Bool { KeychainStore.saveBridgeKey(key) }
+    func delete() { KeychainStore.deleteBridgeKey() }
 }
 
 /// `GET /status` on the bridge.
