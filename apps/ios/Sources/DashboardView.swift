@@ -15,6 +15,11 @@ struct DashboardView: View {
     @State private var detail: KPITile.Href?
     /// Date of each accumulating metric's own latest reading (steps, strain).
     @State private var metricDates: [KPITile.Key: String] = [:]
+    /// The device's current instant, refreshed when the day changes or the app
+    /// returns to the foreground, so today's workouts can't outlive midnight.
+    @State private var now = Date()
+    /// Whether Day detail is on (DAY_DETAIL=1); nil until the first probe.
+    @State private var dayDetailAvailable: Bool?
 
     private static let staleInterval: TimeInterval = 300
 
@@ -56,8 +61,13 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
             Task { await load(showSpinner: false) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            now = Date()
+            Task { await load(showSpinner: false) }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
+            now = Date()
             guard !isLoading else { return }
             if briefIsWriting { Task { await load(showSpinner: false) }; return }
             if let last = lastFetched, Date().timeIntervalSince(last) < Self.staleInterval {
@@ -151,11 +161,13 @@ struct DashboardView: View {
                     historyDisclosure(payload)
                 } trailing: {
                     signals(payload, interactive: interactive)
+                    workoutsSection(payload, interactive: interactive)
                 }
             } else if brief.rowAboveReadings {
                 FoldColumns(spacing: Theme.Spacing.md) {
                     TodayBriefRow(content: brief, above: true)
                     signals(payload, interactive: interactive)
+                    workoutsSection(payload, interactive: interactive)
                 } trailing: {
                     VStack(alignment: .leading, spacing: 0) {
                         if let previous = brief.previous { TodayPreviousRow(previous: previous) }
@@ -165,6 +177,7 @@ struct DashboardView: View {
             } else {
                 FoldColumns(spacing: Theme.Spacing.md) {
                     signals(payload, interactive: interactive)
+                    workoutsSection(payload, interactive: interactive)
                 } trailing: {
                     VStack(alignment: .leading, spacing: 0) {
                         TodayBriefRow(content: brief)
@@ -187,6 +200,21 @@ struct DashboardView: View {
         ) { href in
             if interactive { detail = href }
         }
+    }
+
+    /// Today's workouts and the way to earlier days. While loading, the section
+    /// is drawn from the placeholder (and the earlier-days row unless Day detail
+    /// is known to be off) so the layout doesn't jump when data arrives.
+    @ViewBuilder
+    private func workoutsSection(_ payload: DashboardPayload, interactive: Bool) -> some View {
+        let workouts = interactive
+            ? TodayWorkoutsLogic.currentWorkouts(payload.today, now: now)
+            : payload.today?.workouts
+        let showsEarlier = interactive ? dayDetailAvailable == true : dayDetailAvailable != false
+        TodayWorkoutsSection(
+            workouts: workouts,
+            earlierDay: showsEarlier ? TodayWorkoutsLogic.yesterdayKey(now: now) : nil
+        )
     }
 
     private func historyDisclosure(_ payload: DashboardPayload) -> some View {
@@ -312,6 +340,7 @@ struct DashboardView: View {
             refreshError = nil
             lastFetched = Date()
             Task { await loadMetricDates(generation: generation) }
+            Task { await probeDayDetail(generation: generation) }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
@@ -386,6 +415,17 @@ struct DashboardView: View {
         metricDates = dates
     }
 
+    /// A 404 (DAY_DETAIL off) hides the earlier-days row; any other failure
+    /// leaves it as it was, as on Trends.
+    @MainActor
+    private func probeDayDetail(generation: Int) async {
+        do {
+            let available = try await DayDetailService(api: api).probe() != nil
+            guard loads.isCurrent(generation) else { return }
+            dayDetailAvailable = available
+        } catch {}
+    }
+
     private static let placeholder: DashboardPayload = {
         let tile = { (key: KPITile.Key, label: String, value: Double, unit: String) in
             KPITile(key: key, label: label, value: value, unit: unit, precision: 0,
@@ -409,7 +449,11 @@ struct DashboardView: View {
                 tile(.strain, "Strain", 10, ""), tile(.steps, "Steps", 8000, ""), tile(.spo2, "SpO2", 96, "%")
             ],
             prs: .init(bestHrv: nil, lowestRhr: nil, recoveryStreak: nil, sleepPerfStreak: nil, loggingStreak: nil),
-            recoveryTrend: trend
+            recoveryTrend: trend,
+            today: .init(date: ChartDate.key(Date()), workouts: [
+                .init(id: "placeholder", sport: "Running", startTimeIso: nil, durationSec: 1800,
+                      distanceM: nil, avgHr: 140, maxHr: nil, strain: 8.0)
+            ])
         )
     }()
 }

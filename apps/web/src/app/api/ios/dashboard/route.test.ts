@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initIosTestDb, makeIosRequest } from "../_helpers.test";
 import { rmSync } from "node:fs";
+import { addDays, todayInTz } from "@/lib/analytics/dayDetail";
 
 vi.mock("server-only", () => ({}));
 
@@ -135,6 +136,97 @@ describe("GET /api/ios/dashboard", () => {
     const prs = body.prs as Record<string, unknown>;
     expect(prs.best_hrv).toBeNull();
     expect(prs.lowest_rhr).toBeNull();
+  });
+
+  describe("today's workouts", () => {
+    const get = async () =>
+      (await (await route.GET(makeIosRequest("/api/ios/dashboard?range=30d"))).json()) as {
+        today: { date: string; workouts: Array<Record<string, unknown>> };
+        [k: string]: unknown;
+      };
+    // No user_settings row in the test DB → the route dates "today" in UTC.
+    const today = () => todayInTz(new Date(), "UTC");
+
+    it("includes today's workouts newest first, in the /api/ios/strain shape", async () => {
+      testDb.seedWorkout("early", today(), {
+        sport: "Running", duration_sec: 1800, avg_hr: 150, max_hr: 175, strain: 9.5, distance_m: 5000,
+        raw: JSON.stringify({ start: "2026-05-10T06:00:00.000Z" }),
+      });
+      testDb.seedWorkout("late", today(), {
+        sport: "Cycling", duration_sec: 3600, strain: 11,
+        raw: JSON.stringify({ start: "2026-05-10T18:00:00.000Z" }),
+      });
+      const body = await get();
+      expect(body.today.date).toBe(today());
+      expect(body.today.workouts.map((w) => w.id)).toEqual(["late", "early"]);
+      expect(body.today.workouts[1]).toEqual({
+        id: "early",
+        sport: "Running",
+        start_time_iso: "2026-05-10T06:00:00.000Z",
+        duration_sec: 1800,
+        distance_m: 5000,
+        avg_hr: 150,
+        max_hr: 175,
+        strain: 9.5,
+      });
+    });
+
+    it("excludes yesterday's workouts", async () => {
+      testDb.seedWorkout("yday", addDays(today(), -1), { sport: "Running" });
+      testDb.seedWorkout("now", today(), { sport: "Yoga" });
+      const body = await get();
+      expect(body.today.workouts.map((w) => w.id)).toEqual(["now"]);
+    });
+
+    it("excludes another user's workouts", async () => {
+      const d = testDb.db();
+      try {
+        d.prepare("INSERT OR IGNORE INTO users (id, timezone) VALUES (2, 'UTC')").run();
+        d.prepare("INSERT INTO workouts (user_id, id, date, sport) VALUES (2, 'theirs', ?, 'Running')").run(today());
+      } finally {
+        d.close();
+      }
+      try {
+        testDb.seedWorkout("mine", today(), { sport: "Yoga" });
+        const body = await get();
+        expect(body.today.workouts.map((w) => w.id)).toEqual(["mine"]);
+      } finally {
+        const c = testDb.db();
+        try { c.prepare("DELETE FROM workouts WHERE user_id = 2").run(); } finally { c.close(); }
+      }
+    });
+
+    it("returns an empty array when there are none", async () => {
+      const body = await get();
+      expect(body.today).toEqual({ date: today(), workouts: [] });
+    });
+
+    it("dates today in the user's saved timezone, not the server's", async () => {
+      const { upsertUserSettings } = await import("@/lib/db/user_settings");
+      const tz = "Pacific/Kiritimati"; // UTC+14: ahead of UTC for 14 hours a day
+      const local = todayInTz(new Date(), tz);
+      upsertUserSettings({ user_id: 1, tz });
+      try {
+        testDb.seedWorkout("local", local, { sport: "Running" });
+        const body = await get();
+        expect(body.today.date).toBe(local);
+        expect(body.today.workouts.map((w) => w.id)).toEqual(["local"]);
+      } finally {
+        const c = testDb.db();
+        try { c.prepare("DELETE FROM user_settings WHERE user_id = 1").run(); } finally { c.close(); }
+      }
+    });
+
+    it("leaves the existing fields unchanged", async () => {
+      testDb.seedRecovery("2026-05-10", { score: 75, hrv: 60, rhr: 50, spo2: 97 });
+      const body = await get();
+      expect(Object.keys(body).sort()).toEqual([
+        "ai_insight", "data_date", "insight_error", "insight_refreshing", "is_fallback",
+        "kpi", "prs", "recovery_hero", "recovery_trend", "today",
+      ]);
+      expect(body.data_date).toBe("2026-05-10");
+      expect((body.recovery_hero as Record<string, unknown>).score).toBe(75);
+    });
   });
 
   describe("daily brief generation", () => {

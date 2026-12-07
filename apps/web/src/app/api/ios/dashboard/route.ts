@@ -4,11 +4,15 @@ import {
   getPRStats,
   getRecoveryTrend,
   getLatestWhoopDataTimestamp,
+  getTodayWorkouts,
+  getUserSettings,
 } from "@/lib/db";
 import { scheduleInsightRegeneration } from "@/lib/insights";
 import { buildKPITiles, type KPITile } from "@/lib/ios/kpi";
 import { parseRange, localToday } from "@/lib/ios/range";
 import { rollingMean } from "@/lib/analytics/trends";
+import { todayInTz } from "@/lib/analytics/dayDetail";
+import { toTodayWorkout, type TodayWorkout } from "@/lib/ios/today-workouts";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +58,9 @@ type DashboardResponse = {
   kpi: KPITile[];
   prs: PRPayload;
   recovery_trend: RecoveryTrendPoint[];
+  // Workouts on the user's local calendar day. `date` lets the client drop
+  // them once its own day rolls over. Absent on servers that predate it.
+  today: { date: string; workouts: TodayWorkout[] };
 };
 
 export async function GET(req: Request) {
@@ -116,6 +123,11 @@ export async function GET(req: Request) {
       ?? null;
     const is_fallback = data_date !== null && data_date !== today;
 
+    // The user's own calendar day (their saved tz), not the server's clock
+    // zone, so a workout never lands on the wrong side of midnight.
+    const todayDate = todayInTz(new Date(), getUserSettings(user.id)?.tz ?? "UTC");
+    const todayWorkouts = getTodayWorkouts(user.id, todayDate).map(toTodayWorkout);
+
     const body: DashboardResponse = {
       data_date,
       is_fallback,
@@ -126,6 +138,7 @@ export async function GET(req: Request) {
       kpi: buildKPITiles(overview),
       prs,
       recovery_trend,
+      today: { date: todayDate, workouts: todayWorkouts },
     };
     return Response.json(body);
   } catch (err) {

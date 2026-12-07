@@ -12,6 +12,14 @@ struct DashboardPayload: Decodable {
     let kpi: [KPITile]
     let prs: PRs
     let recoveryTrend: [TrendPoint]
+    /// Workouts on the user's local calendar day. Absent on servers that predate the field.
+    var today: Today?
+
+    struct Today: Decodable {
+        /// The user's local date (yyyy-MM-dd) the workouts belong to.
+        let date: String
+        let workouts: [StrainPayload.TodayWorkout]
+    }
 
     struct RecoveryHero: Decodable {
         let score: Double?
@@ -87,6 +95,7 @@ struct DashboardPayload: Decodable {
         case kpi
         case prs
         case recoveryTrend = "recovery_trend"
+        case today
     }
 }
 
@@ -102,6 +111,7 @@ extension DashboardPayload {
         kpi = try c.decode([KPITile].self, forKey: .kpi)
         prs = try c.decode(PRs.self, forKey: .prs)
         recoveryTrend = try c.decode([TrendPoint].self, forKey: .recoveryTrend)
+        today = try c.decodeIfPresent(Today.self, forKey: .today)
     }
 }
 
