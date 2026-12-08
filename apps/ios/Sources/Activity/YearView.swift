@@ -85,11 +85,17 @@ struct YearScreen: View {
                     .padding(.top, pane.titleTop)
                     .padding(.leading, pane.leftPage.lowerBound)
                     Spacer(minLength: 0)
-                    rows(model.records)
-                        .padding(.top, PaneGeometry.landscapeRowsTop)
-                        .padding(.bottom, 32)
-                        .frame(width: pane.rightWidth, alignment: .topLeading)
-                        .padding(.trailing, pane.size.width - (pane.rightPage?.upperBound ?? pane.size.width))
+                    // Training records, a 24 pt break, then the year's consistency.
+                    VStack(alignment: .leading, spacing: 0) {
+                        rows(model.records)
+                        if !model.consistency.isEmpty {
+                            rows(model.consistency).padding(.top, model.records.isEmpty ? 0 : 24)
+                        }
+                    }
+                    .padding(.top, PaneGeometry.landscapeRowsTop)
+                    .padding(.bottom, 32)
+                    .frame(width: pane.rightWidth, alignment: .topLeading)
+                    .padding(.trailing, pane.size.width - (pane.rightPage?.upperBound ?? pane.size.width))
                 }
                 .frame(minHeight: pane.size.height, alignment: .topLeading)
             }
@@ -100,21 +106,32 @@ struct YearScreen: View {
     private var portrait: some View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
-        let half = (model.records.count + 1) / 2
+        let heroSize = pane.activityHeroSize(for: model.hero.figure)
+        // Training records on the left, consistency on the right; with only
+        // one group, it is split across the two columns.
+        let columnRows: ([YearModel.Row], [YearModel.Row]) = {
+            if !model.records.isEmpty, !model.consistency.isEmpty { return (model.records, model.consistency) }
+            let all = model.records + model.consistency
+            let half = (all.count + 1) / 2
+            return (Array(all.prefix(half)), Array(all.dropFirst(half)))
+        }()
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitleView(title: "Year", subtitle: yearText)
                 HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
-                    HeroFigureView(figure: model.hero.figure, unit: nil, size: pane.activityHeroSize)
-                        .frame(width: widthOne, alignment: .leading)
-                    caption.frame(width: widthOne, alignment: .leading)
+                    HeroFigureView(figure: model.hero.figure, unit: nil, size: heroSize)
+                        .frame(width: pane.portraitHeroColumn(figure: model.hero.figure, unit: nil, size: heroSize,
+                                                              minimum: widthOne),
+                               alignment: .leading)
+                    caption.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(width: pane.leftWidth, alignment: .leading)
                 .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + 64))
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
-                    rows(Array(model.records.prefix(half))).frame(width: widthOne, alignment: .topLeading)
-                    rows(Array(model.records.dropFirst(half))).frame(width: widthOne, alignment: .topLeading)
+                    rows(columnRows.0).frame(width: widthOne, alignment: .topLeading)
+                    rows(columnRows.1).frame(width: widthOne, alignment: .topLeading)
                 }
-                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + 112)))
+                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + heroSize)))
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.top, pane.titleTop)
@@ -134,12 +151,13 @@ struct YearScreen: View {
     private var folded: some View {
         let compact = pane.size.height < 700
         let count = foldedRowCount
+        let all = allRows
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     PageTitleView(title: "Year", subtitle: yearText)
                     heroBlock.padding(.top, compact ? 8 : 20)
-                    rows(Array(model.records.prefix(count)))
+                    rows(Array(all.prefix(count)))
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.foldedBlock)).minY } action: {
                             foldedRowsTop = $0
                         }
@@ -156,8 +174,8 @@ struct YearScreen: View {
                         .ignoresSafeArea(.container, edges: .horizontal)
                         .allowsHitTesting(false)
                 }
-                if count < model.records.count {
-                    rows(Array(model.records.dropFirst(count)))
+                if count < all.count {
+                    rows(Array(all.dropFirst(count)))
                         .padding(.leading, pane.leftPage.lowerBound)
                         .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                         .padding(.top, 24)
@@ -173,11 +191,14 @@ struct YearScreen: View {
 
     private var foldedRowCount: Int {
         let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
-        return FoldedFit.count(rows: model.records.map { FoldedFit.Row(label: $0.label, suffix: nil, note: $0.note) },
+        return FoldedFit.count(rows: allRows.map { FoldedFit.Row(label: $0.label, suffix: nil, note: $0.note) },
                                top: foldedRowsTop, bottom: ridgeTop - 8, pane: pane)
     }
 
     // MARK: Pieces
+
+    /// Every record in reading order: training, then consistency.
+    private var allRows: [YearModel.Row] { model.records + model.consistency }
 
     private var yearText: String {
         // "Sessions in 2026." -> "2026"
@@ -186,7 +207,7 @@ struct YearScreen: View {
 
     private var heroBlock: some View {
         VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
-            HeroFigureView(figure: model.hero.figure, unit: nil, size: pane.activityHeroSize)
+            HeroFigureView(figure: model.hero.figure, unit: nil, size: pane.activityHeroSize(for: model.hero.figure))
             caption.frame(maxWidth: 356, alignment: .leading)
         }
     }

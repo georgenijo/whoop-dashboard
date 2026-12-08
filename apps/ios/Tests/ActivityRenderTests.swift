@@ -120,7 +120,8 @@ final class ActivityRenderTests: XCTestCase {
             let start = first.adding(days: 7 * i)
             let count = max(0, 3 + Int((3 * sin(Double(i) / 3.1)).rounded()) + (i % 4 == 0 ? 1 : 0))
             return ActivityPayload.Week(start: start.key, end: start.adding(days: 6).key, isCurrent: i == 49, sessions: [],
-                                        totals: .init(sessions: count, durationSec: 0, runDistanceM: 0))
+                                        totals: .init(sessions: count, durationSec: 0, runDistanceM: 0),
+                                        recoveryAvg: 58 + 14 * sin(Double(i) / 5.3))
         }.reversed() as [ActivityPayload.Week]
         let stats = (try? JSONDecoder().decode(
             [StatsPayload.Record].self,
@@ -219,6 +220,21 @@ final class ActivityRenderTests: XCTestCase {
         XCTAssertLessThan(rows.bounds.height, outer.window.height - 250, "the window is a part of the screen, not all of it")
     }
 
+    /// Landscape pins the left page (hero and landform) and scrolls only the
+    /// right page, from the fold band to the rail, through one continuous log.
+    /// Not a render: it runs without COACH_SHOT_DIR.
+    func testLandscapeLogScrollsOnlyTheRightPage() throws {
+        let (window, scroll) = hostedScrollView(log(land), pose: land)
+        defer { window.isHidden = true }
+        let s = try XCTUnwrap(scroll, "The landscape Log has a scroll view")
+        let frame = try XCTUnwrap(s.superview).convert(s.frame, to: nil)
+        XCTAssertEqual(frame.minX, 495, accuracy: 1, "The right page scrolls from the fold band")
+        XCTAssertEqual(frame.maxX - s.verticalScrollIndicatorInsets.right, 867, accuracy: 1.5,
+                       "The scroll indicator hugs the rail instead of sitting under it")
+        XCTAssertGreaterThan(s.contentSize.height, s.bounds.height,
+                             "Earlier weeks follow the hero week in the same scroll")
+    }
+
     private func firstScrollView(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { return scroll }
         for sub in view.subviews { if let found = firstScrollView(in: sub) { return found } }
@@ -235,7 +251,10 @@ final class ActivityRenderTests: XCTestCase {
             }
         }
         try render(log(land, lens: .runs), pose: land, dark: false, name: "log-runs-land")
-        try render(log(land), pose: land, dark: false, scrollTo: 560, name: "history-land")
+        try render(log(outer), pose: outer, dark: false, scrollTo: 520, name: "log-outer-scrolled")
+        // The right page scrolls on its own; the hero and landform stay put.
+        try render(log(land), pose: land, dark: false, scrollTo: 220, name: "history-land")
+        try render(log(outer), pose: outer, dark: false, scrollTo: 1100, name: "history-outer")
         // The current week has runs: the hero is this week.
         var busy = ActivityFixtures.payload()
         let thisWeek = ActivityPayload.Week(
@@ -245,6 +264,7 @@ final class ActivityRenderTests: XCTestCase {
         busy = ActivityPayload(today: busy.today, weeks: [thisWeek] + busy.weeks.dropFirst(), runDistanceByWeek: busy.runDistanceByWeek,
                                records: busy.records, year: busy.year, nextBefore: busy.nextBefore)
         try render(log(land, payload: busy), pose: land, dark: false, name: "log-thisweek-land")
+        try render(log(port, payload: busy), pose: port, dark: false, name: "log-thisweek-port")
         try render(log(outer, payload: busy), pose: outer, dark: false, name: "log-thisweek-outer")
         try render(log(land, lens: .runs), pose: land, dark: true, name: "log-runs-land-dark")
         try render(log(outer, lens: .runs), pose: outer, dark: false, name: "log-runs-outer")

@@ -74,13 +74,18 @@ struct MetricHistoryScreen: View {
     private var portrait: some View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
+        let heroSize = pane.activityHeroSize(for: model.hero.figure)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 titleBlock
                 HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
-                    heroFigure.frame(width: widthOne, alignment: .leading)
-                    heroCaption.frame(width: widthOne, alignment: .leading)
+                    // A wide figure takes the room it needs; the caption keeps the rest.
+                    heroFigure.frame(width: pane.portraitHeroColumn(figure: model.hero.figure, unit: model.hero.unit,
+                                                                    size: heroSize, minimum: widthOne),
+                                     alignment: .leading)
+                    heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(width: pane.leftWidth, alignment: .leading)
                 .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                     VStack(alignment: .leading, spacing: 0) { rows(model.rows) }
@@ -88,7 +93,7 @@ struct MetricHistoryScreen: View {
                     VStack(alignment: .leading, spacing: 0) { vitalRows }
                         .frame(width: widthOne, alignment: .topLeading)
                 }
-                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + 112)))
+                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + heroSize)))
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.top, pane.titleTop)
@@ -147,7 +152,7 @@ struct MetricHistoryScreen: View {
     }
 
     private var heroFigure: some View {
-        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.activityHeroSize)
+        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.activityHeroSize(for: model.hero.figure))
     }
 
     private var heroCaption: some View {

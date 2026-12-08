@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Where a tap in the Activity stack goes.
 enum ActivityRoute: Hashable {
@@ -7,39 +8,251 @@ enum ActivityRoute: Hashable {
     case year
 }
 
-/// A row of the log: the session's own number in the margin (its distance, or
-/// its time), then its sport, and its day at the start of the note. Tapping opens the run page.
+/// A row of the log, on three rails:
+///
+/// - a 48 pt leading column: a 36 pt box holding the stacked date (the day
+///   number, 20.5 pt rounded semibold, its cap height level with the title's,
+///   and the weekday in 11.5 pt `ink2` under it), then a 12 pt gutter. A day's
+///   later rows leave the column empty, so every title sits on one rail;
+/// - the title (with an optional micro badge such as `LONGEST`) and the
+///   duration under it in `ink2`;
+/// - the strain, quiet and right-aligned on the title's baseline, flush with
+///   the trailing edge.
+///
+/// Tapping opens the run page.
 struct ActivityRowView: View {
     let row: ActivityLogModel.Row
     var interactive = true
 
     @Environment(\.paneGeometry) private var pane
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The figure column: 96 in portrait, 100 in landscape, wide enough for
-    /// a distance and its unit ("12.31 km").
-    static func figureColumn(_ pane: PaneGeometry?) -> CGFloat? {
-        switch pane?.pose {
-        case .portrait: return 96
-        case .landscape: return 100
-        default: return nil
+    /// The date box and the gutter after it: the leading column is 48.
+    static let dateBox: CGFloat = 36
+    static let dateGutter: CGFloat = 12
+    static var leadingColumn: CGFloat { dateBox + dateGutter }
+    /// Room the trailing strain ("strain 18.3") takes, for measuring how rows wrap.
+    static let trailingReserve: CGFloat = 92
+
+    static let dayNumberSize: CGFloat = 20.5
+    static let weekdaySize: CGFloat = 11.5
+    static let strainSize: CGFloat = 14
+
+    var body: some View {
+        if interactive, let id = row.openId {
+            NavigationLink(value: ActivityRoute.run(id)) { content }
+                .buttonStyle(MarginRowButtonStyle())
+        } else {
+            content
         }
     }
 
-    var body: some View {
-        let isQuietRow = row.kind == .quiet
-        let figure: MarginRow.Figure = row.figure.map { .value($0, unit: row.figureUnit) } ?? .blank
-        let accent = row.kind == .run && row.accentsLabel
-        let view = MarginRow(
-            figure: figure, label: row.label, note: row.note, emphasized: row.hard, quiet: !row.hard,
-            figureColor: isQuietRow ? Theme.Palette.ink2 : Theme.Palette.ink,
-            labelColor: isQuietRow ? Theme.Palette.ink2 : (accent ? Theme.Palette.runText : Theme.Palette.ink),
-            labelSuffix: row.labelSuffix, figureColumn: Self.figureColumn(pane))
-        if interactive, let id = row.openId {
-            NavigationLink(value: ActivityRoute.run(id)) { view }
-                .buttonStyle(MarginRowButtonStyle())
-        } else {
-            view
+    // MARK: Layout
+
+    private var isQuiet: Bool { row.kind == .quiet }
+
+    private var content: some View {
+        let metrics = Metrics(dynamicTypeSize: dynamicTypeSize)
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    if row.dayNumber != nil { dateBlock(metrics) }
+                    titleBlock
+                    if let strain = row.strain { strainText(strain, metrics) }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    dateBlock(metrics)
+                        .frame(width: Self.dateBox)
+                        // The day number's cap height sits level with the title's.
+                        .offset(y: metrics.dateTop)
+                        .padding(.trailing, Self.dateGutter)
+                    titleBlock
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let strain = row.strain {
+                        strainText(strain, metrics)
+                            // On the title's baseline.
+                            .padding(.top, max(0, metrics.strainTop))
+                            .padding(.leading, 8)
+                    }
+                }
+            }
         }
+        .frame(maxWidth: .infinity, minHeight: pane?.rowMinHeight ?? 58, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func dateBlock(_ metrics: Metrics) -> some View {
+        if let day = row.dayNumber {
+            VStack(spacing: 1) {
+                Text(day)
+                    .font(.system(size: metrics.daySize, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(isQuiet ? Theme.Palette.ink2 : Theme.Palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let weekday = row.weekday {
+                    Text(weekday)
+                        .font(.system(size: metrics.weekdaySize, weight: .medium))
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .frame(width: Self.dateBox)
+        } else {
+            // A day's later rows: the column stays, empty.
+            Color.clear.frame(width: Self.dateBox, height: 0)
+        }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            titleLine
+            if let note = row.note {
+                Text(note)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    /// The title and its badge on one line, or the badge under the title
+    /// where the column is too narrow for both (portrait's half columns).
+    @ViewBuilder
+    private var titleLine: some View {
+        if let badge = row.badge {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    labelText.fixedSize()
+                    ActivityMicroBadge(text: badge)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    labelText
+                    ActivityMicroBadge(text: badge)
+                }
+            }
+        } else {
+            labelText
+        }
+    }
+
+    private var labelText: some View {
+        let accent = row.kind == .run && row.accentsLabel
+        return Text(row.label)
+            .fontWeight(row.hard ? .bold : .regular)
+            .typeRole(.rowLabel)
+            .foregroundStyle(isQuiet ? Theme.Palette.ink2 : (accent ? Theme.Palette.runText : Theme.Palette.ink))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func strainText(_ strain: String, _ metrics: Metrics) -> some View {
+        Text(strain)
+            .font(.system(size: metrics.strainSize, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(Theme.Palette.ink2)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    /// Sizes at the current text size, and the offsets that put the day
+    /// number's cap height and the strain's baseline on the title's line.
+    private struct Metrics {
+        var daySize: CGFloat
+        var weekdaySize: CGFloat
+        var strainSize: CGFloat
+        /// Offset of the date block from the row top.
+        var dateTop: CGFloat
+        /// Offset of the strain from the row top.
+        var strainTop: CGFloat
+
+        init(dynamicTypeSize: DynamicTypeSize) {
+            let traits = UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory)
+            func scaled(_ size: CGFloat, _ style: UIFont.TextStyle) -> CGFloat {
+                UIFontMetrics(forTextStyle: style).scaledValue(for: size, compatibleWith: traits)
+            }
+            daySize = scaled(ActivityRowView.dayNumberSize, .title3)
+            weekdaySize = scaled(ActivityRowView.weekdaySize, .caption1)
+            strainSize = scaled(ActivityRowView.strainSize, .subheadline)
+
+            let role = Theme.TypeRole.rowLabel
+            let label = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
+            // The role pads half its extra leading above the first line.
+            let labelBaseline = role.extraLeading(dynamicTypeSize) / 2 + label.ascender
+            let labelCapTop = labelBaseline - label.capHeight
+            let day = Self.rounded(daySize, .semibold)
+            dateTop = labelCapTop - (day.ascender - day.capHeight)
+            strainTop = labelBaseline - Self.rounded(strainSize, .medium).ascender
+        }
+
+        private static func rounded(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
+            return UIFont(descriptor: descriptor, size: size)
+        }
+    }
+}
+
+/// A tiny quiet pill beside a title ("LONGEST", "BEST WK"): running's tint at
+/// 18%, a 0.5 pt hairline, 9.5 pt bold tracked capitals. Optically centred on
+/// the cap height of the words it sits beside when baseline-aligned.
+struct ActivityMicroBadge: View {
+    let text: String
+
+    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 9.5
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size, weight: .bold))
+            .tracking(0.6)
+            .textCase(.uppercase)
+            .foregroundStyle(Theme.Palette.runText)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(Theme.Palette.run.opacity(0.18)))
+            .overlay(Capsule().strokeBorder(Theme.Palette.run.opacity(0.5), lineWidth: 0.5))
+            .fixedSize()
+            .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] + 2.5 }
+            .accessibilityLabel(Self.spoken(text))
+    }
+
+    /// What VoiceOver reads for a badge's abbreviation.
+    static func spoken(_ text: String) -> String {
+        switch text {
+        case ActivityLogBuilder.bestWeekBadge: return "Biggest running week this year"
+        case ActivityLogBuilder.longestBadge: return "Longest run yet"
+        default: return text.capitalized
+        }
+    }
+}
+
+/// The hero's two short lines: "Last week" with an optional badge, then a
+/// quiet "5 sessions · 6h 35m".
+struct ActivityHeroCaption: View {
+    let hero: ActivityLogModel.Hero
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(hero.lead)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.Palette.ink)
+                if let badge = hero.badge {
+                    ActivityMicroBadge(text: badge)
+                }
+            }
+            if let quiet = hero.quiet {
+                Text(quiet).foregroundStyle(Theme.Palette.ink2)
+            }
+        }
+        .typeRole(.heroCaption)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -47,13 +260,12 @@ struct ActivityRowView: View {
 struct ActivityWeekView: View {
     let week: ActivityLogModel.Week
     var interactive = true
-    /// Splits the rows into two columns (portrait spreads put a week in each column).
     var onAppear: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ActivityHeadingView(heading: week.heading, interactive: interactive)
-                .padding(.bottom, 14)
+                .padding(.bottom, 12)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(week.rows) { ActivityRowView(row: $0, interactive: interactive) }
             }
@@ -62,6 +274,8 @@ struct ActivityWeekView: View {
     }
 }
 
+/// A week's heading: "November 23 to 29", and one quiet line,
+/// "4 sessions · 8.7 mi · recovery 58%".
 struct ActivityHeadingView: View {
     let heading: ActivityLogModel.Heading
     var interactive = true
@@ -77,36 +291,29 @@ struct ActivityHeadingView: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(heading.title)
                 .typeRole(.weekHeading)
                 .foregroundStyle(Theme.Palette.ink)
                 .accessibilityAddTraits(.isHeader)
-            if heading.lead != nil || heading.rest != nil || heading.quiet != nil {
-                VStack(alignment: .leading, spacing: 2) {
-                    if let lead = heading.lead {
-                        let leadText = Text(lead).fontWeight(.semibold)
-                        if let rest = heading.rest { Text("\(leadText)\(rest)") } else { leadText }
-                    }
-                    if let quiet = heading.quiet {
-                        Text(quiet).foregroundStyle(Theme.Palette.ink2)
-                    }
-                }
-                .typeRole(.heroCaption)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            if let summary = heading.summary {
+                Text(summary)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 }
 
 /// The Activity log, drawn from plain values so it can be rendered in any pose
-/// with fixtures. One focal point, the week's figure; the rest is `MarginRow`s
-/// and one `Landform`.
+/// with fixtures. One focal point, the week's figure; the rest is rows and one
+/// `Landform`.
 ///
-/// - landscape: the hero on the left page with the landform along its bottom,
-///   the week's sessions on the right page; past weeks follow in spreads, one
-///   week to a page;
+/// - landscape: the left page is pinned (title, lens, hero and the 12-week
+///   landform along its foot); the right page scrolls on its own through one
+///   continuous log, the hero week's rows first, then each earlier week under
+///   a compact heading;
 /// - portrait: the hero across the upper page, the sessions in two columns,
 ///   the landform along the bottom; past weeks follow in two columns;
 /// - folded: one column, hero, sessions, the landform, then past weeks.
@@ -125,6 +332,14 @@ struct ActivityScreen: View {
 
     /// The folded pose's page, kept in step with `lens`.
     @State private var pagedLens: ActivityLens?
+
+    /// The right page's trailing inset in landscape: the log and its scroll
+    /// indicator run close to the rail instead of stopping at the text edge.
+    private static let logTrailing: CGFloat = 12
+    /// Keeps the landscape log's scroll view off the rail's safe area.
+    private static let railClearance: CGFloat = 1
+    /// Space between one week's last row and the next week's heading.
+    private static let weekBreak: CGFloat = 32
 
     var body: some View {
         Group {
@@ -155,58 +370,55 @@ struct ActivityScreen: View {
 
     // MARK: Landscape
 
-    private var landscape: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        titleBlock
-                        heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
-                    }
-                    .frame(width: pane.leftWidth, alignment: .topLeading)
-                    .padding(.top, pane.titleTop)
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    Spacer(minLength: 0)
-                    VStack(alignment: .leading, spacing: 0) { rows(model.heroRows) }
-                        .padding(.top, PaneGeometry.landscapeRowsTop)
-                        .padding(.bottom, 32)
-                        .frame(width: pane.rightWidth, alignment: .topLeading)
-                        .padding(.trailing, pane.size.width - (pane.rightPage?.upperBound ?? pane.size.width))
-                }
-                .frame(width: pane.size.width, alignment: .topLeading)
-                .frame(minHeight: pane.size.height, alignment: .topLeading)
-                .background(alignment: .bottomLeading) {
-                    if model.landform != nil {
-                        GeometryReader { proxy in landform(size: proxy.size) }
-                            .allowsHitTesting(false)
-                    }
-                }
-                ForEach(Array(stride(from: 0, to: model.history.count, by: 2)), id: \.self) { i in
-                    spread(Array(model.history[i..<min(i + 2, model.history.count)]), startingAt: i)
-                }
-                loadMoreFooter
-            }
-        }
-        .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
-        .scrollBounceBehavior(.basedOnSize)
+    /// Where the right page's scroll view starts: the fold band's far edge,
+    /// so the whole right page scrolls.
+    private var logScrollLeading: CGFloat {
+        if let band = pane.band { return band.upperBound }
+        return (pane.rightPage?.lowerBound ?? pane.size.width / 2) - PaneGeometry.pageGap
     }
 
-    /// Two weeks side by side: one on each page.
-    private func spread(_ weeks: [ActivityLogModel.Week], startingAt index: Int) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            weekPage(weeks[0], index: index)
-                .frame(width: pane.leftWidth, alignment: .topLeading)
-                .padding(.leading, pane.leftPage.lowerBound)
-            Spacer(minLength: 0)
-            Group {
-                if weeks.count > 1 { weekPage(weeks[1], index: index + 1) } else { Color.clear }
+    private var landscape: some View {
+        let scrollLeading = logScrollLeading
+        // One point short of the container's edge: a scroll view touching the
+        // safe area is extended under the rail by SwiftUI, indicator and all.
+        let scrollWidth = max(0, pane.size.width - scrollLeading - Self.railClearance)
+        let contentLeading = max(0, (pane.rightPage?.lowerBound ?? scrollLeading) - scrollLeading)
+        return ZStack(alignment: .topLeading) {
+            // The left page never scrolls: the landform stays on its foot.
+            if model.landform != nil {
+                GeometryReader { proxy in landform(size: proxy.size) }
+                    .allowsHitTesting(false)
             }
-            .frame(width: pane.rightWidth, alignment: .topLeading)
-            .padding(.trailing, pane.size.width - (pane.rightPage?.upperBound ?? pane.size.width))
+            VStack(alignment: .leading, spacing: 0) {
+                titleBlock
+                heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
+            }
+            .frame(width: pane.leftWidth, alignment: .topLeading)
+            .padding(.top, pane.titleTop)
+            .padding(.leading, pane.leftPage.lowerBound)
+
+            // The right page: one continuous log, newest first.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    rows(model.heroRows)
+                    ForEach(Array(model.history.enumerated()), id: \.element.id) { i, week in
+                        weekPage(week, index: i).padding(.top, Self.weekBreak)
+                    }
+                    loadMoreFooter
+                }
+                .padding(.top, PaneGeometry.landscapeRowsTop)
+                .padding(.leading, contentLeading)
+                .padding(.trailing, Self.logTrailing)
+                .padding(.bottom, 24)
+                .frame(width: scrollWidth, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .ignoresSafeArea(.container, edges: .bottom)
+            .frame(width: scrollWidth)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(.leading, scrollLeading)
         }
-        .frame(width: pane.size.width, alignment: .topLeading)
-        .padding(.top, 36)
-        .padding(.bottom, 24)
+        .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
     }
 
     // MARK: Portrait
@@ -215,14 +427,19 @@ struct ActivityScreen: View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let split = Self.splitRows(model.heroRows)
+        let heroSize = pane.activityHeroSize(for: model.hero.figure)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
                     HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
-                        heroFigure.frame(width: widthOne, alignment: .leading)
-                        heroCaption.frame(width: widthOne, alignment: .leading)
+                        // A wide figure ("16.4 mi") takes the room it needs; the caption keeps the rest.
+                        heroFigure.frame(width: pane.portraitHeroColumn(figure: model.hero.figure, unit: model.hero.unit,
+                                                                        size: heroSize, minimum: widthOne),
+                                         alignment: .leading)
+                        heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .frame(width: pane.leftWidth, alignment: .leading)
                     .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
                     HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                         VStack(alignment: .leading, spacing: 0) { rows(split.0) }
@@ -230,7 +447,7 @@ struct ActivityScreen: View {
                         VStack(alignment: .leading, spacing: 0) { rows(split.1) }
                             .frame(width: widthOne, alignment: .topLeading)
                     }
-                    .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + 112)))
+                    .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + heroSize)))
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.titleTop)
@@ -373,11 +590,12 @@ struct ActivityScreen: View {
     }
 
     private var heroFigure: some View {
-        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.activityHeroSize)
+        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit,
+                       size: pane.activityHeroSize(for: model.hero.figure))
     }
 
     private var heroCaption: some View {
-        HeroCaptionView(lead: model.hero.lead, rest: model.hero.rest, quiet: model.hero.quiet)
+        ActivityHeroCaption(hero: model.hero)
     }
 
     @ViewBuilder
@@ -420,7 +638,34 @@ extension PaneGeometry {
     /// Portrait: space kept clear under the rows for the ridge and its labels.
     static let portraitGroundReserve: CGFloat = 190
 
-    /// The Activity pages' hero: the pane's, except in portrait, where the
-    /// figure shares the upper page with its caption and is 112.
-    var activityHeroSize: CGFloat { pose == .portrait ? 112 : heroFigureSize }
+    /// The Activity pages' hero size for `figure`. Landscape and folded use
+    /// the pane's. Portrait shares Today's anchor: 168 for up to three
+    /// characters ("140", "55"), 140 for four or five ("16.4", "8,000"), and
+    /// 112 past that, so the figure never crowds its caption off the page.
+    func activityHeroSize(for figure: String) -> CGFloat {
+        guard pose == .portrait else { return heroFigureSize }
+        switch figure.count {
+        case ...3: return heroFigureSize
+        case 4...5: return 140
+        default: return 112
+        }
+    }
+
+    /// Portrait's hero column: the first text column, or as wide as the
+    /// figure and its unit are drawn when that is wider ("16.4 mi" at 140),
+    /// so the caption beside it never runs under the digits. Measured with
+    /// the hero's own font, tracking and unit spacing (`HeroFigureView`).
+    func portraitHeroColumn(figure: String, unit: String?, size: CGFloat, minimum: CGFloat) -> CGFloat {
+        func width(_ text: String, _ pointSize: CGFloat) -> CGFloat {
+            let role = Theme.TypeRole.heroFigure(size: pointSize)
+            let base = UIFont.monospacedDigitSystemFont(ofSize: pointSize, weight: .regular)
+            let font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: pointSize) } ?? base
+            let glyphs = (text as NSString).size(withAttributes: [.font: font]).width
+            return glyphs + role.tracking * CGFloat(text.count)
+        }
+        var total = width(figure, size) - size * 0.05
+        if let unit { total += size * 0.04 + width(unit, size * 0.42) }
+        // A little air before the caption's column.
+        return max(minimum, ceil(total) + 8)
+    }
 }
