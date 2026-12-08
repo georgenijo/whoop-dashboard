@@ -217,9 +217,8 @@ private struct CoachModelPickerSheet: View {
     ) -> some View {
         if !options.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text(provider.rawValue.uppercased())
+                Text(provider.rawValue)
                     .font(Theme.FontStyle.sans(10, weight: .semibold))
-                    .tracking(0.7)
                     .foregroundStyle(Theme.Palette.fg3)
                     .padding(.horizontal, 4)
                     .accessibilityAddTraits(.isHeader)

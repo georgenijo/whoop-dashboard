@@ -1,0 +1,468 @@
+import SwiftUI
+
+/// Today, drawn from plain values so it can be rendered in any pose with
+/// fixtures. The screen's one focal point is the recovery figure; the rest is
+/// `MarginRow`s, one `InkCapsule` and the month as a `Landform`.
+///
+/// Layout follows `PaneGeometry`:
+/// - landscape: hero on the left page, rows and the capsule on the right page,
+///   the landform along the bottom of the left page, stopping at the fold band;
+/// - portrait: hero across the upper page, two columns of rows on the lower
+///   page, the landform along the bottom;
+/// - folded: title, figure, caption and the three overnight rows on the first
+///   screen over the landform; everything else is one scroll down.
+struct TodayScreen: View {
+    let facts: TodayFacts
+    let trend: [TrendPoint]
+    /// Today's workouts; nil when there is nothing trustworthy to say about them.
+    let workouts: [StrainPayload.TodayWorkout]?
+    /// The day "Yesterday and earlier days" opens; nil while Day detail is off.
+    let earlierDay: String?
+    /// Title of the quiet link to the last analysis; nil when there is none.
+    let analysisTitle: String?
+    var refreshFailed = false
+    /// Waiting for the first load: the page is drawn as it will stand, every
+    /// figure a quiet dash and no sentence, so nothing claims a reading is missing.
+    var loading = false
+    let now: Date
+    let pane: PaneGeometry
+    var interactive = true
+    var context = TodayCopyContext.current
+
+    var onOpen: (KPITile.Href) -> Void = { _ in }
+    var onReview: () -> Void = {}
+    var onOpenAnalysis: () -> Void = {}
+    var onRetry: () -> Void = {}
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// How far the folded page is scrolled; the ground sinks away with it.
+    @State private var foldedScroll: CGFloat = 0
+
+    private var hero: TodayCopy.Hero { TodayCopy.hero(facts, context: context) }
+
+    /// At accessibility text sizes nothing is pinned: the page is one scroll,
+    /// the capsule in the flow, and the ground is left out.
+    private var pinsActions: Bool { !dynamicTypeSize.isAccessibilitySize }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            switch pane.pose {
+            case .landscape: landscape
+            case .portrait: portrait
+            case .folded: folded
+            }
+        }
+        .environment(\.paneGeometry, pane)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: Landform
+
+    /// The month as ground: bleeds off the leading and bottom edges (and the
+    /// trailing edge outside landscape) and stops at the fold band.
+    private func landform(size: CGSize) -> some View {
+        let samples = TodayLandform.samples(trend: trend, now: now, calendar: context.calendar)
+        let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
+        let shape = LandformShape.make(samples: samples, days: TodayLandform.days, average: facts.recoveryAverage,
+                                       layout: .pane(pane, frame: frame), sigma: LandformShape.Sigma.month)
+        return Landform(
+            shape: shape, fill: TodayLandform.fill(score: facts.score),
+            averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context),
+            startLabel: TodayCopy.landformStart(now: now, context: context),
+            endLabel: TodayCopy.landformEnd(facts, context: context),
+            leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
+    }
+
+    /// The ground, fixed to the pane bottom: it never scrolls with the rows.
+    private var landformLayer: some View {
+        GeometryReader { proxy in
+            landform(size: proxy.size)
+        }
+        .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+        .allowsHitTesting(false)
+    }
+
+    // MARK: Landscape
+
+    /// Left page: title and hero. Right page: the rows scroll in a window that
+    /// ends above the capsule, which is pinned (capsule at y 556…606 of 670,
+    /// 32 pt of bottom inset under its link). The ground is fixed behind both.
+    @ViewBuilder
+    private var landscape: some View {
+        let right = pane.rightPage ?? pane.leftPage
+        if pinsActions {
+            let capsuleTop = pane.size.height - PaneGeometry.capsuleBottomInset - PaneGeometry.actionsHeight
+            ZStack(alignment: .topLeading) {
+                landformLayer
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        titleBlock
+                        heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + 64))
+                    }
+                    .frame(width: pane.leftWidth, alignment: .topLeading)
+                    .padding(.top, pane.titleTop)
+                    .padding(.leading, pane.leftPage.lowerBound)
+                    .frame(width: pane.leftPage.upperBound + PaneGeometry.pageGap, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: pane.leftPage.upperBound + PaneGeometry.pageGap, height: pane.size.height, alignment: .topLeading)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        overnightRows.padding(.top, PaneGeometry.landscapeRowsTop)
+                        dayRows.padding(.top, 24)
+                    }
+                    .padding(.bottom, 24)
+                    .frame(width: pane.rightWidth, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: pane.rightWidth, height: capsuleTop - 12, alignment: .topLeading)
+                .padding(.leading, right.lowerBound)
+                actions
+                    .frame(width: pane.rightWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
+                    .padding(.leading, right.lowerBound)
+                    .padding(.top, capsuleTop)
+            }
+        } else {
+            flowing
+        }
+    }
+
+    // MARK: Portrait
+
+    /// Upper page: title and hero. Lower page: two columns, the overnight rows
+    /// on the left and the day rows on the right, scrolling in a window above
+    /// the pinned capsule. The ground is fixed to the pane bottom.
+    @ViewBuilder
+    private var portrait: some View {
+        let columns = pane.columns
+        let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
+        let lowerTop = pane.lowerPageTop ?? 507
+        let capsuleTop = lowerTop + 2 * pane.rowMinHeight + 22
+        if pinsActions {
+            ZStack(alignment: .topLeading) {
+                landformLayer
+                VStack(alignment: .leading, spacing: 0) {
+                    titleBlock
+                    HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
+                        heroFigure.frame(width: widthOne, alignment: .leading)
+                        heroCaption.frame(width: widthOne, alignment: .leading)
+                    }
+                    .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + 64))
+                }
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.top, pane.titleTop)
+                overnightRows
+                    .frame(width: widthOne, alignment: .topLeading)
+                    .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
+                    .padding(.top, lowerTop)
+                ScrollView {
+                    dayRows.frame(width: widthOne, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: widthOne, height: max(0, capsuleTop - 22 - lowerTop), alignment: .topLeading)
+                .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
+                .padding(.top, lowerTop)
+                actions
+                    .frame(width: widthOne, height: PaneGeometry.actionsHeight, alignment: .topLeading)
+                    .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
+                    .padding(.top, capsuleTop)
+            }
+        } else {
+            flowing
+        }
+    }
+
+    /// The accessibility-size fallback for the inner poses: one scroll.
+    private var flowing: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                titleBlock
+                heroBlock.padding(.top, 24)
+                overnightRows.padding(.top, 24)
+                dayRows.padding(.top, 24)
+                actions.padding(.top, 24)
+            }
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+            .padding(.top, pane.titleTop)
+            .padding(.bottom, PaneGeometry.capsuleBottomInset)
+            .frame(width: pane.size.width, alignment: .topLeading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    // MARK: Folded
+
+    /// One column, contiguous: title, figure, caption, the overnight rows, a
+    /// 24 pt gap, the day rows, the capsule. The ground is fixed to the pane
+    /// bottom with its ridge between y 512 and 598 of 667; when the page
+    /// scrolls it sinks away and the rows scroll above it, so there is never a
+    /// band of ground between two groups of rows.
+    private var folded: some View {
+        let compact = pane.size.height < 700
+        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
+        let scrolled = max(foldedScroll, 0)
+        // The ground sinks three times as fast as the page scrolls, and the
+        // rows are clipped just above it: they appear from under the ridge's
+        // line, never over the ground.
+        let sunk = min(scrolled * 3, pane.size.height)
+        return ZStack(alignment: .topLeading) {
+            if pinsActions {
+                landformLayer.offset(y: sunk)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    titleBlock
+                    heroBlock.padding(.top, compact ? 16 : 30)
+                    overnightRows.padding(.top, compact ? 16 : 24)
+                    // The rows under the first screen: clipped above the ground,
+                    // in the page's own coordinates (the page has scrolled by
+                    // `scrolled`, the ground has sunk by `sunk`).
+                    VStack(alignment: .leading, spacing: 0) {
+                        dayRows.padding(.top, 24)
+                        actions.padding(.top, 34)
+                    }
+                    .mask {
+                        GeometryReader { proxy in
+                            let top = proxy.frame(in: .named("todayFoldedContent")).minY
+                            Rectangle()
+                                .frame(width: proxy.size.width,
+                                       height: pinsActions ? max(0, ridgeTop - 12 + sunk + scrolled - top) : proxy.size.height)
+                        }
+                    }
+                    // Not a sliver of a row over the ground on the first screen:
+                    // the rows come in over the first few points of scroll.
+                    .opacity(pinsActions ? min(1, scrolled / 24) : 1)
+                    .allowsHitTesting(!pinsActions || scrolled > 8)
+                }
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+                .padding(.top, compact ? 20 : pane.titleTop)
+                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .frame(width: pane.size.width, alignment: .topLeading)
+                .coordinateSpace(name: "todayFoldedContent")
+                .background(alignment: .top) {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: FoldedScrollKey.self, value: -proxy.frame(in: .named("todayFolded")).minY)
+                    }
+                }
+            }
+            .coordinateSpace(name: "todayFolded")
+            .trackingScrollOffset($foldedScroll)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    // MARK: Pieces
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Today")
+                .typeRole(.pageTitle)
+                .foregroundStyle(Theme.Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(dateText)
+                .typeRole(.date)
+                .foregroundStyle(Theme.Palette.ink2)
+            if refreshFailed {
+                InkLink(title: "Couldn’t refresh. Retry", action: onRetry)
+            }
+        }
+    }
+
+    private var dateText: String {
+        let f = DateFormatter()
+        f.locale = context.locale
+        f.calendar = context.calendar
+        f.timeZone = context.calendar.timeZone
+        f.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
+        return f.string(from: now)
+    }
+
+    /// Figure above, caption below (landscape and folded).
+    private var heroBlock: some View {
+        VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
+            heroFigure
+            heroCaption.frame(maxWidth: 356, alignment: .leading)
+        }
+    }
+
+    /// The recovery figure at the spec's full size: the glyphs are never
+    /// scaled to fit. The frame is one em tall for layout only (the caption
+    /// sits close underneath); the digits are taller than it and overflow
+    /// into the room the page leaves around them. With no reading it is the
+    /// figure's own dash, quiet, not a second heavy mark.
+    private var heroFigure: some View {
+        let size = pane.heroFigureSize
+        let content = HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Group {
+                if hero.hasReading {
+                    Text(hero.figure)
+                        .typeRole(.heroFigure(size: size))
+                        .foregroundStyle(Theme.Palette.ink)
+                } else {
+                    // No letter-spacing on the dash: a negative tracking
+                    // trims its advance and clips the end of the glyph.
+                    Text("–")
+                        .font(Theme.TypeRole.heroFigure(size: size).font(dynamicTypeSize))
+                        .foregroundStyle(Theme.Palette.ink3)
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
+            if hero.hasReading {
+                Text("%")
+                    .typeRole(.heroFigure(size: size * 0.42))
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize()
+                    .padding(.leading, size * 0.04)
+            }
+        }
+        .padding(.leading, hero.hasReading ? -size * 0.05 : 0)
+        .frame(height: size, alignment: .leading)
+        return Group {
+            if interactive, hero.hasReading {
+                Button { onOpen(.recovery) } label: { content }
+                    .buttonStyle(MarginRowButtonStyle())
+            } else {
+                content
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(hero.hasReading ? "Recovery, \(hero.figure) percent" : "Recovery, no reading yet")
+        .accessibilityHint(interactive && hero.hasReading ? "Opens recovery history" : "")
+    }
+
+    @ViewBuilder
+    private var heroCaption: some View {
+        if loading {
+            Color.clear.frame(height: 1)
+        } else {
+            let lead = Text(hero.lead).fontWeight(.semibold)
+            VStack(alignment: .leading, spacing: 2) {
+                Group {
+                    if let rest = hero.rest { Text("\(lead) \(rest)") } else { lead }
+                }
+                .typeRole(.heroCaption)
+                .foregroundStyle(Theme.Palette.ink)
+                if let quiet = hero.quiet {
+                    Text(quiet)
+                        .typeRole(.heroCaption)
+                        .foregroundStyle(Theme.Palette.ink2)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var overnightRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row(TodayCopy.sleepRow(facts, context: context), href: .sleep)
+            row(TodayCopy.hrvRow(facts, context: context), href: .recovery)
+            row(TodayCopy.rhrRow(facts, context: context), href: .recovery)
+        }
+    }
+
+    private var dayRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row(TodayCopy.strainRow(facts, now: now, context: context), href: .strain)
+            row(TodayCopy.stepsRow(facts, context: context), href: .steps)
+            workoutRows
+            earlierDaysLink
+        }
+    }
+
+    @ViewBuilder
+    private var workoutRows: some View {
+        if let workouts {
+            if workouts.isEmpty {
+                // Said once, on the text edge, after a gap: not a note in the
+                // label column, where it would read as a Steps note.
+                Text("No workouts yet today")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(.top, 24)
+                    .accessibilityIdentifier("today-no-workouts")
+            } else {
+                ForEach(workouts) { workout in
+                    let built = TodayCopy.workoutRow(workout, context: context)
+                    let view = MarginRow(figure: built.row.figure, label: built.row.label, note: built.row.note,
+                                         emphasized: built.hard)
+                    if interactive {
+                        NavigationLink { WorkoutDetailView(id: workout.id) } label: { view }
+                            .buttonStyle(MarginRowButtonStyle())
+                    } else {
+                        view
+                    }
+                }
+                .accessibilityIdentifier("today-workouts")
+            }
+        }
+    }
+
+    /// The way into earlier days. It ends the rows, on the text edge, so the
+    /// capsule keeps one link under it.
+    @ViewBuilder
+    private var earlierDaysLink: some View {
+        if let earlierDay {
+            NavigationLink { DayDetailView(date: earlierDay) } label: {
+                HStack(spacing: 6) {
+                    Text("Yesterday and earlier days").typeRole(.link)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.7)
+                }
+                .foregroundStyle(Theme.Palette.ink2)
+                .frame(minHeight: 44, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
+            .allowsHitTesting(interactive)
+            .accessibilityIdentifier("today-earlier-days")
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ row: TodayCopy.Row, href: KPITile.Href) -> some View {
+        let view = MarginRow(figure: row.figure, label: row.label, note: loading ? nil : row.note)
+        if interactive {
+            Button { onOpen(href) } label: { view }
+                .buttonStyle(MarginRowButtonStyle())
+        } else {
+            view
+        }
+    }
+
+    /// The one primary action, and at most one quiet link under it, in `ink2`.
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            InkCapsule(title: "Review with Coach", action: onReview)
+                .accessibilityIdentifier("today-review-with-coach")
+            if let analysisTitle {
+                InkLink(title: analysisTitle, action: onOpenAnalysis)
+                    .accessibilityIdentifier("today-last-analysis")
+            }
+        }
+        .allowsHitTesting(interactive)
+    }
+}
+
+private extension View {
+    /// Keeps `offset` at how far this scroll view is scrolled: the scroll
+    /// geometry on iOS 18, a geometry reader in the content before that.
+    @ViewBuilder
+    func trackingScrollOffset(_ offset: Binding<CGFloat>) -> some View {
+        if #available(iOS 18, *) {
+            onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in
+                offset.wrappedValue = new
+            }
+        } else {
+            onPreferenceChange(FoldedScrollKey.self) { offset.wrappedValue = $0 }
+        }
+    }
+}
+
+private struct FoldedScrollKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}

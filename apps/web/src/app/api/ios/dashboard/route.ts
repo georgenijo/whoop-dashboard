@@ -13,6 +13,7 @@ import { parseRange, localToday } from "@/lib/ios/range";
 import { rollingMean } from "@/lib/analytics/trends";
 import { todayInTz } from "@/lib/analytics/dayDetail";
 import { toTodayWorkout, type TodayWorkout } from "@/lib/ios/today-workouts";
+import { buildTodayBrief, type TodayBrief } from "@/lib/ios/today-brief";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +62,10 @@ type DashboardResponse = {
   // Workouts on the user's local calendar day. `date` lets the client drop
   // them once its own day rolls over. Absent on servers that predate it.
   today: { date: string; workouts: TodayWorkout[] };
+  // Figures the redesigned Today screen shows beside the score: sleep need,
+  // 30-day HRV/RHR averages, yesterday's strain and steps. Additive; absent
+  // on servers that predate it.
+  brief: TodayBrief;
 };
 
 export async function GET(req: Request) {
@@ -128,6 +133,14 @@ export async function GET(req: Request) {
     const todayDate = todayInTz(new Date(), getUserSettings(user.id)?.tz ?? "UTC");
     const todayWorkouts = getTodayWorkouts(user.id, todayDate).map(toTodayWorkout);
 
+    const brief = buildTodayBrief({
+      userId: user.id,
+      today: todayDate,
+      recoveryTrend: trend30,
+      latestSleep: overview.latestSleep,
+      strainTrend: overview.strainTrend,
+    });
+
     const body: DashboardResponse = {
       data_date,
       is_fallback,
@@ -139,6 +152,7 @@ export async function GET(req: Request) {
       prs,
       recovery_trend,
       today: { date: todayDate, workouts: todayWorkouts },
+      brief,
     };
     return Response.json(body);
   } catch (err) {

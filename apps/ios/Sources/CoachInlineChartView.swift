@@ -674,13 +674,12 @@ struct CoachChartCard: View {
             GridRow {
                 Text("PERIOD")
                 ForEach(block.series) { series in
-                    Text(series.unit.isEmpty ? series.label.uppercased() : "\(series.label.uppercased()) (\(series.unit))")
+                    Text(series.unit.isEmpty ? series.label : "\(series.label) (\(series.unit))")
                         .lineLimit(2)
                         .gridColumnAlignment(.trailing)
                 }
             }
             .font(Theme.FontStyle.sans(11, weight: .semibold))
-            .tracking(0.4)
             .foregroundStyle(Theme.Palette.fg3)
             .padding(.bottom, 8)
             ForEach(Array(block.labels.enumerated()), id: \.offset) { index, label in

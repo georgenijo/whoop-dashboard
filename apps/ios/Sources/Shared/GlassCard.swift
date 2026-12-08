@@ -1,61 +1,35 @@
 import SwiftUI
 
+/// Kept so existing call sites compile. Tints no longer draw anything: the
+/// design system has no cards, and hue belongs to the data, not to a surface.
 enum GlassTint {
     case neutral
     case recovery
     case strain
     case sleep
     case ai
-
-    var border: Color {
-        switch self {
-        case .neutral: return Theme.Palette.borderSubtle
-        case .recovery: return Color(hex: "#00d4aa").opacity(0.22)
-        case .strain: return Color(hex: "#ffaa00").opacity(0.22)
-        case .sleep: return Color(hex: "#0055ff").opacity(0.28)
-        case .ai: return Color(hex: "#7b61ff").opacity(0.3)
-        }
-    }
-
-    var accent: Color? {
-        switch self {
-        case .neutral: return nil
-        case .recovery: return Color(hex: "#00d4aa")
-        case .strain: return Color(hex: "#ffaa00")
-        case .sleep: return Color(hex: "#0055ff")
-        case .ai: return Color(hex: "#7b61ff")
-        }
-    }
 }
 
+/// Pads content on the canvas. Before the redesign this drew a bordered,
+/// square-cornered box; the system refuses boxes, so a "card" is now plain
+/// spacing. Screens not yet rebuilt on `MarginRow` and `Landform` keep their
+/// layout and lose the outline. The Activity and Coach, Plans and Settings
+/// PRs remove the remaining call sites, then this modifier.
 struct GlassCardModifier: ViewModifier {
-    let tint: GlassTint
     let padding: CGFloat
-    let radius: CGFloat
 
     func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .background(background)
-            .overlay(
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(Theme.Palette.borderDefault, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: radius))
+        content.padding(padding)
     }
-
-    private var background: some View {
-        Theme.Palette.bg0
-    }
-
 }
 
 extension View {
+    /// `tint` and `radius` are ignored; see `GlassCardModifier`.
     func glassCard(
         tint: GlassTint = .neutral,
         padding: CGFloat = Theme.Spacing.md,
         radius: CGFloat = 0
     ) -> some View {
-        modifier(GlassCardModifier(tint: tint, padding: padding, radius: radius))
+        modifier(GlassCardModifier(padding: padding))
     }
 }

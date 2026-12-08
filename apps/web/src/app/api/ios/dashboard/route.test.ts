@@ -221,11 +221,114 @@ describe("GET /api/ios/dashboard", () => {
       testDb.seedRecovery("2026-05-10", { score: 75, hrv: 60, rhr: 50, spo2: 97 });
       const body = await get();
       expect(Object.keys(body).sort()).toEqual([
-        "ai_insight", "data_date", "insight_error", "insight_refreshing", "is_fallback",
+        "ai_insight", "brief", "data_date", "insight_error", "insight_refreshing", "is_fallback",
         "kpi", "prs", "recovery_hero", "recovery_trend", "today",
       ]);
       expect(body.data_date).toBe("2026-05-10");
       expect((body.recovery_hero as Record<string, unknown>).score).toBe(75);
+    });
+  });
+
+  describe("today brief", () => {
+    type Brief = {
+      sleep_need_hours: number | null;
+      hrv_avg_30d: number | null;
+      rhr_avg_30d: number | null;
+      yesterday: {
+        date: string;
+        strain: number | null;
+        hardest_since: string | null;
+        hardest_on_record: boolean;
+        steps: number | null;
+        workouts: Array<Record<string, unknown>>;
+      };
+      steps_today: number | null;
+    };
+    const get = async () =>
+      ((await (await route.GET(makeIosRequest("/api/ios/dashboard?range=30d"))).json()) as { brief: Brief }).brief;
+    const today = () => todayInTz(new Date(), "UTC");
+    const ago = (n: number) => addDays(today(), -n);
+
+    it("is all unknowns on an empty DB", async () => {
+      expect(await get()).toEqual({
+        sleep_need_hours: null,
+        hrv_avg_30d: null,
+        rhr_avg_30d: null,
+        yesterday: {
+          date: ago(1), strain: null, hardest_since: null, hardest_on_record: false, steps: null, workouts: [],
+        },
+        steps_today: null,
+      });
+    });
+
+    it("reports sleep need and 30-day HRV and RHR averages", async () => {
+      testDb.seedSleep(ago(0), { in_bed_ms: 6 * 3_600_000 });
+      const d = testDb.db();
+      try {
+        d.prepare("UPDATE sleep SET sleep_need_ms = ? WHERE user_id = 1").run(Math.round(8.5 * 3_600_000));
+      } finally {
+        d.close();
+      }
+      testDb.seedRecovery(ago(0), { score: 50, hrv: 40, rhr: 60 });
+      testDb.seedRecovery(ago(1), { score: 60, hrv: 50, rhr: 56 });
+      const brief = await get();
+      expect(brief.sleep_need_hours).toBeCloseTo(8.5, 5);
+      expect(brief.hrv_avg_30d).toBeCloseTo(45, 5);
+      expect(brief.rhr_avg_30d).toBeCloseTo(58, 5);
+    });
+
+    it("reports yesterday's strain, steps, workouts and today's steps so far", async () => {
+      testDb.seedCycle(ago(1), { strain: 14.2 });
+      testDb.seedSteps(ago(1), 9100);
+      testDb.seedSteps(today(), 650);
+      testDb.seedWorkout("y1", ago(1), { sport: "Running", duration_sec: 1800, distance_m: 5000 });
+      const brief = await get();
+      expect(brief.yesterday.strain).toBe(14.2);
+      expect(brief.yesterday.steps).toBe(9100);
+      expect(brief.steps_today).toBe(650);
+      expect(brief.yesterday.workouts).toEqual([{ sport: "Running", distance_m: 5000, duration_sec: 1800 }]);
+    });
+
+    it("names the last day that was at least as hard", async () => {
+      testDb.seedCycle(ago(1), { strain: 15 });
+      testDb.seedCycle(ago(20), { strain: 16 });
+      testDb.seedCycle(ago(10), { strain: 9 });
+      const brief = await get();
+      expect(brief.yesterday.hardest_since).toBe(ago(20));
+      expect(brief.yesterday.hardest_on_record).toBe(false);
+    });
+
+    it("calls the day a record only with enough history behind it", async () => {
+      testDb.seedCycle(ago(1), { strain: 15 });
+      for (let i = 2; i < 6; i++) testDb.seedCycle(ago(i), { strain: 8 });
+      expect((await get()).yesterday.hardest_on_record).toBe(false);
+      for (let i = 6; i < 20; i++) testDb.seedCycle(ago(i), { strain: 8 });
+      const brief = await get();
+      expect(brief.yesterday.hardest_since).toBeNull();
+      expect(brief.yesterday.hardest_on_record).toBe(true);
+    });
+
+    it("never reads another user's rows", async () => {
+      const d = testDb.db();
+      try {
+        d.prepare("INSERT OR IGNORE INTO users (id, timezone) VALUES (2, 'UTC')").run();
+        d.prepare("INSERT INTO cycles (user_id, date, strain) VALUES (2, ?, 21)").run(ago(5));
+        d.prepare("INSERT INTO daily_steps (user_id, date, steps, source, updated_at) VALUES (2, ?, 99999, 'apple_health', datetime('now'))").run(ago(1));
+      } finally {
+        d.close();
+      }
+      try {
+        testDb.seedCycle(ago(1), { strain: 12 });
+        const brief = await get();
+        expect(brief.yesterday.hardest_since).toBeNull();
+        expect(brief.yesterday.steps).toBeNull();
+      } finally {
+        const c = testDb.db();
+        try {
+          c.prepare("DELETE FROM cycles WHERE user_id = 2").run();
+          c.prepare("DELETE FROM daily_steps WHERE user_id = 2").run();
+        } finally { c.close(); }
+      }
     });
   });
 

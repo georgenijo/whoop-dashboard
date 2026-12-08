@@ -21,8 +21,12 @@ import SwiftUI
 struct FoldGeometry: Equatable, Sendable {
     var width: CGFloat = 0
     /// Horizontal extent of the fold (including the system's interactive
-    /// margins), or nil when the display has no fold.
+    /// margins), or nil when the display has no vertical fold.
     var hinge: ClosedRange<CGFloat>?
+    var height: CGFloat = 0
+    /// Vertical extent of a horizontal fold band (the inner display held in
+    /// portrait), or nil when there is none.
+    var band: ClosedRange<CGFloat>?
 
     static let none = FoldGeometry()
 
@@ -37,6 +41,25 @@ struct FoldGeometry: Equatable, Sendable {
             .min { abs($0.midX - width / 2) < abs($1.midX - width / 2) }
         guard let band else { return nil }
         return band.minX ... band.maxX
+    }
+
+    /// The horizontal division band that crosses this container, if any.
+    static func band(in proxy: GeometryProxy) -> ClosedRange<CGFloat>? {
+        guard #available(iOS 27.1, *) else { return nil }
+        let height = proxy.size.height
+        let band = proxy
+            .reservedRegions(kind: .division, options: .includeInactive)
+            .map(\.frame)
+            .filter { $0.width > $0.height && $0.maxY > 0 && $0.minY < height }
+            .min { abs($0.midY - height / 2) < abs($1.midY - height / 2) }
+        guard let band else { return nil }
+        return band.minY ... band.maxY
+    }
+
+    /// The container's size and both kinds of fold, measured in one pass.
+    static func measure(_ proxy: GeometryProxy) -> FoldGeometry {
+        FoldGeometry(width: proxy.size.width, hinge: hinge(in: proxy),
+                     height: proxy.size.height, band: band(in: proxy))
     }
 }
 
@@ -65,20 +88,25 @@ private struct MeasuresFold: ViewModifier {
     /// A geometry supplied from above (previews and render tests) seeds the
     /// layout until the first real measurement arrives.
     @Environment(\.foldGeometry) private var inherited
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: FoldGeometry.self) { proxy in
-                FoldGeometry(width: proxy.size.width, hinge: FoldGeometry.hinge(in: proxy))
+                FoldGeometry.measure(proxy)
             } action: { newValue in
                 geometry = newValue
             }
             .environment(\.foldGeometry, resolved)
+            .environment(\.paneGeometry, resolved.width > 0
+                ? PaneGeometry.resolve(fold: resolved, isRegular: sizeClass == .regular) : nil)
     }
 
     private var resolved: FoldGeometry {
         guard geometry.width > 0 else { return inherited }
-        if geometry.hinge == nil, inherited.hinge != nil { return inherited }
+        if geometry.hinge == nil, geometry.band == nil, inherited.hinge != nil || inherited.band != nil {
+            return inherited
+        }
         return geometry
     }
 }
@@ -89,16 +117,39 @@ private struct MeasuresFold: ViewModifier {
 /// horizontally by `inset` (the screen's standard margin), so the column
 /// widths can be computed in the scroll view's coordinate space.
 struct FoldColumns<Leading: View, Trailing: View>: View {
+    /// Which text edges the columns use.
+    enum Edges: Equatable {
+        /// The screen's own margin (`inset`) on both sides; the default for
+        /// screens not yet rebuilt on the design system.
+        case screenInset
+        /// The design system's two text edges per pose (`PaneGeometry`).
+        /// The container must still be padded by `inset`; the columns shift
+        /// to the pane's edges from there.
+        case pane
+    }
+
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.foldGeometry) private var fold
 
     var inset: CGFloat = Theme.Spacing.md
     var spacing: CGFloat = Theme.Spacing.sm
+    var edges: Edges = .screenInset
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        if let split = split, split.alignsToHinge {
+        if edges == .pane, let pane, let right = pane.rightPage {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: spacing, content: leading)
+                    .frame(width: pane.leftPage.upperBound - pane.leftPage.lowerBound, alignment: .topLeading)
+                Spacer(minLength: 0)
+                    .frame(width: right.lowerBound - pane.leftPage.upperBound)
+                VStack(alignment: .leading, spacing: spacing, content: trailing)
+                    .frame(width: right.upperBound - right.lowerBound, alignment: .topLeading)
+            }
+            .padding(.leading, pane.leftPage.lowerBound - inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let split = split, split.alignsToHinge {
             HStack(alignment: .top, spacing: split.gutter) {
                 VStack(alignment: .leading, spacing: spacing, content: leading)
                     .frame(width: split.leading, alignment: .topLeading)
@@ -127,6 +178,13 @@ struct FoldColumns<Leading: View, Trailing: View>: View {
     private var split: FoldSplit? {
         guard sizeClass == .regular else { return nil }
         return FoldSplit.compute(fold: fold, inset: inset)
+    }
+
+    /// The landscape pane, when this container sits on a vertical fold.
+    private var pane: PaneGeometry? {
+        guard sizeClass == .regular, fold.hinge != nil else { return nil }
+        let pane = PaneGeometry.resolve(fold: fold, isRegular: true)
+        return pane.pose == .landscape ? pane : nil
     }
 }
 

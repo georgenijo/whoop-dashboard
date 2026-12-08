@@ -21,8 +21,9 @@ export {
   getEarliestRecoveryDate,
 } from "./recovery";
 
-export type { CycleRow } from "./strain";
+export type { CycleRow, HardestDaySince } from "./strain";
 export {
+  getHardestDaySince,
   getLatestCycle,
   getPreviousCycle,
   getStrainTrend,

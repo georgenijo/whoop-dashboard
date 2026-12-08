@@ -169,9 +169,8 @@ struct TrendsCardLabel: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(text.uppercased())
+            Text(text)
                 .font(Theme.FontStyle.sans(11, weight: .semibold))
-                .tracking(0.5)
                 .foregroundStyle(Theme.Palette.fg2)
             Spacer(minLength: 8)
             if let trailing {
@@ -204,9 +203,8 @@ struct TrendsStatGrid: View {
         LazyVGrid(columns: grid, alignment: .leading, spacing: Theme.Spacing.md) {
             ForEach(tiles) { tile in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tile.label.uppercased())
+                    Text(tile.label)
                         .font(Theme.FontStyle.sans(11, weight: .semibold))
-                        .tracking(0.5)
                         .foregroundStyle(Theme.Palette.fg3)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)

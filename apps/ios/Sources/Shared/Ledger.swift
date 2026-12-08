@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Header row inside a ruled group: a 15 pt medium title and a quiet note.
-/// Every label in the ledger language uses the same size and weight.
+/// Section label above a group of rows: a sentence-case 15 pt medium title in
+/// `ink2` and a quiet note. The ledger look (ruled, outlined groups) is
+/// retired; the Activity and Coach, Plans and Settings PRs replace these
+/// primitives with `MarginRow` and delete this file.
 struct LedgerHeader: View {
     let title: String
     var subtitle: String? = nil
@@ -15,7 +17,7 @@ struct LedgerHeader: View {
         layout {
             Text(title)
                 .font(Theme.FontStyle.sans(15, weight: .medium))
-                .foregroundStyle(Theme.Palette.fg0)
+                .foregroundStyle(Theme.Palette.ink2)
                 .accessibilityAddTraits(.isHeader)
             if let subtitle {
                 Text(subtitle)
@@ -35,15 +37,16 @@ struct LedgerHeader: View {
     }
 }
 
-/// A one-pixel in-group rule.
+/// Formerly a one-pixel rule between rows. Rows now separate by space alone,
+/// so this is a small gap.
 struct LedgerRule: View {
     var body: some View {
-        Rectangle().fill(Theme.Palette.borderSubtle).frame(height: 1)
+        Color.clear.frame(height: 4)
     }
 }
 
-/// Cells laid out in ruled rows of `columns` (one column at accessibility
-/// sizes). The last row may hold fewer cells.
+/// Cells laid out in rows of `columns` (one column at accessibility sizes),
+/// separated by space. The last row may hold fewer cells.
 struct LedgerGrid<Item: Identifiable, Cell: View>: View {
     let items: [Item]
     var columns = 2
@@ -60,7 +63,7 @@ struct LedgerGrid<Item: Identifiable, Cell: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 0) {
                     ForEach(0..<effectiveColumns, id: \.self) { column in
                         Group {
@@ -68,25 +71,16 @@ struct LedgerGrid<Item: Identifiable, Cell: View>: View {
                         }
                         .padding(Theme.Spacing.md)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .overlay(alignment: .trailing) {
-                            if column < effectiveColumns - 1 {
-                                Rectangle().fill(Theme.Palette.borderSubtle).frame(width: 1)
-                            }
-                        }
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .overlay(alignment: .bottom) {
-                    if index < rows.count - 1 { LedgerRule() }
-                }
             }
         }
     }
 }
 
 extension View {
-    /// A standalone card, or the padded content of a card embedded in a
-    /// `LedgerGroup` that supplies the outline.
+    /// Padded content, standalone or embedded in a group.
     @ViewBuilder
     func cardChrome(embedded: Bool, padding: CGFloat = Theme.Spacing.md) -> some View {
         if embedded { self.padding(padding) } else { self.glassCard(padding: padding) }

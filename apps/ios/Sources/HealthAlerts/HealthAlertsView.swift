@@ -144,10 +144,9 @@ private struct HealthAlertCard: View {
                     .foregroundStyle(Theme.Palette.fg0)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Theme.Spacing.xs)
-                Text(HealthAlertsFormat.severityLabel(alert.severity).uppercased())
+                Text(HealthAlertsFormat.severityLabel(alert.severity))
                     .accessibilityHidden(true)
                     .font(Theme.FontStyle.mono(11, weight: .semibold))
-                    .tracking(1)
                     .foregroundStyle(alert.severity.color)
             }
             Text(alert.detail)

@@ -12,7 +12,7 @@ struct RangePicker: View {
                 Button {
                     selection = range
                 } label: {
-                    Text(range.label.uppercased())
+                    Text(range.label)
                         .font(Theme.FontStyle.mono(13, weight: selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Theme.Palette.accent : Theme.Palette.fg3)
                         .frame(maxWidth: .infinity, minHeight: 44)

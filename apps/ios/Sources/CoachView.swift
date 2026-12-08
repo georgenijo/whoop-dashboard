@@ -10,10 +10,12 @@ enum CoachSelection: Hashable {
     case thread(id: Int, title: String?)
 }
 
-/// How wide the Coach list pane may be on a regular width. It opens so the
-/// list ends where the fold ends, which keeps the conversation clear of the
-/// crease, and the person can drag the divider within these bounds or hide
-/// the list entirely.
+/// How wide the Coach list pane may be on a regular width. On a display with
+/// a fold the pane is pinned to the hinge: its width is exactly where the fold
+/// ends, so the list fills the left page and the conversation starts after
+/// the crease. A flexible range there let the system resize the column to
+/// something that straddled the crease (#626). Without a fold the person can
+/// drag the divider within a range, or hide the list entirely.
 struct CoachPaneLayout: Equatable {
     var minWidth: CGFloat
     var idealWidth: CGFloat
@@ -25,12 +27,12 @@ struct CoachPaneLayout: Equatable {
     static func compute(fold: FoldGeometry, regular: Bool) -> CoachPaneLayout? {
         guard regular, fold.width > 0, fold.width - minimumSidebar >= minimumPane else { return nil }
         let maxWidth = fold.width - minimumPane
-        var ideal = min(max(fold.width * 0.4, 320), 420)
         if let hinge = fold.hinge,
            hinge.lowerBound >= minimumPane,
            fold.width - hinge.upperBound >= minimumPane {
-            ideal = hinge.upperBound
+            return CoachPaneLayout(minWidth: hinge.upperBound, idealWidth: hinge.upperBound, maxWidth: hinge.upperBound)
         }
+        let ideal = min(max(fold.width * 0.4, 320), 420)
         return CoachPaneLayout(
             minWidth: minimumSidebar,
             idealWidth: min(max(ideal, minimumSidebar), maxWidth),

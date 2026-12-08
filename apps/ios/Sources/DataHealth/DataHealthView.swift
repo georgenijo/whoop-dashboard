@@ -195,9 +195,8 @@ private struct DataHealthCoverageCard: View {
                 ForEach(DataHealthLogic.groups, id: \.self) { group in
                     let rows = p.metrics.filter { $0.group == group }
                     if !rows.isEmpty {
-                        Text(group.uppercased())
+                        Text(group)
                             .font(Theme.FontStyle.sans(11, weight: .semibold))
-                            .tracking(0.5)
                             .foregroundStyle(Theme.Palette.fg3)
                             .padding(.top, Theme.Spacing.xs)
                             .accessibilityAddTraits(.isHeader)

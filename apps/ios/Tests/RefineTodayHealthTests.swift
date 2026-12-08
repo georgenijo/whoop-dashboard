@@ -72,17 +72,6 @@ final class RefineTodayHealthTests: XCTestCase {
         XCTAssertTrue(same.contains(":"))
     }
 
-    func testRecordItemsKeepOnlyPresentRecords() {
-        let prs = DashboardPayload.PRs(
-            bestHrv: .init(value: 78.4, date: "2026-08-03"), lowestRhr: nil,
-            recoveryStreak: .init(count: 1, startDate: "2026-11-09", endDate: "2026-11-09"),
-            sleepPerfStreak: nil, loggingStreak: nil)
-        let items = DashboardView.recordItems(prs)
-        XCTAssertEqual(items.map(\.id), ["hrv", "rec"])
-        XCTAssertEqual(items[0].value, 78)
-        XCTAssertEqual(items[1].unit, "day")
-    }
-
     func testBaselineText() {
         let text = RecoveryHeroView.baselineText(score: 48, baseline: 61.2)
         XCTAssertEqual(text.delta, "−13")

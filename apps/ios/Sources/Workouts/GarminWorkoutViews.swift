@@ -46,7 +46,6 @@ private struct GarminCardHeader: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
                 .font(Theme.FontStyle.sans(10, weight: .semibold))
-                .tracking(0.7)
                 .foregroundStyle(Theme.Palette.fg2)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
@@ -286,9 +285,8 @@ struct GarminRunMetricsSection: View {
 
     private func metric(_ item: GarminFormat.MetricItem) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(item.label.uppercased())
+            Text(item.label)
                 .font(Theme.FontStyle.sans(9, weight: .semibold))
-                .tracking(0.4)
                 .foregroundStyle(Theme.Palette.fg3)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(item.value)
