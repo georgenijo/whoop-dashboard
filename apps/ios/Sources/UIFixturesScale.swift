@@ -207,7 +207,7 @@ enum ScaleFixtures {
                 "year": 2026, "sessions": yearWorkouts.count,
                 "duration_sec": yearWorkouts.map(\.durationSec).reduce(0, +),
                 "run_distance_m": yearWorkouts.filter { $0.sport == "running" }.compactMap(\.distanceM).reduce(0, +),
-                "sports": sportCounts.sorted { $0.value > $1.value }.map { ["sport": $0.key, "sessions": $0.value] },
+                "sports": sportCounts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { ["sport": $0.key, "sessions": $0.value] },
                 "previous_year_sessions": workouts.filter { $0.date.hasPrefix("2025") }.count,
             ] as [String: Any],
             "next_before": next,
