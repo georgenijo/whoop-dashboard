@@ -1033,3 +1033,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/ios/Sources/Telemetry/`, `apps/web/src/app/api/log/client/route.ts`
+
+---
+
+## 2026-12-08: The device-check list becomes XCUITests; the wide poses run on an iPad simulator
+
+**Decision:** The behaviours that were left to be tried on a Duo (folded Activity lenses, graph scrub on Today and Activity, the landscape run page's back swipe, the Coach composer and Plans day labels against the tab bar, Settings' Back) are `DeviceChecksUITests` in the `CoachUI` scheme. They use richer synthetic data behind `-COACH_UI_DEVICE_CHECKS 1` (`DeviceCheckFixtures`: a month of recovery, eight weeks of sessions, a run with an invented route, a week of recovery for Plans), answered after 250 ms like a network. XCUITest cannot read the screen while its own finger is down, so the scrub readout and the route plate note what they showed to a DEBUG-only `UIProbe` and the test reads the notes after the gesture. With fixtures on, `Landform` also exposes the ground, the readout and the day labels to the accessibility tree; the shipped tree is unchanged. A simulator shows one display: the Duo simulator is the cover display only (the folded pose, with a trailing rail), so the wide landscape and portrait poses run on an iPad simulator (regular width, no real hinge, a top tab bar), and a compact iPhone's bottom tab bar is skipped for the checks about the rail.
+
+**Rationale:** A check that needs the Duo's inner display (its real hinge, the rail beside it) cannot be automated on a simulator; those stay on the list for a person. What can be automated shrinks the list to what only a person can judge (haptics, blur). Instant answers are unlike a network, so the device-check fixtures answer after 250 ms. Running these tests found a real bug: Plans stayed blank when a load finished before the screen had first appeared (a scene or sync reload at launch); `PlansView` now ignores those reloads until it has appeared.
+
+**Status:** active
+
+**References:** `apps/ios/UITests/DeviceChecksUITests.swift`, `apps/ios/Sources/DeviceCheckFixtures.swift`, `apps/ios/Sources/Shared/Landform.swift`

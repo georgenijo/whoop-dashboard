@@ -46,6 +46,9 @@ struct RootView: View {
         .overlay(alignment: .topLeading) {
             if UIFixtures.isOn { MainThreadStallLabel() }
         }
+        .overlay(alignment: .topTrailing) {
+            if UIFixtures.isOn { UIProbeLabel() }
+        }
         #endif
         .environment(\.appNavigation, navigation)
         .tint(Theme.Palette.accent)

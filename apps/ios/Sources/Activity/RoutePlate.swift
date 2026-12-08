@@ -115,6 +115,11 @@ struct RoutePlate: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
+        #if DEBUG
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            UIProbe.shared.record("plate", String(format: "x=%.1f w=%.1f", frame.minX, frame.width))
+        }
+        #endif
     }
 
     private var accessibilitySummary: String {
