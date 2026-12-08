@@ -1,0 +1,202 @@
+#if DEBUG
+import Foundation
+import SwiftUI
+
+/// Offline, synthetic API for the UI tests. Launch with `-COACH_UI_FIXTURES 1`
+/// (together with `-COACH_DEBUG_TOKEN <anything>` to skip sign-in) and every
+/// `APIClient` request is answered in-process, so a test drives the real
+/// screens without a server, a network or anyone's data. DEBUG only.
+///
+/// Nothing here is a real person's data: the names, dates and numbers are
+/// made up, and there is no location.
+enum UIFixtures {
+    static var isOn: Bool {
+        ProcessInfo.processInfo.environment["COACH_UI_FIXTURES"] == "1"
+            || UserDefaults.standard.string(forKey: "COACH_UI_FIXTURES") == "1"
+    }
+
+    /// The session `APIClient` should use: stubbed when fixtures are on.
+    static var session: URLSession {
+        guard isOn else { return .shared }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    /// The JSON body for a request path, or nil for "no such route" (404).
+    static func body(for path: String) -> String? {
+        switch path {
+        case "/api/ios/dashboard": return dashboard
+        case "/api/ios/activity": return activity
+        case "/api/threads": return threads
+        case "/api/plans": return #"{"plans":[],"recovery":null}"#
+        case "/api/feature-flags": return #"{"flags":[]}"#
+        case "/api/settings": return #"{"system_prompt":"","distance_unit":"mi","distance_unit_set":true}"#
+        default:
+            if path.hasPrefix("/api/threads/") { return threadDetail }
+            return nil
+        }
+    }
+
+    // MARK: Payloads
+
+    private static let dashboard = """
+    {
+      "data_date": "2026-12-07",
+      "is_fallback": false,
+      "recovery_hero": {"score": 71, "hrv_ms": 64.2, "rhr_bpm": 52, "updated_at": "2026-12-07T07:30:00Z"},
+      "ai_insight": {"text": "A steady week. Keep the easy days easy.", "created_at": "2026-12-07T07:35:00Z", "is_stale": false},
+      "insight_refreshing": false,
+      "kpi": [],
+      "prs": {},
+      "recovery_trend": [
+        {"date": "2026-12-01", "raw": 58, "ma7": 60, "ma30": 62},
+        {"date": "2026-12-02", "raw": 66, "ma7": 61, "ma30": 62},
+        {"date": "2026-12-03", "raw": 72, "ma7": 63, "ma30": 62},
+        {"date": "2026-12-04", "raw": 49, "ma7": 61, "ma30": 62},
+        {"date": "2026-12-05", "raw": 63, "ma7": 62, "ma30": 62},
+        {"date": "2026-12-06", "raw": 69, "ma7": 63, "ma30": 62},
+        {"date": "2026-12-07", "raw": 71, "ma7": 64, "ma30": 62}
+      ],
+      "today": {"date": "2026-12-07", "workouts": []}
+    }
+    """
+
+    private static let activity = """
+    {
+      "today": "2026-12-07",
+      "weeks": [
+        {"start": "2026-12-07", "end": "2026-12-13", "is_current": true, "sessions": [],
+         "totals": {"sessions": 0, "duration_sec": 0, "run_distance_m": 0}},
+        {"start": "2026-11-30", "end": "2026-12-06", "is_current": false,
+         "sessions": [
+           {"id": "run-a", "date": "2026-12-06", "sport": "running", "duration_sec": 4260, "distance_m": 8369, "strain": 16.4},
+           {"id": "soc-a", "date": "2026-12-06", "sport": "soccer", "duration_sec": 3780, "strain": 12.1},
+           {"id": "run-b", "date": "2026-12-03", "sport": "running", "duration_sec": 3600, "distance_m": 7080, "strain": 14.0},
+           {"id": "walk-a", "date": "2026-12-01", "sport": "walking", "duration_sec": 2280, "strain": 4.6}
+         ],
+         "totals": {"sessions": 4, "duration_sec": 13920, "run_distance_m": 15449},
+         "recovery_avg": 64.2, "sleep_avg_hours": 6.9},
+        {"start": "2026-11-23", "end": "2026-11-29", "is_current": false,
+         "sessions": [
+           {"id": "run-c", "date": "2026-11-28", "sport": "running", "duration_sec": 2400, "distance_m": 5000, "strain": 11.0},
+           {"id": "walk-b", "date": "2026-11-26", "sport": "walking", "duration_sec": 1800, "strain": 3.0}
+         ],
+         "totals": {"sessions": 2, "duration_sec": 4200, "run_distance_m": 5000},
+         "recovery_avg": 58.0, "sleep_avg_hours": 6.4}
+      ],
+      "run_distance_by_week": [
+        {"start": "2026-09-21", "distance_m": 0}, {"start": "2026-09-28", "distance_m": 3200},
+        {"start": "2026-10-05", "distance_m": 5100}, {"start": "2026-10-12", "distance_m": 6400},
+        {"start": "2026-10-19", "distance_m": 9800}, {"start": "2026-10-26", "distance_m": 11200},
+        {"start": "2026-11-02", "distance_m": 8000}, {"start": "2026-11-09", "distance_m": 7000},
+        {"start": "2026-11-16", "distance_m": 9000}, {"start": "2026-11-23", "distance_m": 5000},
+        {"start": "2026-11-30", "distance_m": 15449}, {"start": "2026-12-07", "distance_m": 0}
+      ],
+      "records": {
+        "longest_run": {"workout_id": "run-a", "date": "2026-12-06", "distance_m": 8369, "previous_best_m": 8000},
+        "biggest_run_week": {"start": "2026-11-30", "distance_m": 15449, "previous_best_m": 11200}
+      },
+      "year": {"year": 2026, "sessions": 90, "duration_sec": 250000, "run_distance_m": 180000,
+               "sports": [{"sport": "walking", "sessions": 40}, {"sport": "running", "sessions": 30}],
+               "previous_year_sessions": 70},
+      "next_before": null
+    }
+    """
+
+    private static let threads = """
+    [
+      {"id": 1, "title": "Easy week plan", "updated_at": "2026-12-07T08:00:00Z", "message_count": 4, "last_preview": "Keep the long run easy."},
+      {"id": 2, "title": "Sleep and recovery", "updated_at": "2026-12-05T20:10:00Z", "message_count": 2, "last_preview": "Aim for a steady bedtime."}
+    ]
+    """
+
+    private static let threadDetail = """
+    {
+      "thread": {"id": 1, "title": "Easy week plan"},
+      "messages": [
+        {"id": 1, "role": "user", "content": "Plan an easy week.", "created_at": "2026-12-07T07:50:00Z"},
+        {"id": 2, "role": "assistant", "created_at": "2026-12-07T07:51:00Z",
+         "content": "Keep three runs **easy**:\\n\\n- Tuesday, 40 min\\n- Thursday, 40 min\\n- Sunday, a longer one\\n\\nSleep is the lever this week."}
+      ]
+    }
+    """
+}
+
+/// Measures how long the main thread goes without answering, so a UI test can
+/// assert that a tab switch never holds it (a held main thread is what leaves
+/// the tab bar's selection bubble stuck mid-animation). A helper thread posts
+/// a block to the main queue every 20 ms and records how late it ran.
+final class MainThreadStallProbe: @unchecked Sendable {
+    static let shared = MainThreadStallProbe()
+    private let lock = NSLock()
+    private var stalls: [(at: CFAbsoluteTime, ms: Int)] = []
+    private var started = false
+
+    func start() {
+        lock.lock(); defer { lock.unlock() }
+        guard !started else { return }
+        started = true
+        let thread = Thread { [weak self] in
+            while let self {
+                let sent = CFAbsoluteTimeGetCurrent()
+                let done = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { done.signal() }
+                done.wait()
+                let late = Int((CFAbsoluteTimeGetCurrent() - sent) * 1000)
+                if late >= 50 { self.record(late) }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    private func record(_ ms: Int) {
+        lock.lock(); defer { lock.unlock() }
+        stalls.append((CFAbsoluteTimeGetCurrent(), ms))
+    }
+
+    /// "worst=<ms> n=<stalls over 100 ms>" over the last `seconds`.
+    func summary(last seconds: Double = 4) -> String {
+        lock.lock(); defer { lock.unlock() }
+        let since = CFAbsoluteTimeGetCurrent() - seconds
+        let recent = stalls.filter { $0.at >= since }
+        return "worst=\(recent.map(\.ms).max() ?? 0) n=\(recent.filter { $0.ms >= 100 }.count)"
+    }
+}
+
+/// A one-point label the UI tests read (`ui-stall`); present only with fixtures on.
+struct MainThreadStallLabel: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            Text(MainThreadStallProbe.shared.summary())
+                .font(.system(size: 1))
+                .foregroundStyle(.clear)
+                .accessibilityIdentifier("ui-stall")
+                .allowsHitTesting(false)
+        }
+        .onAppear { MainThreadStallProbe.shared.start() }
+    }
+}
+
+/// Answers `APIClient` requests from `UIFixtures`, instantly and in-process.
+final class FixtureProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let path = request.url?.path ?? ""
+        let body = UIFixtures.body(for: path)
+        let response = HTTPURLResponse(
+            url: request.url ?? URL(string: "https://fixture.invalid")!,
+            statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+#endif

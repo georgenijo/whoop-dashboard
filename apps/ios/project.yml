@@ -25,6 +25,20 @@ schemes:
     archive:
       config: Release
 
+  # UI tests drive the real app through XCUITest against the in-process
+  # fixtures (`-COACH_UI_FIXTURES 1`). Kept out of the `Coach` scheme so the
+  # Xcode Cloud Verify run stays unit tests only:
+  #   xcodebuild test -scheme CoachUI -destination 'id=<simulator>'
+  CoachUI:
+    build:
+      targets:
+        Coach: all
+        CoachUITests: [test]
+    test:
+      targets:
+        - CoachUITests
+      config: Debug
+
 settings:
   base:
     SWIFT_VERSION: "5.9"
@@ -98,6 +112,19 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.georgenijo.coach.tests
+        DEVELOPMENT_TEAM: P2U3P8B923
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+  CoachUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Coach
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.georgenijo.coach.uitests
         DEVELOPMENT_TEAM: P2U3P8B923
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES

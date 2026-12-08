@@ -25,6 +25,7 @@ struct ThreadListView: View {
     @State private var titleRefreshTask: Task<Void, Never>?
     @State private var threads: [ChatThread] = []
     @State private var phase: Phase = .loading
+    @State private var lastLoaded: Date?
     @State private var query = ""
 
     enum Phase {
@@ -95,6 +96,9 @@ struct ThreadListView: View {
             if let previewThreads {
                 threads = previewThreads
                 phase = .loaded
+            } else if let lastLoaded, case .loaded = phase, Date().timeIntervalSince(lastLoaded) < 60 {
+                // Back on the tab a moment later: the list is current (new and
+                // renamed threads announce themselves), so don't refetch it.
             } else {
                 await load()
             }
@@ -287,6 +291,7 @@ struct ThreadListView: View {
         do {
             threads = try await ChatService(api: api).listThreads()
             phase = .loaded
+            lastLoaded = Date()
         } catch is CancellationError {
             return
         } catch APIError.unauthorized {

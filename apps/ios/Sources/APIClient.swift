@@ -221,10 +221,12 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            ClientLogger.shared.error(
-                "api_failure",
-                details: ["endpoint": path, "error": String(describing: error)]
-            )
+            if !APIError.isCancellation(error) {
+                ClientLogger.shared.error(
+                    "api_failure",
+                    details: ["endpoint": path, "error": String(describing: error)]
+                )
+            }
             throw APIError.network(error)
         }
 
@@ -256,10 +258,12 @@ final class APIClient {
         do {
             (bytes, response) = try await session.bytes(for: request)
         } catch {
-            ClientLogger.shared.error(
-                "api_failure",
-                details: ["endpoint": path, "error": String(describing: error)]
-            )
+            if !APIError.isCancellation(error) {
+                ClientLogger.shared.error(
+                    "api_failure",
+                    details: ["endpoint": path, "error": String(describing: error)]
+                )
+            }
             throw APIError.network(error)
         }
 
@@ -339,7 +343,8 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            if path != "/api/log/client" {
+            // A cancelled request (a tab switch ended its task) is not a failure.
+            if path != "/api/log/client", !APIError.isCancellation(error) {
                 ClientLogger.shared.error(
                     "api_failure",
                     details: ["endpoint": path, "error": String(describing: error)]
