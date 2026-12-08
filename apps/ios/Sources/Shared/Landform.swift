@@ -133,13 +133,17 @@ struct Landform: View {
                             .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                     }
                 }
-                if let scrub, let unit = active ?? lastShown,
-                   let reading = scrub.readings.readings.first(where: { $0.unit == unit }) {
-                    scrubReadout(reading, days: scrub.readings.days, in: shape)
+                let dot = dotPoint(in: shape)
+                if scrub != nil {
+                    let height = max(0, shape.layout.size.height - dot.y)
+                    Rectangle()
+                        .fill(Theme.Palette.ink2)
+                        .frame(width: 1, height: height)
+                        .position(x: dot.x, y: dot.y + height / 2)
+                        .animation(scrubAnimation(0.1, release: 0.25), value: active)
                         .opacity(active == nil ? 0 : 1)
                         .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                 }
-                let dot = dotPoint(in: shape)
                 if showsDot {
                     Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
                         .position(dot)
@@ -149,6 +153,12 @@ struct Landform: View {
                         .position(dot)
                         .opacity(drawn ? 1 : 0)
                         .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                }
+                if let scrub, let unit = active ?? lastShown,
+                   let reading = scrub.readings.readings.first(where: { $0.unit == unit }) {
+                    scrubReadout(reading, days: scrub.readings.days, in: shape)
+                        .opacity(active == nil ? 0 : 1)
+                        .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                 }
                 if let startLabel {
                     label(startLabel, color: fill.labelColor, trailing: false,
@@ -217,39 +227,30 @@ struct Landform: View {
     }
 
     /// The reading as one line of type on the canvas just above the ridge near the finger,
-    /// centered on the finger's unit but kept between the text edges, with a
-    /// hairline running down from the selected ridge point through the ground.
+    /// centered on the finger's unit but kept between the text edges.
     private func scrubReadout(_ reading: LandformReadings.Reading, days: Int, in shape: LandformShape) -> some View {
-        let point = shape.ridgePoint(atUnit: reading.unit, of: days)
-        let x = point.x
+        let x = LandformReadings.x(ofUnit: reading.unit, days: days, layout: shape.layout)
         // The ridge's highest point within the readout's reach of the finger.
         let top = stride(from: x - 110, through: x + 110, by: 10)
             .map { shape.ridgeY(at: min(max($0, 0), shape.layout.size.width)) }.min() ?? shape.layout.size.height / 2
-        return ZStack(alignment: .topLeading) {
-            ScrubReadoutLayout(centerX: x, leading: leadingEdge, trailing: trailingEdge, bottom: top - 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text(reading.figure)
-                            .typeRole(.rowFigure)
-                            .foregroundStyle(Theme.Palette.ink)
-                        if let unit = reading.unitText {
-                            Text(unit)
-                                .typeRole(.rowUnit)
-                                .foregroundStyle(Theme.Palette.ink2)
-                        }
+        return ScrubReadoutLayout(centerX: x, leading: leadingEdge, trailing: trailingEdge, bottom: top - 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(reading.figure)
+                        .typeRole(.rowFigure)
+                        .foregroundStyle(Theme.Palette.ink)
+                    if let unit = reading.unitText {
+                        Text(unit)
+                            .typeRole(.rowUnit)
+                            .foregroundStyle(Theme.Palette.ink2)
                     }
-                    Text(reading.title)
-                        .typeRole(.chartLabel)
-                        .foregroundStyle(Theme.Palette.ink2)
                 }
-                .lineLimit(1)
-                .fixedSize()
+                Text(reading.title)
+                    .typeRole(.chartLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
             }
-            Path { path in
-                path.move(to: point)
-                path.addLine(to: CGPoint(x: x, y: shape.layout.size.height))
-            }
-            .stroke(Theme.Palette.ink2, lineWidth: 1)
+            .lineLimit(1)
+            .fixedSize()
         }
         .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
     }
