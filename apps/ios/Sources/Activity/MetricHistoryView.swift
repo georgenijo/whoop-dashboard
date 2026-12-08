@@ -24,8 +24,9 @@ struct MetricHistoryScreen: View {
 
     private func landform(size: CGSize) -> some View {
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
+        let sigma = model.days <= 30 ? LandformShape.Sigma.metricMonth : LandformShape.Sigma.quarter
         let shape = LandformShape.make(samples: model.samples, days: model.days, average: model.average,
-                                       layout: .pane(pane, frame: frame))
+                                       layout: .pane(pane, frame: frame), sigma: sigma)
         return Landform(shape: shape, fill: model.fill, averageLabel: model.averageLabel,
                         startLabel: model.startLabel, endLabel: model.endLabel,
                         leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
@@ -84,7 +85,7 @@ struct MetricHistoryScreen: View {
                     VStack(alignment: .leading, spacing: 0) { vitalRows }
                         .frame(width: widthOne, alignment: .topLeading)
                 }
-                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + 168)))
+                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + 112)))
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.top, pane.titleTop)
@@ -143,7 +144,7 @@ struct MetricHistoryScreen: View {
     }
 
     private var heroFigure: some View {
-        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.heroFigureSize)
+        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.activityHeroSize)
     }
 
     private var heroCaption: some View {

@@ -68,6 +68,11 @@ final class ActivityLogTests: XCTestCase {
         }
         XCTAssertEqual(range("2026-11-23", "2026-11-29"), "November 23 to 29")
         XCTAssertEqual(range("2026-11-30", "2026-12-06"), "November 30 to December 6")
+        func short(_ a: String, _ b: String) -> String {
+            CalendarDay.weekRange(start: CalendarDay(key: a)!, end: CalendarDay(key: b)!, locale: en, abbreviated: true)
+        }
+        XCTAssertEqual(short("2026-11-23", "2026-11-29"), "Nov 23 to 29")
+        XCTAssertEqual(short("2026-11-30", "2026-12-06"), "Nov 30 to Dec 6")
     }
 
     // MARK: The hero
@@ -154,6 +159,8 @@ final class ActivityLogTests: XCTestCase {
         let runs = try XCTUnwrap(build(lens: .runs).heroRows.first { $0.openId == "run-long" })
         XCTAssertEqual(runs.label, "6.80 mi")
         XCTAssertEqual(runs.labelSuffix, "Longest run yet")
+        XCTAssertFalse(runs.accentsLabel, "In the Runs lens only the suffix is coloured")
+        XCTAssertTrue(try XCTUnwrap(build().heroRows.first { $0.openId == "run-a" }).accentsLabel)
     }
 
     func testSeveralSessionsOfOneSportOnOneDayCollapse() throws {

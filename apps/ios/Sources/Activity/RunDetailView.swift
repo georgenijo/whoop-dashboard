@@ -52,7 +52,7 @@ struct RunDetailView: View {
     }
 
     private static func fetchActivity(api: APIClient, needed: Bool) async -> ActivityPayload? {
-        needed ? (try? await ActivityService(api: api).load(weeks: 1)) : nil
+        needed ? (try? await ActivityService(api: api).load(weeks: 12)) : nil
     }
 
     private static func fetchUnit(api: APIClient, needed: Bool) async -> String? {
@@ -68,7 +68,8 @@ struct RunDetailView: View {
         async let detail = WorkoutDetailService(api: api).load(id: id)
         // Everything but the workout is optional: a miss only drops a sentence.
         async let strain = try? StrainService(api: api).load(range: .d90)
-        async let activity = Self.fetchActivity(api: api, needed: store == nil)
+        // Twelve weeks, for the ground of a session with no heart-rate series.
+        async let activity = Self.fetchActivity(api: api, needed: true)
         async let unitSetting = Self.fetchUnit(api: api, needed: store == nil)
         do {
             let workout = try await detail
@@ -81,6 +82,7 @@ struct RunDetailView: View {
             let dayStrain = strainPayload?.strainTrend.first { $0.date == workout.date }?.raw
             let context = RunDetailBuilder.Context(
                 units: units, locale: .current, records: records, today: todayKey.flatMap(CalendarDay.init(key:)),
+                weeks: page?.weeks ?? store?.weeks ?? [], runDistanceByWeek: page?.runDistanceByWeek ?? store?.runDistanceByWeek ?? [],
                 dayStrain: dayStrain)
             phase = .loaded(RunDetailBuilder.build(workout, context: context))
         } catch APIError.unauthorized {

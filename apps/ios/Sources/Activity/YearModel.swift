@@ -26,26 +26,22 @@ struct YearModel: Equatable {
     }
 
     var hero: Hero
+    /// The year's records, with their dates. Year-scoped only: the vitals
+    /// bests (best recovery, highest HRV, lowest resting heart rate) are left
+    /// off because no endpoint has them for the whole year.
     var records: [Row]
-    /// Vitals bests, set apart under the records.
-    var vitals: [Row]
     var samples: [LandformShape.Sample]
     var weeks: Int
     var average: Double?
     var averageLabel: String?
     var months: [MonthMark]
+    /// The newest week is still in progress: the ground ramps to it.
+    var partialLast = false
 }
 
 enum YearBuilder {
-    /// Best days from the recovery history, written for the vitals rows.
-    struct Vitals: Equatable {
-        var bestRecovery: MetricPoint?
-        var highestHrv: MetricPoint?
-        var lowestRhr: MetricPoint?
-    }
-
     static func build(year: ActivityPayload.Year, records: ActivityPayload.Records, weeks: [ActivityPayload.Week],
-                      statsRecords: [StatsPayload.Record], vitals: Vitals?, units: ActivityUnits,
+                      statsRecords: [StatsPayload.Record], units: ActivityUnits,
                       today: CalendarDay, locale: Locale = Locale(identifier: "en_US")) -> YearModel {
         // Hero.
         let hours = Int((year.durationSec / 3600).rounded())
@@ -65,27 +61,11 @@ enum YearBuilder {
         if let week = records.biggestRunWeek, let start = CalendarDay(key: week.start) {
             rows.append(.init(id: "biggest-week", figure: units.distanceText(meters: week.distanceM, fractionDigits: 1),
                               unit: units.distanceLabel, label: "Biggest running week",
-                              note: CalendarDay.weekRange(start: start, end: start.adding(days: 6), locale: locale)))
+                              note: CalendarDay.weekRange(start: start, end: start.adding(days: 6), locale: locale, abbreviated: true)))
         }
         if let strain = statsRecords.first(where: { $0.key == "highest_strain" }), strain.valueDisplay != "—" {
             rows.append(.init(id: "hardest", figure: strain.valueDisplay, unit: nil, label: "Hardest day, by strain",
                               note: strain.meta))
-        }
-
-        var vitalRows: [YearModel.Row] = []
-        if let v = vitals {
-            if let p = v.bestRecovery {
-                vitalRows.append(.init(id: "best-recovery", figure: String(Int(p.value.rounded())), unit: "%",
-                                       label: "Best recovery, 90 days", note: p.day.weekdayMonthDay(locale)))
-            }
-            if let p = v.highestHrv {
-                vitalRows.append(.init(id: "top-hrv", figure: String(Int(p.value.rounded())), unit: "ms",
-                                       label: "Highest heart rate variability, 90 days", note: p.day.weekdayMonthDay(locale)))
-            }
-            if let p = v.lowestRhr {
-                vitalRows.append(.init(id: "low-rhr", figure: String(Int(p.value.rounded())), unit: "bpm",
-                                       label: "Lowest resting heart rate, 90 days", note: p.day.weekdayMonthDay(locale)))
-            }
         }
 
         // Ground: sessions per week, oldest first, from the week that holds January 1.
@@ -107,9 +87,9 @@ enum YearBuilder {
                 months.append(.init(letter: String(day.format("MMM", locale: locale).prefix(1)), weekPosition: offset))
             }
         }
-        return YearModel(hero: hero, records: rows, vitals: vitalRows, samples: samples, weeks: inYear.count,
+        return YearModel(hero: hero, records: rows, samples: samples, weeks: inYear.count,
                          average: average, averageLabel: average.map { "Average \(Int($0.rounded())) a week" },
-                         months: months)
+                         months: months, partialLast: inYear.last?.isCurrent ?? false)
     }
 
     /// "129 walks, 39 weightlifting sessions, 34 soccer sessions, 22 runs and 37 others."

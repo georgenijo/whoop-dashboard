@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The hero figure of a screen: a big rounded number with its unit at 42% of
-/// the size in `ink2`, on the first baseline. The line box is exactly one em
-/// tall, as the design specifies.
+/// the size in `ink2`, on the first baseline. The glyphs are never scaled to
+/// fit; the frame is one em tall for layout only, and the digits overflow it
+/// into the room the page leaves around them.
 struct HeroFigureView: View {
     let figure: String
     var unit: String?
@@ -14,11 +15,13 @@ struct HeroFigureView: View {
                 .typeRole(.heroFigure(size: size))
                 .foregroundStyle(Theme.Palette.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .fixedSize()
             if let unit {
                 Text(unit)
                     .typeRole(.heroFigure(size: size * 0.42))
                     .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.leading, size * 0.04)
             }
         }

@@ -67,12 +67,15 @@ final class ActivityRenderTests: XCTestCase {
         .background(Theme.Palette.canvas)
     }
 
-    private func run(_ pose: Pose, route: Bool = true, garmin: Bool = true, longest: Bool = false, map: Bool = false,
-                     units: ActivityUnits = ActivityFixtures.units) throws -> some View {
-        let workout = try ActivityFixtures.workout(route: route, garmin: garmin, id: longest ? "run-long" : "run-a",
-                                                   distanceM: longest ? 10_940 : 8_369)
+    private func run(_ pose: Pose, route: Bool = true, onLand: Bool = false, garmin: Bool = true, longest: Bool = false,
+                     map: Bool = false, sport: String = "running", units: ActivityUnits = ActivityFixtures.units) throws -> some View {
+        let workout = try ActivityFixtures.workout(
+            route: route, onLand: onLand, garmin: garmin, sport: sport, id: longest ? "run-long" : "run-a",
+            distanceM: sport == "running" ? (longest ? 10_940 : 8_369) : nil)
+        let payload = ActivityFixtures.payload()
         let model = RunDetailBuilder.build(workout, context: .init(
-            units: units, locale: en, records: ActivityFixtures.payload().records, today: today, dayStrain: 20.5))
+            units: units, locale: en, records: payload.records, today: today, weeks: payload.weeks,
+            runDistanceByWeek: payload.runDistanceByWeek, dayStrain: 20.5))
         return GeometryReader { viewport in
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             RunDetailScreen(model: model, pane: pane, usesMap: map)
@@ -114,11 +117,8 @@ final class ActivityRenderTests: XCTestCase {
         let stats = (try? JSONDecoder().decode(
             [StatsPayload.Record].self,
             from: Data(#"[{"key":"highest_strain","label":"Highest strain","value_display":"19.8","meta":"Saturday, March 14"}]"#.utf8))) ?? []
-        let vitals = YearBuilder.Vitals(bestRecovery: MetricPoint(day: today.adding(days: -26), value: 97),
-                                        highestHrv: MetricPoint(day: today.adding(days: -41), value: 119),
-                                        lowestRhr: MetricPoint(day: today.adding(days: -12), value: 49))
         let model = YearBuilder.build(year: payload.year, records: payload.records, weeks: weeks, statsRecords: stats,
-                                      vitals: vitals, units: ActivityFixtures.units, today: today, locale: en)
+                                      units: ActivityFixtures.units, today: today, locale: en)
         return GeometryReader { viewport in
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             YearScreen(model: model, pane: pane)
@@ -190,38 +190,58 @@ final class ActivityRenderTests: XCTestCase {
         busy = ActivityPayload(today: busy.today, weeks: [thisWeek] + busy.weeks.dropFirst(), runDistanceByWeek: busy.runDistanceByWeek,
                                records: busy.records, year: busy.year, nextBefore: busy.nextBefore)
         try render(log(land, payload: busy), pose: land, dark: false, name: "log-thisweek-land")
+        try render(log(outer, payload: busy), pose: outer, dark: false, name: "log-thisweek-outer")
+        try render(log(land, lens: .runs), pose: land, dark: true, name: "log-runs-land-dark")
+        try render(log(outer, lens: .runs), pose: outer, dark: false, name: "log-runs-outer")
+        try render(log(port, lens: .runs), pose: port, dark: false, name: "log-runs-port")
+        try render(log(land, lens: .walks), pose: land, dark: false, name: "log-walks-land")
     }
 
     func testRenderRun() throws {
         _ = try outputDirectory()
         for pose in [land, port, outer] {
             for dark in [false, true] {
-                try render(try run(pose), pose: pose, dark: dark, name: "run-\(pose.name)\(dark ? "-dark" : "")")
+                let suffix = "\(pose.name)\(dark ? "-dark" : "")"
+                // A route on the plain plate (the open-ocean loop).
+                try render(try run(pose), pose: pose, dark: dark, name: "run-\(suffix)")
+                try render(try run(pose, longest: true), pose: pose, dark: dark, name: "longest-\(suffix)")
+                // No route: Garmin's heart-rate curve is the ground.
+                try render(try run(pose, route: false), pose: pose, dark: dark, name: "run-noroute-\(suffix)")
+                // Whoop only: no series, so the sport's 12 weeks are the ground.
+                try render(try run(pose, route: false, garmin: false), pose: pose, dark: dark, name: "run-whoop-\(suffix)")
+                try render(try run(pose, route: false, garmin: false, sport: "soccer"), pose: pose, dark: dark,
+                           name: "run-soccer-\(suffix)")
             }
         }
         try render(try run(outer), pose: outer, dark: false, scrollTo: 520, name: "run-outer-scrolled")
-        try render(try run(land, longest: true), pose: land, dark: false, name: "longest-land")
-        try render(try run(outer, longest: true), pose: outer, dark: false, name: "longest-outer")
-        // No route: the page has no plate.
-        try render(try run(land, route: false), pose: land, dark: false, name: "run-noroute-land")
-        try render(try run(outer, route: false), pose: outer, dark: false, name: "run-noroute-outer")
-        try render(try run(land, route: false, garmin: false), pose: land, dark: false, name: "run-whoop-land")
+        try render(try run(outer, route: false), pose: outer, dark: false, scrollTo: 520, name: "run-noroute-outer-scrolled")
         try render(try run(land, units: ActivityFixtures.kmUnits), pose: land, dark: false, name: "run-km-land")
-        // With the real map underneath (tiles may not load offline).
-        try render(try run(land, map: true), pose: land, dark: false, settle: 3, name: "run-map-land")
+    }
+
+    /// With the real map underneath, on a made-up loop over land (tiles need the network).
+    func testRenderRunOnMap() throws {
+        _ = try outputDirectory()
+        for pose in [land, port, outer] {
+            for dark in [false, true] {
+                try render(try run(pose, onLand: true, map: true), pose: pose, dark: dark, settle: 5,
+                           name: "run-map-\(pose.name)\(dark ? "-dark" : "")")
+            }
+        }
+        try render(try run(land, onLand: true, longest: true, map: true), pose: land, dark: false, settle: 5,
+                   name: "longest-map-land")
     }
 
     func testRenderMetricAndYear() throws {
         _ = try outputDirectory()
         for dark in [false, true] {
-            try render(metric(land, window: .d30), pose: land, dark: dark, name: "recovery-30-land\(dark ? "-dark" : "")")
+            let d = dark ? "-dark" : ""
+            for pose in [land, port, outer] {
+                try render(metric(pose, window: .d30), pose: pose, dark: dark, name: "recovery-30-\(pose.name)\(d)")
+                try render(metric(pose, window: .d90), pose: pose, dark: dark, name: "recovery-90-\(pose.name)\(d)")
+                try render(year(pose), pose: pose, dark: dark, name: "year-\(pose.name)\(d)")
+            }
         }
-        try render(metric(land, window: .d90), pose: land, dark: false, name: "recovery-90-land")
-        try render(metric(outer, window: .d30), pose: outer, dark: false, name: "recovery-30-outer")
-        try render(metric(outer, window: .d90), pose: outer, dark: false, name: "recovery-90-outer")
-        try render(metric(port, window: .d30), pose: port, dark: false, name: "recovery-30-port")
-        try render(year(land), pose: land, dark: false, name: "year-land")
-        try render(year(outer), pose: outer, dark: false, name: "year-outer")
-        try render(year(port), pose: port, dark: false, name: "year-port")
+        try render(year(outer), pose: outer, dark: false, scrollTo: 520, name: "year-outer-scrolled")
+        try render(metric(outer, window: .d30), pose: outer, dark: false, scrollTo: 520, name: "recovery-30-outer-scrolled")
     }
 }

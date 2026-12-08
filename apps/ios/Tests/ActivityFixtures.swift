@@ -2,7 +2,8 @@ import Foundation
 @testable import Coach
 
 /// Synthetic data for the Activity tests and renders. Nothing here is a real
-/// person's, place's or date's data: the route is a made-up loop in open ocean.
+/// person's, place's or date's data: the routes are made-up loops, one in open
+/// ocean and one over a generic inland area.
 enum ActivityFixtures {
     /// A Monday, with nothing logged yet.
     static let today = "2026-12-07"
@@ -52,14 +53,23 @@ enum ActivityFixtures {
 
     // MARK: A run with a route
 
-    /// A made-up loop of about 8 km, centred in open ocean.
-    static func loopRoute(count: Int = 360) -> [[Double]] {
-        (0..<count).map { i in
+    /// Where the made-up land loop is centred: a generic inland area, chosen
+    /// for having streets and labels under the route, and not anywhere a real
+    /// person runs.
+    static let landCenter = (lat: 38.9, lon: -95.2)
+
+    /// A made-up loop of about 8 km, centred in open ocean by default, or over
+    /// land with `center: landCenter`, where the map has street labels for the
+    /// title and the mile numbers to be set over.
+    static func loopRoute(count: Int = 360, center: (lat: Double, lon: Double) = (0.5, -150.0)) -> [[Double]] {
+        // A degree of longitude is shorter away from the equator.
+        let stretch = 1 / cos(center.lat * .pi / 180)
+        return (0..<count).map { i in
             let t = Double(i) / Double(count - 1)
             let angle = 2 * Double.pi * t
             let wobble = 1 + 0.22 * sin(3 * angle) + 0.1 * cos(5 * angle)
-            let lat = 0.5 + 0.013 * sin(angle) * wobble
-            let lon = -150.0 + 0.017 * (cos(angle) - 1) * wobble * (1 + 0.15 * sin(angle))
+            let lat = center.lat + 0.013 * sin(angle) * wobble
+            let lon = center.lon + 0.017 * stretch * (cos(angle) - 1) * wobble * (1 + 0.15 * sin(angle))
             return [lat, lon]
         }
     }
@@ -67,7 +77,7 @@ enum ActivityFixtures {
     /// Five full miles and a short last lap: 13:30-ish pace, easy out, harder in the middle.
     static let lapSeconds: [Double] = [815, 820, 790, 812, 870]
 
-    static func workout(route: Bool = true, garmin: Bool = true, whoopAvgHr: Int = 163, garminAvgHr: Double = 146,
+    static func workout(route: Bool = true, onLand: Bool = false, garmin: Bool = true, whoopAvgHr: Int = 163, garminAvgHr: Double = 146,
                         sport: String = "running", id: String = "run-a", distanceM: Double? = 8369) throws -> WorkoutDetail {
         var object: [String: Any] = [
             "id": id, "date": "2026-12-06", "sport": sport, "source": "whoop",
@@ -108,7 +118,7 @@ enum ActivityFixtures {
                 "series": ["step_sec": 5, "hr": hr, "dist": dist, "alt": alt],
                 "laps": laps,
             ]
-            if route { g["route"] = ["points": loopRoute()] }
+            if route { g["route"] = ["points": onLand ? loopRoute(center: landCenter) : loopRoute()] }
             object["garmin"] = g
         }
         return try JSONDecoder().decode(WorkoutDetail.self, from: JSONSerialization.data(withJSONObject: object))

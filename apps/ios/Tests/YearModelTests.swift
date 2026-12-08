@@ -24,7 +24,7 @@ final class YearModelTests: XCTestCase {
         let payload = ActivityFixtures.payload()
         let hardest = try records(#"[{"key":"highest_strain","label":"Highest strain","value_display":"19.8","meta":"Tue, Mar 3"}]"#)
         let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
-                                      weeks: weeksOfTheYear { $0 % 5 }, statsRecords: hardest, vitals: nil,
+                                      weeks: weeksOfTheYear { $0 % 5 }, statsRecords: hardest,
                                       units: ActivityFixtures.units, today: today, locale: en)
         XCTAssertEqual(model.hero.figure, "140")
         XCTAssertEqual(model.hero.lead, "Sessions in 2026.")
@@ -35,17 +35,16 @@ final class YearModelTests: XCTestCase {
         XCTAssertEqual(model.records[0].unit, "mi")
         XCTAssertEqual(model.records[0].note, "Monday, November 30")
         XCTAssertEqual(model.records[1].figure, "16.4")
-        XCTAssertEqual(model.records[1].note, "November 30 to December 6")
+        XCTAssertEqual(model.records[1].note, "Nov 30 to Dec 6", "One line, even in portrait")
         XCTAssertEqual(model.records[2].figure, "19.8")
         XCTAssertEqual(model.records[2].note, "Tue, Mar 3")
-        XCTAssertTrue(model.vitals.isEmpty)
     }
 
     func testUnsetStrainRecordIsLeftOut() throws {
         let payload = ActivityFixtures.payload()
         let none = try records(#"[{"key":"highest_strain","label":"Highest strain","value_display":"—","meta":null}]"#)
         let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records), weeks: [],
-                                      statsRecords: none, vitals: nil, units: ActivityFixtures.units, today: today, locale: en)
+                                      statsRecords: none, units: ActivityFixtures.units, today: today, locale: en)
         XCTAssertEqual(model.records.map(\.id), ["longest-run", "biggest-week"])
         XCTAssertTrue(model.samples.isEmpty)
         XCTAssertNil(model.average)
@@ -57,7 +56,7 @@ final class YearModelTests: XCTestCase {
         let payload = ActivityFixtures.payload()
         let weeks = weeksOfTheYear { $0 == 49 ? 1 : 4 }.reversed() as [ActivityPayload.Week]   // the feed is newest first
         let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records), weeks: weeks,
-                                      statsRecords: [], vitals: nil, units: ActivityFixtures.units, today: today, locale: en)
+                                      statsRecords: [], units: ActivityFixtures.units, today: today, locale: en)
         XCTAssertEqual(model.weeks, 50)
         XCTAssertEqual(model.samples.first?.day, 0, "Oldest first")
         XCTAssertEqual(model.samples.map(\.value).prefix(3).map { $0 }, [4, 4, 4])
@@ -73,36 +72,40 @@ final class YearModelTests: XCTestCase {
         let payload = ActivityFixtures.payload()
         let early = CalendarDay(key: "2026-03-15")!
         let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
-                                      weeks: Array(weeksOfTheYear { _ in 3 }.prefix(11)), statsRecords: [], vitals: nil,
+                                      weeks: Array(weeksOfTheYear { _ in 3 }.prefix(11)), statsRecords: [],
                                       units: ActivityFixtures.units, today: early, locale: en)
         XCTAssertEqual(model.months.map(\.letter), ["J", "F", "M"])
     }
 
-    func testVitalsBests() throws {
+    func testRecordsAreYearScopedAndOneLine() throws {
         let payload = ActivityFixtures.payload()
-        let vitals = YearBuilder.Vitals(
-            bestRecovery: MetricPoint(day: CalendarDay(key: "2026-11-12")!, value: 97.4),
-            highestHrv: MetricPoint(day: CalendarDay(key: "2026-10-30")!, value: 118.6),
-            lowestRhr: nil)
+        let hardest = try records(#"[{"key":"highest_strain","label":"Highest strain","value_display":"19.8","meta":"Tue, Mar 3"}]"#)
         let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records), weeks: [],
-                                      statsRecords: [], vitals: vitals, units: ActivityFixtures.units, today: today, locale: en)
-        XCTAssertEqual(model.vitals.map(\.label), ["Best recovery, 90 days", "Highest heart rate variability, 90 days"])
-        XCTAssertEqual(model.vitals.map(\.figure), ["97", "119"])
-        XCTAssertEqual(model.vitals.map(\.unit), ["%", "ms"])
-        XCTAssertEqual(model.vitals[0].note, "Thursday, November 12")
+                                      statsRecords: hardest, units: ActivityFixtures.units, today: today, locale: en)
+        // No 90-day vitals on a page about the year.
+        XCTAssertFalse(model.records.contains { $0.label.contains("90 days") })
+        XCTAssertTrue(model.records.allSatisfy { $0.label.count <= 24 })
+    }
+
+    func testTheWeekInProgressRampsInsteadOfDropping() throws {
+        let payload = ActivityFixtures.payload()
+        let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
+                                      weeks: weeksOfTheYear { _ in 3 }.reversed(), statsRecords: [],
+                                      units: ActivityFixtures.units, today: today, locale: en)
+        XCTAssertTrue(model.partialLast)
     }
 
     func testKilometresAndNoRunning() throws {
         let payload = ActivityFixtures.payload()
         let km = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records), weeks: [],
-                                   statsRecords: [], vitals: nil, units: ActivityFixtures.kmUnits, today: today, locale: en)
+                                   statsRecords: [], units: ActivityFixtures.kmUnits, today: today, locale: en)
         XCTAssertEqual(km.hero.rest, "111 hours, and 210.0 km of running.")
         XCTAssertEqual(km.records[0].figure, "10.94")
         XCTAssertEqual(km.records[0].unit, "km")
 
         let year = ActivityPayload.Year(year: 2026, sessions: 3, durationSec: 3600, runDistanceM: 0,
                                         sports: [.init(sport: "walking", sessions: 3)])
-        let walker = YearBuilder.build(year: year, records: .init(), weeks: [], statsRecords: [], vitals: nil,
+        let walker = YearBuilder.build(year: year, records: .init(), weeks: [], statsRecords: [],
                                        units: ActivityFixtures.units, today: today, locale: en)
         XCTAssertEqual(walker.hero.rest, "1 hour.")
         XCTAssertTrue(walker.records.isEmpty)

@@ -70,6 +70,16 @@ struct Landform: View {
     /// Text edges inside the frame.
     var leadingEdge: CGFloat
     var trailingEdge: CGFloat
+    /// Puts the dot on this unit of a window of this many units instead of on
+    /// the newest ("this session's week").
+    var mark: Mark?
+    /// False leaves the dot off (a marked week that is outside the window).
+    var showsDot = true
+
+    struct Mark: Equatable {
+        var unit: Int
+        var days: Int
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -96,12 +106,15 @@ struct Landform: View {
                         averageLabelView(averageLabel, lineY: y, area: area, in: shape)
                     }
                 }
-                Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
-                    .position(shape.nowPoint)
-                    .opacity(drawn ? 1 : 0)
-                Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14)
-                    .position(shape.nowPoint)
-                    .opacity(drawn ? 1 : 0)
+                let dot = mark.map { shape.ridgePoint(atUnit: $0.unit, of: $0.days) } ?? shape.nowPoint
+                if showsDot {
+                    Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
+                        .position(dot)
+                        .opacity(drawn ? 1 : 0)
+                    Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14)
+                        .position(dot)
+                        .opacity(drawn ? 1 : 0)
+                }
                 if let startLabel {
                     label(startLabel, color: fill.labelColor, trailing: false,
                           top: shape.layout.size.height - 45, in: shape)

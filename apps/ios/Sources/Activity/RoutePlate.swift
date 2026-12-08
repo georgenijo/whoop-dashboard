@@ -27,9 +27,20 @@ struct RoutePlateLayout: Equatable {
     var averageLabelAbove = false
     /// Show the plain ground instead of MapKit (snapshots and tests).
     var usesMap = true
+    /// The title sits on the plate: the map fades out under this rectangle
+    /// (plate coordinates), so its labels never run through the words.
+    var titleClear: CGRect?
+    /// The map fades into the ground over this many points at the top.
+    var topFade: CGFloat = 0
 
     static let rulerHeight: CGFloat = 56
     static let elevationBand: CGFloat = 22
+    /// The map fades into the ground over this many points at the bottom, so
+    /// it never ends on a hard edge.
+    static let bottomFade: CGFloat = 56
+    /// The route's casing and line, in points.
+    static let routeCasing: CGFloat = 8
+    static let routeLine: CGFloat = 4.5
 }
 
 /// The hero of a run, left page: MapKit, muted, under the route; the route
@@ -80,11 +91,16 @@ struct RoutePlate: View {
         if let projection = RouteProjection.fit(points: model.route, viewport: area, insets: layout.routeInsets) {
             ZStack(alignment: .topLeading) {
                 if layout.usesMap {
-                    MapUnder(projection: projection, segments: model.segments, route: model.route)
-                        .frame(width: area.width, height: area.height)
-                    Theme.Palette.ground.opacity(0.3).frame(width: area.width, height: area.height)
+                    // The map and its wash fade into the ground; the route is
+                    // drawn above both, in its own colours.
+                    ZStack(alignment: .topLeading) {
+                        MapUnder(projection: projection, textLeading: layout.textLeading)
+                            .frame(width: area.width, height: area.height)
+                        Theme.Palette.ground.opacity(0.3).frame(width: area.width, height: area.height)
+                    }
+                    .mask { fadeMask(size: area) }
                 }
-                RouteOverlay(model: model, projection: projection, drawsLine: !layout.usesMap)
+                RouteOverlay(model: model, projection: projection, layout: layout)
                     .frame(width: area.width, height: area.height)
             }
             .frame(width: area.width, height: area.height)
@@ -93,69 +109,108 @@ struct RoutePlate: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
     }
+
+    /// Opaque in the middle, clear at the bottom (and at the top, and under the title).
+    private func fadeMask(size: CGSize) -> some View {
+        let h = max(size.height, 1)
+        let top = min(layout.topFade / h, 0.4)
+        let bottom = min(RoutePlateLayout.bottomFade / h, 0.4)
+        return Rectangle()
+            .fill(LinearGradient(stops: [
+                .init(color: top > 0 ? .clear : .black, location: 0),
+                .init(color: .black, location: top),
+                .init(color: .black, location: 1 - bottom),
+                .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .topLeading) {
+                if let r = layout.titleClear {
+                    Rectangle().fill(Color.black)
+                        .frame(width: r.width, height: r.height)
+                        .blur(radius: 18)
+                        .offset(x: r.minX, y: r.minY)
+                        .blendMode(.destinationOut)
+                }
+            }
+            .compositingGroup()
+    }
 }
 
 // MARK: - Map
 
 /// MapKit under the route: muted, flat, no points of interest, and not
-/// interactive. The route's segments are drawn with `MapPolyline`, a white
-/// casing under each so the line reads on any map.
+/// interactive. It carries no route of its own: the line is drawn above the
+/// map and its wash, so its colours are the zone colours exactly.
 private struct MapUnder: View {
     let projection: RouteProjection
-    let segments: [RouteSegment]
-    let route: [RoutePoint]
+    /// The text edge the Maps attribution is inset to.
+    let textLeading: CGFloat
+    /// Where MapKit puts the attribution by default, from the leading edge.
+    static let attributionMargin: CGFloat = 11
+
+    /// The safe-area padding that moves the attribution onto the text edge and
+    /// above the fade.
+    var insets: EdgeInsets {
+        EdgeInsets(top: 0, leading: max(0, textLeading - Self.attributionMargin),
+                   bottom: RoutePlateLayout.bottomFade, trailing: 0)
+    }
+
+    /// MapKit fits a region into the map's safe area, so padding the attribution
+    /// in also moves the camera. The region is the one that, fitted into the
+    /// padded rectangle, puts every coordinate exactly where `projection` (which
+    /// fits the whole plate) puts it, so the route above the map lines up.
+    static func region(for projection: RouteProjection, insets: EdgeInsets) -> MKCoordinateRegion {
+        let size = projection.viewport
+        let width = size.width - insets.leading - insets.trailing
+        let height = size.height - insets.top - insets.bottom
+        let cx = insets.leading + width / 2, cy = insets.top + height / 2
+        let perDegree = projection.pointsPerDegree
+        let longitudePerPoint = 1 / (perDegree * max(projection.cosLat, 1e-6))
+        return MKCoordinateRegion(
+            center: CLLocationCoordinate2D(
+                latitude: projection.centerLat - Double(cy - size.height / 2) / perDegree,
+                longitude: projection.centerLon + Double(cx - size.width / 2) * longitudePerPoint),
+            span: MKCoordinateSpan(latitudeDelta: Double(height) / perDegree,
+                                   longitudeDelta: Double(width) * longitudePerPoint))
+    }
 
     var body: some View {
-        let region = MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: projection.centerLat, longitude: projection.centerLon),
-            span: MKCoordinateSpan(latitudeDelta: projection.latitudeDelta, longitudeDelta: projection.longitudeDelta))
-        Map(position: .constant(.region(region)), interactionModes: []) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                MapPolyline(coordinates: segment.points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
-                    .stroke(Theme.Palette.canvas, lineWidth: 8)
-            }
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                MapPolyline(coordinates: segment.points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
-                    .stroke(HeartRateZones.color(segment.zone), lineWidth: 4.5)
-            }
-        }
+        let region = Self.region(for: projection, insets: insets)
+        Map(position: .constant(.region(region)), interactionModes: []) {}
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
         .mapControlVisibility(.hidden)
+        // The Maps logo and Legal sit on the text edge, above the fade.
+        .safeAreaPadding(insets)
         .allowsHitTesting(false)
     }
 }
 
-/// Beads, numbers and the start and end marks, placed by the same projection
-/// that framed the map.
+/// The route's line, beads, numbers and the start and end marks, placed by the
+/// same projection that framed the map. Drawn above the map and its wash.
 private struct RouteOverlay: View {
     let model: RunDetailModel
     let projection: RouteProjection
-    /// Draw the coloured line too (the map-free plate used by snapshots).
-    let drawsLine: Bool
+    let layout: RoutePlateLayout
 
     var body: some View {
-        let center = centroid
+        let projected = model.route.map(projection.project)
         ZStack(alignment: .topLeading) {
-            if drawsLine {
-                Canvas { context, _ in
-                    for segment in model.segments {
-                        var path = Path()
-                        for (i, p) in segment.points.enumerated() {
-                            let point = projection.project(p)
-                            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                        }
-                        context.stroke(path, with: .color(Theme.Palette.canvas),
-                                       style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
+            Canvas { context, _ in
+                let style = { (width: CGFloat) in StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round) }
+                func path(_ segment: RouteSegment) -> Path {
+                    var path = Path()
+                    for (i, p) in segment.points.enumerated() {
+                        let point = projection.project(p)
+                        if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
                     }
-                    for segment in model.segments {
-                        var path = Path()
-                        for (i, p) in segment.points.enumerated() {
-                            let point = projection.project(p)
-                            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                        }
-                        context.stroke(path, with: .color(HeartRateZones.color(segment.zone)),
-                                       style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
-                    }
+                    return path
+                }
+                for segment in model.segments {
+                    context.stroke(path(segment), with: .color(Theme.Palette.canvas),
+                                   style: style(RoutePlateLayout.routeCasing))
+                }
+                for segment in model.segments {
+                    context.stroke(path(segment), with: .color(HeartRateZones.color(segment.zone)),
+                                   style: style(RoutePlateLayout.routeLine))
                 }
             }
             ForEach(model.beads, id: \.index) { bead in
@@ -164,7 +219,8 @@ private struct RouteOverlay: View {
                 Text("\(bead.index)")
                     .typeRole(.chartLabel)
                     .foregroundStyle(Theme.Palette.ink2)
-                    .position(label(for: at, away: center))
+                    .position(Self.numeral(for: at, route: projected, leading: layout.textLeading,
+                                           trailing: layout.textTrailing))
             }
             if let start = model.route.first {
                 Circle().fill(Theme.Palette.canvas).overlay(Circle().stroke(Theme.Palette.ink, lineWidth: 3))
@@ -178,17 +234,29 @@ private struct RouteOverlay: View {
         .allowsHitTesting(false)
     }
 
-    private var centroid: CGPoint {
-        guard !model.route.isEmpty else { return .zero }
-        let pts = model.route.map(projection.project)
-        return CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count), y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
+    /// How far a mile's number sits from its bead, along the route's normal.
+    static let numeralOffset: CGFloat = 15
+
+    /// The number sits 15 pt from its bead along the path's normal, on the
+    /// side with more room (farther from the rest of the route), and never
+    /// outside the text edges.
+    static func numeral(for bead: CGPoint, route: [CGPoint], leading: CGFloat, trailing: CGFloat) -> CGPoint {
+        guard route.count >= 2, let index = route.indices.min(by: { distance(route[$0], bead) < distance(route[$1], bead) })
+        else { return bead }
+        let a = route[max(0, index - 5)], b = route[min(route.count - 1, index + 5)]
+        let length = max(distance(a, b), 0.001)
+        let normal = CGPoint(x: -(b.y - a.y) / length, y: (b.x - a.x) / length)
+        let candidates = [CGPoint(x: bead.x + normal.x * numeralOffset, y: bead.y + normal.y * numeralOffset),
+                          CGPoint(x: bead.x - normal.x * numeralOffset, y: bead.y - normal.y * numeralOffset)]
+        // Room: the distance to the nearest part of the route that is not this stretch.
+        let others = route.filter { distance($0, bead) > numeralOffset * 1.6 }
+        func room(_ p: CGPoint) -> CGFloat { others.map { distance($0, p) }.min() ?? .infinity }
+        let best = room(candidates[0]) >= room(candidates[1]) ? candidates[0] : candidates[1]
+        return CGPoint(x: min(max(best.x, leading + 6), trailing - 6), y: max(best.y, 10))
     }
 
-    /// The number sits beside its bead, pushed out away from the middle of the route.
-    private func label(for bead: CGPoint, away center: CGPoint) -> CGPoint {
-        let dx = bead.x - center.x, dy = bead.y - center.y
-        let length = max(1, (dx * dx + dy * dy).squareRoot())
-        return CGPoint(x: bead.x + dx / length * 17, y: bead.y + dy / length * 17)
+    private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot()
     }
 }
 
@@ -310,6 +378,9 @@ struct ElevationEdge: View {
 
 /// The pace of each mile, under the edge, between dotted ticks.
 struct PaceRuler: View {
+    /// The first mile carries its unit ("13:31 /mi") when it is at least this wide.
+    static let unitThreshold: CGFloat = 62
+
     let model: RunDetailModel
     let layout: RoutePlateLayout
     let size: CGSize
@@ -330,7 +401,7 @@ struct PaceRuler: View {
                                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0.1, 5]))
                     }
                 }
-                let narrow = (edges.first ?? 1) * width < 90
+                let narrow = (edges.first ?? 1) * width < Self.unitThreshold
                 ForEach(Array(model.splitPaceLabels.enumerated()), id: \.offset) { i, label in
                     let from = i == 0 ? 0 : edges[i - 1]
                     let x = layout.textLeading + CGFloat(from) * width + (i == 0 ? 0 : 12)
@@ -344,5 +415,131 @@ struct PaceRuler: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - A session with no route
+
+/// The landform of a session with no route: the heart-rate curve filled with
+/// `ground`, a band along the bottom of the left page. The line keeps its
+/// zone colours; the average is the dotted rule, and its label reads on
+/// either the ground or the canvas.
+///
+/// The curve runs between the text edges and bleeds flat to both sides of
+/// the frame.
+struct HeartRateGround: View {
+    let model: RunDetailModel
+    let textLeading: CGFloat
+    let textTrailing: CGFloat
+    let size: CGSize
+
+    /// The ground is at least this thick at the lowest heart rate.
+    static let floor: CGFloat = 58
+
+    /// Where the average's label goes: above or below the dotted line, at the
+    /// left or right text edge, whichever corner the heart-rate line stays out of.
+    static func labelSpot(label: String, line: [CGPoint], ruleY: CGFloat, textLeading: CGFloat,
+                          textTrailing: CGFloat) -> (width: CGFloat, trailing: Bool, y: CGFloat) {
+        let width = CGFloat(label.count) * 7.6 + 8
+        let height: CGFloat = 20
+        let candidates: [(trailing: Bool, y: CGFloat)] = [
+            (false, ruleY - 22), (true, ruleY - 22), (false, ruleY + 4), (true, ruleY + 4),
+        ]
+        for candidate in candidates {
+            let x0 = candidate.trailing ? textTrailing - width : textLeading
+            let rect = CGRect(x: x0 - 6, y: candidate.y - 4, width: width + 12, height: height + 8)
+            if !line.contains(where: { rect.contains($0) }) { return (width, candidate.trailing, candidate.y) }
+        }
+        return (width, false, candidates[0].y)
+    }
+
+    var body: some View {
+        let samples = model.profile.heartRate
+        ZStack(alignment: .topLeading) {
+            if samples.count >= 2, let maxHr = model.maxHr {
+                let values = samples.map(\.value) + (model.averageHr.map { [$0] } ?? [])
+                let rawLow = values.min() ?? 0, rawHigh = max(values.max() ?? 1, rawLow + 1)
+                let low = rawLow - (rawHigh - rawLow) * LandformShape.scalePaddingBelow
+                let high = rawHigh + (rawHigh - rawLow) * LandformShape.scalePaddingAbove
+                let band = size.height - 10
+                let y: (Double) -> CGFloat = {
+                    size.height - (Self.floor + CGFloat(($0 - low) / (high - low)) * (band - Self.floor))
+                }
+                let plotWidth = textTrailing - textLeading
+                let point: (RunProfile.Sample) -> CGPoint = { CGPoint(x: textLeading + CGFloat($0.x) * plotWidth, y: y($0.value)) }
+                let line = samples.map(point)
+                let area = Path { p in
+                    p.move(to: CGPoint(x: 0, y: size.height))
+                    p.addLine(to: CGPoint(x: 0, y: line[0].y))
+                    for point in line { p.addLine(to: point) }
+                    p.addLine(to: CGPoint(x: size.width, y: line[line.count - 1].y))
+                    p.addLine(to: CGPoint(x: size.width, y: size.height))
+                    p.closeSubpath()
+                }
+                area.fill(Theme.Palette.ground)
+                Canvas { context, _ in
+                    var run: [CGPoint] = []
+                    var zone = HeartRateZones.zone(bpm: samples[0].value, maxHr: maxHr)
+                    func flush() {
+                        guard run.count >= 2 else { run = []; return }
+                        var path = Path()
+                        path.addLines(run)
+                        context.stroke(path, with: .color(HeartRateZones.color(zone)),
+                                       style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                        run = []
+                    }
+                    for (sample, p) in zip(samples, line) {
+                        let next = HeartRateZones.zone(bpm: sample.value, maxHr: maxHr)
+                        if next != zone { run.append(p); flush(); zone = next }
+                        run.append(p)
+                    }
+                    flush()
+                    if let avg = model.averageHr {
+                        var rule = Path()
+                        rule.move(to: CGPoint(x: 0, y: y(avg)))
+                        rule.addLine(to: CGPoint(x: size.width, y: y(avg)))
+                        context.stroke(rule, with: .color(Theme.Palette.ink3),
+                                       style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0.1, 6]))
+                    }
+                }
+                if let label = model.averageHrLabel, let avg = model.averageHr {
+                    let spot = Self.labelSpot(label: label, line: line, ruleY: y(avg),
+                                              textLeading: textLeading, textTrailing: textTrailing)
+                    Text(label)
+                        .typeRole(.chartLabel)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(width: spot.width, alignment: spot.trailing ? .trailing : .leading)
+                        .offset(x: spot.trailing ? textTrailing - spot.width : textLeading, y: spot.y)
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.averageHrLabel.map { "Heart rate. \($0)" } ?? "Heart rate")
+    }
+}
+
+/// A sport's last 12 weeks as ground, with a dot on this session's week: the
+/// left page of a session that has no heart-rate series.
+struct WeekGroundView: View {
+    let ground: RunDetailModel.WeekGround
+    let pane: PaneGeometry
+    let size: CGSize
+    /// Where the text edges are inside the frame.
+    let textLeading: CGFloat
+    let textTrailing: CGFloat
+
+    var body: some View {
+        let layout = LandformShape.Layout(size: size, startX: -24, nowX: textTrailing - 7, band: size.height - 20,
+                                          floor: 56)
+        let shape = LandformShape.make(samples: ground.samples, days: ground.days, average: nil, layout: layout,
+                                       sigma: LandformShape.Sigma.weekly, partialLast: ground.partialLast)
+        Landform(shape: shape, fill: ground.isRun ? .run : .ground, averageLabel: nil,
+                 startLabel: ground.startLabel, endLabel: ground.endLabel,
+                 leadingEdge: textLeading, trailingEdge: textTrailing,
+                 mark: ground.markUnit.map { .init(unit: $0, days: ground.days) }, showsDot: ground.markUnit != nil)
     }
 }

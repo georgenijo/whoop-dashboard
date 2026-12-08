@@ -966,10 +966,22 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 
 ## 2026-12-08: iOS Activity is one training log; the old stats pages are removed, not hidden
 
-**Decision:** The iOS Activity tab is the training log (calendar weeks, a run landform, Lens All/Runs/Walks/Other) with run detail, Metric history (recovery, sleep, strain, steps, HRV, resting heart rate; 30 or 90 days) and Year behind it. The old Workouts page, Trends hub ledger, Weekly, Training load, Progress, Stats and Year review pages, `RangePicker` and the Activity segmented control are deleted, along with the sleep-regularity and recovery-outlook loaders only they used. Run detail colours heart-rate zones by percent of max (floors 60/70/80/90) because the Garmin payload carries zone minutes but no thresholds. The heart-rate figure is Garmin's when there is one, with Whoop's named in the note when the two differ by 3 bpm or more. Year's vitals rows say "90 days" because `/api/ios/stats` has no best-recovery, HRV or resting-heart-rate records.
+**Decision:** The iOS Activity tab is the training log (calendar weeks, a run landform, Lens All/Runs/Walks/Other) with run detail, Metric history (recovery, sleep, strain, steps, HRV, resting heart rate; 30 or 90 days) and Year behind it. The old Workouts page, Trends hub ledger, Weekly, Training load, Progress, Stats and Year review pages, `RangePicker` and the Activity segmented control are deleted, along with the sleep-regularity and recovery-outlook loaders only they used. Run detail colours heart-rate zones by percent of max (floors 60/70/80/90) because the Garmin payload carries zone minutes but no thresholds. The heart-rate figure is Garmin's when there is one, with Whoop's named in the note when the two differ by 3 bpm or more. Year has no vitals rows: `/api/ios/stats` has no best-recovery, HRV or resting-heart-rate records for the year, and a "90 days" row on a year page would be a different question (see the 2026-12-08 entry on Activity review fixes).
 
 **Rationale:** The design system asks for one focal point per screen and the log answers the question the tab is opened for. Keeping the old pages reachable would leave two ways to the same numbers. No server endpoint changed, so the web app and older clients are unaffected.
 
 **Status:** active
 
 **References:** `docs/design/coach-design-system.md`, `apps/ios/Sources/Activity/`, PR for `feat/ios-activity-log`
+
+---
+
+## 2026-12-08: Activity review fixes: per-series smoothing, a ramped current week, a no-route ground
+
+**Decision:** Landform smoothing is per series: sigma 0.8 days for a 30-day metric history, 2 days for 90 days, 1.3 weeks for a weekly series (Today's recovery month stays at 1.9). A week still in progress is held out of the trend and added as the last knot, so the ridge ramps to it over one week's width instead of falling off a cliff or dragging the weeks before it down (`partialLast`). A dot that marks a session's week is drawn on the ridge at that week (`Landform.Mark`). A run with no heart-rate series stands on the sport's last 12 weeks (run distance from the server series, minutes for other sports); a run with a Garmin series stands on its heart-rate curve; a run with a route stands on its map. Year drops the three 90-day vitals rows rather than label them wrongly. The first folded screen of the Log and Year is exactly one pane tall, with the ground as its background and only the rows that fit above it (`FoldedFit`); the rest scroll below. Map attribution sits on the text edge, and the camera is compensated for the safe-area inset that puts it there.
+
+**Rationale:** A designer review of the first Activity build found the weekly ground cliffed at the unfinished week, run detail had no ground without a route, and the folded first screen let rows run onto the ground. The numbers come from the mockups' own ridge shapes. The vitals rows would need a new endpoint for whole-year records; that is a server change outside this PR.
+
+**Status:** active
+
+**References:** `apps/ios/Sources/Shared/LandformShape.swift`, `apps/ios/Sources/Shared/FoldedFit.swift`, `apps/ios/Sources/Activity/RunDetailModel.swift`, `apps/ios/Sources/Activity/RoutePlate.swift`, PR #724

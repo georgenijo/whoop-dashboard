@@ -20,7 +20,7 @@ final class MetricHistoryTests: XCTestCase {
         XCTAssertEqual(model.hero.figure, "51")
         XCTAssertEqual(model.hero.unit, "%")
         XCTAssertEqual(model.hero.lead, "Your 30-day average.")
-        XCTAssertEqual(model.hero.rest, "Moderate. Today's 80% is 29 points above it.")
+        XCTAssertEqual(model.hero.rest, "Moderate. Today\u{2019}s 80 is 29 points above it.")
         XCTAssertEqual(model.rows.map(\.label), ["Best day", "Lowest day", "High days, 67 and up"])
         XCTAssertEqual(model.rows[0].figure, "80")
         XCTAssertEqual(model.rows[0].note, "Monday, December 7")
@@ -57,7 +57,7 @@ final class MetricHistoryTests: XCTestCase {
                                                               today: today, locale: en))
         XCTAssertEqual(model.hero.figure, "70")
         XCTAssertEqual(model.samples.count, 30)
-        XCTAssertEqual(model.hero.rest, "High. Today's 70% is on it.")
+        XCTAssertEqual(model.hero.rest, "High. Today\u{2019}s 70 is on it.")
     }
 
     func testNoReadingsInTheWindowMeansNoPage() {

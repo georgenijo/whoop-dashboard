@@ -73,11 +73,11 @@ final class RunDetailTests: XCTestCase {
     func testHeartRateNoteNamesBothSourcesWhenTheyDisagree() {
         let disagree = RunDetailBuilder.heartRate(garmin: 146, whoop: 163)
         XCTAssertEqual(disagree?.value, 146)
-        XCTAssertEqual(disagree?.note, "Garmin. Whoop read 163.")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 148)?.note, "Garmin and Whoop agree.")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 149)?.note, "Garmin. Whoop read 149.", "Three bpm is a disagreement")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: nil)?.note, "Garmin.")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: nil, whoop: 150)?.note, "Whoop.")
+        XCTAssertEqual(disagree?.note, "Whoop read 163")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 148)?.note, "Garmin and Whoop agree")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 149)?.note, "Whoop read 149", "Three bpm is a disagreement")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: nil)?.note, "Garmin")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: nil, whoop: 150)?.note, "Whoop")
         XCTAssertEqual(RunDetailBuilder.heartRate(garmin: nil, whoop: 150)?.value, 150)
         XCTAssertNil(RunDetailBuilder.heartRate(garmin: nil, whoop: nil))
     }
@@ -96,9 +96,9 @@ final class RunDetailTests: XCTestCase {
         XCTAssertEqual(model.rows.map(\.label), ["Average pace", "Average heart rate", "Strain"])
         XCTAssertEqual(model.rows[0].figure, "13:57")
         XCTAssertEqual(model.rows[0].unit, "/mi")
-        XCTAssertEqual(model.rows[0].note, "Fastest mile 13:10, the third")
+        XCTAssertEqual(model.rows[0].note, "Fastest mile 13:10")
         XCTAssertEqual(model.rows[1].figure, "146")
-        XCTAssertEqual(model.rows[1].note, "Garmin. Whoop read 163.")
+        XCTAssertEqual(model.rows[1].note, "Whoop read 163")
         XCTAssertEqual(model.rows[2].figure, "16.4")
         XCTAssertEqual(model.rows[2].note, "Whoop, on a 20.5 day")
         XCTAssertEqual(model.climbLabel, "Climbed 282 ft")
@@ -106,8 +106,8 @@ final class RunDetailTests: XCTestCase {
         XCTAssertTrue(model.hasRoute)
         XCTAssertEqual(model.beads.map(\.index), [1, 2, 3, 4, 5])
         XCTAssertEqual(model.splitPaceLabels, ["13:35", "13:40", "13:10", "13:32", "14:30"])
-        XCTAssertEqual(model.splitEdges.count, 6)
-        XCTAssertEqual(model.splitEdges.last, 1)
+        XCTAssertEqual(model.splitEdges.count, 5, "One tick per full mile; the finish has none")
+        XCTAssertLessThan(try XCTUnwrap(model.splitEdges.last), 1)
         XCTAssertEqual(model.splitEdges[0], 1609.344 / 8369, accuracy: 1e-9)
         XCTAssertTrue(model.coachPrompt.contains("Sunday, December 6"))
     }
@@ -118,7 +118,7 @@ final class RunDetailTests: XCTestCase {
         XCTAssertEqual(model.hero.unit, "km")
         XCTAssertEqual(model.rows[0].figure, "8:40")
         XCTAssertEqual(model.rows[0].unit, "/km")
-        XCTAssertEqual(model.rows[0].note?.hasPrefix("Fastest kilometre"), true)
+        XCTAssertEqual(model.rows[0].note?.hasPrefix("Fastest km "), true)
         XCTAssertEqual(model.climbLabel, "Climbed 86 m")
     }
 
@@ -126,7 +126,7 @@ final class RunDetailTests: XCTestCase {
         let model = RunDetailBuilder.build(try ActivityFixtures.workout(id: "run-long", distanceM: 10_940),
                                            context: context())
         XCTAssertEqual(model.hero.lead, "Your longest run yet.")
-        XCTAssertEqual(model.hero.rest, "1.8 mi farther than your last longest, in 1 h 11 min.")
+        XCTAssertEqual(model.hero.rest, "1.8 mi farther than your previous longest, in 1 h 11 min.")
     }
 
     func testRunWithoutGarminOrRouteLeadsWithTheDistance() throws {
@@ -140,7 +140,7 @@ final class RunDetailTests: XCTestCase {
         XCTAssertEqual(model.rows[0].figure, "13:39")
         XCTAssertNil(model.rows[0].note, "No splits without a Garmin series")
         XCTAssertEqual(model.rows[1].figure, "163")
-        XCTAssertEqual(model.rows[1].note, "Whoop.")
+        XCTAssertEqual(model.rows[1].note, "Whoop")
         XCTAssertNil(model.climbLabel)
     }
 
@@ -254,5 +254,98 @@ final class RunDetailTests: XCTestCase {
         XCTAssertNil(RunProfile.make(series: nil, whoop: nil).heartRate(atFraction: 0.5))
         // With no distance channel the x axis is by sample.
         XCTAssertEqual(RunProfile.xPositions(count: 3, dist: nil), [0, 0.5, 1])
+    }
+    // MARK: Ground of a session with no heart-rate series
+
+    func testRunWithoutASeriesStandsOnTheTwelveWeekDistance() throws {
+        let payload = ActivityFixtures.payload()
+        var ctx = context()
+        ctx.weeks = payload.weeks
+        ctx.runDistanceByWeek = payload.runDistanceByWeek
+        let model = RunDetailBuilder.build(try ActivityFixtures.workout(route: false, garmin: false), context: ctx)
+        let ground = try XCTUnwrap(model.weekGround)
+        XCTAssertEqual(ground.samples.count, 12)
+        XCTAssertEqual(ground.days, 12)
+        XCTAssertTrue(ground.isRun)
+        XCTAssertEqual(ground.markUnit, 10, "Dec 6 is in the week of Nov 30, the eleventh of twelve")
+        XCTAssertEqual(ground.samples[10].value, 26389)
+        XCTAssertEqual(ground.startLabel, "Sep 21")
+        XCTAssertEqual(ground.endLabel, "This week")
+        XCTAssertTrue(ground.partialLast)
+    }
+
+    func testAnotherSportStandsOnItsMinutesAndAGarminSeriesNeedsNoGround() throws {
+        let payload = ActivityFixtures.payload()
+        var ctx = context()
+        ctx.weeks = payload.weeks
+        ctx.runDistanceByWeek = payload.runDistanceByWeek
+        let soccer = RunDetailBuilder.build(try ActivityFixtures.workout(route: false, garmin: false, sport: "soccer"),
+                                            context: ctx)
+        let ground = try XCTUnwrap(soccer.weekGround)
+        XCTAssertFalse(ground.isRun)
+        XCTAssertEqual(ground.samples.count, 12)
+        XCTAssertEqual(ground.samples[10].value, 63, "The week of Nov 30 has one 1 h 03 min game")
+        XCTAssertEqual(ground.markUnit, 10)
+        XCTAssertNil(RunDetailBuilder.build(try ActivityFixtures.workout(), context: ctx).weekGround,
+                     "Garmin's heart-rate curve is the ground")
+        XCTAssertNil(RunDetailBuilder.build(try ActivityFixtures.workout(route: false, garmin: false), context: context()).weekGround,
+                     "Nothing loaded, nothing to stand on")
+    }
+
+    func testShortNotesNameTheSource() {
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 148)?.note, "Garmin and Whoop agree")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: nil)?.note, "Garmin")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: nil, whoop: 150)?.note, "Whoop")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 163)?.note, "Whoop read 163")
+    }
+
+    func testSplitEdgesStopBeforeTheFinish() throws {
+        XCTAssertEqual(RunDetailBuilder.splitEdges(count: 2, meters: 4000, unitMeters: 1609.344).count, 2)
+        XCTAssertEqual(RunDetailBuilder.splitEdges(count: 0, meters: 4000, unitMeters: 1609.344), [])
+        let edges = RunDetailBuilder.splitEdges(count: 5, meters: 8369, unitMeters: 1609.344)
+        XCTAssertEqual(edges.count, 5, "One tick per full mile")
+        XCTAssertLessThan(try XCTUnwrap(edges.last), 1, "None at the finish")
+    }
+
+    // MARK: Folded fit
+
+    func testFoldedFitCountsTheRowsThatEndAboveTheGround() {
+        let pane = PaneGeometry.resolve(size: CGSize(width: 458, height: 667), isRegular: false)
+        let rows = Array(repeating: FoldedFit.Row(label: "Run, 5.20 mi", note: "1 h 11 min, strain 16.4"), count: 8)
+        let one = FoldedFit.height(of: rows[0], textWidth: pane.leftWidth - pane.figureColumn, minHeight: pane.rowMinHeight)
+        XCTAssertGreaterThanOrEqual(one, pane.rowMinHeight)
+        XCTAssertEqual(FoldedFit.count(rows: rows, top: 100, bottom: 100 + one * 3 + 1, pane: pane), 3)
+        XCTAssertEqual(FoldedFit.count(rows: rows, top: 100, bottom: 100 + one * 3 - 1, pane: pane), 2)
+        XCTAssertEqual(FoldedFit.count(rows: rows, top: 100, bottom: 90, pane: pane), 0)
+        XCTAssertEqual(FoldedFit.count(rows: rows, top: 0, bottom: 10_000, pane: pane), 8)
+    }
+
+    func testAWrappingLabelTakesMoreRoomThanAShortOne() {
+        let short = FoldedFit.Row(label: "Walk")
+        let long = FoldedFit.Row(label: "Longest run yet, and then a great many more words than one line holds", note: nil)
+        XCTAssertGreaterThan(FoldedFit.height(of: long, textWidth: 200, minHeight: 58),
+                             FoldedFit.height(of: short, textWidth: 200, minHeight: 58))
+    }
+
+    // MARK: Average label spot
+
+    func testTheAverageLabelMovesOffTheHeartRateLine() {
+        // A line that runs through the leading corner above the rule.
+        let line = (0..<40).map { CGPoint(x: 32 + CGFloat($0) * 4, y: 480) }
+        let rule: CGFloat = 500
+        let spot = HeartRateGround.labelSpot(label: "Average 146 bpm, Garmin", line: line, ruleY: rule,
+                                             textLeading: 32, textTrailing: 431)
+        XCTAssertTrue(spot.trailing, "The line holds the leading corner, so the label goes to the other side")
+        XCTAssertEqual(spot.y, rule - 22)
+        // A line across the whole width above the rule pushes the label under it.
+        let across = (0..<100).map { CGPoint(x: 32 + CGFloat($0) * 4, y: 480) }
+        let below = HeartRateGround.labelSpot(label: "Average 146 bpm, Garmin", line: across, ruleY: rule,
+                                              textLeading: 32, textTrailing: 431)
+        XCTAssertEqual(below.y, rule + 4)
+        // With nothing in the way the label stays above the rule at the leading edge.
+        let clear = HeartRateGround.labelSpot(label: "Average 146 bpm, Garmin", line: [], ruleY: rule,
+                                              textLeading: 32, textTrailing: 431)
+        XCTAssertFalse(clear.trailing)
+        XCTAssertEqual(clear.y, rule - 22)
     }
 }

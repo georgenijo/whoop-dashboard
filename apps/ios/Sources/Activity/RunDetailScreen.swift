@@ -2,16 +2,19 @@ import SwiftUI
 
 /// A run (or any workout), drawn from plain values.
 ///
+/// With a route, the plate is the hero:
 /// - landscape: the plate bleeds off the left page, with the title on it; the
-///   right page has the distance, the sentence, the rows, the zones and the
-///   capsule;
-/// - portrait: the plate across the upper page, the distance and the
+///   right page has the distance (96), the sentence, the rows, the zones and
+///   the capsule;
+/// - portrait: the plate across the upper page, the distance (96) and the
 ///   capsule below on the left, the rows and the zones on the right;
 /// - folded: title, distance and sentence, then the plate, then the rows.
 ///
-/// A workout with no route has no plate: the page leads with the distance (or
-/// the duration) and the heart-rate line takes the plate's place along the
-/// bottom of the left page.
+/// With no route (most sessions) there is no plate, and the page is the
+/// standard two-page template: the title, the hero and its caption on the left
+/// page, the rows on the right. The landform is the session's heart-rate
+/// curve filled with `ground`, a band along the bottom of the left page; with
+/// no series it is the sport's 12 weeks, with a dot on this session's week.
 struct RunDetailScreen: View {
     let model: RunDetailModel
     let pane: PaneGeometry
@@ -32,10 +35,22 @@ struct RunDetailScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    // MARK: Sizes
+
+    /// The distance when the plate is the hero: 96 across the inner poses, 88 folded.
+    static let plateHeroSize: CGFloat = 96
+    static let foldedPlateHeroSize: CGFloat = 88
+    /// The ground of a session with no route: a band this tall along the bottom of the left page.
+    static let groundBand: CGFloat = 210
+    /// Folded, the chart block is at least this tall.
+    static let foldedChartBlock: CGFloat = 230
+    /// Portrait's hero when there is no plate, the same figure the log sets there.
+    static let portraitHeroSize: CGFloat = 112
+
     private func layout(textLeading: CGFloat, textTrailing: CGFloat, routeInsets: PlateInsets,
-                        labelAbove: Bool = false) -> RoutePlateLayout {
+                        labelAbove: Bool = false, titleClear: CGRect? = nil, topFade: CGFloat = 0) -> RoutePlateLayout {
         RoutePlateLayout(routeInsets: routeInsets, textLeading: textLeading, textTrailing: textTrailing,
-                         averageLabelAbove: labelAbove, usesMap: usesMap)
+                         averageLabelAbove: labelAbove, usesMap: usesMap, titleClear: titleClear, topFade: topFade)
     }
 
     // MARK: Landscape
@@ -44,28 +59,42 @@ struct RunDetailScreen: View {
         let plateWidth = pane.bleedTrailing
         let plateLayout = layout(
             textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
-            routeInsets: PlateInsets(top: 92, leading: pane.leftPage.lowerBound, bottom: 4,
-                                     trailing: plateWidth - pane.leftPage.upperBound))
+            routeInsets: PlateInsets(top: 92, leading: 44, bottom: 24, trailing: plateWidth - 411),
+            titleClear: CGRect(x: -40, y: -40, width: pane.leftPage.lowerBound + 330 + 40,
+                               height: 40 + pane.titleTop + 64 + 6))
         return ZStack(alignment: .topLeading) {
             if model.hasRoute {
                 RoutePlate(model: model, layout: plateLayout)
                     .frame(width: plateWidth, height: pane.size.height)
                     .ignoresSafeArea(.container, edges: [.top, .bottom, .leading])
+                titleBlock
+                    .padding(.leading, pane.leftPage.lowerBound)
+                    .padding(.top, pane.titleTop)
             } else {
-                heartRateOnly(width: plateWidth, height: pane.size.height, layout: plateLayout)
-            }
-            titleBlock
+                groundBand(width: plateWidth, height: Self.groundBand)
+                    .frame(width: plateWidth, height: pane.size.height, alignment: .bottomLeading)
+                    .ignoresSafeArea(.container, edges: [.bottom, .leading])
+                VStack(alignment: .leading, spacing: 0) {
+                    titleBlock
+                    heroBlock(size: pane.heroFigureSize)
+                        .padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + 64))
+                }
+                .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.titleTop)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    heroFigure
-                    heroCaption.padding(.top, 8)
-                    rows.padding(.top, 30)
+                    if model.hasRoute {
+                        heroFigure(size: Self.plateHeroSize)
+                        heroCaption.padding(.top, 8)
+                        rows.padding(.top, 30)
+                    } else {
+                        rows.padding(.top, PaneGeometry.landscapeRowsTop - pane.titleTop)
+                    }
                     zoneRows.padding(.top, 22)
                     Spacer(minLength: 24)
-                    InkCapsule(title: "Ask Coach about this run", action: onAskCoach)
-                        .accessibilityIdentifier("run-ask-coach")
+                    askCoach
                 }
                 .padding(.top, pane.titleTop)
                 .padding(.bottom, PaneGeometry.capsuleBottomInset)
@@ -85,43 +114,67 @@ struct RunDetailScreen: View {
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let plateLayout = layout(
             textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
-            routeInsets: PlateInsets(top: 30, leading: 300, bottom: 8, trailing: pane.size.width - pane.leftPage.upperBound),
-            labelAbove: true)
+            routeInsets: PlateInsets(top: 30, leading: 300, bottom: 24, trailing: pane.size.width - pane.leftPage.upperBound),
+            labelAbove: true,
+            titleClear: CGRect(x: -40, y: 40, width: pane.leftPage.lowerBound + 330 + 40, height: 84 + 64 + 6 - 40))
+        let lowerTop = pane.lowerPageTop ?? upper + 56
         return ScrollView {
-            ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if model.hasRoute {
+            if model.hasRoute {
+                ZStack(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 0) {
                         RoutePlate(model: model, layout: plateLayout)
                             .frame(width: pane.size.width, height: upper)
-                    } else {
-                        heartRateOnly(width: pane.size.width, height: upper, layout: plateLayout)
-                    }
-                    HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            heroFigure
-                            heroCaption.padding(.top, 10)
-                            InkCapsule(title: "Ask Coach about this run", action: onAskCoach)
-                                .accessibilityIdentifier("run-ask-coach")
-                                .padding(.top, 36)
+                        // The hero is top-aligned with the first row.
+                        HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                heroFigure(size: Self.plateHeroSize)
+                                heroCaption.padding(.top, 10)
+                                askCoach.padding(.top, 36)
+                            }
+                            .frame(width: widthOne, alignment: .topLeading)
+                            VStack(alignment: .leading, spacing: 0) {
+                                rows
+                                zoneRows.padding(.top, 26)
+                            }
+                            .frame(width: widthOne, alignment: .topLeading)
                         }
-                        .frame(width: widthOne, alignment: .topLeading)
-                        VStack(alignment: .leading, spacing: 0) {
-                            rows
-                            zoneRows.padding(.top, 26)
-                        }
-                        .frame(width: widthOne, alignment: .topLeading)
+                        .padding(.leading, pane.leftPage.lowerBound)
+                        .padding(.top, lowerTop - upper)
+                        .padding(.bottom, 120)
                     }
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.top, (pane.lowerPageTop ?? upper + 56) - upper)
-                    .padding(.bottom, 120)
+                    titleBlock
+                        .padding(.leading, pane.leftPage.lowerBound)
+                        .padding(.top, 84)
                 }
-                titleBlock
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.top, 84)
+                .frame(width: pane.size.width, alignment: .topLeading)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        titleBlock
+                        HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
+                            heroFigure(size: Self.portraitHeroSize).frame(width: widthOne, alignment: .leading)
+                            heroCaption.frame(width: widthOne, alignment: .leading)
+                        }
+                        .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + 64))
+                        askCoach.padding(.top, 36)
+                    }
+                    .padding(.top, pane.titleTop)
+                    HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                        rows.frame(width: widthOne, alignment: .topLeading)
+                        zoneRows.frame(width: widthOne, alignment: .topLeading)
+                    }
+                    .padding(.top, max(24, lowerTop - 460))
+                }
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.bottom, Self.groundBand - 20)
+                .frame(width: pane.size.width, alignment: .topLeading)
+                .frame(minHeight: pane.size.height, alignment: .topLeading)
+                .background(alignment: .bottom) {
+                    groundBand(width: pane.size.width, height: Self.groundBand)
+                }
             }
-            .frame(width: pane.size.width, alignment: .topLeading)
         }
-        .ignoresSafeArea(.container, edges: [.top, .horizontal])
+        .ignoresSafeArea(.container, edges: model.hasRoute ? [.top, .horizontal] : [.bottom, .horizontal])
         .scrollBounceBehavior(.basedOnSize)
     }
 
@@ -132,17 +185,19 @@ struct RunDetailScreen: View {
         let routeHeight = max(300, pane.size.height - 318)
         let plateHeight = routeHeight + 36 + 95 + RoutePlateLayout.elevationBand + 36 + RoutePlateLayout.rulerHeight
         // The plate runs under the rail to the display's edge; the route stays
-        // clear of it.
+        // clear of it, and 12 pt inside the text edges.
         func plateLayout(bleed: CGFloat) -> RoutePlateLayout {
             layout(textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
-                   routeInsets: PlateInsets(top: 28, leading: pane.leftPage.lowerBound, bottom: 16,
-                                            trailing: pane.size.width - pane.leftPage.upperBound + bleed))
+                   routeInsets: PlateInsets(top: 28, leading: pane.leftPage.lowerBound + 12, bottom: 24,
+                                            trailing: pane.size.width - pane.leftPage.upperBound + bleed + 12),
+                   topFade: 40)
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
-                    heroFigure.padding(.top, compact ? 4 : 10)
+                    heroFigure(size: model.hasRoute ? Self.foldedPlateHeroSize : pane.heroFigureSize)
+                        .padding(.top, compact ? 4 : 10)
                     heroCaption.padding(.top, 4)
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
@@ -160,14 +215,21 @@ struct RunDetailScreen: View {
                             .ignoresSafeArea(.container, edges: .horizontal)
                         }
                 } else {
-                    heartRateOnly(width: pane.size.width, height: 210, layout: plateLayout(bleed: 0))
+                    // A chart block at least 230 pt tall, the ground along its foot.
+                    Color.clear
+                        .frame(width: pane.size.width, height: Self.foldedChartBlock)
+                        .background(alignment: .bottomLeading) {
+                            GeometryReader { proxy in
+                                groundBand(width: proxy.size.width, height: Self.groundBand)
+                                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                            }
+                            .ignoresSafeArea(.container, edges: .horizontal)
+                        }
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     rows.padding(.top, 8)
                     zoneRows.padding(.top, 26)
-                    InkCapsule(title: "Ask Coach about this run", action: onAskCoach)
-                        .accessibilityIdentifier("run-ask-coach")
-                        .padding(.top, 34)
+                    askCoach.padding(.top, 34)
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
@@ -184,21 +246,28 @@ struct RunDetailScreen: View {
         PageTitleView(title: model.title, subtitle: model.dateLine)
     }
 
-    /// The right page holds the hero, the rows, the zones and the capsule, so
-    /// landscape sets the distance smaller than the other pages' hero.
-    private var heroFigure: some View {
-        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit,
-                       size: pane.pose == .landscape ? Self.landscapeHeroSize : pane.heroFigureSize)
+    private func heroFigure(size: CGFloat) -> some View {
+        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: size)
     }
 
-    static let landscapeHeroSize: CGFloat = 104
+    private func heroBlock(size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
+            heroFigure(size: size)
+            heroCaption
+        }
+    }
 
     /// Pace ("13:57 /mi") is wider than the other pages' figures.
-    static func figureColumn(_ pane: PaneGeometry?) -> CGFloat { (pane?.figureColumn ?? 96) + 18 }
+    static func figureColumn(_ pane: PaneGeometry?) -> CGFloat { 112 }
 
     private var heroCaption: some View {
         HeroCaptionView(lead: model.hero.lead, rest: model.hero.rest, quiet: model.hero.quiet)
             .frame(maxWidth: 356, alignment: .leading)
+    }
+
+    private var askCoach: some View {
+        InkCapsule(title: "Ask Coach about this run", action: onAskCoach)
+            .accessibilityIdentifier("run-ask-coach")
     }
 
     private var rows: some View {
@@ -218,20 +287,19 @@ struct RunDetailScreen: View {
         }
     }
 
-    /// With no route the heart-rate line takes the plate's place: the same
-    /// chart, along the bottom of the page, on the canvas.
+    /// The landform of a session with no route, `height` tall at the foot of
+    /// `width`: the heart-rate curve, else the sport's weeks, else nothing.
     @ViewBuilder
-    private func heartRateOnly(width: CGFloat, height: CGFloat, layout: RoutePlateLayout) -> some View {
-        if model.profile.heartRate.count >= 2 {
-            let bottom = height - (pane.pose == .portrait ? 36 : 80)
-            ZStack(alignment: .topLeading) {
-                Theme.Palette.canvas
-                HeartRateChart(model: model, layout: layout, size: CGSize(width: width, height: height),
-                               top: bottom - 150, bottom: bottom)
-            }
-            .frame(width: width, height: height)
+    private func groundBand(width: CGFloat, height: CGFloat) -> some View {
+        let size = CGSize(width: width, height: height)
+        if model.hasHeartRate {
+            HeartRateGround(model: model, textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
+                            size: size)
+        } else if let ground = model.weekGround {
+            WeekGroundView(ground: ground, pane: pane, size: size, textLeading: pane.leftPage.lowerBound,
+                           textTrailing: pane.leftPage.upperBound)
         } else {
-            Color.clear.frame(width: width, height: pane.pose == .folded ? 0 : height)
+            Color.clear.frame(width: width, height: height)
         }
     }
 }
@@ -259,7 +327,7 @@ struct ZoneLine: View {
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 6 }
                 .padding(.trailing, 10)
             Text(zone.label)
-                .font(.system(size: 20, weight: .medium))
+                .typeRole(.rowLabel)
                 .foregroundStyle(Theme.Palette.ink)
         }
         .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)

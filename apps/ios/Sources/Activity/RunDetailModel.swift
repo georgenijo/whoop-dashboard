@@ -49,15 +49,33 @@ struct RunDetailModel: Equatable {
     var splits: [RunSplits.Split]
     var splitPaceLabels: [String]
     var paceUnit: String
-    /// Where each split ends along the run (0...1), then 1 for the finish.
+    /// Where each full split ends along the run (0...1); the finish gets no
+    /// tick of its own.
     var splitEdges: [Double]
+    /// The sport's last 12 weeks, for a session with no heart-rate series:
+    /// the ground of the left page, with a dot on this session's week.
+    var weekGround: WeekGround?
 
     var hasRoute: Bool { route.count >= 2 }
+    var hasHeartRate: Bool { profile.heartRate.count >= 2 && maxHr != nil }
+
+    /// A sport's weekly totals, oldest first: distance for runs, minutes
+    /// otherwise.
+    struct WeekGround: Equatable {
+        var samples: [LandformShape.Sample]
+        var days: Int
+        /// This session's week, when it is inside the window.
+        var markUnit: Int?
+        var isRun: Bool
+        var startLabel: String
+        var endLabel: String
+        var partialLast: Bool
+    }
 
     static func == (a: RunDetailModel, b: RunDetailModel) -> Bool {
         a.title == b.title && a.dateLine == b.dateLine && a.hero == b.hero && a.rows == b.rows && a.zones == b.zones
             && a.route == b.route && a.segments == b.segments && a.profile == b.profile && a.splits == b.splits
-            && a.beads == b.beads
+            && a.beads == b.beads && a.weekGround == b.weekGround
     }
 }
 
@@ -67,8 +85,12 @@ enum RunDetailBuilder {
         var locale: Locale = Locale(identifier: "en_US")
         /// Records from the Activity log; nil when the page was opened from elsewhere.
         var records: ActivityPayload.Records?
-        /// Monday of today's week, for "last week" and "this week".
+        /// Today's date, for "last week" and "this week".
         var today: CalendarDay?
+        /// The weeks the Activity log has loaded, newest first, and its
+        /// 12-week running series: the ground of a session with no heart-rate series.
+        var weeks: [ActivityPayload.Week] = []
+        var runDistanceByWeek: [ActivityPayload.WeekDistance] = []
         /// Whoop's strain for the whole day, when known.
         var dayStrain: Double?
     }
@@ -139,14 +161,47 @@ enum RunDetailBuilder {
             averageHrLabel: hr.map { "Average \(Int($0.value.rounded())) bpm, \($0.source)" },
             climbLabel: climb.map { "Climbed \($0)" }, splits: splits,
             splitPaceLabels: splits.map { ActivityUnits.paceText($0.seconds) }, paceUnit: units.paceLabel,
-            splitEdges: splitEdges(count: splits.count, meters: meters, unitMeters: units.unitMeters))
+            splitEdges: splitEdges(count: splits.count, meters: meters, unitMeters: units.unitMeters),
+            weekGround: profile.heartRate.count >= 2 ? nil
+                : weekGround(sport: workout.sport ?? "", day: day, context: context))
     }
 
-    /// Share of the run at the end of each full split, then 1 at the finish.
+    /// Share of the run at the end of each full split.
     static func splitEdges(count: Int, meters: Double?, unitMeters: Double) -> [Double] {
         guard let meters, meters > 0, count > 0 else { return [] }
-        let edges = (1...count).map { min(1, Double($0) * unitMeters / meters) }
-        return edges.last == 1 ? edges : edges + [1]
+        return (1...count).map { min(1, Double($0) * unitMeters / meters) }
+    }
+
+    // MARK: Week ground
+
+    /// The sport's last 12 weeks (this one included), or nil when the log has
+    /// not loaded them or the sport has nothing in them.
+    static func weekGround(sport rawSport: String, day: CalendarDay?, context: Context) -> RunDetailModel.WeekGround? {
+        guard let today = context.today else { return nil }
+        let kind = ActivitySport(rawSport)
+        let thisWeek = today.weekStart
+        let starts = (0..<12).map { thisWeek.adding(days: -7 * (11 - $0)) }
+        var values: [Double]
+        if kind == .run {
+            // The server's series is the one source of weekly distance.
+            let byStart = Dictionary(context.runDistanceByWeek.map { ($0.start, $0.distanceM) }, uniquingKeysWith: { $1 })
+            guard !byStart.isEmpty else { return nil }
+            values = starts.map { byStart[$0.key] ?? 0 }
+        } else {
+            guard !context.weeks.isEmpty else { return nil }
+            let name = TrendsFormat.sport(rawSport)
+            let byStart = Dictionary(context.weeks.map { week in
+                (week.start, week.sessions.filter { session in
+                    ActivitySport(session.sport) == kind && (kind != .other || TrendsFormat.sport(session.sport) == name)
+                }.reduce(0) { $0 + $1.durationSec } / 60)
+            }, uniquingKeysWith: { $1 })
+            values = starts.map { byStart[$0.key] ?? 0 }
+        }
+        guard values.contains(where: { $0 > 0 }) else { return nil }
+        let samples = values.enumerated().map { LandformShape.Sample(day: $0.offset, value: $0.element) }
+        let mark = day.flatMap { d in starts.firstIndex { $0 == d.weekStart } }
+        return .init(samples: samples, days: starts.count, markUnit: mark, isRun: kind == .run,
+                     startLabel: starts[0].monthDay(context.locale), endLabel: "This week", partialLast: true)
     }
 
     // MARK: Heart rate
@@ -164,11 +219,11 @@ enum RunDetailBuilder {
         switch (garmin, whoop) {
         case let (g?, w?):
             if abs(g - w) >= disagreement {
-                return .init(value: g, source: "Garmin", note: "Garmin. Whoop read \(Int(w.rounded())).")
+                return .init(value: g, source: "Garmin", note: "Whoop read \(Int(w.rounded()))")
             }
-            return .init(value: g, source: "Garmin", note: "Garmin and Whoop agree.")
-        case let (g?, nil): return .init(value: g, source: "Garmin", note: "Garmin.")
-        case let (nil, w?): return .init(value: w, source: "Whoop", note: "Whoop.")
+            return .init(value: g, source: "Garmin", note: "Garmin and Whoop agree")
+        case let (g?, nil): return .init(value: g, source: "Garmin", note: "Garmin")
+        case let (nil, w?): return .init(value: w, source: "Whoop", note: "Whoop")
         case (nil, nil): return nil
         }
     }
@@ -204,8 +259,8 @@ enum RunDetailBuilder {
 
     static func fastestNote(_ splits: [RunSplits.Split], units: ActivityUnits) -> String? {
         guard splits.count >= 2, let best = RunSplits.fastest(splits) else { return nil }
-        let word = units.usesMiles ? "mile" : "kilometre"
-        return "Fastest \(word) \(ActivityUnits.paceText(best.seconds)), the \(ActivityWords.ordinal(best.index))"
+        let word = units.usesMiles ? "mile" : "km"
+        return "Fastest \(word) \(ActivityUnits.paceText(best.seconds))"
     }
 
     static func heroText(workout: WorkoutDetail, sport: String, meters: Double?, timer: Double?, day: CalendarDay?,
@@ -228,7 +283,7 @@ enum RunDetailBuilder {
             var rest: String?
             if let previous = longest.previousBestM, meters > previous {
                 let extra = units.distance(meters: meters - previous)
-                rest = "\(String(format: "%.1f", extra)) \(units.distanceLabel) farther than your last longest" + (duration.map { ", in \($0)." } ?? ".")
+                rest = "\(String(format: "%.1f", extra)) \(units.distanceLabel) farther than your previous longest" + (duration.map { ", in \($0)." } ?? ".")
             } else if let duration {
                 rest = "In \(duration)."
             }

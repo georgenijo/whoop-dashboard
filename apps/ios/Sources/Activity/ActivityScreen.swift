@@ -13,14 +13,27 @@ struct ActivityRowView: View {
     let row: ActivityLogModel.Row
     var interactive = true
 
+    @Environment(\.paneGeometry) private var pane
+
+    /// The date column: 84 in portrait, 88 in landscape, so a run's label
+    /// ("Longest run yet, 6.80 mi") stays on one line.
+    static func figureColumn(_ pane: PaneGeometry?) -> CGFloat? {
+        switch pane?.pose {
+        case .portrait: return 84
+        case .landscape: return 88
+        default: return nil
+        }
+    }
+
     var body: some View {
         let isQuietRow = row.kind == .quiet
         let figure: MarginRow.Figure = row.dayNumber.map { .value($0, unit: row.weekday) } ?? .blank
+        let accent = row.kind == .run && row.accentsLabel
         let view = MarginRow(
             figure: figure, label: row.label, note: row.note, emphasized: row.hard, quiet: !row.hard,
             figureColor: isQuietRow ? Theme.Palette.ink2 : Theme.Palette.ink,
-            labelColor: isQuietRow ? Theme.Palette.ink2 : (row.kind == .run ? Theme.Palette.runText : Theme.Palette.ink),
-            labelSuffix: row.labelSuffix)
+            labelColor: isQuietRow ? Theme.Palette.ink2 : (accent ? Theme.Palette.runText : Theme.Palette.ink),
+            labelSuffix: row.labelSuffix, figureColumn: Self.figureColumn(pane))
         if interactive, let id = row.openId {
             NavigationLink(value: ActivityRoute.run(id)) { view }
                 .buttonStyle(MarginRowButtonStyle())
@@ -105,6 +118,9 @@ struct ActivityScreen: View {
     var onLastWeekAppear: () -> Void = {}
     var hasMore = false
 
+    /// Where the first folded screen's rows begin, measured.
+    @State private var foldedRowsTop: CGFloat = 330
+
     var body: some View {
         Group {
             switch pane.pose {
@@ -123,7 +139,8 @@ struct ActivityScreen: View {
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
         let data = model.landform
         let shape = data.flatMap {
-            LandformShape.make(samples: $0.samples, days: $0.days, average: $0.average, layout: .pane(pane, frame: frame))
+            LandformShape.make(samples: $0.samples, days: $0.days, average: $0.average, layout: .pane(pane, frame: frame),
+                               sigma: LandformShape.Sigma.weekly, partialLast: $0.partialLast)
         }
         return Landform(shape: shape, fill: .run, averageLabel: data?.averageLabel,
                         startLabel: data?.startLabel, endLabel: data?.endLabel,
@@ -207,7 +224,7 @@ struct ActivityScreen: View {
                         VStack(alignment: .leading, spacing: 0) { rows(split.1) }
                             .frame(width: widthOne, alignment: .topLeading)
                     }
-                    .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + 168)))
+                    .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + 112)))
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.titleTop)
@@ -241,27 +258,43 @@ struct ActivityScreen: View {
 
     // MARK: Folded
 
+    /// The first screen is one pane tall: title, hero and the rows that fit,
+    /// with the ground along its foot. The rest of the week's rows follow it,
+    /// then the earlier weeks.
     private var folded: some View {
-        ScrollView {
+        let compact = pane.size.height < 700
+        let hasGround = model.landform != nil
+        let count = hasGround ? foldedRowCount : model.heroRows.count
+        let first = Array(model.heroRows.prefix(count))
+        let rest = Array(model.heroRows.dropFirst(count))
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
-                    heroBlock.padding(.top, pane.size.height < 700 ? 8 : 20)
-                    VStack(alignment: .leading, spacing: 0) { rows(model.heroRows) }
-                        .padding(.top, pane.size.height < 700 ? 16 : 24)
+                    heroBlock.padding(.top, compact ? 8 : 20)
+                    VStack(alignment: .leading, spacing: 0) { rows(first) }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.foldedBlock)).minY } action: {
+                            foldedRowsTop = $0
+                        }
+                        .padding(.top, compact ? 16 : 24)
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.size.height < 700 ? 20 : pane.titleTop)
-                if model.landform != nil {
-                    // The ground runs under the rail to the display's edge.
-                    Color.clear
-                        .frame(width: pane.size.width, height: 250)
-                        .background(alignment: .topLeading) {
-                            GeometryReader { proxy in landform(size: proxy.size) }
-                                .ignoresSafeArea(.container, edges: .horizontal)
-                                .allowsHitTesting(false)
-                        }
+                .padding(.top, compact ? 20 : pane.titleTop)
+                .frame(width: pane.size.width, height: hasGround ? max(pane.size.height, 1) : nil, alignment: .topLeading)
+                .coordinateSpace(name: Self.foldedBlock)
+                .background(alignment: .topLeading) {
+                    if hasGround {
+                        // The ground runs under the rail to the display's edge.
+                        GeometryReader { proxy in landform(size: proxy.size) }
+                            .ignoresSafeArea(.container, edges: .horizontal)
+                            .allowsHitTesting(false)
+                    }
+                }
+                if !rest.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) { rows(rest) }
+                        .padding(.leading, pane.leftPage.lowerBound)
+                        .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                         .padding(.top, 24)
                 }
                 ForEach(Array(model.history.enumerated()), id: \.element.id) { i, week in
@@ -275,6 +308,16 @@ struct ActivityScreen: View {
             .frame(width: pane.size.width, alignment: .topLeading)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private static let foldedBlock = "activityFoldedBlock"
+
+    /// How many of the week's rows fit above the ground on the first screen.
+    private var foldedRowCount: Int {
+        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
+        return FoldedFit.count(rows: model.heroRows.map { FoldedFit.Row(label: $0.label, suffix: $0.labelSuffix, note: $0.note) },
+                               top: foldedRowsTop, bottom: ridgeTop - 8, pane: pane,
+                               figureColumn: ActivityRowView.figureColumn(pane))
     }
 
     // MARK: Pieces
@@ -295,7 +338,7 @@ struct ActivityScreen: View {
     }
 
     private var heroFigure: some View {
-        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.heroFigureSize)
+        HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.activityHeroSize)
     }
 
     private var heroCaption: some View {
@@ -336,4 +379,13 @@ struct ActivityScreen: View {
         }
         return (Array(rows[..<best]), Array(rows[best...]))
     }
+}
+
+extension PaneGeometry {
+    /// Portrait: space kept clear under the rows for the ridge and its labels.
+    static let portraitGroundReserve: CGFloat = 190
+
+    /// The Activity pages' hero: the pane's, except in portrait, where the
+    /// figure shares the upper page with its caption and is 112.
+    var activityHeroSize: CGFloat { pose == .portrait ? 112 : heroFigureSize }
 }

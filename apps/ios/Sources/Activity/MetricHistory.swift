@@ -150,7 +150,8 @@ enum MetricHistoryBuilder {
         func words(_ value: Double) -> String {
             if series.isDuration { return ActivityWords.duration(seconds: value * 3600) }
             let (text, unit) = figure(value)
-            return unit == "%" ? "\(text)%" : (unit.map { "\(text) \($0)" } ?? text)
+            // A percentage reads as a bare number in a sentence: "Today\u{2019}s 52 is 3 points below it".
+            return unit == "%" ? text : (unit.map { "\(text) \($0)" } ?? text)
         }
 
         // The hero: the average, and how the latest days compare with it.
@@ -159,7 +160,7 @@ enum MetricHistoryBuilder {
         if window == .d30 {
             let diff = latest.value - average
             let isToday = latest.day == today
-            let subject = isToday ? "Today's \(words(latest.value))" : "The latest, \(words(latest.value)),"
+            let subject = isToday ? "Today\u{2019}s \(words(latest.value))" : "The latest, \(words(latest.value)),"
             rest = comparison(subject: subject, diff: diff, series: series, locale: locale, verb: isToday ? "is" : "is")
         } else {
             let recent = inWindow.filter { (daysAgo($0.day, from: today) ?? 99) < 30 }

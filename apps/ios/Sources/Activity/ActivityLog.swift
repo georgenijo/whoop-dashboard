@@ -68,12 +68,15 @@ struct CalendarDay: Equatable, Hashable, Comparable {
     func weekdayMonthDay(_ locale: Locale) -> String { format("EEEEMMMMd", locale: locale) }
     func dayNumber(_ locale: Locale) -> String { format("d", locale: locale) }
 
-    /// "November 23 to 29", or "November 30 to December 6" across a month.
-    static func weekRange(start: CalendarDay, end: CalendarDay, locale: Locale) -> String {
+    /// "November 23 to 29", or "November 30 to December 6" across a month;
+    /// `abbreviated` gives "Nov 23 to 29" and "Nov 30 to Dec 6", for a note
+    /// that must stay on one line.
+    static func weekRange(start: CalendarDay, end: CalendarDay, locale: Locale, abbreviated: Bool = false) -> String {
+        let first = abbreviated ? start.monthDay(locale) : start.monthDayLong(locale)
         if start.month == end.month && start.year == end.year {
-            return "\(start.monthDayLong(locale)) to \(end.dayNumber(locale))"
+            return "\(first) to \(end.dayNumber(locale))"
         }
-        return "\(start.monthDayLong(locale)) to \(end.monthDayLong(locale))"
+        return "\(first) to \(abbreviated ? end.monthDay(locale) : end.monthDayLong(locale))"
     }
 }
 
@@ -139,6 +142,9 @@ struct ActivityLogModel: Equatable {
         var hard: Bool
         /// The session a tap opens; nil for rows that are not sessions.
         var openId: String?
+        /// A run row's label takes running's colour. The Runs lens turns it
+        /// off: there every row is a run, so only "Longest run yet" is coloured.
+        var accentsLabel = true
     }
 
     struct Heading: Equatable {
@@ -164,6 +170,8 @@ struct ActivityLogModel: Equatable {
         var averageLabel: String?
         var startLabel: String
         var endLabel: String
+        /// The newest week is still in progress: the ridge ramps to it.
+        var partialLast = false
     }
 
     var hero: Hero
@@ -272,7 +280,7 @@ enum ActivityLogBuilder {
             let runsPhrase = "\(ActivityWords.capitalizedNumber(runs.count)) \(runs.count == 1 ? "run" : "runs")"
             if isRecord {
                 let record = isCurrent && runs.first?.date == today.key
-                    ? "Today's \(units.distanceWithUnit(meters: runs.first?.distanceM ?? runMeters)) made it your biggest running week this year."
+                    ? "Today\u{2019}s \(units.distanceWithUnit(meters: runs.first?.distanceM ?? runMeters)) made it your biggest running week this year."
                     : "Your biggest running week this year."
                 rest = lens == .runs && !record.hasPrefix("Today")
                     ? "\(runsPhrase), and your biggest running week this year." : record
@@ -428,10 +436,12 @@ enum ActivityLogBuilder {
         var label: String
         var suffix: String?
         var note: String?
+        var accents = true
         if sport == .run {
             let distance = units.distanceWithUnit(meters: meters)
             if lens == .runs {
                 label = distance
+                accents = false
                 suffix = isLongest ? "Longest run yet" : nil
                 note = group.count > 1
                     ? "\(ActivityWords.capitalizedNumber(group.count)) runs, " + noteParts.joined(separator: ", ")
@@ -447,7 +457,7 @@ enum ActivityLogBuilder {
         }
         return .init(id: opens.id + (group.count > 1 ? "+\(group.count)" : ""), dayNumber: nil, weekday: nil,
                      label: label, labelSuffix: suffix, note: note, kind: sport == .run ? .run : .other, hard: hard,
-                     openId: opens.id)
+                     openId: opens.id, accentsLabel: accents)
     }
 
     private static func plural(_ name: String, sport: ActivitySport) -> String {
@@ -481,6 +491,7 @@ enum ActivityLogBuilder {
             }
         }
         return .init(samples: samples, days: series.count, average: average, averageLabel: label,
-                     startLabel: start.monthDay(context.locale), endLabel: heroIsCurrent ? "This week" : "Last week")
+                     startLabel: start.monthDay(context.locale), endLabel: heroIsCurrent ? "This week" : "Last week",
+                     partialLast: heroIsCurrent && series.last?.start == currentStart)
     }
 }
