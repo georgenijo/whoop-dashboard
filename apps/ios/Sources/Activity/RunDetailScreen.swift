@@ -49,7 +49,7 @@ struct RunDetailScreen: View {
 
     private func layout(textLeading: CGFloat, textTrailing: CGFloat, routeInsets: PlateInsets,
                         labelAbove: Bool = false, titleClear: CGRect? = nil, topFade: CGFloat = 0,
-                        bottomFade: CGFloat = 56) -> RoutePlateLayout {
+                        bottomFade: CGFloat = 150) -> RoutePlateLayout {
         RoutePlateLayout(routeInsets: routeInsets, textLeading: textLeading, textTrailing: textTrailing,
                          averageLabelAbove: labelAbove, usesMap: usesMap, titleClear: titleClear, topFade: topFade,
                          bottomFade: bottomFade)
@@ -119,8 +119,9 @@ struct RunDetailScreen: View {
             routeInsets: PlateInsets(top: 30, leading: 300, bottom: 24, trailing: pane.size.width - pane.leftPage.upperBound),
             labelAbove: true,
             titleClear: CGRect(x: -40, y: 40, width: pane.leftPage.lowerBound + 330 + 40, height: 84 + 64 + 6 - 40),
-            // A shorter fade drops the Maps logo clear of the date above it.
-            bottomFade: 30)
+            // A shorter fade keeps the Maps logo, which sits where it begins,
+            // clear of the date above it.
+            bottomFade: 56)
         let lowerTop = pane.lowerPageTop ?? upper + 56
         return ScrollView {
             if model.hasRoute {

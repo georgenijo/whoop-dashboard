@@ -35,6 +35,11 @@ enum Theme {
         static let ink3 = adaptive("#1C1B19", 0.30, "#F5F3F0", 0.36)
         /// Neutral landform, and the plate under a route map.
         static let ground = adaptive("#EDECE8", "#262523")
+        /// What a route plate is made of under its map and charts. Light, it is
+        /// `ground`. Dark, it sits a breath above the canvas, so the map
+        /// dissolves into the page instead of ending on a gray slab; the
+        /// elevation edge is still visible against it.
+        static let plate = adaptive("#EDECE8", "#121110")
 
         /// Recovery 67 and up. Fill only; never text.
         static let stateHigh = Color(hex: "#A4DC80")

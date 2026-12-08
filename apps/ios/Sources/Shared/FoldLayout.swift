@@ -30,17 +30,32 @@ struct FoldGeometry: Equatable, Sendable {
 
     static let none = FoldGeometry()
 
-    static func hinge(in proxy: GeometryProxy) -> ClosedRange<CGFloat>? {
-        guard #available(iOS 27.1, *) else { return nil }
-        let width = proxy.size.width
-        // A vertical division band that actually crosses this container.
-        let band = proxy
-            .reservedRegions(kind: .division, options: .includeInactive)
-            .map(\.frame)
+    /// The vertical fold among `regions` (frames in the container's own
+    /// coordinates) that crosses a container `width` wide, in the container's
+    /// coordinates once it is at rest.
+    ///
+    /// The fold is a fact of the window, but the regions are reported in the
+    /// container's space, so a container that is displaced sideways (a pushed
+    /// screen sliding in or out, a back swipe) sees the fold move the other
+    /// way. `originX` is the container's x in the window; adding it back puts
+    /// the fold where it sits when the container rests at the window's leading
+    /// edge, whatever the displacement, so nothing reflows mid-transition. A
+    /// container that rests at the window's leading edge (every pane here: the
+    /// system rail is on the trailing side) is therefore measured the same
+    /// wherever it is.
+    static func hinge(regions: [CGRect], width: CGFloat, originX: CGFloat = 0) -> ClosedRange<CGFloat>? {
+        let band = regions
+            .map { $0.offsetBy(dx: originX, dy: 0) }
             .filter { $0.height > $0.width && $0.maxX > 0 && $0.minX < width }
             .min { abs($0.midX - width / 2) < abs($1.midX - width / 2) }
         guard let band else { return nil }
         return band.minX ... band.maxX
+    }
+
+    static func hinge(in proxy: GeometryProxy) -> ClosedRange<CGFloat>? {
+        guard #available(iOS 27.1, *) else { return nil }
+        let regions = proxy.reservedRegions(kind: .division, options: .includeInactive).map(\.frame)
+        return hinge(regions: regions, width: proxy.size.width, originX: proxy.frame(in: .global).minX)
     }
 
     /// The horizontal division band that crosses this container, if any.
