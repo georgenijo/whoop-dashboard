@@ -1021,3 +1021,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/ios/Sources/UIFixturesScale.swift`, `apps/ios/UITests/ScaleHangUITests.swift`
+
+---
+
+## 2026-12-08: Hang and crash telemetry goes to client_logs, release builds included
+
+**Decision:** The iOS app reports hangs and crashes through `ClientLogger`, so they land in `client_logs` with no schema or server change. Two sources, both on in release builds: MetricKit diagnostics (`metrickit_hang`, `metrickit_crash`, `metrickit_cpu_exception`, delivered on the launch after the event, parsed and sent off the main thread), and an in-app main-thread stall watchdog that pings the main queue every 500 ms and treats 2 s without an answer as a stall. A stall writes a `UserDefaults` marker (start time, screen, pose, build); recovery logs `main_thread_stall` (at most one per 30 s) and clears it, and a marker found at launch means the last run was killed mid-stall and logs `main_thread_stall_killed`. Backgrounding or terminating clears the marker, so a normal exit leaves none. Call stacks are sent as `Binary+0xOffset` frames, leaf first, with each binary's UUID once in a map, trimmed from the root end to fit the 4 KB `details` cap, and split across up to 3 events sharing a `diag_id` when needed. `ScreenTracker` names the current screen and pose behind a lock so the watchdog can read it from its own thread.
+
+**Rationale:** The iPhone Duo was killed four times by the scene-update watchdog (0x8BADF00D) in one SwiftUI layout pass while switching tabs quickly, and no simulator run reproduces it. The next occurrence must say which screen it was on and what the main thread was doing without George doing anything. MetricKit gives the stack of a hang or a kill; the watchdog gives the screen, and still reports when the OS never delivers a diagnostic. 2 s is long enough to ignore ordinary slow frames and well short of the 10 s kill. The watchdog is not started in the unit-test host, where tests block the main thread on purpose.
+
+**Status:** active
+
+**References:** `apps/ios/Sources/Telemetry/`, `apps/web/src/app/api/log/client/route.ts`

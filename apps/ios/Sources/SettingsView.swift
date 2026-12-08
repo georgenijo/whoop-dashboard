@@ -145,6 +145,7 @@ struct SettingsView: View {
             // The page draws its own title; the bar keeps the system's Back.
             ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
         }
+        .trackScreen("settings", tab: "today")
         .task { await loadSummaries() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refreshNotifications() } }

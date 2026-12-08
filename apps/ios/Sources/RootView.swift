@@ -3,7 +3,19 @@ import SwiftUI
 struct RootView: View {
     var onSignOut: () -> Void
 
-    enum Tab: Hashable { case home, coach, activity, plans }
+    enum Tab: Hashable {
+        case home, coach, activity, plans
+
+        /// The tab's name in `ScreenTracker`.
+        var telemetryName: String {
+            switch self {
+            case .home: "today"
+            case .coach: "coach"
+            case .activity: "activity"
+            case .plans: "plans"
+            }
+        }
+    }
     @State private var tab: Tab = .home
     @State private var showsSettings = false
     @State private var navigation = AppNavigation()
@@ -38,7 +50,11 @@ struct RootView: View {
         .environment(\.appNavigation, navigation)
         .tint(Theme.Palette.accent)
         .background(Theme.Palette.bg0)
-        .onAppear { applyPendingPushRoute() }
+        .onAppear {
+            ScreenTracker.shared.select(tab: tab.telemetryName)
+            applyPendingPushRoute()
+        }
+        .onChange(of: tab) { _, new in ScreenTracker.shared.select(tab: new.telemetryName) }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
             applyPendingPushRoute()
         }

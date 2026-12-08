@@ -251,6 +251,7 @@ struct YearView: View {
         .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .trackScreen("activity.year", tab: "activity")
         .task { await load() }
     }
 

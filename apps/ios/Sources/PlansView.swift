@@ -30,6 +30,7 @@ struct PlansView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .background(Theme.Palette.canvas)
+            .trackScreen("plans", tab: "plans")
             .refreshable { await load(showSpinner: false) }
             .sheet(isPresented: $showsGuide) { RecoveryGuideSheet() }
         }

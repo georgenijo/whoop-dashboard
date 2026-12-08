@@ -80,6 +80,7 @@ struct ActivityView: View {
             .environment(\.foldGeometry, fold)
         }
         .ignoresSafeArea(.container, edges: .bottom)
+        .trackScreen("activity.log", tab: "activity")
     }
 
     private func failure(_ message: String, pane: PaneGeometry) -> some View {

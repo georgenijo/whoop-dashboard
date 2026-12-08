@@ -161,6 +161,7 @@ struct ChatView: View {
             .onChange(of: isComposerFocused) { _, focused in
                 if focused { onComposerInteraction?() }
             }
+            .trackScreen("coach.chat", tab: "coach")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {

@@ -48,6 +48,7 @@ struct DashboardView: View {
                     }
                 }
             }
+            .trackScreen("today", tab: "today")
             .refreshable { await load(showSpinner: false) }
             .sheet(item: $analysis) { insight in
                 InsightFullSheet(insight: insight, historical: !insight.isCurrent)
