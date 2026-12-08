@@ -118,10 +118,26 @@ final class DiagnosticStackTests: XCTestCase {
     ]
 
     /// `JSONSerialization` stops at 512 levels of nesting, two per frame, so a
-    /// stack deeper than about 250 frames can't be read; it is reported as such.
-    func testATreeNestedPastTheParsersLimitIsRejectedNotCrashed() {
-        let data = tree(threads: [(true, chain(depth: 300))])
-        XCTAssertNil(DiagnosticStack.frames(fromCallStackTree: data))
+    /// stack deeper than about 250 frames is read by the scanner instead.
+    func testATreeNestedPastTheParsersLimitIsStillRead() throws {
+        let deep = chain(depth: 300)
+        let data = tree(threads: [(false, chain(depth: 5)), (true, deep)])
+        XCTAssertNil(try? JSONSerialization.jsonObject(with: data), "the fixture must be past the parser's limit")
+        let frames = try XCTUnwrap(DiagnosticStack.frames(fromCallStackTree: data))
+        XCTAssertEqual(frames.map(\.text), deep.reversed().map { "\($0.binary)+0x\(String($0.offset, radix: 16))" })
+    }
+
+    /// The scanner gives the same frames as the parser on a tree both can read.
+    func testScannerMatchesTheParserOnAnUnbranchedTree() throws {
+        let data = tree(threads: [(false, chain(depth: 6)), (true, chain(depth: 40))])
+        let parsed = try XCTUnwrap(DiagnosticStack.frames(fromCallStackTree: data))
+        XCTAssertEqual(DiagnosticStack.scannedFrames(fromCallStackTree: data), parsed)
+    }
+
+    func testScannerFallsBackToTheFirstThreadAndRejectsNonTrees() {
+        let data = tree(threads: [(false, [Spec(binary: "A", offset: 1), Spec(binary: "B", offset: 2)])])
+        XCTAssertEqual(DiagnosticStack.scannedFrames(fromCallStackTree: data)?.map(\.text), ["B+0x2", "A+0x1"])
+        XCTAssertNil(DiagnosticStack.scannedFrames(fromCallStackTree: Data("[]".utf8)))
     }
 
     func testAShortStackIsOneEventWithEveryFrame() throws {

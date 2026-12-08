@@ -26,8 +26,13 @@ enum DiagnosticStack {
     /// leaf first. Where the tree branches, follows the branch with the most
     /// samples. Nil when `data` isn't a call stack tree.
     static func frames(fromCallStackTree data: Data) -> [StackFrame]? {
+        guard let parsed = try? JSONSerialization.jsonObject(with: data) else {
+            // `JSONSerialization` stops at 512 levels, two per frame, and a
+            // runaway SwiftUI layout is exactly the stack that goes deeper.
+            return scannedFrames(fromCallStackTree: data)
+        }
         guard
-            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let root = parsed as? [String: Any],
             let stacks = root["callStacks"] as? [[String: Any]],
             let stack = stacks.first(where: { ($0["threadAttributed"] as? Bool) == true }) ?? stacks.first
         else { return nil }
@@ -43,6 +48,93 @@ enum DiagnosticStack {
             level = (next["subFrames"] as? [[String: Any]]) ?? []
         }
         return chain.reversed()
+    }
+
+    /// Reads a tree too deep for `JSONSerialization` without recursion: one
+    /// pass that keeps a stack of open objects and emits a frame when its
+    /// object closes. A chain closes innermost first, so frames come out leaf
+    /// first; a thread's object closes after its frames, which is when they
+    /// are assigned to it. Branches are not weighed here, and a tree that
+    /// branches gives its frames in closing order. Nil when no thread is found.
+    static func scannedFrames(fromCallStackTree data: Data) -> [StackFrame]? {
+        let bytes = [UInt8](data)
+        var i = 0
+        // One entry per open object or array; arrays hold nil.
+        var open: [[String: String]?] = []
+        var pendingKey: String?
+        var pendingFrames: [StackFrame] = []
+        var threads: [(attributed: Bool, frames: [StackFrame])] = []
+
+        func readString() -> String? {
+            // `i` is on the opening quote.
+            i += 1
+            var out = [UInt8]()
+            while i < bytes.count {
+                let c = bytes[i]
+                if c == UInt8(ascii: "\\") {
+                    if i + 1 < bytes.count { out.append(bytes[i + 1]) }
+                    i += 2
+                    continue
+                }
+                if c == UInt8(ascii: "\"") { i += 1; return String(decoding: out, as: UTF8.self) }
+                out.append(c)
+                i += 1
+            }
+            return nil
+        }
+        func store(_ value: String) {
+            if let key = pendingKey, !open.isEmpty, open[open.count - 1] != nil {
+                open[open.count - 1]![key] = value
+            }
+            pendingKey = nil
+        }
+
+        while i < bytes.count {
+            let c = bytes[i]
+            switch c {
+            case UInt8(ascii: "{"):
+                open.append([:]); pendingKey = nil; i += 1
+            case UInt8(ascii: "["):
+                open.append(nil); pendingKey = nil; i += 1
+            case UInt8(ascii: "]"):
+                if !open.isEmpty { open.removeLast() }
+                i += 1
+            case UInt8(ascii: "}"):
+                if let object = open.popLast() ?? nil {
+                    if let name = object["binaryName"], let offset = object["offsetIntoBinaryTextSegment"].flatMap({ Int64($0) }) {
+                        pendingFrames.append(StackFrame(binaryName: name, binaryUUID: object["binaryUUID"] ?? "", offset: offset))
+                    } else if object["callStackRootFrames"] != nil || object["threadAttributed"] != nil {
+                        threads.append((["true", "1"].contains(object["threadAttributed"] ?? ""), pendingFrames))
+                        pendingFrames = []
+                    }
+                }
+                i += 1
+            case UInt8(ascii: "\""):
+                guard let text = readString() else { return nil }
+                var j = i
+                while j < bytes.count, bytes[j] == 0x20 || bytes[j] == 0x0A || bytes[j] == 0x0D || bytes[j] == 0x09 { j += 1 }
+                if j < bytes.count, bytes[j] == UInt8(ascii: ":") {
+                    pendingKey = text
+                    i = j + 1
+                    // A nested value marks the key as present.
+                    if text == "callStackRootFrames", !open.isEmpty, open[open.count - 1] != nil {
+                        open[open.count - 1]![text] = ""
+                    }
+                } else {
+                    store(text)
+                }
+            case UInt8(ascii: ","), 0x20, 0x0A, 0x0D, 0x09, UInt8(ascii: ":"):
+                i += 1
+            default:
+                // A number, true, false or null.
+                var j = i
+                while j < bytes.count, ![UInt8(ascii: ","), UInt8(ascii: "}"), UInt8(ascii: "]"), 0x20, 0x0A, 0x0D, 0x09].contains(bytes[j]) { j += 1 }
+                store(String(decoding: bytes[i..<j], as: UTF8.self))
+                i = j
+            }
+        }
+        guard let thread = threads.first(where: \.attributed) ?? threads.first else { return nil }
+        return thread.frames
     }
 
     /// The frame with the most samples; the first of equals.
