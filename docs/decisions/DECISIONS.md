@@ -997,3 +997,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/ios/Sources/Shared/LandformShape.swift`, `apps/ios/Sources/Shared/FoldedFit.swift`, `apps/ios/Sources/Activity/RunDetailModel.swift`, `apps/ios/Sources/Activity/RoutePlate.swift`, PR #724
+
+---
+
+## 2026-12-08: iOS UI tests run against in-process fixtures, in their own scheme
+
+**Decision:** `apps/ios/UITests` holds XCUITests that launch the real app with `-COACH_UI_FIXTURES 1` (DEBUG only). `UIFixtures` answers every `APIClient` request in-process with synthetic data, so no server, network or real data is involved. The tests are in the `CoachUI` scheme (`xcodebuild test -scheme CoachUI`), not the `Coach` scheme, so the Xcode Cloud Verify run stays unit tests only. Tabs are switched with the ⌘1 to ⌘4 commands, because the Duo draws a rail, not a tab bar. A DEBUG stall probe reports the worst main-thread gap to the test.
+
+**Rationale:** The crash on fast tab switching and the stuck tab-bar highlight were reported from a device with no crash log available. A loop that switches tabs as fast as XCUITest can, on synthetic data, is the regression test; a UI run takes about 25 minutes, too slow and too simulator-bound for Verify. The simulator cannot fold, so the folded layout is covered by the Duo's outer size and the regular width by an iPad simulator.
+
+**Status:** active
+
+**References:** `apps/ios/Sources/UIFixtures.swift`, `apps/ios/UITests/TabSwitchingUITests.swift`, `apps/ios/project.yml`
