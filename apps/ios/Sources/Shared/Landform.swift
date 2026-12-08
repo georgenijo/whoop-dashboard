@@ -134,6 +134,16 @@ struct Landform: View {
                     }
                 }
                 let dot = dotPoint(in: shape)
+                if scrub != nil {
+                    let height = max(0, shape.layout.size.height - dot.y)
+                    Rectangle()
+                        .fill(Theme.Palette.ink2)
+                        .frame(width: 1, height: height)
+                        .position(x: dot.x, y: dot.y + height / 2)
+                        .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                        .opacity(active == nil ? 0 : 1)
+                        .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
+                }
                 if showsDot {
                     Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
                         .position(dot)
@@ -224,31 +234,30 @@ struct Landform: View {
         // The ridge's highest point within the readout's reach of the finger.
         let top = stride(from: x - 110, through: x + 110, by: 10)
             .map { shape.ridgeY(at: min(max($0, 0), shape.layout.size.width)) }.min() ?? shape.layout.size.height / 2
-        return ZStack(alignment: .topLeading) {
-            ScrubReadoutLayout(centerX: x, leading: leadingEdge, trailing: trailingEdge, bottom: top - 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text(reading.figure)
-                            .typeRole(.rowFigure)
-                            .foregroundStyle(Theme.Palette.ink)
-                        if let unit = reading.unitText {
-                            Text(unit)
-                                .typeRole(.rowUnit)
-                                .foregroundStyle(Theme.Palette.ink2)
-                        }
+        return ScrubReadoutLayout(centerX: x, leading: leadingEdge, trailing: trailingEdge, bottom: top - 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(reading.figure)
+                        .typeRole(.rowFigure)
+                        .foregroundStyle(Theme.Palette.ink)
+                    if let unit = reading.unitText {
+                        Text(unit)
+                            .typeRole(.rowUnit)
+                            .foregroundStyle(Theme.Palette.ink2)
                     }
-                    Text(reading.title)
-                        .typeRole(.chartLabel)
-                        .foregroundStyle(Theme.Palette.ink2)
                 }
-                .lineLimit(1)
-                .fixedSize()
+                Text(reading.title)
+                    .typeRole(.chartLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
             }
-            Rectangle()
-                .fill(Theme.Palette.ink2)
-                .frame(width: 1, height: max(0, shape.layout.size.height - (top + 2)))
-                .position(x: x, y: (top + 2) + max(0, shape.layout.size.height - (top + 2)) / 2)
+            .lineLimit(1)
+            .fixedSize()
         }
+        Rectangle()
+            .fill(Theme.Palette.ink2)
+            .frame(width: 1, height: max(0, shape.layout.size.height - (top + 2)))
+            .position(x: x, y: (top + 2) + max(0, shape.layout.size.height - (top + 2)) / 2)
+    }
         .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
     }
 
