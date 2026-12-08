@@ -364,12 +364,10 @@ enum ActivityLogBuilder {
 
     // MARK: Rows
 
-    /// One row per sport per day, each with its own number in the margin and
-    /// its day at the start of the note. `sessions` arrive newest first, and so
-    /// do the rows. `week` is the span the rows sit under: a day inside it is
-    /// named by its weekday ("Sunday"); one outside it needs the date too.
+    /// One row per sport per day. The first row carries the date, and all
+    /// rows keep the day key so portrait columns can split at day boundaries.
     static func rowsFor(sessions: [ActivityPayload.Session], records: ActivityPayload.Records, lens: ActivityLens,
-                        context: Context = nil) -> [ActivityLogModel.Row] {
+                        context: Context) -> [ActivityLogModel.Row] {
         var order: [String] = []
         var byDay: [String: [ActivityPayload.Session]] = [:]
         for session in sessions {
