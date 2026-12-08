@@ -75,7 +75,7 @@ final class ActivityRenderTests: XCTestCase {
         let payload = ActivityFixtures.payload()
         let model = RunDetailBuilder.build(workout, context: .init(
             units: units, locale: en, records: payload.records, today: today, weeks: payload.weeks,
-            runDistanceByWeek: payload.runDistanceByWeek, dayStrain: 20.5))
+            runDistanceByWeek: payload.runDistanceByWeek, dayStrain: 17.6))
         return GeometryReader { viewport in
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             RunDetailScreen(model: model, pane: pane, usesMap: map)
@@ -160,6 +160,38 @@ final class ActivityRenderTests: XCTestCase {
         let data = try XCTUnwrap(image.pngData())
         try data.write(to: outputDirectory().appendingPathComponent("\(name).png"))
         window.isHidden = true
+    }
+
+    /// Hosts `view` in a window of the pose's size and returns the outermost
+    /// scroll view, laid out, whatever its content height.
+    private func hostedScrollView<V: View>(_ view: V, pose: Pose) -> (UIWindow, UIScrollView?) {
+        let host = UIHostingController(rootView: view
+            .safeAreaInset(edge: .trailing, spacing: 0) { Color.clear.frame(width: pose.insets.right) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: pose.insets.bottom) }
+            .ignoresSafeArea())
+        let window = UIWindow(frame: CGRect(origin: .zero, size: pose.window))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+        func find(_ v: UIView) -> UIScrollView? {
+            if let s = v as? UIScrollView { return s }
+            for sub in v.subviews { if let f = find(sub) { return f } }
+            return nil
+        }
+        return (window, find(host.view))
+    }
+
+    /// The folded Log's first screen is exactly one pane tall; the rest of the
+    /// week and the earlier weeks must still be reachable by scrolling. Not a
+    /// render: it runs without COACH_SHOT_DIR.
+    func testFoldedLogScrollsPastItsFirstScreen() throws {
+        let (window, scroll) = hostedScrollView(log(outer), pose: outer)
+        defer { window.isHidden = true }
+        let s = try XCTUnwrap(scroll, "The folded Log has a scroll view")
+        XCTAssertGreaterThan(s.contentSize.height, s.bounds.height + 200,
+                             "content \(s.contentSize.height) vs bounds \(s.bounds.height): the weeks below the first screen are unreachable")
     }
 
     private func firstScrollView(in view: UIView) -> UIScrollView? {

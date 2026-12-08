@@ -23,7 +23,7 @@ struct RoutePlateLayout: Equatable {
     var textTrailing: CGFloat
     /// Height of the heart-rate chart.
     var heartRateHeight: CGFloat = 95
-    /// The "Average 146 bpm" label sits above the dotted line instead of below.
+    /// The "Average 141 bpm" label sits above the dotted line instead of below.
     var averageLabelAbove = false
     /// Show the plain ground instead of MapKit (snapshots and tests).
     var usesMap = true
@@ -36,8 +36,9 @@ struct RoutePlateLayout: Equatable {
     static let rulerHeight: CGFloat = 56
     static let elevationBand: CGFloat = 22
     /// The map fades into the ground over this many points at the bottom, so
-    /// it never ends on a hard edge.
-    static let bottomFade: CGFloat = 56
+    /// it never ends on a hard edge. The Maps logo and Legal sit just above it.
+    /// Portrait uses less, so the logo clears the title block above it.
+    var bottomFade: CGFloat = 56
     /// The route's casing and line, in points.
     static let routeCasing: CGFloat = 8
     static let routeLine: CGFloat = 4.5
@@ -94,7 +95,7 @@ struct RoutePlate: View {
                     // The map and its wash fade into the ground; the route is
                     // drawn above both, in its own colours.
                     ZStack(alignment: .topLeading) {
-                        MapUnder(projection: projection, textLeading: layout.textLeading)
+                        MapUnder(projection: projection, textLeading: layout.textLeading, bottomFade: layout.bottomFade)
                             .frame(width: area.width, height: area.height)
                         Theme.Palette.ground.opacity(0.3).frame(width: area.width, height: area.height)
                     }
@@ -114,7 +115,7 @@ struct RoutePlate: View {
     private func fadeMask(size: CGSize) -> some View {
         let h = max(size.height, 1)
         let top = min(layout.topFade / h, 0.4)
-        let bottom = min(RoutePlateLayout.bottomFade / h, 0.4)
+        let bottom = min(layout.bottomFade / h, 0.4)
         return Rectangle()
             .fill(LinearGradient(stops: [
                 .init(color: top > 0 ? .clear : .black, location: 0),
@@ -144,6 +145,8 @@ private struct MapUnder: View {
     let projection: RouteProjection
     /// The text edge the Maps attribution is inset to.
     let textLeading: CGFloat
+    /// The attribution sits above the plate's bottom fade.
+    let bottomFade: CGFloat
     /// Where MapKit puts the attribution by default, from the leading edge.
     static let attributionMargin: CGFloat = 11
 
@@ -151,7 +154,7 @@ private struct MapUnder: View {
     /// above the fade.
     var insets: EdgeInsets {
         EdgeInsets(top: 0, leading: max(0, textLeading - Self.attributionMargin),
-                   bottom: RoutePlateLayout.bottomFade, trailing: 0)
+                   bottom: bottomFade, trailing: 0)
     }
 
     /// MapKit fits a region into the map's safe area, so padding the attribution

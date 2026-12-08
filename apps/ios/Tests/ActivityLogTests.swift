@@ -24,7 +24,7 @@ final class ActivityLogTests: XCTestCase {
 
     func testDistancePaceAndClimbFormatting() throws {
         let mi = ActivityFixtures.units, km = ActivityFixtures.kmUnits
-        XCTAssertEqual(mi.distanceWithUnit(meters: 10_060), "6.25 mi")
+        XCTAssertEqual(mi.distanceWithUnit(meters: 9_420), "5.85 mi")
         XCTAssertEqual(mi.distanceText(meters: 31_900, fractionDigits: 1), "19.8")
         XCTAssertEqual(km.distanceWithUnit(meters: 10_060), "10.06 km")
         XCTAssertEqual(mi.paceLabel, "/mi")
@@ -35,7 +35,7 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(mi.paceSeconds(durationSec: 1609.344 * 10, meters: 16_093.44)), 1609.344, accuracy: 0.01)
         XCTAssertNil(mi.paceSeconds(durationSec: 0, meters: 100))
         XCTAssertEqual(ActivityUnits.paceText(.nan), "—")
-        XCTAssertEqual(mi.climbText(meters: 86), "282 ft")
+        XCTAssertEqual(mi.climbText(meters: 71), "233 ft")
         XCTAssertEqual(km.climbText(meters: 86), "86 m")
     }
 

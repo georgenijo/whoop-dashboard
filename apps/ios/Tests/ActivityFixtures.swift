@@ -75,13 +75,13 @@ enum ActivityFixtures {
     }
 
     /// Five full miles and a short last lap: 13:30-ish pace, easy out, harder in the middle.
-    static let lapSeconds: [Double] = [815, 820, 790, 812, 870]
+    static let lapSeconds: [Double] = [842, 818, 795, 826, 861]
 
-    static func workout(route: Bool = true, onLand: Bool = false, garmin: Bool = true, whoopAvgHr: Int = 163, garminAvgHr: Double = 146,
+    static func workout(route: Bool = true, onLand: Bool = false, garmin: Bool = true, whoopAvgHr: Int = 158, garminAvgHr: Double = 141,
                         sport: String = "running", id: String = "run-a", distanceM: Double? = 8369) throws -> WorkoutDetail {
         var object: [String: Any] = [
             "id": id, "date": "2026-12-06", "sport": sport, "source": "whoop",
-            "start_local": "2026-12-06T15:20:00", "end_local": "2026-12-06T16:31:00",
+            "start_local": "2026-12-06T09:40:00", "end_local": "2026-12-06T10:51:00",
             "duration_sec": 4260, "strain": 16.4, "avg_hr": whoopAvgHr, "max_hr": 181, "kilojoule": 2400,
             "zones": ["z0_ms": 60_000, "z1_ms": 480_000, "z2_ms": 1_380_000, "z3_ms": 2_580_000, "z4_ms": 780_000, "z5_ms": 0],
             "hr_series": NSNull(), "profile": ["max_hr": 190, "resting_hr": 52], "derived": NSNull(),
@@ -113,8 +113,8 @@ enum ActivityFixtures {
             }
             var g: [String: Any] = [
                 "activity_id": "g1", "type_key": sport, "distance_m": distanceM ?? covered, "avg_hr": garminAvgHr,
-                "max_hr": 174, "avg_pace_sec_per_km": 520, "elevation_gain_m": 86, "hr_zone_seconds": [480, 1380, 2580, 780, 0],
-                "extras": ["moving_duration_s": 4230, "elapsed_duration_s": 4290, "fastest_mile_s": 790],
+                "max_hr": 174, "avg_pace_sec_per_km": 520, "elevation_gain_m": 71, "hr_zone_seconds": [480, 1380, 2580, 780, 0],
+                "extras": ["moving_duration_s": 4230, "elapsed_duration_s": 4290, "fastest_mile_s": 795],
                 "series": ["step_sec": 5, "hr": hr, "dist": dist, "alt": alt],
                 "laps": laps,
             ]

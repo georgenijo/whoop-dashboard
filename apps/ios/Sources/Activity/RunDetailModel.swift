@@ -36,6 +36,8 @@ struct RunDetailModel: Equatable {
     var zones: [ZoneRow]
     /// The question Coach opens with.
     var coachPrompt: String
+    /// The capsule: "about this run" for a run, "about this session" otherwise.
+    var askCoachTitle = "Ask Coach about this session"
 
     // The plate; empty or nil when the workout has no route.
     var route: [RoutePoint]
@@ -143,7 +145,7 @@ enum RunDetailBuilder {
         }
         if let strain = workout.strain {
             rows.append(.init(id: "strain", figure: String(format: "%.1f", strain), unit: nil, label: "Strain",
-                              note: context.dayStrain.map { "Whoop, on a \(String(format: "%.1f", $0)) day" } ?? "Whoop"))
+                              note: context.dayStrain.map { strainDayNote($0) } ?? "Whoop"))
         }
 
         // Hero.
@@ -156,7 +158,8 @@ enum RunDetailBuilder {
 
         return RunDetailModel(
             title: title, dateLine: day?.weekdayMonthDay(locale) ?? workout.date, hero: hero, rows: rows,
-            zones: zoneRows(workout), coachPrompt: prompt, route: points, segments: segments, beads: beads,
+            zones: zoneRows(workout), coachPrompt: prompt,
+            askCoachTitle: sport == .run ? "Ask Coach about this run" : "Ask Coach about this session", route: points, segments: segments, beads: beads,
             profile: profile, maxHr: maxHr, averageHr: hr?.value,
             averageHrLabel: hr.map { "Average \(Int($0.value.rounded())) bpm, \($0.source)" },
             climbLabel: climb.map { "Climbed \($0)" }, splits: splits,
@@ -257,6 +260,14 @@ enum RunDetailBuilder {
 
     // MARK: Words
 
+    /// "Whoop, on a 17.6 day"; "an" before a figure read with a vowel sound
+    /// ("an 8.2", "an 11.0", "an 18.4").
+    static func strainDayNote(_ strain: Double) -> String {
+        let figure = String(format: "%.1f", strain)
+        let vowel = figure.hasPrefix("8") || figure.hasPrefix("11.") || figure.hasPrefix("18.")
+        return "Whoop, on \(vowel ? "an" : "a") \(figure) day"
+    }
+
     static func fastestNote(_ splits: [RunSplits.Split], units: ActivityUnits) -> String? {
         guard splits.count >= 2, let best = RunSplits.fastest(splits) else { return nil }
         let word = units.usesMiles ? "mile" : "km"
@@ -299,7 +310,7 @@ enum RunDetailBuilder {
                      rest: rest, quiet: quiet)
     }
 
-    /// "Sunday at 3:20 in the afternoon." from the workout's local start.
+    /// "Sunday at 9:40 in the morning." from the workout's local start.
     static func timeOfDayPhrase(_ startLocal: String?, day: CalendarDay?, locale: Locale) -> String? {
         guard let startLocal, let day else { return nil }
         let time = startLocal.split(whereSeparator: { $0 == "T" || $0 == " " }).dropFirst().first ?? Substring(startLocal)

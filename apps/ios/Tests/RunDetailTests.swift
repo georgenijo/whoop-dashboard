@@ -42,7 +42,7 @@ final class RunDetailTests: XCTestCase {
         let splits = RunSplits.make(laps: garmin.laps, series: garmin.series, unitMeters: ActivityUnits.metersPerMile)
         XCTAssertEqual(splits.map(\.seconds), ActivityFixtures.lapSeconds, "The short last lap is not a split")
         XCTAssertEqual(RunSplits.fastest(splits)?.index, 3)
-        XCTAssertEqual(ActivityUnits.paceText(try XCTUnwrap(RunSplits.fastest(splits)).seconds), "13:10")
+        XCTAssertEqual(ActivityUnits.paceText(try XCTUnwrap(RunSplits.fastest(splits)).seconds), "13:15")
     }
 
     func testKilometreSplitsAreComputedFromTheSeriesWhenLapsAreMiles() throws {
@@ -71,12 +71,12 @@ final class RunDetailTests: XCTestCase {
     // MARK: Whoop against Garmin
 
     func testHeartRateNoteNamesBothSourcesWhenTheyDisagree() {
-        let disagree = RunDetailBuilder.heartRate(garmin: 146, whoop: 163)
-        XCTAssertEqual(disagree?.value, 146)
-        XCTAssertEqual(disagree?.note, "Whoop read 163")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 148)?.note, "Garmin and Whoop agree")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 149)?.note, "Whoop read 149", "Three bpm is a disagreement")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: nil)?.note, "Garmin")
+        let disagree = RunDetailBuilder.heartRate(garmin: 141, whoop: 158)
+        XCTAssertEqual(disagree?.value, 141)
+        XCTAssertEqual(disagree?.note, "Whoop read 158")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 141, whoop: 143)?.note, "Garmin and Whoop agree")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 141, whoop: 144)?.note, "Whoop read 144", "Three bpm is a disagreement")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 141, whoop: nil)?.note, "Garmin")
         XCTAssertEqual(RunDetailBuilder.heartRate(garmin: nil, whoop: 150)?.note, "Whoop")
         XCTAssertEqual(RunDetailBuilder.heartRate(garmin: nil, whoop: 150)?.value, 150)
         XCTAssertNil(RunDetailBuilder.heartRate(garmin: nil, whoop: nil))
@@ -85,31 +85,32 @@ final class RunDetailTests: XCTestCase {
     // MARK: The page
 
     func testRunWithGarminAndARoute() throws {
-        let model = RunDetailBuilder.build(try ActivityFixtures.workout(), context: context(dayStrain: 20.5))
+        let model = RunDetailBuilder.build(try ActivityFixtures.workout(), context: context(dayStrain: 17.6))
         XCTAssertEqual(model.title, "Run")
         XCTAssertEqual(model.dateLine, "Sunday, December 6")
         XCTAssertEqual(model.hero.figure, "5.20")
         XCTAssertEqual(model.hero.unit, "mi")
         XCTAssertEqual(model.hero.lead, "In 1 h 11 min.")
         XCTAssertEqual(model.hero.rest, "It made last week your biggest running week this year.")
-        XCTAssertEqual(model.hero.quiet, "Sunday at 3:20 in the afternoon.")
+        XCTAssertEqual(model.hero.quiet, "Sunday at 9:40 in the morning.")
         XCTAssertEqual(model.rows.map(\.label), ["Average pace", "Average heart rate", "Strain"])
         XCTAssertEqual(model.rows[0].figure, "13:57")
         XCTAssertEqual(model.rows[0].unit, "/mi")
-        XCTAssertEqual(model.rows[0].note, "Fastest mile 13:10")
-        XCTAssertEqual(model.rows[1].figure, "146")
-        XCTAssertEqual(model.rows[1].note, "Whoop read 163")
+        XCTAssertEqual(model.rows[0].note, "Fastest mile 13:15")
+        XCTAssertEqual(model.rows[1].figure, "141")
+        XCTAssertEqual(model.rows[1].note, "Whoop read 158")
         XCTAssertEqual(model.rows[2].figure, "16.4")
-        XCTAssertEqual(model.rows[2].note, "Whoop, on a 20.5 day")
-        XCTAssertEqual(model.climbLabel, "Climbed 282 ft")
-        XCTAssertEqual(model.averageHrLabel, "Average 146 bpm, Garmin")
+        XCTAssertEqual(model.rows[2].note, "Whoop, on a 17.6 day")
+        XCTAssertEqual(model.climbLabel, "Climbed 233 ft")
+        XCTAssertEqual(model.averageHrLabel, "Average 141 bpm, Garmin")
         XCTAssertTrue(model.hasRoute)
         XCTAssertEqual(model.beads.map(\.index), [1, 2, 3, 4, 5])
-        XCTAssertEqual(model.splitPaceLabels, ["13:35", "13:40", "13:10", "13:32", "14:30"])
+        XCTAssertEqual(model.splitPaceLabels, ["14:02", "13:38", "13:15", "13:46", "14:21"])
         XCTAssertEqual(model.splitEdges.count, 5, "One tick per full mile; the finish has none")
         XCTAssertLessThan(try XCTUnwrap(model.splitEdges.last), 1)
         XCTAssertEqual(model.splitEdges[0], 1609.344 / 8369, accuracy: 1e-9)
         XCTAssertTrue(model.coachPrompt.contains("Sunday, December 6"))
+        XCTAssertEqual(model.askCoachTitle, "Ask Coach about this run")
     }
 
     func testKilometresReadInKilometres() throws {
@@ -119,7 +120,7 @@ final class RunDetailTests: XCTestCase {
         XCTAssertEqual(model.rows[0].figure, "8:40")
         XCTAssertEqual(model.rows[0].unit, "/km")
         XCTAssertEqual(model.rows[0].note?.hasPrefix("Fastest km "), true)
-        XCTAssertEqual(model.climbLabel, "Climbed 86 m")
+        XCTAssertEqual(model.climbLabel, "Climbed 71 m")
     }
 
     func testTheLongestRunHasItsOwnSentence() throws {
@@ -139,7 +140,7 @@ final class RunDetailTests: XCTestCase {
         // Pace falls back to Whoop's duration over the distance.
         XCTAssertEqual(model.rows[0].figure, "13:39")
         XCTAssertNil(model.rows[0].note, "No splits without a Garmin series")
-        XCTAssertEqual(model.rows[1].figure, "163")
+        XCTAssertEqual(model.rows[1].figure, "158")
         XCTAssertEqual(model.rows[1].note, "Whoop")
         XCTAssertNil(model.climbLabel)
     }
@@ -149,6 +150,7 @@ final class RunDetailTests: XCTestCase {
             try ActivityFixtures.workout(route: false, garmin: false, sport: "soccer", id: "soc-a", distanceM: nil),
             context: context())
         XCTAssertEqual(model.title, "Soccer")
+        XCTAssertEqual(model.askCoachTitle, "Ask Coach about this session")
         XCTAssertEqual(model.hero.figure, "1.2")
         XCTAssertEqual(model.hero.unit, "h")
         XCTAssertEqual(model.hero.lead, "1 h 11 min of soccer.")
@@ -157,7 +159,7 @@ final class RunDetailTests: XCTestCase {
 
     func testTimeOfDayPhrase() throws {
         let sunday = CalendarDay(key: "2026-12-06")
-        XCTAssertEqual(RunDetailBuilder.timeOfDayPhrase("2026-12-06T15:20:00", day: sunday, locale: en), "Sunday at 3:20 in the afternoon.")
+        XCTAssertEqual(RunDetailBuilder.timeOfDayPhrase("2026-12-06T14:50:00", day: sunday, locale: en), "Sunday at 2:50 in the afternoon.")
         XCTAssertEqual(RunDetailBuilder.timeOfDayPhrase("2026-12-06 07:05:00", day: sunday, locale: en), "Sunday at 7:05 in the morning.")
         XCTAssertEqual(RunDetailBuilder.timeOfDayPhrase("2026-12-06T18:45:00", day: sunday, locale: en), "Sunday at 6:45 in the evening.")
         XCTAssertEqual(RunDetailBuilder.timeOfDayPhrase("2026-12-06T00:30:00", day: sunday, locale: en), "Sunday at 12:30 at night.")
@@ -292,11 +294,19 @@ final class RunDetailTests: XCTestCase {
                      "Nothing loaded, nothing to stand on")
     }
 
+    func testStrainDayNoteTakesTheRightArticle() {
+        XCTAssertEqual(RunDetailBuilder.strainDayNote(17.6), "Whoop, on a 17.6 day")
+        XCTAssertEqual(RunDetailBuilder.strainDayNote(8.2), "Whoop, on an 8.2 day")
+        XCTAssertEqual(RunDetailBuilder.strainDayNote(11.0), "Whoop, on an 11.0 day")
+        XCTAssertEqual(RunDetailBuilder.strainDayNote(18.4), "Whoop, on an 18.4 day")
+        XCTAssertEqual(RunDetailBuilder.strainDayNote(1.8), "Whoop, on a 1.8 day")
+    }
+
     func testShortNotesNameTheSource() {
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 148)?.note, "Garmin and Whoop agree")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: nil)?.note, "Garmin")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 141, whoop: 143)?.note, "Garmin and Whoop agree")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 141, whoop: nil)?.note, "Garmin")
         XCTAssertEqual(RunDetailBuilder.heartRate(garmin: nil, whoop: 150)?.note, "Whoop")
-        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 146, whoop: 163)?.note, "Whoop read 163")
+        XCTAssertEqual(RunDetailBuilder.heartRate(garmin: 141, whoop: 158)?.note, "Whoop read 158")
     }
 
     func testSplitEdgesStopBeforeTheFinish() throws {
@@ -333,17 +343,17 @@ final class RunDetailTests: XCTestCase {
         // A line that runs through the leading corner above the rule.
         let line = (0..<40).map { CGPoint(x: 32 + CGFloat($0) * 4, y: 480) }
         let rule: CGFloat = 500
-        let spot = HeartRateGround.labelSpot(label: "Average 146 bpm, Garmin", line: line, ruleY: rule,
+        let spot = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: line, ruleY: rule,
                                              textLeading: 32, textTrailing: 431)
         XCTAssertTrue(spot.trailing, "The line holds the leading corner, so the label goes to the other side")
         XCTAssertEqual(spot.y, rule - 22)
         // A line across the whole width above the rule pushes the label under it.
         let across = (0..<100).map { CGPoint(x: 32 + CGFloat($0) * 4, y: 480) }
-        let below = HeartRateGround.labelSpot(label: "Average 146 bpm, Garmin", line: across, ruleY: rule,
+        let below = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: across, ruleY: rule,
                                               textLeading: 32, textTrailing: 431)
         XCTAssertEqual(below.y, rule + 4)
         // With nothing in the way the label stays above the rule at the leading edge.
-        let clear = HeartRateGround.labelSpot(label: "Average 146 bpm, Garmin", line: [], ruleY: rule,
+        let clear = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: [], ruleY: rule,
                                               textLeading: 32, textTrailing: 431)
         XCTAssertFalse(clear.trailing)
         XCTAssertEqual(clear.y, rule - 22)

@@ -36,12 +36,12 @@ struct ActivityUnits: Equatable {
 
     func distance(meters: Double) -> Double { meters / unitMeters }
 
-    /// "6.25", "19.8": `fractionDigits` digits, the locale's separators.
+    /// "5.85", "19.8": `fractionDigits` digits, the locale's separators.
     func distanceText(meters: Double, fractionDigits: Int = 2) -> String {
         distance(meters: meters).formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
     }
 
-    /// "6.25 mi".
+    /// "5.85 mi".
     func distanceWithUnit(meters: Double, fractionDigits: Int = 2) -> String {
         "\(distanceText(meters: meters, fractionDigits: fractionDigits)) \(distanceLabel)"
     }
