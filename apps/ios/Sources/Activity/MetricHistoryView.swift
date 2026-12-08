@@ -9,6 +9,8 @@ struct MetricHistoryScreen: View {
     @Binding var window: MetricWindow
     let pane: PaneGeometry
     var interactive = true
+    /// Holds the ground's scrub on this day of the window with no finger (renders).
+    var scrubUnit: Int?
 
     var body: some View {
         Group {
@@ -29,7 +31,8 @@ struct MetricHistoryScreen: View {
                                        layout: .pane(pane, frame: frame), sigma: sigma)
         return Landform(shape: shape, fill: model.fill, averageLabel: model.averageLabel,
                         startLabel: model.startLabel, endLabel: model.endLabel,
-                        leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
+                        leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound,
+                        scrub: interactive || scrubUnit != nil ? .init(readings: model.readings, frozenUnit: scrubUnit) : nil)
     }
 
     private var landformLayer: some View {

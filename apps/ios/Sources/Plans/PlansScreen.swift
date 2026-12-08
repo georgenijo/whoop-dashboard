@@ -84,7 +84,8 @@ struct PlansScreen: View {
                     shape: shape, fill: fill,
                     averageLabel: TodayCopy.averageLabel(average, context: context),
                     startLabel: nil, endLabel: nil,
-                    leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
+                    leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound,
+                    scrub: interactive ? .init(readings: data.readings) : nil)
                 LandformPointLabels(labels: data.labels, layout: layout, color: fill.labelColor)
             }
             .frame(width: frame.width, height: frame.height, alignment: .topLeading)
@@ -338,6 +339,8 @@ enum PlansLandform {
         var end: String
         /// One label per day: "Tue" … "Today".
         var labels: [String]
+        /// What a finger on the ground reads, day by day.
+        var readings: LandformReadings
     }
 
     /// Samples indexed by day from the first reading; the window runs to the last.
@@ -358,7 +361,9 @@ enum PlansLandform {
             let date = calendar.date(byAdding: .day, value: index, to: first.0) ?? first.0
             return context.weekdayShort(date)
         }
-        return Built(samples: samples, days: days, start: labels.first ?? "", end: labels.last ?? "", labels: labels)
+        let readings = LandformReadings.daily(samples, days: days, lastDay: last.0, unit: "%", calendar: calendar, locale: context.locale)
+        return Built(samples: samples, days: days, start: labels.first ?? "", end: labels.last ?? "", labels: labels,
+                     readings: readings)
     }
 
     static func mean(_ week: [PlanRecovery.Day]) -> Double? {

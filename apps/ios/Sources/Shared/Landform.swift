@@ -84,9 +84,31 @@ struct Landform: View {
         var days: Int
     }
 
+    /// Opts the ground into scrubbing: a finger on it shows the reading for
+    /// the day (or week) under it, and lifting hides it again.
+    var scrub: Scrub?
+
+    struct Scrub: Equatable {
+        var readings: LandformReadings
+        /// Holds the scrub on this unit with no finger (renders and previews).
+        var frozenUnit: Int?
+
+        init(readings: LandformReadings, frozenUnit: Int? = nil) {
+            self.readings = readings
+            self.frozenUnit = frozenUnit
+        }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var drawn = false
+    /// The unit under the finger.
+    @State private var live: Int?
+    /// The last unit shown, kept while the readout fades out.
+    @State private var lastShown: Int?
+
+    /// The unit being scrubbed, if any.
+    private var active: Int? { scrub.flatMap { $0.frozenUnit ?? live } }
 
     var body: some View {
         if let shape {
@@ -107,33 +129,127 @@ struct Landform: View {
                     line.stroke(fill.ruleColor, style: dots).clipShape(area)
                     if let averageLabel {
                         averageLabelView(averageLabel, lineY: y, area: area, in: shape)
+                            .opacity(active == nil ? 1 : 0)
+                            .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                     }
                 }
-                let dot = mark.map { shape.ridgePoint(atUnit: $0.unit, of: $0.days) } ?? shape.nowPoint
+                let dot = dotPoint(in: shape)
                 if showsDot {
                     Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
                         .position(dot)
                         .opacity(drawn ? 1 : 0)
+                        .animation(scrubAnimation(0.1, release: 0.25), value: active)
                     Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14)
                         .position(dot)
                         .opacity(drawn ? 1 : 0)
+                        .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                }
+                if let scrub, let unit = active ?? lastShown,
+                   let reading = scrub.readings.readings.first(where: { $0.unit == unit }) {
+                    scrubReadout(reading, days: scrub.readings.days, in: shape)
+                        .opacity(active == nil ? 0 : 1)
+                        .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                 }
                 if let startLabel {
                     label(startLabel, color: fill.labelColor, trailing: false,
                           top: shape.layout.size.height - labelInset, in: shape)
+                        .opacity(hairlineCrosses(startLabel, trailing: false, in: shape) ? 0 : 1)
+                        .animation(scrubAnimation(0.15, release: 0.25), value: hairlineCrosses(startLabel, trailing: false, in: shape))
                 }
                 if let endLabel {
                     label(endLabel, color: fill.labelColor, trailing: true,
                           top: shape.layout.size.height - labelInset, in: shape)
+                        .opacity(hairlineCrosses(endLabel, trailing: true, in: shape) ? 0 : 1)
+                        .animation(scrubAnimation(0.15, release: 0.25), value: hairlineCrosses(endLabel, trailing: true, in: shape))
                 }
             }
             .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
+            .overlay { scrubSurface(in: shape) }
+            .sensoryFeedback(.selection, trigger: active) { _, new in new != nil }
+            .onChange(of: active) { _, new in if let new { lastShown = new } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilitySummary)
             .onAppear {
                 if reduceMotion { drawn = true } else { withAnimation(.easeOut(duration: 0.9)) { drawn = true } }
             }
         }
+    }
+
+    // MARK: Scrubbing
+
+    /// Where the dot sits: on the scrubbed unit's point of the ridge, else on
+    /// the marked unit, else on now.
+    private func dotPoint(in shape: LandformShape) -> CGPoint {
+        if let scrub, let unit = active {
+            return shape.ridgePoint(atUnit: unit, of: scrub.readings.days)
+        }
+        return mark.map { shape.ridgePoint(atUnit: $0.unit, of: $0.days) } ?? shape.nowPoint
+    }
+
+    /// Whether the scrub's hairline runs through the start or end label, which
+    /// then steps aside while the finger is down.
+    private func hairlineCrosses(_ text: String, trailing: Bool, in shape: LandformShape) -> Bool {
+        guard let scrub, let unit = active else { return false }
+        let font = UIFont.systemFont(ofSize: Theme.TypeRole.chartLabel.scaledSize(dynamicTypeSize), weight: .medium)
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let x = LandformReadings.x(ofUnit: unit, days: scrub.readings.days, layout: shape.layout)
+        let lower = trailing ? trailingEdge - width : leadingEdge
+        return x >= lower - 8 && x <= lower + width + 8
+    }
+
+    /// Fades in over `fade` seconds and out over `release`; none with Reduce Motion.
+    private func scrubAnimation(_ fade: Double, release: Double) -> Animation? {
+        reduceMotion ? nil : .easeOut(duration: active == nil ? release : fade)
+    }
+
+    @ViewBuilder
+    private func scrubSurface(in shape: LandformShape) -> some View {
+        if let scrub, scrub.frozenUnit == nil {
+            let readings = scrub.readings
+            LandformScrubSurface(
+                // On the fill or a little above the ridge, so a touch on the
+                // page's text over the empty canvas stays the page's.
+                accepts: { point in point.y >= shape.ridgeY(at: point.x) - 16 },
+                unitAt: { x in readings.reading(atX: x, layout: shape.layout)?.unit },
+                onChange: { live = $0 })
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// The reading as one line of type on the canvas just above the ridge near the finger,
+    /// centered on the finger's unit but kept between the text edges, with a
+    /// hairline running down from it through the ground.
+    private func scrubReadout(_ reading: LandformReadings.Reading, days: Int, in shape: LandformShape) -> some View {
+        let x = LandformReadings.x(ofUnit: reading.unit, days: days, layout: shape.layout)
+        // The ridge's highest point within the readout's reach of the finger.
+        let top = stride(from: x - 110, through: x + 110, by: 10)
+            .map { shape.ridgeY(at: min(max($0, 0), shape.layout.size.width)) }.min() ?? shape.layout.size.height / 2
+        return ZStack(alignment: .topLeading) {
+            ScrubReadoutLayout(centerX: x, leading: leadingEdge, trailing: trailingEdge, bottom: top - 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text(reading.figure)
+                            .typeRole(.rowFigure)
+                            .foregroundStyle(Theme.Palette.ink)
+                        if let unit = reading.unitText {
+                            Text(unit)
+                                .typeRole(.rowUnit)
+                                .foregroundStyle(Theme.Palette.ink2)
+                        }
+                    }
+                    Text(reading.title)
+                        .typeRole(.chartLabel)
+                        .foregroundStyle(Theme.Palette.ink2)
+                }
+                .lineLimit(1)
+                .fixedSize()
+            }
+            Rectangle()
+                .fill(Theme.Palette.ink2)
+                .frame(width: 1, height: max(0, shape.layout.size.height - (top + 2)))
+                .position(x: x, y: (top + 2) + max(0, shape.layout.size.height - (top + 2)) / 2)
+        }
+        .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
     }
 
     /// A chart label on a text edge, `top` points from the top of the frame.
@@ -224,5 +340,26 @@ struct LandformPointLabels: View {
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         .accessibilityHidden(true)
+    }
+}
+
+/// Places its one child centered on `centerX`, moved in to stay between the
+/// text edges, with its foot at `bottom`.
+private struct ScrubReadoutLayout: Layout {
+    var centerX: CGFloat
+    var leading: CGFloat
+    var trailing: CGFloat
+    var bottom: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let size = child.sizeThatFits(.unspecified)
+        let x = min(max(centerX - size.width / 2, leading), max(leading, trailing - size.width))
+        let y = max(8, bottom - size.height)
+        child.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), anchor: .topLeading, proposal: .unspecified)
     }
 }

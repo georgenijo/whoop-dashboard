@@ -28,6 +28,8 @@ struct TodayScreen: View {
     let pane: PaneGeometry
     var interactive = true
     var context = TodayCopyContext.current
+    /// Holds the ground's scrub on this day of the month with no finger (renders).
+    var scrubUnit: Int?
 
     var onOpen: (MetricKind) -> Void = { _ in }
     var onReview: () -> Void = {}
@@ -62,6 +64,7 @@ struct TodayScreen: View {
     /// trailing edge outside landscape) and stops at the fold band.
     private func landform(size: CGSize) -> some View {
         let samples = TodayLandform.samples(trend: trend, now: now, calendar: context.calendar)
+        let readings = TodayLandform.readings(trend: trend, now: now, calendar: context.calendar, locale: context.locale)
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
         let shape = LandformShape.make(samples: samples, days: TodayLandform.days, average: facts.recoveryAverage,
                                        layout: .pane(pane, frame: frame), sigma: LandformShape.Sigma.month)
@@ -70,7 +73,8 @@ struct TodayScreen: View {
             averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context),
             startLabel: TodayCopy.landformStart(now: now, context: context),
             endLabel: TodayCopy.landformEnd(facts, context: context),
-            leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
+            leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound,
+            scrub: interactive || scrubUnit != nil ? .init(readings: readings, frozenUnit: scrubUnit) : nil)
     }
 
     /// The ground, fixed to the pane bottom: it never scrolls with the rows.
