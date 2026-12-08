@@ -78,6 +78,20 @@ enum ActivityWords {
         return h > 0 ? String(format: "%d h %02d min", h, m) : "\(m) min"
     }
 
+    /// "1h 28m", "45m", "2h": the short form for the log's scannable lines.
+    static func compactDuration(seconds: Double) -> String {
+        let minutes = Int((max(0, seconds) / 60).rounded())
+        let h = minutes / 60
+        let m = minutes % 60
+        if h == 0 { return "\(m)m" }
+        return m == 0 ? "\(h)h" : "\(h)h \(m)m"
+    }
+
+    /// "5 sessions", "1 run": a count with its noun, in digits.
+    static func count(_ n: Int, _ one: String, _ many: String) -> String {
+        "\(n) \(n == 1 ? one : many)"
+    }
+
     private static let small = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
                                 "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
                                 "eighteen", "nineteen", "twenty"]

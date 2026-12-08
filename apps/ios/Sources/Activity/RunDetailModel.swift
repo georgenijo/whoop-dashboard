@@ -147,6 +147,11 @@ enum RunDetailBuilder {
             rows.append(.init(id: "strain", figure: String(format: "%.1f", strain), unit: nil, label: "Strain",
                               note: context.dayStrain.map { strainDayNote($0) } ?? "Whoop"))
         }
+        // A session with no route has no plate to carry the page, so it gets
+        // one more real figure when there is one: the energy Whoop counted.
+        if points.count < 2, let energy = energyRow(kilojoule: workout.kilojoule, locale: locale) {
+            rows.append(energy)
+        }
 
         // Hero.
         let sportName = TrendsFormat.sport(workout.sport)
@@ -266,6 +271,15 @@ enum RunDetailBuilder {
         let figure = String(format: "%.1f", strain)
         let vowel = figure.hasPrefix("8") || figure.hasPrefix("11.") || figure.hasPrefix("18.")
         return "Whoop, on \(vowel ? "an" : "a") \(figure) day"
+    }
+
+    /// "2,400 kJ" is 574 kcal: Whoop's energy for the session, nil when it has none.
+    static func energyRow(kilojoule: Double?, locale: Locale = Locale(identifier: "en_US")) -> RunDetailModel.Row? {
+        guard let kilojoule, kilojoule > 0 else { return nil }
+        let kcal = Int((kilojoule / 4.184).rounded())
+        return .init(id: "energy", figure: kcal.formatted(.number.grouping(.automatic).locale(locale)), unit: "kcal",
+                     label: "Energy",
+                     note: "Whoop")
     }
 
     static func fastestNote(_ splits: [RunSplits.Split], units: ActivityUnits) -> String? {

@@ -15,6 +15,9 @@ import SwiftUI
 /// page, the rows on the right. The landform is the session's heart-rate
 /// curve filled with `ground`, a band along the bottom of the left page; with
 /// no series it is the sport's 12 weeks, with a dot on this session's week.
+/// Folded, that ground is fixed to the bottom of the display and sinks away as
+/// the page scrolls, as Today's does; portrait keeps the whole upper page for
+/// the title and the hero and starts both lower columns under the fold band.
 struct RunDetailScreen: View {
     let model: RunDetailModel
     let pane: PaneGeometry
@@ -22,6 +25,8 @@ struct RunDetailScreen: View {
     var onAskCoach: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// How far the folded page with no route is scrolled; its ground sinks away with it.
+    @State private var foldedScroll: CGFloat = 0
 
     var body: some View {
         Group {
@@ -42,10 +47,26 @@ struct RunDetailScreen: View {
     static let foldedPlateHeroSize: CGFloat = 88
     /// The ground of a session with no route: a band this tall along the bottom of the left page.
     static let groundBand: CGFloat = 210
-    /// Folded, the chart block is at least this tall.
-    static let foldedChartBlock: CGFloat = 230
-    /// Portrait's hero when there is no plate, the same figure the log sets there.
-    static let portraitHeroSize: CGFloat = 112
+    /// Folded with no route, the ground along the bottom of the display is this tall.
+    static let foldedGroundBand: CGFloat = 190
+    /// Folded with no route, this many rows stand on the first screen, above the ground.
+    static let foldedFirstRows = 3
+    /// Folded with no route, the page can always scroll this far, so the ground sinks clear of the capsule.
+    static let foldedScrollRoom: CGFloat = 80
+    /// Portrait with no plate: the distance beside its sentence, scaled to the figure.
+    /// 168 pt for three characters or fewer ("1.2"), 144 for four ("5.20"), else 112.
+    nonisolated static func portraitHeroSize(figure: String) -> CGFloat {
+        switch figure.count {
+        case ...3: return 168
+        case 4: return 144
+        default: return 112
+        }
+    }
+    /// Portrait with no plate: the capsule's top sits this far under the rows' top
+    /// (y 655 under rows that start at y 514).
+    static let portraitCapsuleOffset: CGFloat = 141
+    /// A zone line's height.
+    static let zoneLineHeight: CGFloat = 30
 
     private func layout(textLeading: CGFloat, textTrailing: CGFloat, routeInsets: PlateInsets,
                         labelAbove: Bool = false, titleClear: CGRect? = nil, topFade: CGFloat = 0,
@@ -99,7 +120,10 @@ struct RunDetailScreen: View {
                     askCoach
                 }
                 .padding(.top, pane.titleTop)
-                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                // With no plate the capsule takes the slot every page reserves
+                // (top at `pane.capsuleTop`, y 556 of 670), the link line's room under it.
+                .padding(.bottom, model.hasRoute ? PaneGeometry.capsuleBottomInset
+                                                 : pane.size.height - pane.capsuleTop - 50)
                 .frame(width: pane.rightWidth, alignment: .topLeading)
                 .frame(minHeight: pane.size.height, alignment: .topLeading)
                 .padding(.leading, pane.rightPage?.lowerBound ?? 0)
@@ -153,22 +177,31 @@ struct RunDetailScreen: View {
                 }
                 .frame(width: pane.size.width, alignment: .topLeading)
             } else {
-                VStack(alignment: .leading, spacing: 0) {
+                // The upper page holds the title and the hero beside its sentence,
+                // all above the fold band. The lower page starts 23 pt under the
+                // band: the rows on the left, the zones and the capsule on the right.
+                let rowsTop = (pane.band?.upperBound ?? 491) + 23
+                let zonesHeight = CGFloat(model.zones.count) * Self.zoneLineHeight
+                ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 0) {
                         titleBlock
                         HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
-                            heroFigure(size: Self.portraitHeroSize).frame(width: widthOne, alignment: .leading)
-                            heroCaption.frame(width: widthOne, alignment: .leading)
+                            heroFigure(size: Self.portraitHeroSize(figure: model.hero.figure)).fixedSize()
+                            heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + 64))
-                        askCoach.padding(.top, 36)
                     }
+                    .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.top, pane.titleTop)
                     HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                         rows.frame(width: widthOne, alignment: .topLeading)
-                        zoneRows.frame(width: widthOne, alignment: .topLeading)
+                        VStack(alignment: .leading, spacing: 0) {
+                            zoneRows
+                            askCoach.padding(.top, max(28, Self.portraitCapsuleOffset - zonesHeight))
+                        }
+                        .frame(width: widthOne, alignment: .topLeading)
                     }
-                    .padding(.top, max(24, lowerTop - 460))
+                    .padding(.top, rowsTop)
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.bottom, Self.groundBand - 20)
@@ -185,23 +218,39 @@ struct RunDetailScreen: View {
 
     // MARK: Folded
 
+    /// At accessibility text sizes nothing is pinned: the ground is left out
+    /// and the page is one scroll.
+    private var pinsGround: Bool { !dynamicTypeSize.isAccessibilitySize }
+
     private var folded: some View {
+        Group {
+            if model.hasRoute { foldedRoute } else { foldedGround }
+        }
+    }
+
+    /// Title, distance and sentence, then the plate, then the rows. The plate
+    /// is cut to the route's own height: 24 pt of ground above it and 28 to the
+    /// heart-rate chart, so the whole chart is on the first screen.
+    private var foldedRoute: some View {
         let compact = pane.size.height < 700
-        let routeHeight = max(300, pane.size.height - 318)
-        let plateHeight = routeHeight + 36 + 95 + RoutePlateLayout.elevationBand + 36 + RoutePlateLayout.rulerHeight
+        let tallest = max(300, pane.size.height - 318) - 28
+        // What the route needs across the text width (the map keeps 12 pt inside each edge).
+        let routeFit = RouteProjection.fittedHeight(points: model.route, width: pane.leftWidth - 24, maxHeight: tallest)
+        let plateHeight = RoutePlateLayout.foldedPlateHeight(routeFit: routeFit)
         // The plate runs under the rail to the display's edge; the route stays
         // clear of it, and 12 pt inside the text edges.
         func plateLayout(bleed: CGFloat) -> RoutePlateLayout {
             layout(textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
-                   routeInsets: PlateInsets(top: 28, leading: pane.leftPage.lowerBound + 12, bottom: 24,
+                   routeInsets: PlateInsets(top: RoutePlateLayout.foldedRouteTop, leading: pane.leftPage.lowerBound + 12,
+                                            bottom: RoutePlateLayout.foldedRouteBottom,
                                             trailing: pane.size.width - pane.leftPage.upperBound + bleed + 12),
-                   topFade: 40)
+                   topFade: RoutePlateLayout.foldedRouteTop)
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
-                    heroFigure(size: model.hasRoute ? Self.foldedPlateHeroSize : pane.heroFigureSize)
+                    heroFigure(size: Self.foldedPlateHeroSize)
                         .padding(.top, compact ? 4 : 10)
                     heroCaption.padding(.top, 4)
                 }
@@ -209,28 +258,15 @@ struct RunDetailScreen: View {
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                 .padding(.top, compact ? 20 : pane.titleTop)
                 .padding(.bottom, 22)
-                if model.hasRoute {
-                    Color.clear
-                        .frame(width: pane.size.width, height: plateHeight)
-                        .background(alignment: .topLeading) {
-                            GeometryReader { proxy in
-                                RoutePlate(model: model,
-                                           layout: plateLayout(bleed: max(0, proxy.size.width - pane.size.width)))
-                            }
-                            .ignoresSafeArea(.container, edges: .horizontal)
+                Color.clear
+                    .frame(width: pane.size.width, height: plateHeight)
+                    .background(alignment: .topLeading) {
+                        GeometryReader { proxy in
+                            RoutePlate(model: model,
+                                       layout: plateLayout(bleed: max(0, proxy.size.width - pane.size.width)))
                         }
-                } else {
-                    // A chart block at least 230 pt tall, the ground along its foot.
-                    Color.clear
-                        .frame(width: pane.size.width, height: Self.foldedChartBlock)
-                        .background(alignment: .bottomLeading) {
-                            GeometryReader { proxy in
-                                groundBand(width: proxy.size.width, height: Self.groundBand)
-                                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
-                            }
-                            .ignoresSafeArea(.container, edges: .horizontal)
-                        }
-                }
+                        .ignoresSafeArea(.container, edges: .horizontal)
+                    }
                 VStack(alignment: .leading, spacing: 0) {
                     rows.padding(.top, 8)
                     zoneRows.padding(.top, 26)
@@ -244,6 +280,82 @@ struct RunDetailScreen: View {
         }
         .scrollBounceBehavior(.basedOnSize)
     }
+
+    /// A session with no route, as Today's first screen is built: title,
+    /// distance, sentence and the first three rows, with the heart-rate ground
+    /// fixed to the bottom of the display. Scrolling sinks the ground away three
+    /// times as fast as the page moves, and what lies below (the zones, the
+    /// capsule) is clipped just above it, so no band of ground ever sits between
+    /// two groups of rows.
+    private var foldedGround: some View {
+        let compact = pane.size.height < 700
+        let ridgeTop = pane.size.height - Self.foldedGroundBand
+        let scrolled = max(foldedScroll, 0)
+        let sunk = min(scrolled * 3, pane.size.height)
+        let first = Array(model.rows.prefix(Self.foldedFirstRows))
+        let rest = Array(model.rows.dropFirst(Self.foldedFirstRows))
+        return ZStack(alignment: .topLeading) {
+            if pinsGround {
+                GeometryReader { proxy in
+                    groundBand(width: proxy.size.width, height: Self.foldedGroundBand)
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
+                }
+                .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+                .allowsHitTesting(false)
+                .offset(y: sunk)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        titleBlock
+                        heroFigure(size: pane.heroFigureSize)
+                            .padding(.top, compact ? 4 : 10)
+                        heroCaption.padding(.top, 4)
+                    }
+                    rowList(first).padding(.top, 24)
+                    // Below the first screen: clipped above the ground, in the
+                    // page's own coordinates (the page has scrolled by
+                    // `scrolled`, the ground has sunk by `sunk`).
+                    VStack(alignment: .leading, spacing: 0) {
+                        rowList(rest)
+                        zoneRows.padding(.top, 26)
+                        askCoach.padding(.top, 34)
+                    }
+                    .mask {
+                        GeometryReader { proxy in
+                            let top = proxy.frame(in: .named(Self.foldedContent)).minY
+                            Rectangle()
+                                .frame(width: proxy.size.width,
+                                       height: pinsGround ? max(0, ridgeTop - 12 + sunk + scrolled - top) : proxy.size.height)
+                        }
+                    }
+                    // Not a sliver of a row over the ground on the first screen.
+                    .opacity(pinsGround ? min(1, scrolled / 24) : 1)
+                    .allowsHitTesting(!pinsGround || scrolled > 8)
+                }
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+                .padding(.top, compact ? 20 : pane.titleTop)
+                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .frame(width: pane.size.width, alignment: .topLeading)
+                // Always enough to scroll for the ground to sink clear of the capsule.
+                .frame(minHeight: pinsGround ? pane.size.height + Self.foldedScrollRoom : 0, alignment: .topLeading)
+                .coordinateSpace(name: Self.foldedContent)
+                .background(alignment: .top) {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: RunFoldedScrollKey.self,
+                                               value: -proxy.frame(in: .named(Self.foldedViewport)).minY)
+                    }
+                }
+            }
+            .coordinateSpace(name: Self.foldedViewport)
+            .runTrackingScrollOffset($foldedScroll)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private static let foldedContent = "runFoldedContent"
+    private static let foldedViewport = "runFolded"
 
     // MARK: Pieces
 
@@ -275,9 +387,11 @@ struct RunDetailScreen: View {
             .accessibilityIdentifier("run-ask-coach")
     }
 
-    private var rows: some View {
+    private var rows: some View { rowList(model.rows) }
+
+    private func rowList(_ list: [RunDetailModel.Row]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(model.rows) { row in
+            ForEach(list) { row in
                 MarginRow(figure: .value(row.figure, unit: row.unit), label: row.label, note: row.note,
                           figureColumn: Self.figureColumn(pane))
             }
@@ -339,4 +453,24 @@ struct ZoneLine: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(zone.label), \(zone.minutes) minutes")
     }
+}
+
+private extension View {
+    /// Keeps `offset` at how far this scroll view is scrolled: the scroll
+    /// geometry on iOS 18, a geometry reader in the content before that.
+    @ViewBuilder
+    func runTrackingScrollOffset(_ offset: Binding<CGFloat>) -> some View {
+        if #available(iOS 18, *) {
+            onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in
+                offset.wrappedValue = new
+            }
+        } else {
+            onPreferenceChange(RunFoldedScrollKey.self) { offset.wrappedValue = $0 }
+        }
+    }
+}
+
+private struct RunFoldedScrollKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

@@ -35,6 +35,38 @@ final class MetricHistoryTests: XCTestCase {
         XCTAssertEqual(model.startLabel, "Nov 8")
         XCTAssertEqual(model.endLabel, "Today")
         XCTAssertEqual(model.averageLabel, "Average 51")
+        // No related vitals: the series fills the second column itself.
+        XCTAssertEqual(model.vitals.map(\.label), ["Last 7 days", "Days recorded"])
+        XCTAssertEqual(model.vitals[0].figure, "54")
+        XCTAssertEqual(model.vitals[0].note, "3 points above average")
+        XCTAssertEqual(model.vitals[1].figure, "30")
+        XCTAssertEqual(model.vitals[1].unit, "of 30")
+        XCTAssertEqual(model.vitals[1].note, "Every day has a reading")
+    }
+
+    func testRecoveryBalancesThreeAndThree() throws {
+        let hrv = MetricHistoryBuilder.Related(label: "Heart rate variability", series: flat(30, base: 60, unit: "ms"))
+        let rhr = MetricHistoryBuilder.Related(label: "Resting heart rate", series: flat(30, base: 55, unit: "bpm"))
+        let model = try XCTUnwrap(MetricHistoryBuilder.build(kind: .recovery, window: .d30, series: flat(30, base: 50),
+                                                              related: [hrv, rhr], today: today, locale: en))
+        XCTAssertEqual(model.rows.count, 3)
+        XCTAssertEqual(model.vitals.map(\.label), ["Heart rate variability", "Resting heart rate", "Last 7 days"])
+        XCTAssertEqual(model.vitals[2].note, "On the 30-day average")
+    }
+
+    func testGreenStreakIsTheLongestRunOfHighDays() throws {
+        var series = flat(30, base: 50)
+        for i in 10..<15 { series.points[i].value = 80 }   // Nov 18 to 22
+        for i in 20..<22 { series.points[i].value = 70 }
+        let model = try XCTUnwrap(MetricHistoryBuilder.build(kind: .recovery, window: .d30, series: series, related: [],
+                                                              today: today, locale: en))
+        let streak = try XCTUnwrap(model.vitals.first { $0.id == "streak" })
+        XCTAssertEqual(streak.label, "Longest green streak")
+        XCTAssertEqual(streak.figure, "5")
+        XCTAssertEqual(streak.unit, "days")
+        XCTAssertEqual(streak.note, "Nov 18 to 22")
+        XCTAssertEqual(MetricHistoryBuilder.longestStreak(series.points, where: { $0 >= 67 })?.count, 5)
+        XCTAssertNil(MetricHistoryBuilder.longestStreak(series.points, where: { $0 > 100 }))
     }
 
     func testRecoveryNinetyDaysComparesTheLastThirty() throws {
@@ -83,7 +115,9 @@ final class MetricHistoryTests: XCTestCase {
                                                               today: today, locale: en))
         XCTAssertEqual(model.hero.figure, "7.5")
         XCTAssertEqual(model.hero.unit, "h")
-        XCTAssertEqual(model.rows.map(\.label), ["Longest night", "Shortest night"])
+        XCTAssertEqual(model.rows.map(\.label), ["Longest night", "Shortest night", "Last 7 days"])
+        XCTAssertEqual(model.rows[2].note, "On the 30-day average")
+        XCTAssertEqual(model.vitals.map(\.label), ["Nights recorded"], "Flat nights have no streak above the average")
         XCTAssertEqual(model.rows[0].figure, "7.5")
         XCTAssertNil(model.rows.first { $0.id == "high" }, "Only recovery counts high days")
         XCTAssertTrue(model.hero.rest?.hasSuffix("is on it.") == true, model.hero.rest ?? "")
@@ -96,7 +130,7 @@ final class MetricHistoryTests: XCTestCase {
         let rhr = MetricHistoryBuilder.Related(label: "Resting heart rate", series: MetricSeries(points: [], unit: "bpm"))
         let model = try XCTUnwrap(MetricHistoryBuilder.build(kind: .recovery, window: .d30, series: flat(30, base: 60),
                                                               related: [hrv, rhr], today: today, locale: en))
-        XCTAssertEqual(model.vitals.count, 1, "A vital with no readings is left out")
+        XCTAssertFalse(model.vitals.contains { $0.label == "Resting heart rate" }, "A vital with no readings is left out")
         XCTAssertEqual(model.vitals[0].label, "Heart rate variability")
         XCTAssertEqual(model.vitals[0].figure, "60")
         XCTAssertEqual(model.vitals[0].unit, "ms")

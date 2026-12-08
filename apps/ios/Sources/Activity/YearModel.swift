@@ -26,10 +26,14 @@ struct YearModel: Equatable {
     }
 
     var hero: Hero
-    /// The year's records, with their dates. Year-scoped only: the vitals
-    /// bests (best recovery, highest HRV, lowest resting heart rate) are left
-    /// off because no endpoint has them for the whole year.
+    /// The year's training records, with their dates.
     var records: [Row]
+    /// The year's consistency, from its weeks: weeks with training, the
+    /// longest unbroken run of them, and the best week by recovery. Year-scoped
+    /// only, and left empty unless every week since January 1 is loaded, so a
+    /// count is never of a partial year. (Daily vitals bests are left off: no
+    /// always-on endpoint has them for the whole year.)
+    var consistency: [Row] = []
     var samples: [LandformShape.Sample]
     var weeks: Int
     var average: Double?
@@ -78,6 +82,8 @@ enum YearBuilder {
         let finished = inYear.filter { !$0.isCurrent }.map { Double($0.totals.sessions) }
         let average = finished.isEmpty ? nil : finished.reduce(0, +) / Double(finished.count)
 
+        let consistency = consistencyRows(inYear, year: year.year, firstMonday: firstMonday, today: today, locale: locale)
+
         var months: [YearModel.MonthMark] = []
         if let first = inYear.first.flatMap({ CalendarDay(key: $0.start) }) {
             for m in 1...12 {
@@ -87,9 +93,53 @@ enum YearBuilder {
                 months.append(.init(letter: String(day.format("MMM", locale: locale).prefix(1)), weekPosition: offset))
             }
         }
-        return YearModel(hero: hero, records: rows, samples: samples, weeks: inYear.count,
+        return YearModel(hero: hero, records: rows, consistency: consistency, samples: samples, weeks: inYear.count,
                          average: average, averageLabel: average.map { "Average \(Int($0.rounded())) a week" },
                          months: months, partialLast: inYear.last?.isCurrent ?? false)
+    }
+
+    /// Weeks with training, the longest unbroken run of them, and the best
+    /// week by average recovery. `weeks` are the year's, oldest first; nothing
+    /// is counted unless they start with the week holding January 1.
+    static func consistencyRows(_ weeks: [ActivityPayload.Week], year: Int, firstMonday: CalendarDay,
+                                today: CalendarDay, locale: Locale) -> [YearModel.Row] {
+        guard let first = weeks.first, first.start == firstMonday.key else { return [] }
+        func range(_ a: ActivityPayload.Week, _ b: ActivityPayload.Week) -> String? {
+            guard let start = CalendarDay(key: a.start), let end = CalendarDay(key: b.end) else { return nil }
+            return CalendarDay.weekRange(start: start, end: end, locale: locale, abbreviated: true)
+        }
+        var rows: [YearModel.Row] = []
+
+        // Count calendar weeks, not entries, in case the feed skips an empty one.
+        let lastStart = weeks.last.flatMap { CalendarDay(key: $0.start) } ?? firstMonday
+        let total = max(weeks.count, Int((lastStart.date.timeIntervalSince(firstMonday.date) / 86_400 / 7).rounded()) + 1)
+        let active = weeks.filter { $0.totals.sessions > 0 }.count
+        if active > 0 {
+            rows.append(.init(id: "active-weeks", figure: String(active), unit: "of \(total)",
+                              label: "Weeks with training", note: today.year == year ? "So far this year" : "In \(year)"))
+        }
+
+        // The longest unbroken run of weeks with a session.
+        var best: ArraySlice<ActivityPayload.Week> = []
+        var start = 0
+        for (i, week) in weeks.enumerated() {
+            if week.totals.sessions == 0 { start = i + 1; continue }
+            // A gap in the feed breaks the run too.
+            if i > start, let previous = CalendarDay(key: weeks[i - 1].start), let this = CalendarDay(key: week.start),
+               previous.adding(days: 7) != this { start = i }
+            if i + 1 - start > best.count { best = weeks[start...i] }
+        }
+        if best.count >= 2, let a = best.first, let b = best.last {
+            rows.append(.init(id: "streak", figure: String(best.count), unit: "wk", label: "Longest streak",
+                              note: range(a, b)))
+        }
+
+        if let top = weeks.filter({ $0.recoveryAvg != nil }).max(by: { ($0.recoveryAvg ?? 0) < ($1.recoveryAvg ?? 0) }),
+           let recovery = top.recoveryAvg {
+            rows.append(.init(id: "best-recovery", figure: String(Int(recovery.rounded())), unit: "%",
+                              label: "Best recovery week", note: range(top, top)))
+        }
+        return rows
     }
 
     /// "129 walks, 39 weightlifting sessions, 34 soccer sessions, 22 runs and 37 others."

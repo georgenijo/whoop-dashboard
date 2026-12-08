@@ -182,11 +182,11 @@ final class CoachPagesRenderTests: XCTestCase {
             .background(Theme.Palette.canvas)
     }
 
-    private func split(_ pose: Pose, seed: ChatView.Seed?) -> some View {
+    private func split(_ pose: Pose, seed: ChatView.Seed?, thread: Int? = 1) -> some View {
         let listWidth = pose.hinge?.upperBound ?? 320
         return HStack(spacing: 0) {
             list(pose).frame(width: listWidth)
-            chat(seed).frame(width: pose.content.width - listWidth)
+            chat(seed, thread: thread).frame(width: pose.content.width - listWidth)
         }
         .environment(\.paneGeometry, pose.pane)
         .environment(\.foldGeometry, pose.fold)
@@ -218,9 +218,12 @@ final class CoachPagesRenderTests: XCTestCase {
 
     func testRenderCoachStates() throws {
         _ = try outputDirectory()
-        try render(split(land, seed: ChatView.Seed(messages: [])), pose: land, dark: false, name: "pg-coach-land-empty")
-        try render(alone(port, chat(ChatView.Seed(messages: []))), pose: port, dark: false, name: "pg-coach-port-empty")
+        // A new chat: no thread yet, so the opening shows.
+        try render(split(land, seed: ChatView.Seed(messages: []), thread: nil), pose: land, dark: false, name: "pg-coach-land-empty")
+        try render(alone(port, chat(ChatView.Seed(messages: []), thread: nil)), pose: port, dark: false, name: "pg-coach-port-empty")
+        try render(alone(outer, chat(ChatView.Seed(messages: []), thread: nil)), pose: outer, dark: false, name: "pg-coach-outer-empty")
         try render(alone(outer, list(outer, threads: [])), pose: outer, dark: false, name: "pg-coach-list-empty-outer")
+        try render(alone(port, list(port, threads: [])), pose: port, dark: false, name: "pg-coach-list-empty-port")
         let queued = VStack(alignment: .leading, spacing: 16) {
             QueuedMessageBubble(draft: ChatDraft(text: "And what about Friday’s lift?", images: []), isPaused: false, onRemove: {})
         }

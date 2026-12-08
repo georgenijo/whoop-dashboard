@@ -205,6 +205,13 @@ struct TodayScreen: View {
     /// bottom with its ridge between y 512 and 598 of 667; when the page
     /// scrolls it sinks away and the rows scroll above it, so there is never a
     /// band of ground between two groups of rows.
+    /// The gap between the day rows and the capsule (it was 34).
+    private static let foldedActionsGap: CGFloat = 24
+    /// Scroll room under the capsule and its link: the inset every page keeps
+    /// plus 36, so that scrolled to the end the link sits clear of the display's
+    /// edge and of the clip above the ground, never cut in half.
+    private static let foldedBottomPadding: CGFloat = PaneGeometry.capsuleBottomInset + 36
+
     private var folded: some View {
         let compact = pane.size.height < 700
         let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
@@ -227,7 +234,7 @@ struct TodayScreen: View {
                     // `scrolled`, the ground has sunk by `sunk`).
                     VStack(alignment: .leading, spacing: 0) {
                         dayRows.padding(.top, 24)
-                        actions.padding(.top, 34)
+                        actions.padding(.top, Self.foldedActionsGap)
                     }
                     .mask {
                         GeometryReader { proxy in
@@ -245,7 +252,7 @@ struct TodayScreen: View {
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                 .padding(.top, compact ? 20 : pane.titleTop)
-                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .padding(.bottom, Self.foldedBottomPadding)
                 .frame(width: pane.size.width, alignment: .topLeading)
                 .coordinateSpace(name: "todayFoldedContent")
                 .background(alignment: .top) {

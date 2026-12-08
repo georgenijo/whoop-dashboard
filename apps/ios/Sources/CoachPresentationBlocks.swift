@@ -208,6 +208,9 @@ struct CoachPresentationBlocksView: View {
                             Label("Copy summary", systemImage: "doc.on.doc")
                         }
                     }
+                    // Outside the menu, so a long press lifts the chart, not
+                    // the space that keeps it off the portrait fold.
+                    .modifier(FoldBandClearance(enabled: isChart(block)))
             }
         }
     }
@@ -231,6 +234,11 @@ struct CoachPresentationBlocksView: View {
         case .fallback(let text):
             MarkdownView(content: text, style: .chat).coachBlock()
         }
+    }
+
+    private func isChart(_ block: CoachPresentationBlock) -> Bool {
+        if case .chart = block { return true }
+        return false
     }
 
     private func fallback(_ block: CoachPresentationBlock) -> String {

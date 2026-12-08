@@ -111,7 +111,9 @@ struct MetricHistoryModel: Equatable {
 
     var hero: Hero
     var rows: [Row]
-    /// Rows under the best and lowest days (vitals), set apart by a gap.
+    /// The second group (vitals, then the series' own streak and coverage),
+    /// set apart by a gap in landscape and in its own column in portrait. Filled
+    /// to the length of `rows` where the data allows, so the columns balance.
     var vitals: [Row]
     var samples: [LandformShape.Sample]
     /// What a finger on the ground reads, day by day.
@@ -191,8 +193,23 @@ enum MetricHistoryBuilder {
                               note: "\(moderate) moderate, \(low) low"))
         }
 
+        // The last seven days against the window, computed from the series.
+        let step = 0.5 * pow(10, -Double(series.decimals))
+        let recentWeek = inWindow.filter { (daysAgo($0.day, from: today) ?? 99) < 7 }
+        var lastWeek: MetricHistoryModel.Row?
+        if recentWeek.count >= 3, let weekAvg = MetricSeries(points: recentWeek, unit: nil).average {
+            let (f, u) = figure(weekAvg)
+            let diff = weekAvg - average
+            let note = abs(diff) < step
+                ? "On the \(days)-day average"
+                : "\(spell(abs(diff), series: series, locale: locale)) \(diff < 0 ? "below" : "above") average"
+            lastWeek = .init(id: "last7", figure: f, unit: u, label: "Last 7 days", note: note)
+        }
+        // Recovery's third row is its high days; every other kind's is the last week.
+        if kind != .recovery, let lastWeek { rows.append(lastWeek) }
+
         // Related vitals: the window's average, and today's reading.
-        let vitals: [MetricHistoryModel.Row] = related.compactMap { item in
+        var vitals: [MetricHistoryModel.Row] = related.compactMap { item in
             let pts = item.series.points.filter { daysAgo($0.day, from: today).map { (0..<days).contains($0) } ?? false }
             guard let avg = MetricSeries(points: pts, unit: nil).average,
                   let last = pts.max(by: { $0.day < $1.day }) else { return nil }
@@ -202,6 +219,23 @@ enum MetricHistoryBuilder {
             let note = last.day == today ? "Average. Today is \(text(last.value))." : "Average. Latest \(text(last.value))."
             return .init(id: item.label, figure: text(avg), unit: item.series.unit, label: item.label, note: note)
         }
+
+        // Fill the vitals column to the rows' length with what the series
+        // itself says, so the two columns balance: the last week (for
+        // recovery), the longest streak, and how many days have a reading.
+        var fillers: [MetricHistoryModel.Row] = []
+        if kind == .recovery, let lastWeek { fillers.append(lastWeek) }
+        let meets: (Double) -> Bool = kind == .recovery ? { $0 >= 67 } : { $0 > average }
+        if let run = longestStreak(inWindow, where: meets), run.count >= 2,
+           let first = run.first, let last = run.last {
+            fillers.append(.init(id: "streak", figure: String(run.count), unit: "days",
+                                 label: kind == .recovery ? "Longest green streak" : "Streak above average",
+                                 note: CalendarDay.weekRange(start: first.day, end: last.day, locale: locale, abbreviated: true)))
+        }
+        fillers.append(.init(id: "logged", figure: String(inWindow.count), unit: "of \(days)",
+                             label: kind == .sleep ? "Nights recorded" : "Days recorded",
+                             note: inWindow.count == days ? "Every day has a reading" : "Days with a reading"))
+        for filler in fillers where vitals.count < rows.count { vitals.append(filler) }
 
         let samples = inWindow.compactMap { p -> LandformShape.Sample? in
             daysAgo(p.day, from: today).map { LandformShape.Sample(day: days - 1 - $0, value: p.value) }
@@ -218,6 +252,20 @@ enum MetricHistoryBuilder {
             averageLabel: "Average \(figure(average).0)", startLabel: start.monthDay(locale),
             endLabel: latest.day == today ? "Today" : latest.day.weekdayLong(locale),
             fill: kind == .recovery ? .init(recoveryScore: latest.value) : .ground)
+    }
+
+    /// The longest run of consecutive calendar days whose value `meets`, oldest
+    /// first; nil when no day does.
+    static func longestStreak(_ points: [MetricPoint], where meets: (Double) -> Bool) -> [MetricPoint]? {
+        var best: [MetricPoint] = []
+        var current: [MetricPoint] = []
+        for point in points.sorted(by: { $0.day < $1.day }) {
+            guard meets(point.value) else { current = []; continue }
+            if let previous = current.last, previous.day.adding(days: 1) != point.day { current = [] }
+            current.append(point)
+            if current.count > best.count { best = current }
+        }
+        return best.isEmpty ? nil : best
     }
 
     static func daysAgo(_ day: CalendarDay, from today: CalendarDay) -> Int? {

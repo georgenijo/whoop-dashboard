@@ -16,6 +16,7 @@ struct ChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.paneGeometry) private var pane
+    @Environment(\.coachPaneTop) private var paneTop
     private let conversation: UUID?
     private let onComposerInteraction: (() -> Void)?
     @State private var threadId: Int?
@@ -59,6 +60,18 @@ struct ChatView: View {
     @State private var attachmentCache = ChatAttachmentCache()
     @State private var scrollState = ChatScrollState()
     @State private var jumpRequest = 0
+    /// Where the scroll content starts, in global y, before any scrolling.
+    /// With `paneTop` it places the opening and the follow-ups on the pane's
+    /// rhythm and keeps inline charts off the portrait fold.
+    @State private var contentTopGlobal: CGFloat?
+    /// The visible height of the transcript, so a short conversation can put
+    /// its follow-ups just above the composer instead of leaving a void.
+    @State private var viewportFill: CGFloat = 0
+    @State private var openingHeaderHeight: CGFloat = 0
+    @State private var transcriptHeight: CGFloat = 0
+    @State private var followUpsHeight: CGFloat = 0
+    /// The opening's heading: rounded semibold 26, scaled like a title.
+    @ScaledMetric(relativeTo: .title) private var openingHeadingSize: CGFloat = 26
     @FocusState private var isComposerFocused: Bool
 
     /// `initialDraft` only pre-fills the composer; nothing is sent until the user taps send.
@@ -88,12 +101,17 @@ struct ChatView: View {
         }
     }
 
-    /// Each starter names the data Coach reads for it.
-    static let starterPrompts: [(prompt: String, reads: String)] = [
-        ("Why is my recovery where it is today?", "Recovery, HRV, sleep"),
-        ("What should I train today?", "Plans, strain"),
-        ("How did I sleep this week?", "Sleep, 7 nights"),
-        ("Compare this week to last week", "All metrics")
+    /// The opening's questions. A tap asks it.
+    static let starterPrompts: [String] = [
+        "Why is my recovery where it is today?",
+        "How did my running week compare to last month?",
+        "Build a 3-day plan around this week’s recovery."
+    ]
+
+    /// Offered under a conversation's first answer. A tap asks it.
+    static let followUpPrompts: [String] = [
+        "What should today’s training look like?",
+        "Compare this week with my 30-day average"
     ]
 
     struct StreamingAssistant {
@@ -342,7 +360,7 @@ struct ChatView: View {
         if rows.isEmpty, queue.isEmpty, let loadError {
             loadErrorCard(loadError)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        } else if rows.isEmpty && queue.isEmpty && threadId != nil {
+        } else if rows.isEmpty && queue.isEmpty && threadId != nil && !didLoadInitial {
             // History is on its way: the canvas and the composer, nothing
             // shaped like text and nothing that pulses.
             Color.clear
@@ -353,38 +371,54 @@ struct ChatView: View {
                 emptyAsk
             }
             .scrollDismissesKeyboard(.interactively)
+            .modifier(TranscriptViewport(pose: pane?.pose, top: $contentTopGlobal, fill: $viewportFill))
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if rows.isEmpty, let loadError {
-                            loadErrorCard(loadError)
-                        }
-                        ForEach(Array(Self.turns(rows).enumerated()), id: \.element.id) { index, turn in
-                            ChatTurnView(
-                                rows: turn.rows,
-                                portrait: pane?.pose == .portrait,
-                                activeTools: activeTools,
-                                api: api,
-                                cache: attachmentCache,
-                                onAttachmentTap: { selectedAttachment = $0 }
-                            )
-                            .padding(.top, index > 0 ? 30 : 0)
-                            .transition(
-                                .asymmetric(
-                                    insertion: .opacity.combined(with: .offset(y: 14)),
-                                    removal: .opacity
+                    VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
+                            if rows.isEmpty, let loadError {
+                                loadErrorCard(loadError)
+                            }
+                            ForEach(Array(Self.turns(rows).enumerated()), id: \.element.id) { index, turn in
+                                ChatTurnView(
+                                    rows: turn.rows,
+                                    portrait: pane?.pose == .portrait,
+                                    thinking: index == lastTurnIndex && showsThinkingCue,
+                                    activeTools: activeTools,
+                                    api: api,
+                                    cache: attachmentCache,
+                                    onAttachmentTap: { selectedAttachment = $0 }
                                 )
-                            )
+                                .padding(.top, index > 0 ? 30 : 0)
+                                .transition(
+                                    .asymmetric(
+                                        insertion: .opacity.combined(with: .offset(y: 14)),
+                                        removal: .opacity
+                                    )
+                                )
+                            }
+                            ForEach(queue.items) { item in
+                                QueuedMessageBubble(
+                                    draft: item.payload,
+                                    isPaused: queuePaused,
+                                    onRemove: { queue.remove(item.id) }
+                                )
+                                .id("q-\(item.id.uuidString)")
+                                .padding(.top, 30)
+                            }
                         }
-                        ForEach(queue.items) { item in
-                            QueuedMessageBubble(
-                                draft: item.payload,
-                                isPaused: queuePaused,
-                                onRemove: { queue.remove(item.id) }
-                            )
-                            .id("q-\(item.id.uuidString)")
-                            .padding(.top, 30)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows.count)
+                        // Only a one-turn conversation can show follow-ups, so a
+                        // long transcript never writes state as it is estimated.
+                        .onGeometryChange(for: CGFloat.self) { [single = Self.turns(rows).count <= 1] proxy in
+                            single ? proxy.size.height : 0
+                        } action: { transcriptHeight = $0 }
+                        if showsFollowUps {
+                            // Takes a short conversation down to the composer.
+                            Color.clear.frame(height: followUpGap)
+                            followUps
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { followUpsHeight = $0 }
                         }
                         Color.clear
                             .frame(height: 1)
@@ -400,17 +434,19 @@ struct ChatView: View {
                                 }
                             }
                     }
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows.count)
                     .padding(.leading, insets.leading)
                     .padding(.trailing, insets.trailing)
-                    .padding(.top, 28)
+                    .padding(.top, Self.transcriptTop)
                     .padding(.bottom, Theme.Spacing.md)
+                    .coordinateSpace(name: FoldClearanceSpace.contentSpace)
                     .environment(\.coachInsets, insets)
+                    .environment(\.foldClearance, foldClearance)
                     .frame(maxWidth: ChatLayoutRules.readingColumn)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollContentBackground(.hidden)
                 .coordinateSpace(name: Self.scrollSpace)
+                .modifier(TranscriptViewport(pose: pane?.pose, top: $contentTopGlobal, fill: $viewportFill))
                 .background {
                     GeometryReader { geometry in
                         Color.clear.onChange(of: geometry.size.height, initial: true) { _, height in
@@ -447,7 +483,7 @@ struct ChatView: View {
         var id: String { rows.first?.id ?? "empty" }
     }
 
-    static func turns(_ rows: [ChatRow]) -> [Turn] {
+    nonisolated static func turns(_ rows: [ChatRow]) -> [Turn] {
         var result: [[ChatRow]] = []
         for row in rows {
             if row.startsTurn || result.isEmpty { result.append([row]) } else { result[result.count - 1].append(row) }
@@ -455,54 +491,128 @@ struct ChatView: View {
         return result.map(Turn.init)
     }
 
+    /// Top padding of the transcript's first turn.
+    static let transcriptTop: CGFloat = 28
+
+    /// Where the scroll content starts in pane coordinates, once measured.
+    private var contentTop: CGFloat? { contentTopGlobal.map { $0 - paneTop } }
+
+    private var lastTurnIndex: Int { Self.turns(rows).count - 1 }
+
+    /// The reply to the last question is still owed but nothing on screen says
+    /// so (no live work row): a quiet "Thinking…" under the question.
+    private var showsThinkingCue: Bool {
+        ChatFollowUpRules.needsThinkingCue(
+            rows: rows, awaitingReply: isSending || hasUnresolvedTurn || recoveryStatus != nil)
+    }
+
+    private var showsFollowUps: Bool {
+        ChatFollowUpRules.showsFollowUps(
+            rows: rows,
+            busy: isSending || hasUnresolvedTurn || recoveryStatus != nil,
+            hasQueue: !queue.isEmpty,
+            composerEmpty: ChatComposerRules.showsStarters(text: input, imageCount: pendingImages.count))
+    }
+
+    /// Space above the follow-ups: enough to end them just above the composer
+    /// when the conversation is short, and never less than a turn's gap.
+    private var followUpGap: CGFloat {
+        ChatFollowUpRules.gap(viewport: viewportFill, transcript: transcriptHeight, followUps: followUpsHeight,
+                              chrome: Self.transcriptTop + Theme.Spacing.md + 1)
+    }
+
+    /// Held portrait, inline charts are pushed below the fold band rather
+    /// than drawn across it.
+    private var foldClearance: FoldClearanceSpace? {
+        guard pane?.pose == .portrait, let band = pane?.band, let contentTop else { return nil }
+        return FoldClearanceSpace(originY: contentTop, band: band)
+    }
+
+    /// Asks a starter or follow-up straight away.
+    @MainActor
+    private func ask(_ prompt: String) {
+        input = prompt
+        submit()
+    }
+
+    /// One plain line that asks a question: the words, then a quiet `›`.
+    private func promptLine(_ prompt: String, color: Color) -> some View {
+        Button {
+            ask(prompt)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(prompt)
+                    .typeRole(.heroCaption)
+                    .foregroundStyle(color)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Text("›")
+                    .typeRole(.heroCaption)
+                    .foregroundStyle(Theme.Palette.ink3)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        .accessibilityLabel(prompt)
+        .accessibilityHint("Asks Coach")
+    }
+
+    /// The opening of a new conversation: a heading, what Coach reads, and
+    /// three questions. Words only, no cards or chips. It starts on the pane's
+    /// rhythm (y 159 beside the fold, 100 folded); held portrait the heading
+    /// is on the upper page and the questions start on the lower one, so
+    /// nothing sits on the fold.
     private var emptyAsk: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Understand your day")
-                    .typeRole(.pageTitle)
+        let layout = ChatOpeningLayout(pane: pane, contentTop: contentTop)
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Ask Coach")
+                    .font(.system(size: openingHeadingSize, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text("Coach reads your recovery, sleep and training before it answers.")
+                Text("Reads your recovery, sleep, workouts and trends before answering.")
                     .typeRole(.heroCaption)
                     .foregroundStyle(Theme.Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { openingHeaderHeight = $0 }
             if ChatComposerRules.showsStarters(text: input, imageCount: pendingImages.count) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(Self.starterPrompts.enumerated()), id: \.offset) { _, starter in
-                        Button {
-                            input = starter.prompt
-                            isComposerFocused = true
-                        } label: {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(starter.prompt)
-                                    .typeRole(.rowLabel)
-                                    .foregroundStyle(Theme.Palette.ink)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text(starter.reads)
-                                    .typeRole(.rowNote)
-                                    .foregroundStyle(Theme.Palette.ink2)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(MarginRowButtonStyle())
-                        .accessibilityLabel("\(starter.prompt). Reads \(starter.reads).")
-                        .accessibilityHint("Fills the message field")
+                    ForEach(Self.starterPrompts, id: \.self) { prompt in
+                        promptLine(prompt, color: Theme.Palette.ink)
                     }
                 }
+                .padding(.top, layout.startersGap(headerHeight: openingHeaderHeight))
             }
         }
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
-        .padding(.top, 28)
+        .padding(.top, layout.headingPadding)
         .padding(.bottom, Theme.Spacing.md)
         .frame(maxWidth: ChatLayoutRules.readingColumn, alignment: .topLeading)
         .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    /// Two quiet questions under a first answer, just above the composer.
+    private var followUps: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Follow up")
+                .typeRole(.sectionLabel)
+                .foregroundStyle(Theme.Palette.ink2)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 2)
+            ForEach(Self.followUpPrompts, id: \.self) { prompt in
+                promptLine(prompt, color: Theme.Palette.ink2)
+            }
+        }
+        .frame(maxWidth: ChatTurnLayout.portraitMeasure, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
 
     /// A glass field in the place the capsule would sit, with the model as a
@@ -1240,23 +1350,29 @@ private struct ComposerFieldIdentity: Hashable {
 
 /// One turn: the question, what Coach read, and the answer, in three voices
 /// and no bubbles. Beside the fold (landscape) and folded it is one column.
-/// Held portrait it is two, 24 apart: the question and what Coach read on the
-/// left, the answer on the right, and any chart across both.
+/// Held portrait a short finished answer is two columns, 24 apart: the
+/// question and what Coach read on the left, the answer on the right, and any
+/// chart across both. A longer answer (or one still arriving) stays one
+/// editorial column on a 560 pt measure, so no column sits empty beside it.
 private struct ChatTurnView: View {
     let rows: [ChatView.ChatRow]
     let portrait: Bool
+    /// The question is still waiting on a reply that nothing else shows.
+    var thinking = false
     let activeTools: [LiveToolActivity]
     let api: APIClient
     let cache: ChatAttachmentCache
     let onAttachmentTap: (ChatAttachment) -> Void
 
     private func bubble(_ row: ChatView.ChatRow, _ part: MessageBubble.Part, first: Bool = false) -> MessageBubble {
-        MessageBubble(row: row, part: part, first: first, activeTools: activeTools, api: api, cache: cache,
+        MessageBubble(row: row, part: part, first: first,
+                      measure: portrait ? ChatTurnLayout.portraitMeasure : nil,
+                      activeTools: activeTools, api: api, cache: cache,
                       onAttachmentTap: onAttachmentTap)
     }
 
     var body: some View {
-        if portrait { twoColumns } else { oneColumn }
+        if portrait && ChatTurnLayout.splitsColumns(rows) { twoColumns } else { oneColumn }
     }
 
     private var oneColumn: some View {
@@ -1265,6 +1381,13 @@ private struct ChatTurnView: View {
                 bubble(row, .whole)
                     .padding(.top, index == 0 ? 0 : MessageBubble.gapBefore(row))
                     .id(row.id)
+            }
+            if thinking {
+                Text("Thinking…")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.top, 6)
+                    .accessibilityLabel("Coach is thinking")
             }
         }
     }
@@ -1309,6 +1432,9 @@ private struct MessageBubble: View {
     var part: Part = .whole
     /// The first piece of its column: no gap above it.
     var first = false
+    /// The widest a line of words runs (560 held portrait); charts still
+    /// take the whole column.
+    var measure: CGFloat?
     let activeTools: [LiveToolActivity]
     let api: APIClient
     let cache: ChatAttachmentCache
@@ -1442,6 +1568,7 @@ private struct MessageBubble: View {
                     .foregroundStyle(Theme.Palette.ink.opacity(dimmed ? 0.6 : 1))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: measure ?? .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1462,7 +1589,7 @@ private struct MessageBubble: View {
         }
         let text = MarkdownView(content: content, style: .chat)
             .foregroundStyle(Theme.Palette.ink)
-            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: part == .answer ? 640 : (measure ?? 640), alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .modifier(AnswerMenu(summary: summary, enabled: !isStreaming))
@@ -1663,5 +1790,145 @@ private struct JumpToLatestButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Latest reply")
         .accessibilityHint("Scrolls to the newest message")
+    }
+}
+
+/// Measures the transcript's scroll view: where its content starts (global y,
+/// before any scrolling) and how much of it is visible. Beside the fold the
+/// scroll indicator sits 12 pt in from the rail instead of on the pane edge.
+private struct TranscriptViewport: ViewModifier {
+    let pose: PaneGeometry.Pose?
+    @Binding var top: CGFloat?
+    @Binding var fill: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.trailing, pose == .landscape ? ChatTurnLayout.landscapeIndicatorInset : 0,
+                            for: .scrollIndicators)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
+            } action: { top = $0 }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                max(0, proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom)
+            } action: { fill = $0 }
+    }
+}
+
+/// Where a new conversation's opening sits, in pane coordinates: the heading
+/// at y 159 beside the fold (level with Today's and Activity's first row),
+/// 180 on the upper page held portrait, and 100 folded. Held portrait the
+/// questions start on the lower page, so the fold band stays empty.
+struct ChatOpeningLayout {
+    static let landscapeTop: CGFloat = 159
+    static let portraitTop: CGFloat = 180
+    static let foldedTop: CGFloat = 100
+    /// Before the pane is measured.
+    static let fallbackTop: CGFloat = 28
+    static let minimumTop: CGFloat = 16
+    /// Between the heading and the questions.
+    static let pause: CGFloat = 24
+
+    let pane: PaneGeometry?
+    /// Where the scroll content starts, in pane coordinates.
+    let contentTop: CGFloat?
+
+    var headingY: CGFloat? {
+        switch pane?.pose {
+        case .landscape: return Self.landscapeTop
+        case .portrait: return Self.portraitTop
+        case .folded: return Self.foldedTop
+        case nil: return nil
+        }
+    }
+
+    /// Space above the heading inside the scroll content.
+    var headingPadding: CGFloat {
+        guard let headingY, let contentTop else { return Self.fallbackTop }
+        return max(Self.minimumTop, headingY - contentTop)
+    }
+
+    /// Space between the heading block and the questions: 24 pt, or held
+    /// portrait whatever takes the questions to the lower page's top.
+    func startersGap(headerHeight: CGFloat) -> CGFloat {
+        guard pane?.pose == .portrait, let lower = pane?.lowerPageTop, let contentTop, headerHeight > 0 else {
+            return Self.pause
+        }
+        let headerBottom = contentTop + headingPadding + headerHeight
+        return max(Self.pause, lower - headerBottom)
+    }
+}
+
+/// When the transcript offers follow-ups or a "Thinking…" cue.
+enum ChatFollowUpRules {
+    /// A conversation of one finished turn offers two follow-ups above the
+    /// composer, unless something is running, queued or being typed.
+    static func showsFollowUps(rows: [ChatView.ChatRow], busy: Bool, hasQueue: Bool, composerEmpty: Bool) -> Bool {
+        guard !busy, !hasQueue, composerEmpty else { return false }
+        let turns = ChatView.turns(rows)
+        guard turns.count == 1, let last = turns[0].rows.last else { return false }
+        switch last {
+        case .persisted(let message), .completed(_, let message):
+            return message.role == .assistant && message.status != .error
+        default:
+            return false
+        }
+    }
+
+    /// Smallest space between a conversation and its follow-ups.
+    static let minimumGap: CGFloat = 36
+
+    /// The gap that ends the follow-ups at the bottom of the visible
+    /// transcript. `chrome` is the content's own padding and markers.
+    static func gap(viewport: CGFloat, transcript: CGFloat, followUps: CGFloat, chrome: CGFloat) -> CGFloat {
+        guard viewport > 0 else { return minimumGap }
+        return max(minimumGap, viewport - chrome - transcript - followUps)
+    }
+
+    /// The last row is a question and a reply is owed, with no live work row
+    /// on screen to say so.
+    static func needsThinkingCue(rows: [ChatView.ChatRow], awaitingReply: Bool) -> Bool {
+        guard awaitingReply, let last = rows.last else { return false }
+        return last.startsTurn
+    }
+}
+
+/// How a turn is laid out held portrait.
+enum ChatTurnLayout {
+    /// The widest line of words in portrait's single column.
+    static let portraitMeasure: CGFloat = 560
+    /// A short answer may sit in the right column beside its question.
+    static let shortAnswerCharacters = 220
+    static let shortAnswerLines = 4
+    /// Beside the fold the transcript's scroll indicator sits this far in from the rail.
+    static let landscapeIndicatorInset: CGFloat = 12
+
+    /// Two columns only for a finished, short answer; a long one, or one still
+    /// arriving, is one column so the left column never sits empty beside it.
+    static func splitsColumns(_ rows: [ChatView.ChatRow]) -> Bool {
+        var answered = false
+        for row in rows {
+            switch row {
+            case .typing, .streaming:
+                return false
+            case .persisted(let message), .completed(_, let message):
+                guard message.role == .assistant else { continue }
+                guard isShort(message.content) else { return false }
+                answered = true
+            case .optimistic, .sent:
+                continue
+            }
+        }
+        return answered
+    }
+
+    static func isShort(_ content: String) -> Bool {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard lines.count <= shortAnswerLines else { return false }
+        let hasStructure = lines.contains { line in
+            let s = line.trimmingCharacters(in: .whitespaces)
+            return s.hasPrefix("- ") || s.hasPrefix("* ") || s.hasPrefix("|") || s.hasPrefix("#")
+        }
+        return !hasStructure && MarkdownView.plain(trimmed).count <= shortAnswerCharacters
     }
 }

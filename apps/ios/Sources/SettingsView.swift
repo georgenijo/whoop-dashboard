@@ -316,9 +316,11 @@ private struct GarminStatus: Decodable {
 /// `ink3`, and one sentence under it in `ink2` across the full row, with 16 pt
 /// under it. No rules, boxes, icons or section cards.
 ///
-/// - landscape: what is connected on the left page (32…431), how Coach behaves
-///   on the right (519…843);
-/// - portrait: the same two groups in two columns;
+/// - landscape: what is connected, the data and the units on the left page
+///   (32…431), how Coach behaves and About on the right (519…855), both ending
+///   at about the same height;
+/// - portrait: Connections and Coach in the upper page, Data and Units, and
+///   About, in the lower, so no text touches the fold band;
 /// - folded: one column.
 struct SettingsContent: View {
     let summary: SettingsSummary
@@ -355,44 +357,66 @@ struct SettingsContent: View {
         .background(Theme.Palette.canvas)
     }
 
+    /// Portrait's lower page starts 20 pt under the fold band.
+    static func lowerPageTop(_ pane: PaneGeometry) -> CGFloat {
+        (pane.band?.upperBound ?? 491) + 20
+    }
+
+    /// Where `groups` begins: under the title.
+    private var groupsOrigin: CGFloat { pane.titleTop + 41 + groupsTop }
+
     @ViewBuilder
     private var groups: some View {
         switch pane.pose {
         case .landscape:
             HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) { leftGroups }
+                VStack(alignment: .leading, spacing: 0) { connectionsGroup; dataGroup; unitsGroup }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.leading, pane.leftPage.lowerBound)
-                VStack(alignment: .leading, spacing: 0) { rightGroups }
+                VStack(alignment: .leading, spacing: 0) { coachGroup; aboutGroup; signOutGroup }
                     .frame(width: pane.rightWidth, alignment: .topLeading)
                     .padding(.leading, (pane.rightPage?.lowerBound ?? 0) - pane.leftPage.upperBound)
             }
         case .portrait:
-            HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
-                VStack(alignment: .leading, spacing: 0) { leftGroups }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                VStack(alignment: .leading, spacing: 0) { rightGroups }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            // Two pages, one each side of the fold band: nothing is drawn on it.
+            ZStack(alignment: .topLeading) {
+                columns(
+                    leading: { connectionsGroup },
+                    trailing: { coachGroup })
+                columns(
+                    leading: { dataGroup; unitsGroup },
+                    trailing: { aboutGroup; signOutGroup })
+                    .padding(.top, max(0, Self.lowerPageTop(pane) - groupsOrigin))
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
         case .folded:
-            VStack(alignment: .leading, spacing: 0) { leftGroups; rightGroups }
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+            VStack(alignment: .leading, spacing: 0) {
+                connectionsGroup; dataGroup; coachGroup; unitsGroup; aboutGroup; signOutGroup
+            }
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
         }
     }
 
-    @ViewBuilder
-    private var leftGroups: some View {
-        group("Connections") { connections }
-        group("Data") { data }
+    /// Portrait's two text columns.
+    private func columns<Leading: View, Trailing: View>(
+        @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+            VStack(alignment: .leading, spacing: 0) { leading() }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            VStack(alignment: .leading, spacing: 0) { trailing() }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
     }
 
-    @ViewBuilder
-    private var rightGroups: some View {
-        group("Coach") { coach }
-        group("Units") { unitRow }
+    private var connectionsGroup: some View { group("Connections") { connections } }
+    private var dataGroup: some View { group("Data") { data } }
+    private var unitsGroup: some View { group("Units") { unitRow } }
+    private var coachGroup: some View { group("Coach") { coach } }
+
+    private var aboutGroup: some View {
         group("About") {
             if let features = summary.features {
                 NavigationLink { FeatureFlagsLoader() } label: {
@@ -402,6 +426,9 @@ struct SettingsContent: View {
             }
             SettingsRow(title: "Version", value: summary.version)
         }
+    }
+
+    private var signOutGroup: some View {
         group(nil) {
             Button(role: .destructive, action: onSignOut) {
                 SettingsRow(title: "Sign out")

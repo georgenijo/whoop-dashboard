@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// | Pose | Size | Text edges |
 /// |---|---|---|
-/// | Inner, landscape | 952 × 670 | left page 32…431, fold band 455…495, right page 519…843, rail 867…952 |
+/// | Inner, landscape | 952 × 670 | left page 32…431, fold band 455…495, right page 519…855, rail 867…952 |
 /// | Inner, portrait | 662 × 941 | 36…626, two columns 36…319 and 343…626 |
 /// | Outer (folded) | 458 × 667 | 24…362, then the rail |
 ///
@@ -37,10 +37,14 @@ struct PaneGeometry: Equatable, Sendable {
 
     // MARK: Spec constants
 
-    /// Leading text edge in landscape; the trailing side keeps 24 for the rail.
+    /// Leading text edge in landscape.
     static let landscapeLeading: CGFloat = 32
-    /// Clearance between a page's text and the fold band, and the trailing edge in landscape.
+    /// Clearance between a page's text and the fold band.
     static let pageGap: CGFloat = 24
+    /// Trailing inset of the right page in landscape. The container ends at
+    /// 867, but the floating rail's glass starts at 880, so 12 pt here leaves
+    /// 25 pt of air to the rail and a 336 pt right page (519…855).
+    static let landscapeTrailing: CGFloat = 12
     static let portraitInset: CGFloat = 36
     static let foldedInset: CGFloat = 24
     /// Gap between the two text columns in portrait.
@@ -83,7 +87,7 @@ struct PaneGeometry: Equatable, Sendable {
         if landscape {
             let band = fold.hinge ?? assumedBand.centered(in: size.width)
             let left = landscapeLeading ... max(landscapeLeading, band.lowerBound - pageGap)
-            let right = (band.upperBound + pageGap) ... max(band.upperBound + pageGap, size.width - pageGap)
+            let right = (band.upperBound + pageGap) ... max(band.upperBound + pageGap, size.width - landscapeTrailing)
             return PaneGeometry(pose: .landscape, size: size, band: band, leftPage: left, rightPage: right)
         }
         let band = fold.band ?? assumedBand.centered(in: size.height)
@@ -121,6 +125,28 @@ struct PaneGeometry: Equatable, Sendable {
     /// Where the upper page ends in portrait: the top of the fold band.
     var upperPageBottom: CGFloat? { pose == .portrait ? band?.lowerBound : nil }
 
+    // MARK: Portrait fold safety
+
+    /// Nothing on portrait's upper page may reach below this: 10 pt above the
+    /// fold band (441 on iPhone Duo). Without a reported band, 48% down the pane.
+    var portraitUpperMaxY: CGFloat { (band?.lowerBound ?? size.height * 0.48) - 10 }
+
+    /// Portrait's lower-page rows start here: 18 pt under the fold band (509 on
+    /// iPhone Duo, never inside 451…491). Without a reported band, 52% down.
+    var portraitLowerTopY: CGFloat { (band?.upperBound ?? size.height * 0.52) + 18 }
+
+    /// Portrait hero figure size by the figure's length, so a short figure
+    /// fills the upper page instead of leaving a void above the fold:
+    /// 168 for up to 3 characters ("52%", "140"), 144 for 4–5 ("16.4",
+    /// "5.20"), 124 for 6 and more ("10,412").
+    func portraitHeroSize(characterCount: Int) -> CGFloat {
+        switch characterCount {
+        case ...3: return 168
+        case 4 ... 5: return 144
+        default: return 124
+        }
+    }
+
     /// The first text edge of the whole pane.
     var leadingEdge: CGFloat { leftPage.lowerBound }
     /// The last text edge of the whole pane.
@@ -155,6 +181,10 @@ struct PaneGeometry: Equatable, Sendable {
 
     /// Width of a `MarginRow`'s figure column.
     var figureColumn: CGFloat { pose == .portrait ? 92 : 96 }
+    /// Width of a `MarginRow`'s stacked day column (`.day("6", "Sun")`): 48
+    /// in portrait, 52 otherwise. The date block is 38 wide, so the label
+    /// starts 14 pt after it (10 in portrait).
+    var dayFigureColumn: CGFloat { pose == .portrait ? 48 : 52 }
     /// Minimum `MarginRow` height; 56 on the compact folded first screen.
     var rowMinHeight: CGFloat { (pose == .folded && size.height < 700) ? 56 : 58 }
 }

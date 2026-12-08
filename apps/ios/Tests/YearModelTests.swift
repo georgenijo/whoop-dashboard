@@ -6,13 +6,15 @@ final class YearModelTests: XCTestCase {
     private var today: CalendarDay { CalendarDay(key: ActivityFixtures.today)! }
 
     /// Every week from the one holding January 1, 2026 to the week of `today`.
-    private func weeksOfTheYear(sessions: (Int) -> Int) -> [ActivityPayload.Week] {
+    private func weeksOfTheYear(recovery: (Int) -> Double? = { _ in nil },
+                                sessions: (Int) -> Int) -> [ActivityPayload.Week] {
         let first = CalendarDay(key: "2025-12-29")!
         return (0..<50).map { i in
             let start = first.adding(days: 7 * i)
             let count = sessions(i)
             return ActivityPayload.Week(start: start.key, end: start.adding(days: 6).key, isCurrent: i == 49, sessions: [],
-                                        totals: .init(sessions: count, durationSec: 0, runDistanceM: 0))
+                                        totals: .init(sessions: count, durationSec: 0, runDistanceM: 0),
+                                        recoveryAvg: recovery(i))
         }
     }
 
@@ -38,6 +40,42 @@ final class YearModelTests: XCTestCase {
         XCTAssertEqual(model.records[1].note, "Nov 30 to Dec 6", "One line, even in portrait")
         XCTAssertEqual(model.records[2].figure, "19.8")
         XCTAssertEqual(model.records[2].note, "Tue, Mar 3")
+        // The second group: the year's consistency, from its weeks.
+        XCTAssertEqual(model.consistency.map(\.label), ["Weeks with training", "Longest streak"],
+                       "No week has recovery, so there is no best recovery week")
+        XCTAssertEqual(model.consistency[0].figure, "40")
+        XCTAssertEqual(model.consistency[0].unit, "of 50")
+        XCTAssertEqual(model.consistency[0].note, "So far this year")
+        XCTAssertEqual(model.consistency[1].figure, "4")
+        XCTAssertEqual(model.consistency[1].unit, "wk")
+        XCTAssertEqual(model.consistency[1].note, "Jan 5 to Feb 1")
+    }
+
+    func testConsistencyFillsTheSecondGroupOfThree() throws {
+        let payload = ActivityFixtures.payload()
+        // Active every week but 10 and 25; recovery peaks in week 20 (May 18 to 24).
+        let weeks = weeksOfTheYear(recovery: { $0 == 20 ? 81.4 : 55 }, sessions: { $0 == 10 || $0 == 25 ? 0 : 3 })
+        let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
+                                      weeks: weeks.reversed(), statsRecords: [], units: ActivityFixtures.units,
+                                      today: today, locale: en)
+        XCTAssertEqual(model.records.count, 2)
+        XCTAssertEqual(model.consistency.map(\.id), ["active-weeks", "streak", "best-recovery"])
+        XCTAssertEqual(model.consistency[0].figure, "48")
+        XCTAssertEqual(model.consistency[1].figure, "24", "Weeks 26 to 49")
+        XCTAssertEqual(model.consistency[1].note, "Jun 29 to Dec 13")
+        XCTAssertEqual(model.consistency[2].figure, "81")
+        XCTAssertEqual(model.consistency[2].unit, "%")
+        XCTAssertEqual(model.consistency[2].note, "May 18 to 24")
+    }
+
+    func testConsistencyNeedsTheWholeYearLoaded() throws {
+        let payload = ActivityFixtures.payload()
+        // The feed stopped short of January: counting would understate the year.
+        let partial = Array(weeksOfTheYear { _ in 2 }.dropFirst(8))
+        let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
+                                      weeks: partial, statsRecords: [], units: ActivityFixtures.units,
+                                      today: today, locale: en)
+        XCTAssertTrue(model.consistency.isEmpty)
     }
 
     func testUnsetStrainRecordIsLeftOut() throws {
@@ -85,6 +123,11 @@ final class YearModelTests: XCTestCase {
         // No 90-day vitals on a page about the year.
         XCTAssertFalse(model.records.contains { $0.label.contains("90 days") })
         XCTAssertTrue(model.records.allSatisfy { $0.label.count <= 24 })
+        let full = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
+                                     weeks: weeksOfTheYear(recovery: { _ in 60 }, sessions: { _ in 2 }), statsRecords: hardest,
+                                     units: ActivityFixtures.units, today: today, locale: en)
+        XCTAssertEqual(full.consistency.count, 3)
+        XCTAssertTrue(full.consistency.allSatisfy { $0.label.count <= 24 })
     }
 
     func testTheWeekInProgressRampsInsteadOfDropping() throws {

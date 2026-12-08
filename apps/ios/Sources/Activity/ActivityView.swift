@@ -190,12 +190,11 @@ final class ActivityStore {
     /// A made-up week for the redacted loading state: plausible shapes, no data.
     static let placeholderModel: ActivityLogModel = {
         let rows = (0..<4).map { i in
-            ActivityLogModel.Row(id: "p\(i)", figure: "0.00", figureUnit: "mi", day: "d\(i)", label: "Run",
-                                 note: "Monday, 0 h 00 min, strain 0.0", kind: .other, hard: false, openId: nil)
+            ActivityLogModel.Row(id: "p\(i)", dayNumber: String(7 - i), weekday: "Mon", label: "Run, 0.00 mi",
+                                 note: "0h 00m", strain: "strain 0.0", kind: .other, hard: false, openId: nil)
         }
         return ActivityLogModel(
-            hero: .init(figure: "00.0", unit: "mi", lead: "Run last week.", rest: "Loading the week.",
-                        quiet: "Five sessions in 0 h 00 min."),
+            hero: .init(figure: "00.0", unit: "mi", lead: "Last week", badge: nil, quiet: "0 sessions · 0h 00m"),
             heroRows: rows, history: [], landform: nil, heroIsPastWeek: false)
     }()
 }

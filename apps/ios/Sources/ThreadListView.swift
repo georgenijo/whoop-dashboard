@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The thread list: the day in the margin, the title beside it and one line of
-/// what was said last. The open thread has the "here" dot. No rules, no boxes.
+/// The thread list: the day stacked in a narrow margin column, the title beside
+/// it and one line of what was said last. The open thread has the "here" dot.
+/// No rules, no boxes.
 struct ThreadListView: View {
     @Binding var selection: CoachSelection?
     /// The thread shown beside the list on a regular width; nil when the
@@ -27,6 +28,9 @@ struct ThreadListView: View {
     @State private var phase: Phase = .loading
     @State private var lastLoaded: Date?
     @State private var query = ""
+    /// A bar (the tab bar) sits along the bottom edge, so the pinned capsule
+    /// only needs to clear it, not the pane's bottom margin.
+    @State private var hasBottomBar = false
 
     enum Phase {
         case loading
@@ -49,6 +53,12 @@ struct ThreadListView: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if pinsNewChat { newChatSlot }
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.safeAreaInsets.bottom >= ChatLayoutRules.bottomBarMinimumInset
+        } action: { hasBottomBar = $0 }
         .background(Theme.Palette.canvas)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -104,6 +114,30 @@ struct ThreadListView: View {
             }
         }
         .refreshable { await load() }
+    }
+
+    /// Whether "New chat" is pinned at the foot of the list: always held
+    /// portrait, where the list is the whole wide pane and the lower page would
+    /// otherwise be empty, and on any pose when there are no conversations.
+    private var pinsNewChat: Bool {
+        if pane?.pose == .portrait { return true }
+        if case .loaded = phase, threads.isEmpty { return true }
+        return false
+    }
+
+    /// The design's capsule slot: the capsule and the link line it reserves end
+    /// 32 pt above the pane bottom, or the capsule sits 16 pt above a tab bar.
+    private var newChatSlot: some View {
+        InkCapsule(title: "New chat") {
+            selection = .new(id: UUID(), draft: nil)
+        }
+        .accessibilityIdentifier("thread-list-new-chat")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
+        .padding(.top, 12)
+        .padding(.bottom, ThreadListLogic.capsuleBottomPadding(hasBottomBar: hasBottomBar))
+        .background(Theme.Palette.canvas)
     }
 
     @ViewBuilder
@@ -209,17 +243,8 @@ struct ThreadListView: View {
             guard !isSelected else { return }
             selection = .thread(id: thread.id, title: thread.title)
         } label: {
-            ThreadRow(thread: thread, state: state, day: item.day, now: now ?? .now)
-                .overlay(alignment: .topLeading) {
-                    if isSelected {
-                        // The "here" dot hangs in the margin, level with the figure.
-                        Circle()
-                            .fill(Theme.Palette.ink)
-                            .frame(width: 8, height: 8)
-                            .offset(x: -18, y: 16)
-                            .accessibilityHidden(true)
-                    }
-                }
+            ThreadRow(thread: thread, state: state, day: item.day, isSelected: isSelected,
+                      showsTime: pane?.pose == .portrait, now: now ?? .now)
         }
         .buttonStyle(MarginRowButtonStyle())
         .listRowInsets(EdgeInsets(top: 0, leading: insets.leading, bottom: 0, trailing: insets.trailing))
@@ -256,10 +281,7 @@ struct ThreadListView: View {
                 .typeRole(.rowNote)
                 .foregroundStyle(Theme.Palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-            InkCapsule(title: "New chat") {
-                selection = .new(id: UUID(), draft: nil)
-            }
-            .padding(.top, 16)
+            // "New chat" is pinned at the foot of the pane (`newChatSlot`).
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, insets.leading)
@@ -313,6 +335,31 @@ enum ThreadListLogic {
         case idle
         /// A reply is in flight; `question` is the pending message, if known.
         case replying(question: String?)
+    }
+
+    /// Space under the pinned "New chat" capsule: 16 pt above a tab bar, or the
+    /// design's slot (its 14 pt and link line, then 32 pt) beside a rail.
+    static func capsuleBottomPadding(hasBottomBar: Bool) -> CGFloat {
+        hasBottomBar ? 16 : PaneGeometry.capsuleBottomInset + PaneGeometry.actionsHeight - 50
+    }
+
+    /// The quiet trailing time on a wide row: minutes or hours ago today, else
+    /// the time of day (the margin already carries the date).
+    static func relativeTime(_ date: Date, now: Date = .now, calendar: Calendar = .current,
+                             locale: Locale = .current) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds >= 0, calendar.isDate(date, inSameDayAs: now) {
+            let minutes = Int(seconds / 60)
+            if minutes < 1 { return "Now" }
+            if minutes < 60 { return "\(minutes) min ago" }
+            return "\(minutes / 60) h ago"
+        }
+        let format = DateFormatter()
+        format.locale = locale
+        format.calendar = calendar
+        format.timeZone = calendar.timeZone
+        format.setLocalizedDateFormatFromTemplate("jmm")
+        return format.string(from: date)
     }
 
     static func rowState(for threadId: Int, inFlight: [Int: ChatInFlightTurn]) -> RowState {
@@ -380,11 +427,36 @@ enum ThreadDays {
     }
 }
 
+/// The date column of the thread list: 48 pt wide, the day number over its
+/// weekday or month, both centered, so one- and two-digit days line up.
+enum ThreadDateColumn {
+    static let width: CGFloat = 48
+    /// Between the date column and the title.
+    static let gap: CGFloat = 14
+    /// Where the "here" dot's center sits, left of the row's text edge.
+    static let dotOffset: CGFloat = -18
+}
+
+private extension VerticalAlignment {
+    /// The top of the capitals: the day number's and the title's line up here.
+    private enum CapTop: AlignmentID {
+        static func defaultValue(in d: ViewDimensions) -> CGFloat { d[.top] }
+    }
+    static let threadCapTop = VerticalAlignment(CapTop.self)
+}
+
 private struct ThreadRow: View {
     let thread: ChatThread
     let state: ThreadListLogic.RowState
     var day: ThreadDays.DayFigure?
+    var isSelected = false
+    /// A wide pane (portrait) adds the time on the trailing edge.
+    var showsTime = false
     var now: Date = .now
+
+    @ScaledMetric(relativeTo: .title3) private var daySize: CGFloat = 21
+    @ScaledMetric(relativeTo: .caption) private var unitSize: CGFloat = 11.5
+    @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 17
 
     /// What the second line says: the question while a reply is in flight, the
     /// last thing said, or the time of the last message.
@@ -399,11 +471,72 @@ private struct ThreadRow: View {
     var body: some View {
         // A title may take two lines, so the gap between threads is 16 pt
         // under every row rather than a fixed row height.
-        MarginRow(
-            figure: day.map { .value($0.number, unit: $0.unit) } ?? .value(""),
-            label: thread.displayTitle, note: note, noteLineLimit: 1,
-            labelLineLimit: 2, minHeightOverride: 0)
-            .padding(.bottom, 16)
+        HStack(alignment: .threadCapTop, spacing: ThreadDateColumn.gap) {
+            dateBlock
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(thread.displayTitle)
+                        .typeRole(.rowLabel)
+                        .foregroundStyle(Theme.Palette.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .alignmentGuide(.threadCapTop) { $0[.firstTextBaseline] - Self.capHeight(titleSize) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if showsTime {
+                        Text(ThreadListLogic.relativeTime(thread.updatedAt, now: now))
+                            .typeRole(.chartLabel)
+                            .foregroundStyle(Theme.Palette.ink2)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                Text(note)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.bottom, 16)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The day number, its cap height level with the title's, and the
+    /// weekday or month centered under it. Later threads of a day leave both
+    /// blank but keep the column.
+    private var dateBlock: some View {
+        VStack(alignment: .center, spacing: 0) {
+            Text(day?.number ?? " ")
+                .font(.system(size: daySize, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(Theme.Palette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: ThreadDateColumn.width)
+                .alignmentGuide(.threadCapTop) { $0[.firstTextBaseline] - Self.capHeight(daySize) }
+                .overlay(alignment: .leading) {
+                    if isSelected {
+                        // The "here" dot hangs in the margin, level with the day.
+                        Circle()
+                            .fill(Theme.Palette.ink)
+                            .frame(width: 8, height: 8)
+                            .offset(x: ThreadDateColumn.dotOffset - 4)
+                            .accessibilityHidden(true)
+                    }
+                }
+            Text(day?.unit ?? " ")
+                .font(.system(size: unitSize, weight: .medium))
+                .foregroundStyle(Theme.Palette.ink2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(width: ThreadDateColumn.width)
+        .accessibilityHidden(day == nil)
+    }
+
+    private static func capHeight(_ size: CGFloat) -> CGFloat {
+        UIFont.systemFont(ofSize: size).capHeight
     }
 
     static func timestamp(_ date: Date, now: Date = .now) -> String {
