@@ -35,10 +35,36 @@ struct RoutePlateLayout: Equatable {
 
     static let rulerHeight: CGFloat = 56
     static let elevationBand: CGFloat = 22
-    /// The map fades into the ground over this many points at the bottom, so
-    /// it never ends on a hard edge. The Maps logo and Legal sit just above it.
-    /// Portrait uses less, so the logo clears the title block above it.
-    var bottomFade: CGFloat = 56
+    /// The map dissolves into the plate over this many points at the bottom
+    /// (eased, with a progressive blur), so it never ends on an edge. It is
+    /// capped at `maxFadeShare` of the map's height, and the Maps logo and
+    /// Legal sit just above it. Portrait uses less, so the logo clears the
+    /// title block above it.
+    var bottomFade: CGFloat = 150
+    /// The most of the map's height the bottom fade may take.
+    static let maxFadeShare: CGFloat = 0.4
+
+    /// The fade's length on a map `height` tall.
+    func bottomFade(forMapHeight height: CGFloat) -> CGFloat {
+        min(bottomFade, max(height, 1) * Self.maxFadeShare)
+    }
+
+    /// Opacity of a smooth fade `t` of the way along it (0 at its start, 1 at
+    /// its end): smoothstep, so it has no visible start or end. A linear ramp
+    /// shows as a band.
+    static func eased(_ t: CGFloat) -> CGFloat {
+        let c = min(max(t, 0), 1)
+        return c * c * (3 - 2 * c)
+    }
+
+    /// Gradient stops for a fade from opaque to clear (or clear to opaque, `rising`) over `from ... to`
+    /// (fractions of the height), eased.
+    static func fadeOutStops(from start: CGFloat, to end: CGFloat, steps: Int = 12, rising: Bool = false) -> [Gradient.Stop] {
+        (0...steps).map { i in
+            let t = CGFloat(i) / CGFloat(steps)
+            return .init(color: .black.opacity(Double(rising ? eased(t) : 1 - eased(t))), location: start + (end - start) * t)
+        }
+    }
     /// The route's casing and line, in points.
     static let routeCasing: CGFloat = 8
     static let routeLine: CGFloat = 4.5
@@ -59,7 +85,7 @@ struct RoutePlate: View {
             let chartBottom = edgeBase - RoutePlateLayout.elevationBand - 36
             let chartTop = chartBottom - layout.heartRateHeight
             ZStack(alignment: .topLeading) {
-                Theme.Palette.ground
+                Theme.Palette.plate
                 if model.hasRoute {
                     routeLayer(size: size, routeBottom: chartTop - 12)
                 }
@@ -94,10 +120,16 @@ struct RoutePlate: View {
                 if layout.usesMap {
                     // The map and its wash fade into the ground; the route is
                     // drawn above both, in its own colours.
+                    let fade = layout.bottomFade(forMapHeight: area.height)
                     ZStack(alignment: .topLeading) {
-                        MapUnder(projection: projection, textLeading: layout.textLeading, bottomFade: layout.bottomFade)
+                        MapUnder(projection: projection, textLeading: layout.textLeading, bottomFade: fade)
                             .frame(width: area.width, height: area.height)
-                        Theme.Palette.ground.opacity(0.3).frame(width: area.width, height: area.height)
+                        // The map softens as it dissolves: a material, eased in
+                        // over the fade, blurs what lies under it.
+                        Rectangle().fill(.thinMaterial)
+                            .frame(width: area.width, height: area.height)
+                            .mask { blurRamp(size: area, fade: fade) }
+                        Theme.Palette.plate.opacity(0.3).frame(width: area.width, height: area.height)
                     }
                     .mask { fadeMask(size: area) }
                 }
@@ -111,18 +143,31 @@ struct RoutePlate: View {
         }
     }
 
+    /// Clear until the bottom fade begins, then eased up to full: where the
+    /// material over the map (its blur) comes in.
+    private func blurRamp(size: CGSize, fade: CGFloat) -> some View {
+        let h = max(size.height, 1)
+        let start = 1 - fade / h
+        return Rectangle().fill(LinearGradient(
+            stops: [.init(color: .clear, location: 0)] + RoutePlateLayout.fadeOutStops(from: start, to: 1, rising: true),
+            startPoint: .top, endPoint: .bottom))
+    }
+
     /// Opaque in the middle, clear at the bottom (and at the top, and under the title).
     private func fadeMask(size: CGSize) -> some View {
         let h = max(size.height, 1)
-        let top = min(layout.topFade / h, 0.4)
-        let bottom = min(layout.bottomFade / h, 0.4)
+        let top = min(layout.topFade / h, RoutePlateLayout.maxFadeShare)
+        let bottom = layout.bottomFade(forMapHeight: h) / h
+        // Eased both ways: smoothstep stops, never a straight ramp.
+        let topStops: [Gradient.Stop] = top > 0
+            ? RoutePlateLayout.fadeOutStops(from: 0, to: top).reversed().map {
+                .init(color: $0.color, location: top - $0.location)
+            }
+            : [.init(color: .black, location: 0)]
         return Rectangle()
-            .fill(LinearGradient(stops: [
-                .init(color: top > 0 ? .clear : .black, location: 0),
-                .init(color: .black, location: top),
-                .init(color: .black, location: 1 - bottom),
-                .init(color: .clear, location: 1),
-            ], startPoint: .top, endPoint: .bottom))
+            .fill(LinearGradient(
+                stops: topStops + RoutePlateLayout.fadeOutStops(from: 1 - bottom, to: 1),
+                startPoint: .top, endPoint: .bottom))
             .overlay(alignment: .topLeading) {
                 if let r = layout.titleClear {
                     Rectangle().fill(Color.black)
