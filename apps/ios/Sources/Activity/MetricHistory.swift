@@ -114,6 +114,8 @@ struct MetricHistoryModel: Equatable {
     /// Rows under the best and lowest days (vitals), set apart by a gap.
     var vitals: [Row]
     var samples: [LandformShape.Sample]
+    /// What a finger on the ground reads, day by day.
+    var readings: LandformReadings
     var days: Int
     var average: Double?
     var averageLabel: String?
@@ -205,9 +207,14 @@ enum MetricHistoryBuilder {
             daysAgo(p.day, from: today).map { LandformShape.Sample(day: days - 1 - $0, value: p.value) }
         }
         let start = today.adding(days: -(days - 1))
+        let readings = LandformReadings(days: days, readings: samples.map { sample in
+            let (text, unit) = figure(sample.value)
+            return .init(unit: sample.day, figure: text, unitText: unit,
+                         title: start.adding(days: sample.day).format("EEEMMMd", locale: locale))
+        })
         return MetricHistoryModel(
             hero: .init(figure: avgFigure, unit: avgUnit, lead: "Your \(days)-day average.", rest: rest),
-            rows: rows, vitals: vitals, samples: samples, days: days, average: average,
+            rows: rows, vitals: vitals, samples: samples, readings: readings, days: days, average: average,
             averageLabel: "Average \(figure(average).0)", startLabel: start.monthDay(locale),
             endLabel: latest.day == today ? "Today" : latest.day.weekdayLong(locale),
             fill: kind == .recovery ? .init(recoveryScore: latest.value) : .ground)

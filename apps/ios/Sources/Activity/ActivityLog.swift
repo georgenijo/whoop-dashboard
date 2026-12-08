@@ -176,6 +176,8 @@ struct ActivityLogModel: Equatable {
         var averageLabel: String?
         var startLabel: String
         var endLabel: String
+        /// What a finger on the ground reads, week by week.
+        var readings = LandformReadings(days: 0, readings: [])
         /// The newest week is still in progress: the ridge ramps to it.
         var partialLast = false
     }
@@ -499,8 +501,15 @@ enum ActivityLogBuilder {
                 label = "Best week \(context.units.distanceWithUnit(meters: record.distanceM, fractionDigits: 1))"
             }
         }
+        let readings = LandformReadings(days: series.count, readings: series.enumerated().map { index, week in
+            let weekStart = start.adding(days: 7 * index)
+            return .init(unit: index, figure: context.units.distanceText(meters: week.distanceM, fractionDigits: 1),
+                         unitText: context.units.distanceLabel,
+                         title: CalendarDay.weekRange(start: weekStart, end: weekStart.adding(days: 6),
+                                                      locale: context.locale, abbreviated: true))
+        })
         return .init(samples: samples, days: series.count, average: average, averageLabel: label,
                      startLabel: start.monthDay(context.locale), endLabel: heroIsCurrent ? "This week" : "Last week",
-                     partialLast: heroIsCurrent && series.last?.start == currentStart)
+                     readings: readings, partialLast: heroIsCurrent && series.last?.start == currentStart)
     }
 }

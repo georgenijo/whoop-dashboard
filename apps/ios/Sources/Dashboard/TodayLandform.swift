@@ -20,6 +20,13 @@ enum TodayLandform {
         }
     }
 
+    /// What a finger on the ground reads: the day's recovery, as scored.
+    static func readings(trend: [TrendPoint], now: Date = Date(), calendar: Calendar = .current,
+                         locale: Locale = .current) -> LandformReadings {
+        LandformReadings.daily(samples(trend: trend, now: now, calendar: calendar), days: days,
+                               lastDay: calendar.startOfDay(for: now), unit: "%", calendar: calendar, locale: locale)
+    }
+
     /// The fill for the landform: the state color of the reading on show,
     /// or neutral ground when there isn't one.
     static func fill(score: Double?) -> Landform.Fill {

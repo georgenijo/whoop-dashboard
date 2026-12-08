@@ -115,6 +115,8 @@ struct ActivityScreen: View {
     @Binding var lens: ActivityLens
     let pane: PaneGeometry
     var interactive = true
+    /// Holds the ground's scrub on this week of the series with no finger (renders).
+    var scrubUnit: Int?
     var onLastWeekAppear: () -> Void = {}
     var hasMore = false
     /// The log of any lens, for the folded pose's pages beside the one in
@@ -147,7 +149,8 @@ struct ActivityScreen: View {
         }
         return Landform(shape: shape, fill: .run, averageLabel: data?.averageLabel,
                         startLabel: data?.startLabel, endLabel: data?.endLabel,
-                        leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
+                        leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound,
+                        scrub: data.flatMap { interactive || scrubUnit != nil ? .init(readings: $0.readings, frozenUnit: scrubUnit) : nil })
     }
 
     // MARK: Landscape
