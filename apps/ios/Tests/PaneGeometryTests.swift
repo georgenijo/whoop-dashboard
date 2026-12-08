@@ -10,10 +10,10 @@ final class PaneGeometryTests: XCTestCase {
     func testLandscapeTextEdges() {
         XCTAssertEqual(landscape.pose, .landscape)
         XCTAssertEqual(landscape.leftPage, 32 ... 431)
-        XCTAssertEqual(landscape.rightPage, 519 ... 843)
+        XCTAssertEqual(landscape.rightPage, 519 ... 855)
         XCTAssertEqual(landscape.band, 455 ... 495)
         XCTAssertEqual(landscape.leftWidth, 399)
-        XCTAssertEqual(landscape.rightWidth, 324)
+        XCTAssertEqual(landscape.rightWidth, 336)
     }
 
     func testNothingCrossesTheFoldInLandscape() {
@@ -22,7 +22,42 @@ final class PaneGeometryTests: XCTestCase {
         XCTAssertGreaterThan(landscape.rightPage!.lowerBound, band.upperBound)
         XCTAssertEqual(landscape.bleedTrailing, 455, "a landform stops at the fold band")
         XCTAssertEqual(landscape.leadingEdge, 32)
-        XCTAssertEqual(landscape.trailingEdge, 843)
+        XCTAssertEqual(landscape.trailingEdge, 855)
+    }
+
+    func testRightPageEndsTwelvePointsShortOfTheContainer() {
+        XCTAssertEqual(PaneGeometry.landscapeTrailing, 12)
+        XCTAssertEqual(landscape.size.width - landscape.trailingEdge, 12)
+        // The floating rail's glass starts at 880 in this container's space.
+        XCTAssertEqual(880 - landscape.trailingEdge, 25, "25 pt of air to the rail")
+        XCTAssertEqual(landscape.rightPage!.lowerBound - landscape.band!.upperBound, PaneGeometry.pageGap,
+                       "the fold side keeps its 24 pt gap")
+    }
+
+    func testPortraitFoldSafetyEdges() {
+        XCTAssertEqual(portrait.portraitUpperMaxY, 441, "10 pt above the fold band")
+        XCTAssertEqual(portrait.portraitLowerTopY, 509, "18 pt under the fold band")
+        XCTAssertLessThan(portrait.portraitUpperMaxY, portrait.band!.lowerBound)
+        XCTAssertGreaterThan(portrait.portraitLowerTopY, portrait.band!.upperBound)
+    }
+
+    func testPortraitFoldSafetyEdgesWithoutAReportedBand() {
+        // A folded pane has no band; the edges fall back to 48% and 52% of the height.
+        let pane = PaneGeometry(pose: .portrait, size: CGSize(width: 600, height: 1000), band: nil,
+                                leftPage: 36 ... 564, rightPage: nil)
+        XCTAssertEqual(pane.portraitUpperMaxY, 470)
+        XCTAssertEqual(pane.portraitLowerTopY, 538)
+    }
+
+    func testPortraitHeroSizeFollowsTheFigureLength() {
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: 0), 168)
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: "52%".count), 168)
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: "140".count), 168)
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: "16.4".count), 144)
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: "31.9".count), 144)
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: "8,000".count), 144)
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: "10,412".count), 124)
+        XCTAssertEqual(portrait.portraitHeroSize(characterCount: 12), 124)
     }
 
     func testPortraitTextEdgesAndColumns() throws {
@@ -55,7 +90,7 @@ final class PaneGeometryTests: XCTestCase {
         XCTAssertEqual(wide.pose, .landscape)
         XCTAssertEqual(wide.band, 480 ... 520)
         XCTAssertEqual(wide.leftPage, 32 ... 456)
-        XCTAssertEqual(wide.rightPage, 544 ... 976)
+        XCTAssertEqual(wide.rightPage, 544 ... 988)
         let tall = PaneGeometry.resolve(size: CGSize(width: 700, height: 1000), isRegular: true)
         XCTAssertEqual(tall.pose, .portrait)
         XCTAssertEqual(tall.band, 480 ... 520)
@@ -78,6 +113,9 @@ final class PaneGeometryTests: XCTestCase {
         XCTAssertEqual(landscape.figureColumn, 96)
         XCTAssertEqual(portrait.figureColumn, 92)
         XCTAssertEqual(folded.figureColumn, 96)
+        XCTAssertEqual(landscape.dayFigureColumn, 52)
+        XCTAssertEqual(portrait.dayFigureColumn, 48)
+        XCTAssertEqual(folded.dayFigureColumn, 52)
         XCTAssertEqual(landscape.rowMinHeight, 58)
         XCTAssertEqual(folded.rowMinHeight, 56)
         XCTAssertEqual([landscape.titleTop, portrait.titleTop, folded.titleTop], [28, 28, 22])

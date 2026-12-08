@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// A figure in the margin and the words beside it. The only row of the
 /// design system: no separator, background or icon, and a trailing chevron
@@ -11,6 +12,13 @@ import SwiftUI
 ///
 /// Variants:
 /// - `.date` as the figure, for logs and thread lists;
+/// - `.day("6", "Sun")` as the figure, for the training log: a stacked
+///   two-line date in a 52 pt column (48 in portrait) whose numeral's cap
+///   height is level with the label's, and `.dayBlank` for the day's later
+///   sessions;
+/// - `badge` puts a `MicroBadge` ("PB", "LONGEST") beside the label, and
+///   `trailing` puts quiet tabular metadata ("strain 18.3") at the row's
+///   trailing edge on the label's line;
 /// - several sessions of one sport on one day collapse into one row by the
 ///   caller ("Two runs, 7.21 mi");
 /// - `emphasized` sets the label bold to mark a hard session (strain 10 and up).
@@ -23,16 +31,30 @@ struct MarginRow: View {
         /// An empty figure column, for a day's later rows in a log: the
         /// label keeps the baseline the first row gave it.
         case blank
+        /// A day of the month over its weekday ("6" over "Sun"), stacked in a
+        /// narrow column so the two lines sit beside the label and note.
+        case day(String, String)
+        /// An empty day column, for a day's later sessions: the label lines
+        /// up with the rows that carry the date.
+        case dayBlank
 
         var text: String {
             switch self {
-            case .value(let text, _), .date(let text): return text
-            case .blank: return " "
+            case .value(let text, _), .date(let text), .day(let text, _): return text
+            case .blank, .dayBlank: return " "
             }
         }
         var unit: String? {
             if case .value(_, let unit) = self { return unit }
             return nil
+        }
+        /// A stacked day figure (`.day` or `.dayBlank`): the row aligns on
+        /// cap height instead of the first baseline.
+        var isDay: Bool {
+            switch self {
+            case .day, .dayBlank: return true
+            default: return false
+            }
         }
     }
 
@@ -54,7 +76,8 @@ struct MarginRow: View {
     var showsChevron = false
     /// Truncates the note to this many lines; nil lets it wrap.
     var noteLineLimit: Int?
-    /// Overrides the figure column width; by default 96, or 92 in portrait.
+    /// Overrides the figure column width; by default 96, or 92 in portrait
+    /// (52 and 48 for a `.day` figure).
     var figureColumn: CGFloat?
     /// Truncates the label to this many lines; nil lets it wrap.
     var labelLineLimit: Int?
@@ -64,24 +87,35 @@ struct MarginRow: View {
     /// Overrides the label weight (semibold, or bold when emphasized); a rest
     /// day sets it regular.
     var labelWeight: Font.Weight?
+    /// A short tag beside the label ("PB", "LONGEST"), drawn as a `MicroBadge`.
+    var badge: String? = nil
+    var badgeColor: Color = Theme.Palette.run
+    /// Quiet metadata at the row's trailing edge, on the label's line ("strain 18.3").
+    var trailing: String? = nil
 
     @Environment(\.paneGeometry) private var pane
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var column: CGFloat { figureColumn ?? pane?.figureColumn ?? 96 }
+    private var column: CGFloat {
+        if let figureColumn { return figureColumn }
+        if figure.isDay { return pane?.dayFigureColumn ?? 52 }
+        return pane?.figureColumn ?? 96
+    }
     private var minHeight: CGFloat { minHeightOverride ?? pane?.rowMinHeight ?? 58 }
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: figure.isDay ? .top : .firstTextBaseline, spacing: 0))
+        // A day figure and the label meet on cap height: whichever's cap sits
+        // higher moves down by the difference.
+        let capOffset = (figure.isDay && !dynamicTypeSize.isAccessibilitySize) ? Self.dayCapOffset(dynamicTypeSize) : 0
         layout {
             figureView
+                .padding(.top, max(0, capOffset))
                 .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : column, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
-                labelText
-                    .typeRole(.rowLabel)
-                    .lineLimit(labelLineLimit)
+                firstLine
                 if let note {
                     Text(note)
                         .typeRole(.rowNote)
@@ -89,6 +123,7 @@ struct MarginRow: View {
                         .lineLimit(noteLineLimit)
                 }
             }
+            .padding(.top, max(0, -capOffset))
             .frame(maxWidth: .infinity, alignment: .leading)
             if showsChevron {
                 Image(systemName: "chevron.right")
@@ -102,6 +137,36 @@ struct MarginRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The label, with the badge beside it and the trailing metadata at the
+    /// row's end when the caller gives them.
+    @ViewBuilder private var firstLine: some View {
+        if badge == nil && trailing == nil {
+            styledLabel
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                styledLabel
+                    .layoutPriority(1)
+                if let badge {
+                    MicroBadge(text: badge, color: badgeColor)
+                }
+                if let trailing {
+                    Spacer(minLength: 8)
+                    Text(trailing)
+                        .font(.system(size: scaled(Self.trailingSize), weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    private var styledLabel: some View {
+        labelText
+            .typeRole(.rowLabel)
+            .lineLimit(labelLineLimit)
+    }
+
     private var labelText: Text {
         let main = Text(label)
             .fontWeight(labelWeight ?? (emphasized ? .bold : (quiet ? .regular : .semibold)))
@@ -110,7 +175,21 @@ struct MarginRow: View {
         return main + Text(" ") + Text(labelSuffix).fontWeight(.regular).foregroundColor(suffixColor)
     }
 
-    private var figureView: some View {
+    @ViewBuilder private var figureView: some View {
+        switch figure {
+        case .day(let number, let weekday):
+            dayBlock(number: number, weekday: weekday)
+        case .dayBlank:
+            // The same block, invisible, so the label sits where a dated row's does.
+            dayBlock(number: "00", weekday: "Mon")
+                .hidden()
+                .accessibilityHidden(true)
+        case .value, .date, .blank:
+            valueFigure
+        }
+    }
+
+    private var valueFigure: some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(figure.text)
                 .typeRole(.rowFigure)
@@ -125,6 +204,59 @@ struct MarginRow: View {
                     .foregroundStyle(Theme.Palette.ink2)
             }
         }
+    }
+
+    // MARK: Day figure
+
+    /// The stacked date: rounded semibold numeral over a medium weekday,
+    /// both centered in a 38 pt box at the column's leading edge.
+    static let dayNumberSize: CGFloat = 21
+    static let weekdaySize: CGFloat = 11.5
+    static let dayBlockWidth: CGFloat = 38
+    static let trailingSize: CGFloat = 14
+
+    private func dayBlock(number: String, weekday: String) -> some View {
+        VStack(alignment: .center, spacing: 1) {
+            Text(number)
+                .font(.system(size: scaled(Self.dayNumberSize), weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(figureColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(weekday)
+                .font(.system(size: scaled(Self.weekdaySize), weight: .medium))
+                .foregroundStyle(Theme.Palette.ink2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : Self.dayBlockWidth, alignment: .center)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// How far the day block's numeral cap sits above the label's cap when
+    /// both frames start at the same top; negative when the label's is higher.
+    /// The row pads whichever is higher down by this much.
+    static func dayCapOffset(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let role = Theme.TypeRole.rowLabel
+        let label = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
+        let labelCapTop = role.extraLeading(dynamicTypeSize) / 2 + label.ascender - label.capHeight
+        let number = roundedUIFont(size: scaled(dayNumberSize, dynamicTypeSize), weight: .semibold)
+        let numberCapTop = number.ascender - number.capHeight
+        return labelCapTop - numberCapTop
+    }
+
+    /// A size from the design scaled with Dynamic Type on the body curve,
+    /// the curve the label follows, so the two keep their proportion.
+    static func scaled(_ size: CGFloat, _ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        UIFontMetrics(forTextStyle: .body).scaledValue(
+            for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory))
+    }
+
+    private func scaled(_ size: CGFloat) -> CGFloat { Self.scaled(size, dynamicTypeSize) }
+
+    private static func roundedUIFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: weight)
+        guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
+        return UIFont(descriptor: descriptor, size: size)
     }
 }
 

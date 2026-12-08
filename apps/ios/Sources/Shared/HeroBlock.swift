@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The hero figure of a screen: a big rounded number with its unit at 42% of
 /// the size in `ink2`, on the first baseline. The glyphs are never scaled to
@@ -33,19 +34,24 @@ struct HeroFigureView: View {
 }
 
 /// The hero caption: a semibold first clause, then plain words, then a quiet
-/// `ink2` second line.
+/// `ink2` second line. An optional `MicroBadge` ("BEST WK") sits after the
+/// first line.
 struct HeroCaptionView: View {
     let lead: String
     var rest: String?
     var quiet: String?
+    var badge: String? = nil
+    var badgeColor: Color = Theme.Palette.run
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            let leadText = Text(lead).fontWeight(.semibold)
-            if let rest {
-                Text("\(leadText) \(rest)")
+            if let badge {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    firstLine
+                    MicroBadge(text: badge, color: badgeColor)
+                }
             } else {
-                leadText
+                firstLine
             }
             if let quiet {
                 Text(quiet).foregroundStyle(Theme.Palette.ink2)
@@ -55,6 +61,44 @@ struct HeroCaptionView: View {
         .foregroundStyle(Theme.Palette.ink)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+    }
+
+    private var firstLine: Text {
+        let leadText = Text(lead).fontWeight(.semibold)
+        guard let rest else { return leadText }
+        return Text("\(leadText) \(rest)")
+    }
+}
+
+/// A tiny tag beside a label or caption ("PB", "LONGEST", "BEST WK"): bold
+/// 9.5 pt tracked capitals in `color`, on a capsule of `color` at 16% with a
+/// 0.75 pt hairline at 45%. Replaces a long prefix in the words.
+struct MicroBadge: View {
+    let text: String
+    var color: Color = Theme.Palette.run
+
+    static let fontSize: CGFloat = 9.5
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: size, weight: .bold))
+            .tracking(0.6)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(0.16)))
+            .overlay(Capsule().strokeBorder(color.opacity(0.45), lineWidth: 0.75))
+    }
+
+    /// 9.5 pt at the default text size, scaled on the caption curve.
+    private var size: CGFloat {
+        UIFontMetrics(forTextStyle: .caption2).scaledValue(
+            for: Self.fontSize,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory))
     }
 }
 
