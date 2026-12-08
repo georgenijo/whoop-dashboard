@@ -16,7 +16,7 @@ struct RootView: View {
             CoachView()
                 .tabItem { Label("Coach", systemImage: "bubble.left.and.bubble.right") }
                 .tag(Tab.coach)
-            ActivityView()
+            ActivityView(onOpenSettings: { showsSettings = true })
                 .tabItem { Label("Activity", systemImage: "chart.xyaxis.line") }
                 .tag(Tab.activity)
             PlansView()
@@ -75,37 +75,6 @@ struct RootView: View {
         case nil:
             break
         }
-    }
-}
-
-/// Each analytical destination is created only when selected. Visiting Today
-/// should not fetch and render every historical chart in the background.
-struct ActivityView: View {
-    typealias Section = ActivityHeader.Section
-    @State private var section: Section = .trends
-    // Each segment keeps its own window: Trends reads recent days, Progress
-    // needs enough months for the monthly chart to say anything.
-    @State private var trendsRange: DateRange = .d30
-    @State private var statsRange: DateRange = .d90
-    @State private var trendsPath: [TrendsRoute] = []
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ActivityHeader(
-                section: $section,
-                range: section == .progress ? $statsRange : $trendsRange,
-                showsRange: section == .progress || trendsPath.isEmpty
-            )
-            Group {
-                switch section {
-                case .trends: TrendsView(range: $trendsRange, path: $trendsPath)
-                case .progress: StatsView(range: $statsRange)
-                case .workouts: NavigationStack { WorkoutsView() }
-                }
-            }
-        }
-        .background(Theme.Palette.bg0)
-        .measuresFold()
     }
 }
 

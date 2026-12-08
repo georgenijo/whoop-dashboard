@@ -7,7 +7,7 @@ struct TodayWorkoutsListView: View {
         VStack(spacing: 0) {
             ForEach(workouts) { w in
                 NavigationLink {
-                    WorkoutDetailView(id: w.id)
+                    RunDetailView(id: w.id)
                 } label: {
                     WorkoutRow(workout: w)
                 }

@@ -49,10 +49,6 @@ final class TrendsLogicTests: XCTestCase {
         // RHR 60 -> 55: the API reverses RHR, so it sends dir "up" with a down arrow.
         let json = #"{"label":"↓ 5 bpm vs yesterday","dir":"up"}"#.data(using: .utf8)!
         let delta = try! JSONDecoder().decode(KPITile.Delta.self, from: json)
-        XCTAssertEqual(RecoveryFactorsCardView.Factor.Direction(api: delta.dir), .better)
-        XCTAssertEqual(RecoveryFactorsCardView.Factor.Direction(api: .down), .worse)
-        XCTAssertEqual(RecoveryFactorsCardView.Factor.Direction(api: .flat), .flat)
-        XCTAssertEqual(RecoveryFactorsCardView.Factor.Direction(api: nil), .flat)
         XCTAssertEqual(TrendsDeltaLabel.color(delta.dir), Theme.Palette.success)
     }
 
@@ -91,10 +87,4 @@ final class TrendsLogicTests: XCTestCase {
 
     // MARK: Accessibility summary
 
-    func testHubSummaryIncludesFooterContext() {
-        let summary = TrendsA11y.summary(values: [40, 50], unit: "ms", show: { "\(Int($0))" },
-                                         context: ["↑ 2 ms vs yesterday", nil, "3 low days"])
-        XCTAssertEqual(summary, "Latest 50 ms, average 45. ↑ 2 ms vs yesterday. 3 low days")
-        XCTAssertEqual(TrendsA11y.summary(values: [], unit: "", show: { "\($0)" }, context: []), "No data")
-    }
 }

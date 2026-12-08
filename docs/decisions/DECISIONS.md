@@ -961,3 +961,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `docs/design/coach-design-system.md`, `apps/ios/Sources/Shared/LandformShape.swift`, `apps/ios/Sources/Dashboard/TodayScreen.swift`, PR #723
+
+---
+
+## 2026-12-08: iOS Activity is one training log; the old stats pages are removed, not hidden
+
+**Decision:** The iOS Activity tab is the training log (calendar weeks, a run landform, Lens All/Runs/Walks/Other) with run detail, Metric history (recovery, sleep, strain, steps, HRV, resting heart rate; 30 or 90 days) and Year behind it. The old Workouts page, Trends hub ledger, Weekly, Training load, Progress, Stats and Year review pages, `RangePicker` and the Activity segmented control are deleted, along with the sleep-regularity and recovery-outlook loaders only they used. Run detail colours heart-rate zones by percent of max (floors 60/70/80/90) because the Garmin payload carries zone minutes but no thresholds. The heart-rate figure is Garmin's when there is one, with Whoop's named in the note when the two differ by 3 bpm or more. Year's vitals rows say "90 days" because `/api/ios/stats` has no best-recovery, HRV or resting-heart-rate records.
+
+**Rationale:** The design system asks for one focal point per screen and the log answers the question the tab is opened for. Keeping the old pages reachable would leave two ways to the same numbers. No server endpoint changed, so the web app and older clients are unaffected.
+
+**Status:** active
+
+**References:** `docs/design/coach-design-system.md`, `apps/ios/Sources/Activity/`, PR for `feat/ios-activity-log`

@@ -20,7 +20,7 @@ struct HealthReportView: View {
     var body: some View {
         content
             .safeAreaInset(edge: .top, spacing: 0) {
-                RangePicker(selection: $range, options: Self.rangeOptions)
+                Lens(options: Self.rangeOptions, selection: $range, title: \.label)
                     .inLeadingFoldColumn()
                     .padding(.horizontal, Theme.Spacing.md)
                     .padding(.vertical, Theme.Spacing.xs)

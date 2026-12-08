@@ -85,16 +85,6 @@ final class GarminWorkoutTests: XCTestCase {
         XCTAssertEqual(w.id, "w1")
     }
 
-    func testWorkoutsPayloadSourcesOptional() throws {
-        let rows = #""range_label":"30 days","total_count":1,"truncated":false,"sport_frequency":[],"zone_breakdown_recent":[],"distance_recent":[],"workouts":[{"id":"w1","date":"2026-12-03"}]"#
-        let old = try decode(WorkoutsPayload.self, "{\(rows)}")
-        XCTAssertNil(old.sources)
-        let new = try decode(WorkoutsPayload.self, "{\(rows),\"sources\":{\"w1\":[\"whoop\",\"garmin\"],\"w2\":[\"healthkit\"]}}")
-        XCTAssertEqual(WorkoutSourceKind.parse(new.sources?["w1"]), [.whoop, .garmin])
-        XCTAssertEqual(WorkoutSourceKind.parse(new.sources?["w2"]), [.healthkit])
-        XCTAssertEqual(WorkoutSourceKind.parse(new.sources?["missing"]), [])
-    }
-
     func testSourceLabelsMatchWeb() {
         XCTAssertEqual(WorkoutSourceKind.whoop.label, "Whoop")
         XCTAssertEqual(WorkoutSourceKind.healthkit.label, "Apple Health")
@@ -361,33 +351,4 @@ final class Vo2MaxTrendTests: XCTestCase {
         XCTAssertEqual(p.allTime.workouts, 3)
     }
 
-    func testRunningIsTheHeadlineSeries() {
-        let rows = [row("2026-11-01", "cycling", 49), row("2026-11-01", "running", 51),
-                    row("2026-12-01", "running", 52.4)]
-        XCTAssertEqual(Vo2MaxFormat.sports(rows), ["running", "cycling"])
-        let s = Vo2MaxFormat.summary(rows)
-        XCTAssertEqual(s?.sport, "running")
-        XCTAssertEqual(s?.latest.vo2max, 52.4)
-        XCTAssertEqual(try XCTUnwrap(s?.delta), 1.4, accuracy: 1e-9)
-    }
-
-    func testSingleReadingHasNoDeltaAndEmptyHasNoSummary() {
-        XCTAssertNil(Vo2MaxFormat.summary([row("2026-12-01", "cycling", 48)])?.delta)
-        XCTAssertNil(Vo2MaxFormat.summary([]))
-    }
-
-    func testFormatting() {
-        XCTAssertEqual(Vo2MaxFormat.value(52.44), "52.4")
-        XCTAssertEqual(Vo2MaxFormat.deltaText(1.4), "+1.4 over range")
-        XCTAssertEqual(Vo2MaxFormat.deltaText(-0.4), "−0.4 over range")
-        XCTAssertEqual(Vo2MaxFormat.dayLabel("2026-12-03"), "Dec 3")
-        XCTAssertEqual(Vo2MaxFormat.sportLabel("running"), "Running")
-    }
-
-    func testYDomainSpanIsMultipleOfFour() {
-        let d = Vo2MaxFormat.yDomain([row("a", "running", 51.8), row("b", "running", 52.4)])
-        XCTAssertEqual(d.lowerBound, 50)
-        XCTAssertEqual((d.upperBound - d.lowerBound).truncatingRemainder(dividingBy: 4), 0)
-        XCTAssertGreaterThanOrEqual(d.upperBound, 53.4)
-    }
 }

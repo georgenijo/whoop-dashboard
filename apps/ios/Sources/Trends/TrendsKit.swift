@@ -371,39 +371,6 @@ struct TrendsDetailError: View {
     }
 }
 
-/// Pinned range control shared by the hub and every detail page.
-struct TrendsRangeBar: View {
-    @Binding var range: DateRange
-    /// With a caption, it takes the leading pane and the range the trailing
-    /// one, so the control sits above the data it drives.
-    var caption: String? = nil
-
-    var body: some View {
-        // Use the actual usable pane beside the fold, including the rail's
-        // asymmetry. The cover display naturally remains a single column.
-        Group {
-            if let caption {
-                FoldColumns {
-                    Text(caption)
-                        .font(Theme.FontStyle.sans(15))
-                        .foregroundStyle(Theme.Palette.fg2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                } trailing: {
-                    RangePicker(selection: $range)
-                }
-            } else {
-                RangePicker(selection: $range)
-                    .inLeadingFoldColumn()
-            }
-        }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, Theme.Spacing.xs)
-        .background(Theme.Palette.bg0.opacity(0.92))
-        .measuresFold()
-    }
-}
-
 private struct TrendsShimmer: ViewModifier {
     @State private var phase: CGFloat = -1
 

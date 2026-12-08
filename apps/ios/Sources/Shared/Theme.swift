@@ -148,10 +148,13 @@ enum Theme {
         case capsule
         /// SF Pro 15: the quiet link under the capsule.
         case link
+        /// Rounded bold 22/28: a week's heading in the Activity log.
+        case weekHeading
 
         var size: CGFloat {
             switch self {
             case .pageTitle: return 34
+            case .weekHeading: return 22
             case .date, .heroCaption, .rowLabel, .capsule: return 17
             case .heroFigure(let size): return size
             case .rowFigure: return 28
@@ -162,7 +165,7 @@ enum Theme {
 
         var weight: Font.Weight {
             switch self {
-            case .pageTitle: return .bold
+            case .pageTitle, .weekHeading: return .bold
             case .heroFigure, .heroCaption, .rowNote, .link: return .regular
             case .date, .rowFigure, .rowUnit, .chartLabel: return .medium
             case .rowLabel, .capsule: return .semibold
@@ -171,7 +174,7 @@ enum Theme {
 
         var design: Font.Design {
             switch self {
-            case .pageTitle, .heroFigure, .rowFigure: return .rounded
+            case .pageTitle, .heroFigure, .rowFigure, .weekHeading: return .rounded
             default: return .default
             }
         }
@@ -183,6 +186,7 @@ enum Theme {
             case .date, .rowLabel: return 22
             case .heroCaption: return 23
             case .rowFigure: return 34
+            case .weekHeading: return 28
             case .rowNote: return 20
             default: return nil
             }
@@ -193,6 +197,7 @@ enum Theme {
             switch self {
             case .pageTitle, .heroFigure: return .largeTitle
             case .rowFigure: return .title1
+            case .weekHeading: return .title2
             case .chartLabel: return .footnote
             default: return .body
             }

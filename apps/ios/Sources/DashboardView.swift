@@ -12,7 +12,7 @@ struct DashboardView: View {
     @State private var loads = DashboardLoadCoordinator()
     @State private var briefIsWriting = false
     @State private var refreshError: String?
-    @State private var detail: KPITile.Href?
+    @State private var detail: MetricKind?
     /// The last analysis, shown from the quiet link under the capsule.
     @State private var analysis: DashboardPayload.AIInsight?
     /// The device's current instant, refreshed when the day changes or the app
@@ -50,12 +50,7 @@ struct DashboardView: View {
                 InsightFullSheet(insight: insight, historical: !insight.isCurrent)
             }
             .navigationDestination(item: $detail) { href in
-                switch href {
-                case .recovery: RecoveryView()
-                case .sleep: SleepView()
-                case .strain: StrainView()
-                case .steps: StepsView()
-                }
+                MetricHistoryView(kind: href)
             }
         }
         .task { await load(showSpinner: true) }
