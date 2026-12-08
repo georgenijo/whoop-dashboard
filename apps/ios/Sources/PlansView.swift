@@ -9,6 +9,7 @@ struct PlansView: View {
     @State private var lastFetched: Date?
     @State private var isLoading = false
     @State private var showsGuide = false
+    @State private var hasAppeared = false
 
     private static let staleInterval: TimeInterval = 300
 
@@ -34,12 +35,16 @@ struct PlansView: View {
             .refreshable { await load(showSpinner: false) }
             .sheet(isPresented: $showsGuide) { RecoveryGuideSheet() }
         }
+        .onAppear { hasAppeared = true }
         .task { await load(showSpinner: true) }
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
+            // A load that finishes before the screen has appeared can leave it blank, and
+            // the load that starts on appearance covers it anyway.
+            guard hasAppeared else { return }
             Task { await load(showSpinner: false) }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase == .active, !isLoading else { return }
+            guard hasAppeared, newPhase == .active, !isLoading else { return }
             if let last = lastFetched, Date().timeIntervalSince(last) < Self.staleInterval { return }
             Task { await load(showSpinner: false) }
         }

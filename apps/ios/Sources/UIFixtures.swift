@@ -32,6 +32,7 @@ enum UIFixtures {
     /// The JSON body for a request path, or nil for "no such route" (404).
     static func body(for path: String, query: [String: String] = [:], scale: Bool = isScale) -> String? {
         if scale, let body = scaleBody(for: path, query: query) { return body }
+        if let richer = DeviceCheckFixtures.body(for: path) { return richer }
         switch path {
         case "/api/ios/dashboard": return dashboard
         case "/api/ios/activity": return activity
@@ -217,13 +218,21 @@ final class FixtureProtocol: URLProtocol {
                 .queryItems ?? []).map { ($0.name, $0.value ?? "") },
             uniquingKeysWith: { first, _ in first })
         let body = UIFixtures.body(for: path, query: query)
-        let response = HTTPURLResponse(
-            url: request.url ?? URL(string: "https://fixture.invalid")!,
-            statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let url = request.url ?? URL(string: "https://fixture.invalid")!
+        let answer = { [weak self] in
+            guard let self else { return }
+            let response = HTTPURLResponse(
+                url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"])!
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        if DeviceCheckFixtures.isOn {
+            DispatchQueue.global().asyncAfter(deadline: .now() + DeviceCheckFixtures.latency, execute: answer)
+        } else {
+            answer()
+        }
     }
 
     override func stopLoading() {}

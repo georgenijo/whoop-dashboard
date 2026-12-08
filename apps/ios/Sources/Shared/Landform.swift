@@ -176,9 +176,11 @@ struct Landform: View {
             .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
             .overlay { scrubSurface(in: shape) }
             .sensoryFeedback(.selection, trigger: active) { _, new in new != nil }
-            .onChange(of: active) { _, new in if let new { lastShown = new } }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilitySummary)
+            .onChange(of: active) { _, new in
+                if let new { lastShown = new }
+                noteForUITests(new)
+            }
+            .modifier(LandformAccessibility(summary: accessibilitySummary))
             .onAppear {
                 if reduceMotion { drawn = true } else { withAnimation(.easeOut(duration: 0.9)) { drawn = true } }
             }
@@ -186,6 +188,15 @@ struct Landform: View {
     }
 
     // MARK: Scrubbing
+
+    /// Tells the UI tests' probe what the readout shows, or that the finger lifted.
+    private func noteForUITests(_ unit: Int?) {
+        #if DEBUG
+        guard UIFixtures.isOn else { return }
+        let reading = unit.flatMap { unit in scrub?.readings.readings.first { $0.unit == unit } }
+        UIProbe.shared.record("scrub", reading.map { "\($0.valueText) \($0.title)" } ?? "end")
+        #endif
+    }
 
     /// Where the dot sits: on the scrubbed unit's point of the ridge, else on
     /// the marked unit, else on now.
@@ -251,6 +262,7 @@ struct Landform: View {
             }
             .lineLimit(1)
             .fixedSize()
+            .modifier(LandformReadoutAccessibility(shown: active != nil))
         }
         .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
     }
@@ -339,10 +351,61 @@ struct LandformPointLabels: View {
                     .lineLimit(1)
                     .fixedSize()
                     .position(x: layout.startX + CGFloat(index) * step, y: layout.size.height - centerFromBottom)
+                    .accessibilityIdentifier("landform-day-label")
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-        .accessibilityHidden(true)
+        .accessibilityHidden(!LandformUITestHooks.exposed)
+    }
+}
+
+/// What the device-check UI tests (`DeviceChecksUITests`) read from a ground:
+/// the ground itself, the scrub readout while a finger is down, and the day
+/// labels. On only with the offline fixtures (`-COACH_UI_FIXTURES 1`, DEBUG);
+/// the shipped accessibility tree is unchanged.
+enum LandformUITestHooks {
+    static var exposed: Bool {
+        #if DEBUG
+        UIFixtures.isOn
+        #else
+        false
+        #endif
+    }
+}
+
+/// The ground as one accessibility element, or, for the UI tests, a container
+/// that lets its readout through.
+private struct LandformAccessibility: ViewModifier {
+    let summary: String
+
+    func body(content: Content) -> some View {
+        if LandformUITestHooks.exposed {
+            content
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(summary)
+                .accessibilityIdentifier("landform")
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(summary)
+        }
+    }
+}
+
+/// The scrub readout as one element, named `landform-readout` only while a
+/// finger is on the ground (it fades out afterwards, and SwiftUI keeps a faded
+/// view in the tree, so the fading one is renamed).
+private struct LandformReadoutAccessibility: ViewModifier {
+    let shown: Bool
+
+    func body(content: Content) -> some View {
+        if LandformUITestHooks.exposed {
+            content
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(shown ? "landform-readout" : "landform-readout-fading")
+        } else {
+            content
+        }
     }
 }
 
