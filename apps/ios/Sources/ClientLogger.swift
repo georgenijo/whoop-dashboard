@@ -8,7 +8,7 @@ final class ClientLogger {
     private let queue = DispatchQueue(label: "com.georgenijo.coach.clientlogger", qos: .utility)
 
     private static let maxMessageLength = 1024
-    private static let maxDetailsBytes = 4096
+    static let maxDetailsBytes = 4096
 
     private init(session: URLSession = .shared) {
         self.session = session
@@ -112,7 +112,7 @@ final class ClientLogger {
         return try? JSONSerialization.data(withJSONObject: payload, options: [])
     }
 
-    private static func appVersion() -> String? {
+    static func appVersion() -> String? {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String
         let build = info?["CFBundleVersion"] as? String

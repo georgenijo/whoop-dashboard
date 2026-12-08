@@ -11,7 +11,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         AppAppearance.configure()
+        startTelemetry()
         return true
+    }
+
+    /// Hang and crash capture: MetricKit's diagnostics (delivered on the launch
+    /// after the event) and the in-app stall watchdog. Neither is started in
+    /// the unit-test host, where tests block the main thread on purpose.
+    private func startTelemetry() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        MetricKitDiagnostics.shared.register()
+        StallWatchdog.shared.launch()
     }
 
     // MARK: - APNs registration

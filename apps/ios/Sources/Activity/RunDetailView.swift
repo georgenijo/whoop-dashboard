@@ -48,6 +48,7 @@ struct RunDetailView: View {
         .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .trackScreen("activity.run")
         .task { await load(force: false) }
     }
 

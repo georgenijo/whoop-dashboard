@@ -59,6 +59,7 @@ struct ThreadListView: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.safeAreaInsets.bottom >= ChatLayoutRules.bottomBarMinimumInset
         } action: { hasBottomBar = $0 }
+        .trackScreen("coach.list", tab: "coach")
         .background(Theme.Palette.canvas)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
