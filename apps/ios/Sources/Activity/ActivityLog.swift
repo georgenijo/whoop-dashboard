@@ -236,7 +236,7 @@ enum ActivityLogBuilder {
             rows.insert(.init(id: "nothing-yet", label: "Nothing yet this week",
                               note: nil, kind: .quiet, hard: false, openId: nil), at: 0)
         } else if hero != nil, sessions.isEmpty {
-            rows.append(.init(id: "empty", figure: nil, figureUnit: nil, day: nil,
+            rows.append(.init(id: "empty",
                               label: heroIsCurrent ? "Nothing yet this week" : "Nothing this week", note: nil,
                               kind: .quiet, hard: false, openId: nil))
         }
@@ -420,14 +420,13 @@ enum ActivityLogBuilder {
         // The longest session of the group opens, so "Two runs" lands on the main one.
         let opens = group.max { ($0.distanceM ?? 0, $0.durationSec) < ($1.distanceM ?? 0, $1.durationSec) } ?? first
 
+        let accents = sport != .run || lens != .runs
         var label: String
         var note = time
-        var accents = true
-        if sport == .run {
+        if sport == .run, meters > 0 {
             let distance = units.distanceWithUnit(meters: meters)
             if lens == .runs {
                 label = distance
-                accents = false
                 if group.count > 1 { note = "\(ActivityWords.count(group.count, "run", "runs")) · \(time)" }
             } else {
                 let noun = group.count > 1 ? "\(ActivityWords.capitalizedNumber(group.count)) runs" : "Run"

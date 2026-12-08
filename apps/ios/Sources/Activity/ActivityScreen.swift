@@ -582,8 +582,9 @@ struct ActivityScreen: View {
 
     private func heroBlock(for source: ActivityLogModel) -> some View {
         VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
-            HeroFigureView(figure: source.hero.figure, unit: source.hero.unit, size: pane.activityHeroSize)
-            HeroCaptionView(lead: source.hero.lead, rest: source.hero.rest, quiet: source.hero.quiet)
+            HeroFigureView(figure: source.hero.figure, unit: source.hero.unit,
+                           size: pane.activityHeroSize(for: source.hero.figure))
+            ActivityHeroCaption(hero: source.hero)
                 .frame(maxWidth: 356, alignment: .leading)
         }
     }

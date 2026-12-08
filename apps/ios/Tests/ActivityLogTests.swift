@@ -163,6 +163,17 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(run.weekday, "Sun")
     }
 
+    func testRunWithoutDistanceKeepsItsNameAndDuration() {
+        let session = ActivityFixtures.session("treadmill", "2026-12-06", "running",
+                                               seconds: 1800, meters: nil, strain: nil)
+        for lens in [ActivityLens.all, .runs] {
+            let row = ActivityLogBuilder.row(for: [session], records: .init(), lens: lens,
+                                             units: ActivityFixtures.units)
+            XCTAssertEqual(row.label, "Run")
+            XCTAssertEqual(row.note, "30m")
+        }
+    }
+
     func testTheLongestRunRowCarriesABadge() throws {
         let row = try XCTUnwrap(build().heroRows.first { $0.openId == "run-long" })
         XCTAssertEqual(row.label, "Run, 6.80 mi", "Every run row reads the same; the record is a badge")
