@@ -1,0 +1,128 @@
+# Coach design system (2026-12)
+
+This is the visual system for the native Coach app (`apps/ios`). It replaces the Fleet Warehouse look from 2026-11-14 (see `docs/decisions/DECISIONS.md`). The direction was picked from three independent designs, and its rule is that **one distinctive element sits in a quiet system, and warmth comes from the data**. The goal is a product that is fun to use every morning.
+
+## What the system refuses
+
+These are the tells that made earlier rounds read as "vibe coded". Don't reintroduce them.
+
+- Cards, outlined boxes, bento grids of tiles, hairline-ruled ledgers, and every section wrapped in its own surface.
+- Several competing accent colors, decorative gradients, and glow.
+- Chips, pills used as labels, uppercase tracked eyebrows, and icons in front of every row.
+- Density without hierarchy. Each screen has **one** focal point.
+- Invented numbers. Every figure is computed from the user's data. Copy states what's true, including "today's reading hasn't arrived yet".
+
+## Tokens
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `canvas` | `#FFFFFF` | `#000000` | The page. Nothing sits on a tinted surface. |
+| `ink` | `#1C1B19` | `#F5F3F0` | Text and numerals. |
+| `ink2` | `#6D6A66` | `#A5A19C` | Secondary text (5.3:1 on white). |
+| `ink3` | `#1C1B19` at 30% | `#F5F3F0` at 36% | Non-text marks: dotted average lines, rulers. |
+| `ground` | `#EDECE8` | `#262523` | Neutral landform, and the plate under a route map. |
+| `stateHigh` | `#A4DC80` | same | Recovery 67 and up. Fill only; never text. |
+| `stateModerate` | `#FFD257` | same | Recovery 34 to 66. |
+| `stateLow` | `#FF9A7E` | same | Recovery 33 and under. |
+| `onState` | `#1C1B19` at 74% | same | Labels drawn on a state fill. Stays dark in Dark Mode, because the fill is light. |
+| `run` | `#2653D6` | `#4468EC` | Running's identity: the run hill, run row labels (dark text `#8AA5FF`). |
+| `zone1`…`zone5` | `#3F9FD8` `#2653D6` `#0B9B72` `#F0850F` `#DE2F5D` | `#4AA6D8` `#4468EC` `#19A67E` `#E2831F` `#EE4A78` | Heart-rate zones, only on a workout's route, heart-rate line and zone rows. Each zone always carries a text label too. |
+| `button` / `buttonInk` | ink / white | `#F5F3F0` / `#141312` | The single primary capsule. |
+
+Color rules:
+- **Recovery state colors** appear only as the fill of a recovery landform.
+- **Running blue and zone colors** appear only on workouts.
+- **Everything else is ink on canvas.**
+- **No gradients.** Liquid Glass is reserved for system chrome: the side rail, the tab bar, nav buttons and the composer field.
+
+## Type
+
+- **Figures and page titles:** SF Pro Rounded (`.rounded` design), with tabular numerals.
+- **Words:** SF Pro (system).
+- **Retired:** DM Sans and Geist Mono, from content UI. Mono stays only for code in Coach answers.
+
+| Role | Spec |
+|---|---|
+| Page title | Rounded bold 34/41 |
+| Date under title | SF Pro medium 17, `ink2` |
+| Hero figure | Rounded **regular** 140 (landscape), 168 (portrait), 136 (folded), or 108 on the compact folded first screen. Letter-spacing −4. The unit is 42% size in `ink2`. |
+| Hero caption | SF Pro 17/23. The first clause is semibold (e.g. "**Moderate, and earned.** …"); a quiet second line is `ink2`. |
+| Row figure | Rounded medium 28/34, tabular; unit SF Pro medium 15 in `ink2` |
+| Row label | SF Pro semibold 17/22 |
+| Row note | SF Pro 15/20, `ink2` |
+| Chart labels | SF Pro medium 13 |
+
+Everything scales with Dynamic Type through `relativeTo:`; the hero figure is capped.
+
+## Primitives
+
+Build each primitive once in `Shared/` and reuse it everywhere.
+
+1. **`MarginRow`.** A figure in a fixed left column (about 96 pt; 92 pt in portrait), with label and note beside it, aligned on the first baseline and at least 58 pt tall.
+   - It has no separators, background or icon.
+   - Tapping pushes detail. Show a trailing chevron only where the row is a navigation row in a Settings-style list.
+   - Variants:
+     - date as the figure (logs and thread lists);
+     - several sessions of one sport on one day collapse into one row ("Two runs, 7.21 mi");
+     - a bold label marks a hard session (strain ≥ 10).
+2. **`Landform`.** A smoothed, flat-filled area chart: the one distinctive shape on a screen.
+   - It bleeds off the leading, trailing and bottom edges of its pane and stops at the fold band.
+   - A dotted average line (`ink3`) carries a small label ("Average 57").
+   - An ink dot with a canvas ring marks "now" or the selected point.
+   - Start and end labels sit along the bottom ("Nov 8", "Today").
+   - The fill is a state color (recovery), `run` (weekly running distance) or `ground` (anything else).
+3. **`InkCapsule`.** The one primary action per screen: 50 pt tall, fully rounded, filled `button` with `buttonInk` text. A quiet `ink2` text link may sit under it ("Previous analysis, Dec 3 ›").
+4. **`Lens`.** Filter and range as one row of words under the title. The selected word is semibold ink; the others are regular `ink2`. It has no container or underline. It replaces `RangePicker` and segmented controls inside content.
+5. **`RoutePlate`.** The hero of a run.
+   - MapKit, muted, sits under the GPS polyline.
+   - The polyline is colored per segment by heart-rate zone, with small mile beads (1, 2, 3…) and start and end marks.
+   - A heart-rate line runs below it, in zone colors, against the average.
+   - The elevation profile is the plate's lower edge, with a mile-pace ruler under it.
+   - Without route data, the plate collapses and the page leads with distance.
+6. **Week heading.** "November 23 to 29", then one sentence of totals (**semibold** clause, then plain), then a quiet recovery and sleep line.
+
+## Geometry (iPhone Duo)
+
+Every pane has exactly two text edges, and nothing crosses the fold band.
+
+| Pose | Size (pt) | Text edges |
+|---|---|---|
+| Inner, landscape | 952 × 670 | left page 32…431, fold band 455…495 (empty), right page 519…843, system rail 867…952 |
+| Inner, portrait | 662 × 941 | 36…626. Two columns, 36…319 and 343…626. Bottom glass tab bar. |
+| Outer (folded) | 458 × 667 | 24…362, then the rail |
+
+- **Vertical rhythm:** title top at 28 (landscape and portrait) or 22 (folded). Hero top at 138 in landscape. The right page's first row starts at the hero figure's cap height.
+- **Bottom alignment:** the `InkCapsule` bottom-aligns 32 pt above the pane bottom.
+- **Pinning:** pin the sidebar or pane widths to the hinge (`hinge.upperBound`) instead of a flexible range.
+- **Insets:** use the same horizontal inset for chat content, composer and lists. No 12/16/20 mixing.
+- **Chart plots:** run edge to edge of the text column. Axis labels go inside the plot, never on a trailing axis.
+
+## Screens (summary)
+
+- **Today.** Hero recovery figure with its caption. Rows: sleep (against need), HRV and RHR (against the 30-day average), yesterday's strain, steps so far. The 30-day recovery `Landform` in the state color. The capsule "Review with Coach".
+- **Activity is one training log.**
+  - The hero is the current calendar week (Monday to Sunday), or last week when this week has nothing yet. The figure is running distance when the week has runs, otherwise training time.
+  - The `Landform` is 12 weeks of running distance in `run`, with a "Previous best" dotted line.
+  - The week's sessions are `MarginRow`s, newest first.
+  - Scrolling down is history, one week heading at a time.
+  - The `Lens` offers All sessions, Runs, Walks and Other.
+  - A calendar button on the rail opens Year.
+  - Merged away: the Workouts table, the donut, zone and distance charts, Weekly, Training load, Progress, Records and Year review.
+- **Run detail.** `RoutePlate` on the left page. On the right page: distance hero and a sentence, then rows for pace (fastest mile), heart rate (name the source when Whoop and Garmin disagree) and strain, then zone minutes as one-line rows, then the capsule "Ask Coach about this run".
+- **Metric history** (recovery, sleep, strain, steps, HRV, RHR). One template: average as the figure, days as the `Landform`, then best and lowest days and related vitals as rows. The `Lens` offers 30 days, 90 days and Year. It opens from the figure itself on Today, in a week heading, or on Year.
+- **Year.** Sessions this year as the hero, records with dates as rows, and weekly sessions as a `ground` `Landform` with a month ruler.
+- **Coach.**
+  - Threads on the left page, with the day as the margin figure. The conversation is on the right.
+  - No bubbles. The question is semibold and the answer regular.
+  - What Coach read is one `ink2` sentence ("Read 30 days of recovery, 7 nights of sleep and 2 workouts") that expands to one line per tool call.
+  - Inline charts are `Landform`s.
+  - The composer is a glass field where the capsule would sit.
+- **Plans.**
+  - The hero is today's guidance sentence. It must account for yesterday's strain and sleep debt, not just the band.
+  - Saved plans are rows marked "By Coach" or "By you". The empty state shows what a plan would build on.
+  - In a plan, sessions are on the left page and exercises on the right.
+- **Settings.** Plain iOS rows (title, value, chevron) on the same two text edges.
+
+## Motion
+
+There's one moment on first appearance: the landform's ridge draws in and the figure settles. Nothing loops or pulses afterwards, and Reduce Motion is respected.

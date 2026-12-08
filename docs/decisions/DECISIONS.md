@@ -18,6 +18,20 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-07: Coach adopts a typographic, data-led design system (supersedes Warehouse look)
+
+**Decision:** Redesign every native Coach screen to `docs/design/coach-design-system.md`: white or black canvas, SF Pro Rounded figures in the margin with SF Pro words beside them, one flat landform per screen, one ink capsule for the primary action, and color only for meaning: recovery state, running and heart-rate zones. The Activity tab becomes one training log by calendar week, Monday to Sunday. It merges the Workouts table, Weekly, Training load, Progress, Records and Year review into the log, a metric-history template and a Year page. A run's detail leads with its GPS route, colored by heart-rate zone.
+
+**Rationale:** George found the Warehouse look "rigid, square" and two warm-card rounds "vibe coded". He picked this direction from three independent designs, and called the old workouts page "a cluster fuck". He asked for a product that is fun to use, which the system answers with real stories in the data (a half-marathon build, a longest run) instead of decoration. Mockups must use real data, because invented numbers broke trust.
+
+**Status:** active
+
+**Supersedes:** 2026-11-14 "Adopt Fleet Warehouse's visual language for Coach"
+
+**References:** docs/design/coach-design-system.md, apps/ios/Sources/Shared/Theme.swift
+
+---
+
 ## 2026-12-06: The web home becomes a dated Today page for the current local day only
 
 **Decision:** Behind `TODAY_HOME=1`, `/` shows a dated Today page: the user's current local date, with recovery, last night's sleep, strain so far, steps and workouts for exactly that date, plus any journal entries. There is no fallback to an older reading: a value that has not arrived yet shows a quiet empty state ("Not scored yet", "Waiting for today's data", "No workouts yet today."), and the page empties itself when the user's local date rolls over. Earlier days are reached through `/day/<date>` (a "← Yesterday" link and an earlier-days picker, shown only when `DAY_DETAIL=1`). The AI recommendation stays near the top; the recovery trend and personal records move into a collapsed History disclosure. The app chrome calls the page "Today" and drops the range picker on it, since it shows one day. With the flag off the home page renders exactly as before.
@@ -144,7 +158,7 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 **Rationale:** George explicitly prefers the existing Warehouse interface to Coach's green palette and rounded panels. Translate its alignment, contrast, and restraint into phone controls with comfortable tap targets rather than copying desktop text sizes. Keep rendering event-driven and avoid decorative gradients or animations.
 
-**Status:** active
+**Status:** superseded by 2026-12-07 "Coach adopts a typographic, data-led design system"
 
 **References:** fleet-warehouse d435d4633961d66f320a657505e1192795ba8f36, apps/ios/Sources/Shared/Theme.swift
 
