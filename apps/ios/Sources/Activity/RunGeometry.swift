@@ -234,6 +234,25 @@ struct RouteProjection: Equatable {
                                viewport: viewport)
     }
 
+    /// How tall the route stands when it is fitted `width` points across (north
+    /// up, longitude shrunk by cos(lat)), never taller than `maxHeight` and
+    /// never shorter than `minHeight`. A viewport this tall (plus the insets)
+    /// leaves the route no empty margin above or below it.
+    static func fittedHeight(points: [RoutePoint], width: CGFloat, maxHeight: CGFloat,
+                             minHeight: CGFloat = 140) -> CGFloat {
+        guard let first = points.first, width > 0 else { return maxHeight }
+        var minLat = first.lat, maxLat = first.lat, minLon = first.lon, maxLon = first.lon
+        for p in points {
+            minLat = min(minLat, p.lat); maxLat = max(maxLat, p.lat)
+            minLon = min(minLon, p.lon); maxLon = max(maxLon, p.lon)
+        }
+        let cosLat = cos((minLat + maxLat) / 2 * .pi / 180)
+        let spanY = max(maxLat - minLat, 1e-6)
+        let spanX = max((maxLon - minLon) * cosLat, 1e-6)
+        let height = CGFloat(Double(width) * spanY / spanX)
+        return min(maxHeight, max(height, min(minHeight, maxHeight)))
+    }
+
     /// Where a point lands in the viewport.
     func project(_ p: RoutePoint) -> CGPoint {
         CGPoint(x: Double(viewport.width) / 2 + (p.lon - centerLon) * cosLat * pointsPerDegree,

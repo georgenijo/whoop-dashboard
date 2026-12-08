@@ -143,6 +143,29 @@ final class RunDetailTests: XCTestCase {
         XCTAssertEqual(model.rows[1].figure, "158")
         XCTAssertEqual(model.rows[1].note, "Whoop")
         XCTAssertNil(model.climbLabel)
+        // Nothing to draw above the rows, so the page carries one more real figure.
+        XCTAssertEqual(model.rows.map(\.label), ["Average pace", "Average heart rate", "Strain", "Energy"])
+        XCTAssertEqual(model.rows[3].figure, "574")
+        XCTAssertEqual(model.rows[3].unit, "kcal")
+        XCTAssertEqual(model.rows[3].note, "Whoop")
+    }
+
+    func testARunWithARouteKeepsItsThreeRows() throws {
+        let model = RunDetailBuilder.build(try ActivityFixtures.workout(), context: context(dayStrain: 17.6))
+        XCTAssertFalse(model.rows.contains { $0.id == "energy" })
+    }
+
+    func testEnergyRowNeedsRealEnergy() {
+        XCTAssertNil(RunDetailBuilder.energyRow(kilojoule: nil))
+        XCTAssertNil(RunDetailBuilder.energyRow(kilojoule: 0))
+        XCTAssertEqual(RunDetailBuilder.energyRow(kilojoule: 8_368)?.figure, "2,000")
+    }
+
+    func testPortraitHeroGrowsForShortFigures() {
+        XCTAssertEqual(RunDetailScreen.portraitHeroSize(figure: "1.2"), 168)
+        XCTAssertEqual(RunDetailScreen.portraitHeroSize(figure: "45"), 168)
+        XCTAssertEqual(RunDetailScreen.portraitHeroSize(figure: "5.20"), 144)
+        XCTAssertEqual(RunDetailScreen.portraitHeroSize(figure: "12.40"), 112)
     }
 
     func testAWorkoutWithoutDistanceLeadsWithTheDuration() throws {
@@ -191,6 +214,31 @@ final class RunDetailTests: XCTestCase {
         XCTAssertLessThan(projection.project(rectangle[0]).x, projection.project(rectangle[3]).x)
         // The camera covers the whole viewport.
         XCTAssertEqual(projection.latitudeDelta * projection.pointsPerDegree, 300, accuracy: 1e-6)
+    }
+
+    func testFittedHeightLeavesNoMarginAboveOrBelowTheRoute() throws {
+        // Twice as wide as tall: 360 across stands 180 tall.
+        let height = RouteProjection.fittedHeight(points: rectangle, width: 360, maxHeight: 400)
+        XCTAssertEqual(height, 180, accuracy: 0.5)
+        let viewport = CGSize(width: 360, height: height)
+        let projection = try XCTUnwrap(RouteProjection.fit(points: rectangle, viewport: viewport, insets: PlateInsets()))
+        let ys = rectangle.map(projection.project).map(\.y)
+        XCTAssertEqual(ys.min() ?? -1, 0, accuracy: 0.5)
+        XCTAssertEqual(ys.max() ?? -1, height, accuracy: 0.5)
+        // A tall allowance never makes it taller than the route is; a short one caps it.
+        XCTAssertEqual(RouteProjection.fittedHeight(points: rectangle, width: 360, maxHeight: 120), 120)
+        // A flat line still gets a floor, so the plate keeps some body.
+        let flat = [RoutePoint(lat: 40, lon: -75), RoutePoint(lat: 40, lon: -74.9)]
+        XCTAssertEqual(RouteProjection.fittedHeight(points: flat, width: 360, maxHeight: 400), 140)
+    }
+
+    func testFoldedPlateIsTightAroundTheRoute() {
+        let fit: CGFloat = 220
+        let height = RoutePlateLayout.foldedPlateHeight(routeFit: fit)
+        // 24 above the route, 28 from it to the heart-rate chart, then the chart and the rulers.
+        XCTAssertEqual(RoutePlateLayout.foldedRouteTop, 24)
+        XCTAssertEqual(RoutePlateLayout.foldedRouteBottom + RoutePlateLayout.routeGap, 28)
+        XCTAssertEqual(height, 24 + fit + 28 + 95 + 36 + RoutePlateLayout.elevationBand + RoutePlateLayout.rulerHeight)
     }
 
     func testProjectionKeepsAHighLatitudeRouteTrueToShape() throws {

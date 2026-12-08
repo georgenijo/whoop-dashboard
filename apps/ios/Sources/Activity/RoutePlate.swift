@@ -35,6 +35,23 @@ struct RoutePlateLayout: Equatable {
 
     static let rulerHeight: CGFloat = 56
     static let elevationBand: CGFloat = 22
+    /// Between the foot of the heart-rate chart and the elevation band.
+    static let chartToEdge: CGFloat = 36
+    /// Between the map area's foot and the top of the heart-rate chart.
+    static let routeGap: CGFloat = 12
+    /// Folded, the route stands this far under the plate's top, and this far
+    /// (plus `routeGap`) above the heart-rate chart: the plate is cut to the
+    /// route's own height, so no grey is left above or below it and the whole
+    /// chart is on the first screen.
+    static let foldedRouteTop: CGFloat = 24
+    static let foldedRouteBottom: CGFloat = 16
+
+    /// The folded plate's height for a route that stands `routeFit` tall:
+    /// the route and its margins, the chart, the elevation band and the ruler.
+    static func foldedPlateHeight(routeFit: CGFloat, heartRateHeight: CGFloat = 95) -> CGFloat {
+        foldedRouteTop + routeFit + foldedRouteBottom + routeGap + heartRateHeight + chartToEdge + elevationBand
+            + rulerHeight
+    }
     /// The map dissolves into the plate over this many points at the bottom
     /// (eased, with a progressive blur), so it never ends on an edge. It is
     /// capped at `maxFadeShare` of the map's height, and the Maps logo and
@@ -82,12 +99,12 @@ struct RoutePlate: View {
         GeometryReader { proxy in
             let size = proxy.size
             let edgeBase = size.height - RoutePlateLayout.rulerHeight
-            let chartBottom = edgeBase - RoutePlateLayout.elevationBand - 36
+            let chartBottom = edgeBase - RoutePlateLayout.elevationBand - RoutePlateLayout.chartToEdge
             let chartTop = chartBottom - layout.heartRateHeight
             ZStack(alignment: .topLeading) {
                 Theme.Palette.plate
                 if model.hasRoute {
-                    routeLayer(size: size, routeBottom: chartTop - 12)
+                    routeLayer(size: size, routeBottom: chartTop - RoutePlateLayout.routeGap)
                 }
                 HeartRateChart(model: model, layout: layout, size: size, top: chartTop, bottom: chartBottom)
                 ElevationEdge(model: model, layout: layout, size: size, base: edgeBase)
