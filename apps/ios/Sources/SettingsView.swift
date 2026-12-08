@@ -317,7 +317,7 @@ private struct GarminStatus: Decodable {
 /// under it. No rules, boxes, icons or section cards.
 ///
 /// - landscape: what is connected, the data and the units on the left page
-///   (32…431), how Coach behaves and About on the right (519…843), both ending
+///   (32…431), how Coach behaves and About on the right (519…855), both ending
 ///   at about the same height;
 /// - portrait: Connections and Coach in the upper page, Data and Units, and
 ///   About, in the lower, so no text touches the fold band;

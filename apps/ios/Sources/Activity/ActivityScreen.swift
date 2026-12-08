@@ -109,13 +109,28 @@ struct ActivityRowView: View {
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            titleLine
+        let badgeOnNote = pane?.pose == .portrait && row.badge != nil && row.note != nil
+        return VStack(alignment: .leading, spacing: 1) {
+            if badgeOnNote {
+                labelText
+            } else {
+                titleLine
+            }
             if let note = row.note {
-                Text(note)
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .lineLimit(1)
+                if badgeOnNote, let badge = row.badge {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(note)
+                            .typeRole(.rowNote)
+                            .foregroundStyle(Theme.Palette.ink2)
+                            .lineLimit(1)
+                        ActivityMicroBadge(text: badge)
+                    }
+                } else {
+                    Text(note)
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(1)
+                }
             }
         }
     }
@@ -196,27 +211,14 @@ struct ActivityRowView: View {
     }
 }
 
-/// A tiny quiet pill beside a title ("LONGEST", "BEST WK"): running's tint at
-/// 18%, a 0.5 pt hairline, 9.5 pt bold tracked capitals. Optically centred on
-/// the cap height of the words it sits beside when baseline-aligned.
+/// A tiny quiet pill beside a title ("LONGEST", "BEST WK"), wrapping the shared
+/// `MicroBadge` primitive with VoiceOver labels for Activity's abbreviations.
 struct ActivityMicroBadge: View {
     let text: String
 
-    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 9.5
-
     var body: some View {
-        Text(text)
-            .font(.system(size: size, weight: .bold))
-            .tracking(0.6)
-            .textCase(.uppercase)
-            .foregroundStyle(Theme.Palette.runText)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .background(Capsule().fill(Theme.Palette.run.opacity(0.18)))
-            .overlay(Capsule().strokeBorder(Theme.Palette.run.opacity(0.5), lineWidth: 0.5))
-            .fixedSize()
-            .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] + 2.5 }
+        MicroBadge(text: text, color: Theme.Palette.run)
+            .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] + 2 }
             .accessibilityLabel(Self.spoken(text))
     }
 
@@ -333,9 +335,6 @@ struct ActivityScreen: View {
     /// The folded pose's page, kept in step with `lens`.
     @State private var pagedLens: ActivityLens?
 
-    /// The right page's trailing inset in landscape: the log and its scroll
-    /// indicator run close to the rail instead of stopping at the text edge.
-    private static let logTrailing: CGFloat = 12
     /// Keeps the landscape log's scroll view off the rail's safe area.
     private static let railClearance: CGFloat = 1
     /// Space between one week's last row and the next week's heading.
@@ -408,7 +407,7 @@ struct ActivityScreen: View {
                 }
                 .padding(.top, PaneGeometry.landscapeRowsTop)
                 .padding(.leading, contentLeading)
-                .padding(.trailing, Self.logTrailing)
+                .padding(.trailing, PaneGeometry.landscapeTrailing)
                 .padding(.bottom, 24)
                 .frame(width: scrollWidth, alignment: .topLeading)
             }
