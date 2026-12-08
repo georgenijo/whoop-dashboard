@@ -1,306 +1,184 @@
 import Foundation
 import SwiftUI
 
+/// What Coach read, as one `ink2` sentence that opens to one line per tool
+/// call ("30 days  Recovery  0.4s"). Nothing about it is boxed or ruled.
 struct CoachWorkLogView: View {
     let workLog: CoachWorkLog
 
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var calls: [CoachReadSummary.Call] { workLog.tools.map(CoachReadSummary.Call.init) }
+
+    private var sentence: String? { Self.sentence(for: workLog) }
+
+    /// What the sentence says, or nil when the turn read nothing and stopped normally.
+    static func sentence(for workLog: CoachWorkLog?) -> String? {
+        guard let workLog else { return nil }
+        var text = CoachReadSummary.sentence(workLog.tools.map(CoachReadSummary.Call.init))
+        switch workLog.status {
+        case .error, .aborted: text = [text, "Stopped early."].compactMap { $0 }.joined(separator: " ")
+        case .running, .complete: break
+        }
+        return text
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: statusSymbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(statusColor)
-                        .frame(width: 16)
-                    let layout = dynamicTypeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-                        : AnyLayout(HStackLayout(spacing: 8))
-                    layout {
-                        Text(summary)
-                            .font(Theme.FontStyle.sans(13, weight: .medium))
-                            .foregroundStyle(Theme.Palette.fg2)
-                        if let detail {
-                            Text(detail)
-                                .font(Theme.FontStyle.mono(11))
-                                .foregroundStyle(Theme.Palette.fg3)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.fg3)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
+        if let sentence {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
+                } label: {
+                    (Text(sentence) + Text(" ") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: expanded)
+                .accessibilityLabel(sentence)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityHint("Shows each lookup Coach made")
+                .accessibilityIdentifier("coach-read-sentence")
+
+                if expanded {
+                    CoachReadLines(calls: calls, notes: workLog.notes, errors: workLog.tools.compactMap { tool in
+                        guard let error = tool.error, !error.isEmpty else { return nil }
+                        return error
+                    })
+                    .padding(.top, 10)
+                    .transition(.opacity)
+                }
             }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.selection, trigger: expanded)
-            .accessibilityLabel(summary)
-            .accessibilityValue([expanded ? "Expanded" : "Collapsed", detail].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityHint("Shows the steps the coach took")
-
-            if expanded {
-                WorkTimeline(notes: workLog.notes, tools: workLog.tools)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var summary: String {
-        switch workLog.status {
-        case .complete: return "How Coach answered"
-        case .running: return "Coach is working"
-        case .error, .aborted: return "Work stopped"
-        }
-    }
-
-    private var detail: String? {
-        let count = workLog.tools.count
-        var parts: [String] = []
-        if count > 0 { parts.append("\(count) step\(count == 1 ? "" : "s")") }
-        if let durationMs = workLog.durationMs, durationMs >= 0 {
-            parts.append(Self.duration(durationMs))
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private var statusSymbol: String {
-        switch workLog.status {
-        case .complete: return "checkmark"
-        case .running: return "ellipsis"
-        case .error, .aborted: return "exclamationmark"
-        }
-    }
-
-    private var statusColor: Color {
-        switch workLog.status {
-        case .complete: return Theme.Palette.fg3
-        case .running: return Theme.Palette.warning
-        case .error, .aborted: return Theme.Palette.danger
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     static func duration(_ milliseconds: Int?) -> String {
         guard let milliseconds else { return "0s" }
-        if milliseconds < 1_000 { return "\(milliseconds)ms" }
-        if milliseconds < 60_000 {
-            let seconds = Double(milliseconds) / 1_000
-            return seconds < 10
-                ? String(format: "%.1fs", seconds)
-                : "\(Int(seconds.rounded()))s"
-        }
-        return "\(milliseconds / 60_000)m \((milliseconds % 60_000) / 1_000)s"
+        return CoachReadSummary.duration(milliseconds)
     }
 }
 
-/// A thin rail joins the steps so the log reads as one sequence.
-private struct WorkTimeline: View {
-    let notes: [String]
-    let tools: [CoachToolActivity]
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+/// The opened sentence: one line per tool call with what it returned in the
+/// margin, capped with "and N more".
+struct CoachReadLines: View {
+    let calls: [CoachReadSummary.Call]
+    var notes: [String] = []
+    var errors: [String] = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                step(dot: Theme.Palette.fg4) {
-                    Text(note)
-                        .font(Theme.FontStyle.sans(13))
-                        .foregroundStyle(Theme.Palette.fg2)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            ForEach(tools) { tool in
-                step(dot: tool.status == "error" ? Theme.Palette.danger : Theme.Palette.success) {
-                    VStack(alignment: .leading, spacing: 6) {
-                      let layout = dynamicTypeSize.isAccessibilitySize
-                          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-                          : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-                      layout {
-                        Text(LiveCoachWorkView.label(tool.name).replacingOccurrences(of: "Querying", with: "Queried"))
-                            .font(Theme.FontStyle.sans(13))
-                            .foregroundStyle(Theme.Palette.fg1)
-                        if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
-                        Text(meta(tool))
-                            .font(Theme.FontStyle.mono(11))
-                            .foregroundStyle(Theme.Palette.fg3)
-                      }
-                      if let message = tool.stageMessage, !message.isEmpty {
-                          Text(message).font(Theme.FontStyle.sans(12)).foregroundStyle(Theme.Palette.fg2)
-                      }
-                      if let error = tool.error, !error.isEmpty {
-                          Text(error).font(Theme.FontStyle.sans(12)).foregroundStyle(Theme.Palette.danger)
-                      }
+        let built = CoachReadSummary.lines(calls)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(built.lines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(line.figure)
+                            .font(.system(size: 22, weight: .regular, design: .rounded).monospacedDigit())
+                            .foregroundStyle(Theme.Palette.ink)
+                        if let unit = line.unit {
+                            Text(unit).typeRole(.rowUnit).foregroundStyle(Theme.Palette.ink2)
+                        }
                     }
+                    .frame(width: 96, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(line.label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
+                        if let note = line.note {
+                            Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .accessibilityElement(children: .combine)
             }
-            if tools.isEmpty && notes.isEmpty {
-                step(dot: Theme.Palette.fg4) {
-                    Text("Answered without looking anything up")
-                        .font(Theme.FontStyle.sans(13))
-                        .foregroundStyle(Theme.Palette.fg3)
-                }
+            if built.more > 0 {
+                Text("and \(built.more) more")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.leading, 96)
+            }
+            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(errors.enumerated()), id: \.offset) { _, error in
+                Text(error).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .background(alignment: .leading) {
-            Rectangle()
-                .fill(Theme.Palette.borderDefault)
-                .frame(width: 1)
-                .padding(.vertical, 8)
-                .padding(.leading, 7.5)
-        }
-    }
-
-    private func step<Content: View>(dot: Color, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle()
-                .fill(dot)
-                .frame(width: 6, height: 6)
-                .background(Circle().fill(Theme.Palette.bg0).frame(width: 10, height: 10))
-                .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 2.5 }
-                .frame(width: 16)
-            content()
-        }
-    }
-
-    private func meta(_ tool: CoachToolActivity) -> String {
-        var parts: [String] = []
-        if tool.status == "error" { parts.append("failed") }
-        if let rows = tool.rows { parts.append("\(rows) row\(rows == 1 ? "" : "s")") }
-        if let durationMs = tool.durationMs { parts.append(CoachWorkLogView.duration(durationMs)) }
-        return parts.joined(separator: " · ")
     }
 }
 
+/// While a reply runs: the sentence for what has been read, and the step still
+/// running as a line with an ink dot.
 struct LiveCoachWorkView: View {
     let tools: [LiveToolActivity]
 
-    /// Open by default so the current step is visible while the reply runs.
-    @State private var expanded = true
+    /// Opened by default is not needed: the sentence is short and the running
+    /// step is always visible. Opening shows one line per finished call.
+    @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var startedAt = Date()
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var finished: [CoachReadSummary.Call] {
+        tools.filter(\.isComplete).map(CoachReadSummary.Call.init)
+    }
+
+    private var running: LiveToolActivity? { tools.last { !$0.isComplete } }
+
+    private var sentence: String? { CoachReadSummary.sentence(finished) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Coach")
-                    .font(Theme.FontStyle.sans(13, weight: .medium))
-                    .foregroundStyle(Theme.Palette.fg2)
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text("Working · \(Self.elapsed(since: startedAt, now: context.date))")
-                        .font(Theme.FontStyle.mono(11))
-                        .foregroundStyle(Theme.Palette.fg3)
-                }
-            }
-            .accessibilityElement(children: .combine)
-
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            if let sentence {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
                 } label: {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(Theme.Palette.accent)
-                            .frame(width: 16)
-                        Text(headline)
-                            .font(Theme.FontStyle.sans(15, weight: .medium))
-                            .foregroundStyle(hasErrors ? Theme.Palette.danger : Theme.Palette.fg0)
-                        Spacer(minLength: 8)
-                        if !tools.isEmpty {
-                            Text(stepCount)
-                                .font(Theme.FontStyle.mono(11))
-                                .foregroundStyle(Theme.Palette.fg3)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Theme.Palette.fg3)
-                                .rotationEffect(.degrees(expanded ? 90 : 0))
-                        }
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    (Text(sentence) + Text(" ") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Coach is working")
-                .accessibilityValue("\(headline), \(stepCount), \(expanded ? "Expanded" : "Collapsed")")
-                .accessibilityHint("Shows the steps Coach is taking")
-
-                if expanded && !tools.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(tools) { tool in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Image(systemName: tool.isComplete ? (tool.hasFailed ? "exclamationmark" : "checkmark") : "circle.fill")
-                                    .font(.system(size: tool.isComplete ? 11 : 6))
-                                    .foregroundStyle(tool.hasFailed ? Theme.Palette.danger : tool.isComplete ? Theme.Palette.recovery : Theme.Palette.strain)
-                                    .frame(width: 16)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(tool.stage.map { "\(Self.label(tool.name)) · \($0)" } ?? Self.label(tool.name))
-                                        .font(Theme.FontStyle.sans(13))
-                                        .foregroundStyle(tool.isComplete ? Theme.Palette.fg2 : Theme.Palette.fg1)
-                                    if let message = tool.error ?? tool.message {
-                                        Text(message)
-                                            .font(Theme.FontStyle.sans(12))
-                                            .foregroundStyle(Theme.Palette.fg3)
-                                    }
-                                }
-                            }
-                            .transition(.opacity)
-                        }
-                    }
-                    .padding(.top, 4)
-                    .padding(.bottom, 4)
-                    .animation(reduceMotion ? nil : .snappy, value: tools)
+                .accessibilityLabel(sentence)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                if expanded {
+                    CoachReadLines(calls: finished).padding(.vertical, 8)
                 }
             }
-            .padding(.horizontal, Theme.Spacing.sm)
-            .padding(.vertical, 2)
-            .coachLedgerOutline()
+            // The step still running, in ink on the text edge, with an 8 pt dot
+            // in the gutter 18 pt to its left, level with the x-height.
+            Text(runningText)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .topLeading) {
+                    Circle()
+                        .fill(Theme.Palette.ink)
+                        .frame(width: 8, height: 8)
+                        .offset(x: -18, y: 7)
+                        .accessibilityHidden(true)
+                }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+            .accessibilityIdentifier("coach-working")
+            ForEach(tools.filter { $0.hasFailed }) { tool in
+                if let message = tool.error ?? tool.message, !message.isEmpty {
+                    Text(message).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                }
+            }
         }
-        .frame(maxWidth: 640, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceMotion ? nil : .snappy, value: tools)
     }
 
-    private var stepCount: String {
-        "\(tools.count) step\(tools.count == 1 ? "" : "s")"
-    }
-
-    private var headline: String {
-        if hasErrors { return "Some steps failed" }
-        return tools.isEmpty ? "Thinking" : "Checking your data"
-    }
-
-    private var hasErrors: Bool { tools.contains(where: \.hasFailed) }
-
-    static func elapsed(since start: Date, now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(start)))
-        return seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
-    }
-
-    fileprivate static func label(_ name: String) -> String {
-        let labels = [
-            "query_recovery": "Querying recovery",
-            "query_sleep": "Querying sleep",
-            "query_strain": "Querying strain",
-            "query_workouts": "Querying workouts",
-            "query_naps": "Querying naps",
-            "query_journal": "Querying journal",
-            "query_daily_snapshot": "Querying daily snapshot",
-            "query_workout_plans": "Querying workout plans",
-            "save_workout_plan": "Saving workout plan",
-            "trigger_whoop_sync": "Syncing Whoop"
-        ]
-        return labels[name] ?? name.replacingOccurrences(of: "_", with: " ").capitalized
+    private var runningText: String {
+        if let running { return CoachReadSummary.runningText(running.name) }
+        return tools.isEmpty ? "Thinking…" : "Writing the answer…"
     }
 }
 
@@ -314,6 +192,5 @@ struct LiveCoachWorkView: View {
     }
     .padding()
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(Color.black)
-    .preferredColorScheme(.dark)
+    .background(Theme.Palette.canvas)
 }

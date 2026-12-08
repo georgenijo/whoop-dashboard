@@ -29,7 +29,7 @@ enum SettingsFormat {
 
     static func modelLabel(model: String, effort: String?) -> String {
         guard let effort, !effort.isEmpty else { return model }
-        return "\(model) · \(effort)"
+        return "\(model), \(effort)"
     }
 
     enum NotificationState: Equatable {
@@ -62,277 +62,131 @@ enum SettingsFormat {
             }
         }
     }
+
+    /// "Connected", "Reconnect needed" or "Not connected" for a connector.
+    static func connectionLabel(_ status: WhoopConnectorStatus?) -> String {
+        switch status {
+        case .connected: return "Connected"
+        case .needsReconnect: return "Reconnect needed"
+        case .disconnected: return "Not connected"
+        case nil: return ""
+        }
+    }
+
+    /// One sentence on how complete the synced data is.
+    static func dataHealthSentence(missing: Int, window: Int, newest: String?) -> String {
+        let newestText = newest.map { " Newest data is from \(DataHealthLogic.shortDate($0))." } ?? ""
+        if missing == 0 { return "Nothing is missing from the last \(window) days." + newestText }
+        return "\(missing) day\(missing == 1 ? " is" : "s are") missing from the last \(window) days." + newestText
+    }
+
+    static func dataHealthSentence(_ p: DataHealthPayload) -> String {
+        dataHealthSentence(missing: DataHealthLogic.totalMissing(p), window: p.window, newest: p.latestDataDate)
+    }
 }
 
+/// What the Settings rows say, as plain values so every state can be drawn.
+struct SettingsSummary: Equatable {
+    var whoop: WhoopConnectorStatus?
+    /// Nil unless Garmin is known to be linked.
+    var garmin: WhoopConnectorStatus?
+    var lastSync = "No sync yet"
+    var instructions: String?
+    var model: String?
+    var notifications = SettingsFormat.NotificationState.unknown
+    var unit = DistanceUnitPreference.localeDefault()
+    /// Nil hides the Data health row (feature off or not loaded).
+    var dataHealth: String?
+    /// Nil unless the server confirmed an admin.
+    var features: String?
+    var version = "—"
+}
+
+/// Settings, a page pushed from Today with the system's Back, on the text
+/// edges of the pose it opens in.
 struct SettingsView: View {
     var onSignOut: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.api) private var api
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var confirmingSignOut = false
     @State private var isSyncing = false
     @State private var syncStatus: SyncStatus?
-    @State private var lastSyncAt: Date?
-    @State private var instructions: String?
-    @State private var modelText: String?
-    @State private var notifications = SettingsFormat.NotificationState.unknown
-    /// Non-nil only when the server confirmed this account is the admin.
-    @State private var featureFlags: [FeatureFlag]?
+    @State private var summary = SettingsSummary(version: SettingsView.versionString)
+    @State private var unitMessage: String?
 
-    enum SyncStatus {
-        case ok(r: Int, s: Int, w: Int, ms: Int, at: Date)
+    enum SyncStatus: Equatable {
+        case ok(records: Int, at: Date)
         case skipped(at: Date)
         case error
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                FoldColumns(spacing: Theme.Spacing.md) {
-                    section("Connections") { connections }
-                    section("Data") { data }
-                } trailing: {
-                    section("Coach") { coach }
-                    section("Notifications") { notificationsGroup }
-                    if let featureFlags {
-                        section("Features") { featuresGroup(featureFlags) }
-                    }
-                    aboutGroup
-                }
-                .padding(.horizontal, Theme.Spacing.md)
-                .padding(.bottom, Theme.Spacing.xxl)
-            }
-            .measuresFold()
-            .scrollIndicators(.hidden)
-            .navigationTitle("Settings")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
-                }
-            }
-            .task { await loadSummaries() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await refreshNotifications() } }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
-                Task { await loadSummaries() }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
-                Task { await loadFeatureFlags() }
-            }
-            .confirmationDialog(
-                "Sign out of Coach?",
-                isPresented: $confirmingSignOut,
-                titleVisibility: .visible
-            ) {
-                Button("Sign out", role: .destructive) {
-                    ClientLogger.shared.lifecycle("signout")
-                    KeychainStore.deleteSessionToken()
-                    onSignOut()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("You'll need to sign in with Apple again to use Coach.")
-            }
+        GeometryReader { viewport in
+            let fold = FoldGeometry.measure(viewport)
+            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+            SettingsContent(
+                summary: summary, syncDetail: syncDetail, isSyncing: isSyncing, unitMessage: unitMessage,
+                pane: pane,
+                unit: Binding(get: { summary.unit }, set: { next in Task { await saveUnit(next) } }),
+                onSync: triggerSync,
+                onOpenHealth: { open("x-apple-health://") },
+                onOpenNotifications: { open(UIApplication.openSettingsURLString) },
+                onSignOut: { confirmingSignOut = true })
         }
-        .presentationDragIndicator(.visible)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .background(Theme.Palette.canvas)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // The page draws its own title; the bar keeps the system's Back.
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+        }
+        .task { await loadSummaries() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await refreshNotifications() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
+            Task { await loadSummaries() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
+            Task { await loadFeatureFlags() }
+        }
+        .confirmationDialog("Sign out of Coach?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) {
+                ClientLogger.shared.lifecycle("signout")
+                KeychainStore.deleteSessionToken()
+                onSignOut()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You’ll need to sign in with Apple again to use Coach.")
+        }
+        .tint(Theme.Palette.ink)
     }
 
-    // MARK: Groups
-
-    private var connections: some View {
-        VStack(spacing: 0) {
-            WhoopConnectorCard()
-                .padding(Theme.Spacing.md)
-            CoachLedgerRule()
-            Button {
-                if let url = URL(string: "x-apple-health://") { openURL(url) }
-            } label: {
-                SettingsRow(icon: "heart", title: "Apple Health",
-                            detail: "Steps and workouts, read only. Manage access in the Health app.") {
-                    Text("Manage")
-                        .font(Theme.FontStyle.sans(13, weight: .medium))
-                        .foregroundStyle(Theme.Palette.accent)
-                }
-            }
-            .buttonStyle(ChatPressStyle())
-            .accessibilityHint("Opens the Health app")
-        }
-        .coachLedgerOutline()
-    }
-
-    private var data: some View {
-        VStack(spacing: 0) {
-            SettingsRow(icon: "clock", title: "Last sync", detail: lastSyncDetail) {
-                if let state = syncState {
-                    HStack(spacing: 4) {
-                        Image(systemName: state.symbol)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(state.label)
-                            .font(Theme.FontStyle.sans(13, weight: .medium))
-                    }
-                    .foregroundStyle(state.color)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            CoachLedgerRule()
-            Button {
-                triggerSync()
-            } label: {
-                SettingsRow(icon: "arrow.triangle.2.circlepath", title: "Sync now",
-                            titleColor: Theme.Palette.accent) {
-                    if isSyncing {
-                        ProgressView().controlSize(.small).tint(Theme.Palette.fg2)
-                    } else {
-                        Text("last 7 days")
-                            .font(Theme.FontStyle.sans(13))
-                            .foregroundStyle(Theme.Palette.fg2)
-                    }
-                }
-            }
-            .buttonStyle(ChatPressStyle())
-            .disabled(isSyncing)
-        }
-        .coachLedgerOutline()
-    }
-
-    private var coach: some View {
-        VStack(spacing: 0) {
-            NavigationLink {
-                CoachAccountSettings()
-            } label: {
-                SettingsRow(icon: "doc.text", title: "Instructions",
-                            detail: instructions ?? "Tell Coach about your goals and constraints.") {
-                    chevron
-                }
-            }
-            .buttonStyle(ChatPressStyle())
-            CoachLedgerRule()
-            SettingsRow(icon: "sparkle", title: "Default model",
-                        detail: "Change it from the message box in any chat.") {
-                if let modelText {
-                    Text(modelText)
-                        .font(Theme.FontStyle.sans(13))
-                        .foregroundStyle(Theme.Palette.fg2)
-                        .multilineTextAlignment(.trailing)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            CoachLedgerRule()
-            NavigationLink {
-                ProviderKeysView()
-            } label: {
-                SettingsRow(icon: "key", title: "Provider keys") { chevron }
-            }
-            .buttonStyle(ChatPressStyle())
-        }
-        .coachLedgerOutline()
-    }
-
-    private var notificationsGroup: some View {
-        Button {
-            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-        } label: {
-            SettingsRow(icon: "bell", title: "Notifications", detail: notifications.detail) {
-                HStack(spacing: 8) {
-                    Text(notifications.label)
-                        .font(Theme.FontStyle.sans(13, weight: .medium))
-                        .foregroundStyle(notifications == .enabled ? Theme.Palette.recovery : Theme.Palette.fg2)
-                    chevron
-                }
-            }
-        }
-        .buttonStyle(ChatPressStyle())
-        .coachLedgerOutline()
-        .accessibilityHint("Opens iOS Settings")
-    }
-
-    private func featuresGroup(_ flags: [FeatureFlag]) -> some View {
-        NavigationLink {
-            FeatureFlagsView(flags: flags)
-        } label: {
-            SettingsRow(icon: "flask", title: "Feature flags",
-                        detail: FeatureFlagsPresentation.summary(flags)) {
-                chevron
-            }
-        }
-        .buttonStyle(ChatPressStyle())
-        .coachLedgerOutline()
-    }
-
-    private var aboutGroup: some View {
-        VStack(spacing: 0) {
-            SettingsRow(icon: "info.circle", title: "About Coach") {
-                Text(versionString)
-                    .font(Theme.FontStyle.mono(13))
-                    .foregroundStyle(Theme.Palette.fg2)
-            }
-            .accessibilityElement(children: .combine)
-            CoachLedgerRule()
-            Button(role: .destructive) {
-                confirmingSignOut = true
-            } label: {
-                SettingsRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign out",
-                            titleColor: Theme.Palette.danger, iconTint: Theme.Palette.danger) {
-                    EmptyView()
-                }
-            }
-            .buttonStyle(ChatPressStyle())
-        }
-        .coachLedgerOutline()
-        .padding(.top, Theme.Spacing.md)
-    }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Theme.Palette.fg3)
-            .accessibilityHidden(true)
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-            LedgerLabel(title).padding(.leading, 4)
-            content()
-        }
-        .padding(.top, Theme.Spacing.xs)
+    private func open(_ string: String) {
+        if let url = URL(string: string) { openURL(url) }
     }
 
     // MARK: Sync
 
-    private var lastSyncDetail: String {
-        var parts: [String] = []
+    private var syncDetail: String {
         switch syncStatus {
-        case let .ok(r, s, w, _, at):
-            parts.append(SettingsFormat.syncTime(at))
-            parts.append("\(r + s + w) records updated")
-        case let .skipped(at):
-            parts.append(SettingsFormat.syncTime(at))
-            parts.append("already up to date")
-        case .error:
-            parts.append("Couldn’t sync. Check your connection and Whoop status, then try again.")
-        case nil:
-            parts.append(lastSyncAt.map { SettingsFormat.syncTime($0) } ?? "No sync yet")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var syncState: (label: String, symbol: String, color: Color)? {
-        switch syncStatus {
-        case .ok, .skipped: return ("OK", "checkmark", Theme.Palette.recovery)
-        case .error: return ("Failed", "exclamationmark.triangle", Theme.Palette.danger)
-        case nil: return nil
+        case let .ok(records, at): return "\(SettingsFormat.syncTime(at)), \(records) records updated"
+        case let .skipped(at): return "\(SettingsFormat.syncTime(at)), already up to date"
+        case .error: return "Couldn’t sync. Check your connection and Whoop status, then try again."
+        case nil: return summary.lastSync
         }
     }
 
     private func triggerSync() {
+        guard !isSyncing else { return }
         syncStatus = nil
         isSyncing = true
-
         Task {
             do {
                 let resp = try await api.postSync()
@@ -342,13 +196,7 @@ struct SettingsView: View {
                     status = .skipped(at: resp.lastSyncAt ?? Date())
                     logStatus = "skipped"
                 } else if resp.ok {
-                    status = .ok(
-                        r: resp.recovery ?? 0,
-                        s: resp.sleep ?? 0,
-                        w: resp.workouts ?? 0,
-                        ms: resp.durationMs ?? 0,
-                        at: Date()
-                    )
+                    status = .ok(records: (resp.recovery ?? 0) + (resp.sleep ?? 0) + (resp.workouts ?? 0), at: Date())
                     logStatus = "ok"
                 } else {
                     status = .error
@@ -358,7 +206,6 @@ struct SettingsView: View {
                     syncStatus = status
                     isSyncing = false
                     if resp.ok && resp.skipped != true {
-                        lastSyncAt = Date()
                         NotificationCenter.default.post(name: .coachDataDidSync, object: nil)
                     }
                 }
@@ -379,30 +226,62 @@ struct SettingsView: View {
     private func loadSummaries() async {
         async let notificationsTask: Void = refreshNotifications()
         async let connector: WhoopConnector? = try? WhoopConnectorService(api: api).fetch()
+        async let garmin: GarminStatus? = try? api.get("/api/connectors/garmin", quietStatuses: [404])
         async let settings: InstructionSettings? = try? api.get("/api/settings")
         async let selection: CoachModelSelection? = try? CoachModelSelectionService(api: api).load()
+        async let health: DataHealthPayload? = try? DataHealthService(api: api).load(window: DataHealthLogic.defaultWindow)
         async let flagsTask: Void = loadFeatureFlags()
 
-        if let last = await connector?.lastSyncAt {
-            lastSyncAt = PlansPresentation.instant(last)
+        if let whoop = await connector {
+            summary.whoop = whoop.status
+            summary.lastSync = whoop.lastSyncAt.flatMap(PlansPresentation.instant).map { SettingsFormat.syncTime($0) } ?? "No sync yet"
         }
+        if let garmin = await garmin, garmin.status != .disconnected { summary.garmin = garmin.status } else { summary.garmin = nil }
         if let settings = await settings {
-            instructions = SettingsFormat.instructionsPreview(settings.systemPrompt)
+            summary.instructions = SettingsFormat.instructionsPreview(settings.systemPrompt)
+            let unit = DistanceUnitPreference.effective(serverValue: settings.distanceUnit, isSet: settings.distanceUnitSet)
+            summary.unit = unit
+            DistanceUnitPreference.remember(unit)
+            // Coach writes distances in the server's unit, so a unit chosen only by
+            // the locale is saved once; otherwise the app would say miles and Coach km.
+            if settings.distanceUnitSet == false, unit != CoachDistanceUnit(serverValue: settings.distanceUnit) {
+                await saveUnit(unit, quiet: true)
+            }
         }
         if let selection = await selection {
             let effort = selection.supportedEfforts.isEmpty ? nil : selection.effectiveEffort.label
-            modelText = SettingsFormat.modelLabel(model: selection.triggerLabel, effort: effort)
+            summary.model = SettingsFormat.modelLabel(model: selection.triggerLabel, effort: effort)
         }
+        summary.dataHealth = await health.map(SettingsFormat.dataHealthSentence)
         await notificationsTask
         await flagsTask
     }
 
-    /// Hides the Features section for non-admins (the server 404s them) and
+    @MainActor
+    private func saveUnit(_ next: CoachDistanceUnit, quiet: Bool = false) async {
+        let previous = summary.unit
+        guard next != previous || quiet else { return }
+        summary.unit = next
+        unitMessage = nil
+        do {
+            let saved: InstructionSettings = try await api.post("/api/settings", body: DistanceUnitUpdate(distanceUnit: next.rawValue))
+            summary.unit = CoachDistanceUnit(serverValue: saved.distanceUnit)
+            DistanceUnitPreference.remember(summary.unit)
+        } catch {
+            if !quiet {
+                summary.unit = previous
+                unitMessage = "Couldn’t save your distance unit. Please try again."
+            }
+        }
+    }
+
+    /// Hides the Features row for non-admins (the server 404s them) and
     /// keeps the last known list on a transient failure.
     @MainActor
     private func loadFeatureFlags() async {
         do {
-            featureFlags = try await FeatureFlagsService(api: api).load()
+            let flags = try await FeatureFlagsService(api: api).load()
+            summary.features = flags.map(FeatureFlagsPresentation.summary)
         } catch {
             if APIError.isCancellation(error) { return }
         }
@@ -411,10 +290,10 @@ struct SettingsView: View {
     @MainActor
     private func refreshNotifications() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notifications = SettingsFormat.NotificationState(settings.authorizationStatus)
+        summary.notifications = SettingsFormat.NotificationState(settings.authorizationStatus)
     }
 
-    private var versionString: String {
+    static var versionString: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String
         let build = info?["CFBundleVersion"] as? String
@@ -426,50 +305,268 @@ struct SettingsView: View {
     }
 }
 
-private struct SettingsRow<Trailing: View>: View {
-    let icon: String
-    let title: String
-    var detail: String?
-    var titleColor: Color = Theme.Palette.fg0
-    var iconTint: Color = Theme.Palette.fg1
-    @ViewBuilder let trailing: () -> Trailing
+/// `GET /api/connectors/garmin`; 404 while Garmin is off.
+private struct GarminStatus: Decodable {
+    let status: WhoopConnectorStatus
+}
 
-    init(icon: String, title: String, detail: String? = nil,
-         titleColor: Color = Theme.Palette.fg0, iconTint: Color = Theme.Palette.fg1,
-         @ViewBuilder trailing: @escaping () -> Trailing) {
-        self.icon = icon
-        self.title = title
-        self.detail = detail
-        self.titleColor = titleColor
-        self.iconTint = iconTint
-        self.trailing = trailing
-    }
+/// The Settings page, drawn from plain values so every pose can be rendered:
+/// a title, then groups of rows on the pose's text edges. A row is its name in
+/// semibold ink, the value and a chevron on the trailing edge in `ink2` and
+/// `ink3`, and one sentence under it in `ink2` across the full row, with 16 pt
+/// under it. No rules, boxes, icons or section cards.
+///
+/// - landscape: what is connected on the left page (32…431), how Coach behaves
+///   on the right (519…843);
+/// - portrait: the same two groups in two columns;
+/// - folded: one column.
+struct SettingsContent: View {
+    let summary: SettingsSummary
+    var syncDetail: String
+    var isSyncing = false
+    var unitMessage: String?
+    let pane: PaneGeometry
+    @Binding var unit: CoachDistanceUnit
+    var onSync: () -> Void = {}
+    var onOpenHealth: () -> Void = {}
+    var onOpenNotifications: () -> Void = {}
+    var onSignOut: () -> Void = {}
+
+    /// Where the groups start: 110 under the top in the inner poses.
+    private var groupsTop: CGFloat { pane.pose == .folded ? 26 : 110 - pane.titleTop - 41 }
 
     var body: some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.sm) {
-            LedgerIcon(systemName: icon, tint: iconTint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(Theme.FontStyle.sans(15, weight: .medium))
-                    .foregroundStyle(titleColor)
-                if let detail {
-                    Text(detail)
-                        .font(Theme.FontStyle.sans(13))
-                        .foregroundStyle(Theme.Palette.fg2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Settings")
+                    .typeRole(.pageTitle)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.leading, pane.leftPage.lowerBound)
+                groups.padding(.top, groupsTop)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            trailing()
+            .padding(.top, pane.titleTop)
+            .padding(.bottom, PaneGeometry.capsuleBottomInset)
+            .frame(width: pane.size.width, alignment: .topLeading)
         }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
-        .contentShape(Rectangle())
+        .scrollBounceBehavior(.basedOnSize)
+        .environment(\.paneGeometry, pane)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.Palette.canvas)
+    }
+
+    @ViewBuilder
+    private var groups: some View {
+        switch pane.pose {
+        case .landscape:
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) { leftGroups }
+                    .frame(width: pane.leftWidth, alignment: .topLeading)
+                    .padding(.leading, pane.leftPage.lowerBound)
+                VStack(alignment: .leading, spacing: 0) { rightGroups }
+                    .frame(width: pane.rightWidth, alignment: .topLeading)
+                    .padding(.leading, (pane.rightPage?.lowerBound ?? 0) - pane.leftPage.upperBound)
+            }
+        case .portrait:
+            HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                VStack(alignment: .leading, spacing: 0) { leftGroups }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 0) { rightGroups }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+        case .folded:
+            VStack(alignment: .leading, spacing: 0) { leftGroups; rightGroups }
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+        }
+    }
+
+    @ViewBuilder
+    private var leftGroups: some View {
+        group("Connections") { connections }
+        group("Data") { data }
+    }
+
+    @ViewBuilder
+    private var rightGroups: some View {
+        group("Coach") { coach }
+        group("Units") { unitRow }
+        group("About") {
+            if let features = summary.features {
+                NavigationLink { FeatureFlagsLoader() } label: {
+                    SettingsRow(title: "Feature flags", detail: features, chevron: true)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+            }
+            SettingsRow(title: "Version", value: summary.version)
+        }
+        group(nil) {
+            Button(role: .destructive, action: onSignOut) {
+                SettingsRow(title: "Sign out")
+            }
+            .buttonStyle(MarginRowButtonStyle())
+            .accessibilityIdentifier("settings-sign-out")
+        }
+    }
+
+    /// A group's name in `ink2`, then its rows; 14 pt more between groups than
+    /// the 16 under the last row.
+    private func group<Rows: View>(_ title: String?, @ViewBuilder _ rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                Text(title)
+                    .typeRole(.sectionLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.bottom, 8)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            rows()
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.bottom, 14)
+    }
+
+    @ViewBuilder
+    private var connections: some View {
+        NavigationLink { WhoopConnectionPage() } label: {
+            SettingsRow(title: "Whoop", detail: "Recovery, sleep, strain and workouts",
+                        value: SettingsFormat.connectionLabel(summary.whoop), chevron: true)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        if let garmin = summary.garmin {
+            SettingsRow(title: "Garmin", detail: "Route, pace and laps for your runs",
+                        value: SettingsFormat.connectionLabel(garmin))
+        }
+        Button(action: onOpenHealth) {
+            SettingsRow(title: "Apple Health", detail: "Steps and workouts, read only",
+                        value: "Manage", chevron: true)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        .accessibilityHint("Opens the Health app")
+    }
+
+    @ViewBuilder
+    private var data: some View {
+        Button(action: onSync) {
+            SettingsRow(title: "Sync now", detail: syncDetail, value: isSyncing ? "Syncing…" : nil)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        .disabled(isSyncing)
+        if let health = summary.dataHealth {
+            NavigationLink { DataHealthView() } label: {
+                SettingsRow(title: "Data health", detail: health, chevron: true)
+            }
+            .buttonStyle(MarginRowButtonStyle())
+        }
+    }
+
+    @ViewBuilder
+    private var coach: some View {
+        NavigationLink { CoachAccountSettings() } label: {
+            SettingsRow(title: "Instructions",
+                        detail: summary.instructions ?? "Tell Coach about your goals and constraints", chevron: true)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        SettingsRow(title: "Model", detail: "Change it from the message box in any chat", value: summary.model)
+        NavigationLink { ProviderKeysView() } label: {
+            SettingsRow(title: "Provider keys", chevron: true)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        Button(action: onOpenNotifications) {
+            SettingsRow(title: "Notifications", detail: summary.notifications.detail,
+                        value: summary.notifications.label, chevron: true)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        .accessibilityHint("Opens iOS Settings")
+    }
+
+    /// The row is the menu: tapping it offers the two units.
+    private var unitRow: some View {
+        Menu {
+            Picker("Distance", selection: $unit) {
+                ForEach(CoachDistanceUnit.allCases) { unit in Text(unit.label).tag(unit) }
+            }
+        } label: {
+            SettingsRow(title: "Distance", detail: unitMessage ?? "Used everywhere, including by Coach",
+                        value: unit.label)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        .accessibilityLabel("Distance")
+        .accessibilityValue(unit.label)
+        .accessibilityIdentifier("settings-distance")
     }
 }
 
-#Preview {
-    SettingsView(onSignOut: {})
-        .preferredColorScheme(.dark)
+/// One row: the name in semibold ink, a value and chevron on the trailing
+/// edge, one `ink2` sentence under it, 16 pt below. The chevron is drawn only
+/// where the row goes somewhere.
+struct SettingsRow: View {
+    let title: String
+    var detail: String?
+    var value: String?
+    var chevron = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(title)
+                    .typeRole(.rowLabel)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let value, !value.isEmpty {
+                    Text(value)
+                        .typeRole(.value)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
+                if chevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.ink3)
+                        .accessibilityHidden(true)
+                }
+            }
+            if let detail {
+                Text(detail)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Feature flags need the server list; loads it and hands it to the editor.
+private struct FeatureFlagsLoader: View {
+    @Environment(\.api) private var api
+    @State private var flags: [FeatureFlag]?
+
+    var body: some View {
+        Group {
+            if let flags { FeatureFlagsView(flags: flags) } else { ProgressView() }
+        }
+        .task { flags = (try? await FeatureFlagsService(api: api).load()) ?? nil }
+    }
+}
+
+/// The Whoop connection: its state in a sentence and the one action it allows.
+struct WhoopConnectionPage: View {
+    var body: some View {
+        ScrollView {
+            WhoopConnectorCard()
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+        }
+        .background(Theme.Palette.canvas)
+        .navigationTitle("Whoop")
+        .navigationBarTitleDisplayMode(.inline)
+    }
 }

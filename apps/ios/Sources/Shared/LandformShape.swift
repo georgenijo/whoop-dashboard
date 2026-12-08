@@ -97,6 +97,10 @@ struct LandformShape: Equatable {
         static let quarter = 2.0
         /// A weekly series (Year).
         static let weekly = 1.3
+        /// Through every reading, as a short window (Coach's chart, the week
+        /// on Plans, a plan's weekly miles) should read: too narrow for a
+        /// neighbouring reading to count.
+        static let exact = 0.05
     }
 
     /// How far the latest reading pulls the knots nearest to it, newest first.

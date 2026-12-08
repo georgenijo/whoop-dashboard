@@ -22,24 +22,28 @@ final class CoachRefineTests: XCTestCase {
 
     // MARK: Thread list
 
-    func testGroupsThreadsByRecency() {
+    func testThreadDaysShowTheDayOnlyOnTheFirstThreadOfEachDay() {
         let now = date("2026-11-14T15:00:00Z")
-        let groups = ThreadGroup.group([
+        let items = ThreadDays.items([
             thread(1, "Today A", "2026-11-14T08:00:00Z"),
             thread(2, "Yesterday", "2026-11-13T23:30:00Z"),
             thread(3, "Three days", "2026-11-11T10:00:00Z"),
             thread(4, "Old", "2026-10-01T10:00:00Z"),
             thread(5, "Today B", "2026-11-14T12:00:00Z"),
-        ], now: now, calendar: calendar)
-        XCTAssertEqual(groups.map(\.title), ["Today", "Yesterday", "Previous 7 days", "Earlier"])
-        XCTAssertEqual(groups[0].threads.map(\.id), [5, 1], "newest first within a group")
-        XCTAssertEqual(groups[1].threads.map(\.id), [2])
+        ], now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(items.map(\.thread.id), [5, 1, 2, 3, 4], "newest first")
+        XCTAssertEqual(items[0].day, ThreadDays.DayFigure(number: "14", unit: "Sat"))
+        XCTAssertNil(items[1].day, "the second thread of a day has no figure")
+        XCTAssertEqual(items[2].day, ThreadDays.DayFigure(number: "13", unit: "Fri"))
+        XCTAssertEqual(items[3].day, ThreadDays.DayFigure(number: "11", unit: "Wed"))
+        XCTAssertEqual(items[4].day, ThreadDays.DayFigure(number: "1", unit: "Oct"), "older than a week reads as the month")
     }
 
-    func testEmptyGroupsAreDropped() {
+    func testThreadDaysFigureSwitchesToTheMonthAfterSixDays() {
         let now = date("2026-11-14T15:00:00Z")
-        let groups = ThreadGroup.group([thread(1, "Only old", "2026-09-01T10:00:00Z")], now: now, calendar: calendar)
-        XCTAssertEqual(groups.map(\.title), ["Earlier"])
+        let locale = Locale(identifier: "en_US")
+        XCTAssertEqual(ThreadDays.figure(date("2026-11-08T10:00:00Z"), now: now, calendar: calendar, locale: locale).unit, "Sun")
+        XCTAssertEqual(ThreadDays.figure(date("2026-11-07T10:00:00Z"), now: now, calendar: calendar, locale: locale).unit, "Nov")
     }
 
     func testSearchMatchesTitleAndPreviewIgnoringCaseAndAccents() {
@@ -153,7 +157,7 @@ final class CoachRefineTests: XCTestCase {
     func testSavedMetaAndProvenance() {
         let p = plan(days: [day("Push", .hard, exercises: 1)])
         XCTAssertEqual(PlansPresentation.countText(p), "1 session")
-        XCTAssertTrue(PlansPresentation.savedMeta(p).hasPrefix("1 session · by Coach · updated "))
+        XCTAssertTrue(PlansPresentation.savedMeta(p).hasPrefix("1 session, by Coach, updated "))
         let provenance = try? XCTUnwrap(PlansPresentation.provenance(p))
         XCTAssertTrue(provenance?.hasPrefix("Made by Coach on ") == true)
         XCTAssertTrue(provenance?.contains("updated") == true)
@@ -206,7 +210,7 @@ final class CoachRefineTests: XCTestCase {
     }
 
     func testModelLabelAndNotificationState() {
-        XCTAssertEqual(SettingsFormat.modelLabel(model: "Sonnet 5.5", effort: "Medium"), "Sonnet 5.5 · Medium")
+        XCTAssertEqual(SettingsFormat.modelLabel(model: "Sonnet 5.5", effort: "Medium"), "Sonnet 5.5, Medium")
         XCTAssertEqual(SettingsFormat.modelLabel(model: "Sonnet 5.5", effort: nil), "Sonnet 5.5")
         XCTAssertEqual(SettingsFormat.NotificationState(.authorized), .enabled)
         XCTAssertEqual(SettingsFormat.NotificationState(.denied), .disabled)

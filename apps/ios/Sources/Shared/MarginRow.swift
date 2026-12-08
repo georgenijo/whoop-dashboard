@@ -52,14 +52,24 @@ struct MarginRow: View {
     var labelSuffix: String?
     var suffixColor: Color = Theme.Palette.runText
     var showsChevron = false
+    /// Truncates the note to this many lines; nil lets it wrap.
+    var noteLineLimit: Int?
     /// Overrides the figure column width; by default 96, or 92 in portrait.
     var figureColumn: CGFloat?
+    /// Truncates the label to this many lines; nil lets it wrap.
+    var labelLineLimit: Int?
+    /// Overrides the row's minimum height (the pane's, usually 58). A list
+    /// that spaces its rows itself passes 0.
+    var minHeightOverride: CGFloat?
+    /// Overrides the label weight (semibold, or bold when emphasized); a rest
+    /// day sets it regular.
+    var labelWeight: Font.Weight?
 
     @Environment(\.paneGeometry) private var pane
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var column: CGFloat { figureColumn ?? pane?.figureColumn ?? 96 }
-    private var minHeight: CGFloat { pane?.rowMinHeight ?? 58 }
+    private var minHeight: CGFloat { minHeightOverride ?? pane?.rowMinHeight ?? 58 }
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
@@ -71,10 +81,12 @@ struct MarginRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 labelText
                     .typeRole(.rowLabel)
+                    .lineLimit(labelLineLimit)
                 if let note {
                     Text(note)
                         .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(noteLineLimit)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -92,7 +104,7 @@ struct MarginRow: View {
 
     private var labelText: Text {
         let main = Text(label)
-            .fontWeight(emphasized ? .bold : (quiet ? .regular : .semibold))
+            .fontWeight(labelWeight ?? (emphasized ? .bold : (quiet ? .regular : .semibold)))
             .foregroundColor(labelColor)
         guard let labelSuffix else { return main }
         return main + Text(" ") + Text(labelSuffix).fontWeight(.regular).foregroundColor(suffixColor)

@@ -70,6 +70,9 @@ struct Landform: View {
     /// Text edges inside the frame.
     var leadingEdge: CGFloat
     var trailingEdge: CGFloat
+    /// How far the start and end labels' tops sit above the bottom of the
+    /// frame: 45 on a pane-high ground, less on a short plot.
+    var labelInset: CGFloat = 45
     /// Puts the dot on this unit of a window of this many units instead of on
     /// the newest ("this session's week").
     var mark: Mark?
@@ -117,11 +120,11 @@ struct Landform: View {
                 }
                 if let startLabel {
                     label(startLabel, color: fill.labelColor, trailing: false,
-                          top: shape.layout.size.height - 45, in: shape)
+                          top: shape.layout.size.height - labelInset, in: shape)
                 }
                 if let endLabel {
                     label(endLabel, color: fill.labelColor, trailing: true,
-                          top: shape.layout.size.height - 45, in: shape)
+                          top: shape.layout.size.height - labelInset, in: shape)
                 }
             }
             .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
@@ -192,5 +195,34 @@ struct Landform: View {
     private var accessibilitySummary: String {
         [averageLabel, startLabel.map { "from \($0)" }, endLabel.map { "to \($0)" }]
             .compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// One label per point of a landform, each centered on its point, in the
+/// ground's own label color. For a short series (a week, five weeks of miles)
+/// whose points run from 14 pt inside the leading text edge to 14 pt inside
+/// the trailing one.
+struct LandformPointLabels: View {
+    let labels: [String]
+    /// The layout the landform was made with: its `startX` and `nowX` are the first and last point.
+    let layout: LandformShape.Layout
+    let color: Color
+    /// How far the labels' centers sit above the bottom of the frame.
+    var centerFromBottom: CGFloat = 37.5
+
+    var body: some View {
+        let step = labels.count > 1 ? (layout.nowX - layout.startX) / CGFloat(labels.count - 1) : 0
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+                Text(label)
+                    .typeRole(.chartLabel)
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .position(x: layout.startX + CGFloat(index) * step, y: layout.size.height - centerFromBottom)
+            }
+        }
+        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        .accessibilityHidden(true)
     }
 }

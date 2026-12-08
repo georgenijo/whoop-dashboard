@@ -180,7 +180,7 @@ private struct CoachSplit<Chat: View>: View {
                 highlightedThreadId: sizeClass == .regular ? highlightedThreadId : nil,
                 isPane: sizeClass == .regular
             )
-            .background(Theme.Palette.bg1)
+            .background(Theme.Palette.canvas)
             .modifier(SidebarWidth(layout: layout))
         } detail: {
             NavigationStack {
@@ -192,13 +192,24 @@ private struct CoachSplit<Chat: View>: View {
                             Button(action: newChat) {
                                 Label("New chat", systemImage: "square.and.pencil")
                             }
-                            .tint(Theme.Palette.accent)
+                            .tint(Theme.Palette.ink)
                             .accessibilityIdentifier("coach-new-chat")
                         }
                     }
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .background(Theme.Palette.canvas)
+        // Held upright the inner display shows the conversation on its own,
+        // as the design has it; the list opens from the sidebar button.
+        .onChange(of: isPortraitPane, initial: true) { _, portrait in
+            columnVisibility = portrait ? .detailOnly : .all
+        }
+    }
+
+    /// The inner display held portrait: a horizontal fold, no vertical one.
+    private var isPortraitPane: Bool {
+        sizeClass == .regular && fold.hinge == nil && fold.band != nil
     }
 }
 

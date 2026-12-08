@@ -25,29 +25,24 @@ struct CoachModelPicker: View {
         Button {
             presentation = .picker
         } label: {
-            HStack(spacing: 5) {
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                    : AnyLayout(HStackLayout(spacing: 5))
-                layout {
-                    Text(showsPlaceholder ? "Loading model" : selection.triggerLabel)
-                        .lineLimit(1)
-                    if let reasoningLabel = triggerReasoningLabel {
-                        Text(reasoningLabel)
-                            .foregroundStyle(Theme.Palette.fg2)
-                            .lineLimit(1)
-                    }
-                }
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.fg3)
+            HStack(spacing: 6) {
+                Text(label)
+                    .typeRole(.link)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .multilineTextAlignment(.leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .opacity(0.7)
+                    .accessibilityHidden(true)
             }
-            .font(Theme.FontStyle.sans(12.5, weight: .medium))
-            .foregroundStyle(Theme.Palette.fg1)
+            .foregroundStyle(Theme.Palette.ink2)
             .redacted(reason: showsPlaceholder ? .placeholder : [])
-            .padding(.horizontal, 8)
-            .frame(minHeight: 44)
+            // One 18 pt line on the text edge, as the design has it; the tap
+            // target is the full 44, padded out and handed back.
+            .frame(minHeight: 18, alignment: .leading)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
+            .padding(.vertical, -13)
         }
         .buttonStyle(.plain)
         .disabled(disabled || isSaving)
@@ -97,6 +92,13 @@ struct CoachModelPicker: View {
             return "\(model.label), \(reasoning) reasoning"
         }
         return model.label
+    }
+
+    /// "Gemini 4 Neon, high reasoning".
+    private var label: String {
+        if showsPlaceholder { return "Loading model" }
+        guard let reasoning = triggerReasoningLabel else { return selection.triggerLabel }
+        return "\(selection.triggerLabel), \(reasoning.lowercased()) reasoning"
     }
 
     private var triggerReasoningLabel: String? {

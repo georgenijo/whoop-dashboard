@@ -964,6 +964,18 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 
 ---
 
+## 2026-12-08: Coach, Plans and Settings follow the review: exact short ridges, no day stamps, Settings pushed
+
+**Decision:** Charts with few points (Coach's inline chart, the Plans week, a running plan's weekly miles) draw the ridge through every value (`LandformShape.Sigma.exact`); the Gaussian trend stays for 30 and 90 day series. Coach drops the "Today" day stamp and the "Show as a table" row (a table remains only when a chart has fewer than 3 readings), and an empty or loading thread shows the canvas and composer, not skeleton bars. In portrait a Coach turn is two columns (the question and the read sentence left, the answer right). Settings is a page pushed from Today's navigation stack, with the system's Back, not a sheet with Done. Separators in visible copy are commas, and "5x5" reads "5 × 5".
+
+**Rationale:** A five-point week smoothed by a wide kernel is a different line from the one the numbers describe, and the labels sit on the points. A day stamp and a table toggle repeated what the thread already says. A sheet with Done put Settings on a different level from the pages it sits beside. Middle dots read as clutter at 15 pt.
+
+**Status:** active
+
+**References:** `apps/ios/Sources/Shared/LandformShape.swift`, `apps/ios/Sources/CoachInlineChartView.swift`, `apps/ios/Sources/SettingsView.swift`, PR #725
+
+---
+
 ## 2026-12-08: iOS Activity is one training log; the old stats pages are removed, not hidden
 
 **Decision:** The iOS Activity tab is the training log (calendar weeks, a run landform, Lens All/Runs/Walks/Other) with run detail, Metric history (recovery, sleep, strain, steps, HRV, resting heart rate; 30 or 90 days) and Year behind it. The old Workouts page, Trends hub ledger, Weekly, Training load, Progress, Stats and Year review pages, `RangePicker` and the Activity segmented control are deleted, along with the sleep-regularity and recovery-outlook loaders only they used. Run detail colours heart-rate zones by percent of max (floors 60/70/80/90) because the Garmin payload carries zone minutes but no thresholds. The heart-rate figure is Garmin's when there is one, with Whoop's named in the note when the two differ by 3 bpm or more. Year has no vitals rows: `/api/ios/stats` has no best-recovery, HRV or resting-heart-rate records for the year, and a "90 days" row on a year page would be a different question (see the 2026-12-08 entry on Activity review fixes).

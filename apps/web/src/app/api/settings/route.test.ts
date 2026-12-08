@@ -350,6 +350,24 @@ describe("/api/settings distance_unit", () => {
       .toMatchObject({ distance_unit: "mi" });
   });
 
+  it("GET says whether a unit was ever saved, so a client can show its own default when unset", async () => {
+    db.getUserSettings.mockReturnValue(null);
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json())
+      .toMatchObject({ distance_unit: "km", distance_unit_set: false });
+
+    db.getUserSettings.mockReturnValue({ distance_unit: null });
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json())
+      .toMatchObject({ distance_unit_set: false });
+
+    db.getUserSettings.mockReturnValue({ distance_unit: "mi" });
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json())
+      .toMatchObject({ distance_unit: "mi", distance_unit_set: true });
+
+    db.getUserSettings.mockReturnValue({ distance_unit: "km" });
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json())
+      .toMatchObject({ distance_unit: "km", distance_unit_set: true });
+  });
+
   it.each(["km", "mi"])("POST persists %s for the authenticated user", async (unit) => {
     db.getUserSettings.mockReturnValue({ distance_unit: unit });
 

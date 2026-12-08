@@ -148,6 +148,10 @@ enum Theme {
         case capsule
         /// SF Pro 15: the quiet link under the capsule.
         case link
+        /// SF Pro regular 17 on 22: a Settings value, set in `ink2`.
+        case value
+        /// SF Pro medium 15 on 20: a group's name, set in `ink2`.
+        case sectionLabel
         /// Rounded bold 22/28: a week's heading in the Activity log.
         case weekHeading
 
@@ -155,10 +159,10 @@ enum Theme {
             switch self {
             case .pageTitle: return 34
             case .weekHeading: return 22
-            case .date, .heroCaption, .rowLabel, .capsule: return 17
+            case .date, .heroCaption, .rowLabel, .capsule, .value: return 17
             case .heroFigure(let size): return size
             case .rowFigure: return 28
-            case .rowUnit, .rowNote, .link: return 15
+            case .rowUnit, .rowNote, .link, .sectionLabel: return 15
             case .chartLabel: return 13
             }
         }
@@ -166,8 +170,8 @@ enum Theme {
         var weight: Font.Weight {
             switch self {
             case .pageTitle, .weekHeading: return .bold
-            case .heroFigure, .heroCaption, .rowNote, .link: return .regular
-            case .date, .rowFigure, .rowUnit, .chartLabel: return .medium
+            case .heroFigure, .heroCaption, .rowNote, .link, .value: return .regular
+            case .date, .rowFigure, .rowUnit, .chartLabel, .sectionLabel: return .medium
             case .rowLabel, .capsule: return .semibold
             }
         }
@@ -183,11 +187,11 @@ enum Theme {
         var lineHeight: CGFloat? {
             switch self {
             case .pageTitle: return 41
-            case .date, .rowLabel: return 22
+            case .date, .rowLabel, .value: return 22
             case .heroCaption: return 23
             case .rowFigure: return 34
             case .weekHeading: return 28
-            case .rowNote: return 20
+            case .rowNote, .sectionLabel: return 20
             default: return nil
             }
         }

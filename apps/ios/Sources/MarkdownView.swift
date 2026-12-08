@@ -13,7 +13,7 @@ struct MarkdownView: View {
 
     var body: some View {
         let blocks = MarkdownBlock.parse(content)
-        VStack(alignment: .leading, spacing: style == .chat ? 12 : 8) {
+        VStack(alignment: .leading, spacing: style == .chat ? 10 : 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 blockView(block)
                     .padding(.top, style == .chat && index > 0 && block.isHeading ? 10 : 0)
@@ -35,15 +35,15 @@ struct MarkdownView: View {
     private func chatBlock(_ block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            Text(Self.inline(text, emphasis: Theme.Palette.fg0))
-                .font(Theme.FontStyle.sans(level == 1 ? 20 : level == 2 ? 17 : 15.5, weight: .semibold))
-                .foregroundStyle(Theme.Palette.fg0)
+            Text(Self.inline(text, emphasis: Theme.Palette.ink))
+                .font(.system(size: level == 1 ? 22 : 17, weight: .semibold))
+                .foregroundStyle(Theme.Palette.ink)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
         case .paragraph(let text):
-            Text(Self.inline(text, emphasis: Theme.Palette.fg0))
+            Text(Self.inline(text, emphasis: Theme.Palette.ink))
                 .chatBody()
 
         case .bulletList(let items):
@@ -51,11 +51,11 @@ struct MarkdownView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Circle()
-                            .fill(Theme.Palette.fg3)
-                            .frame(width: 4.5, height: 4.5)
-                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 2 }
+                            .fill(Theme.Palette.ink2)
+                            .frame(width: 5, height: 5)
+                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
                             .frame(width: 10)
-                        Text(Self.inline(item, emphasis: Theme.Palette.fg0))
+                        Text(Self.inline(item, emphasis: Theme.Palette.ink))
                             .chatBody()
                     }
                 }
@@ -66,11 +66,10 @@ struct MarkdownView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(idx + 1)")
-                            .font(Theme.FontStyle.mono(13, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.Palette.fg3)
-                            .frame(minWidth: 14, alignment: .trailing)
-                        Text(Self.inline(item, emphasis: Theme.Palette.fg0))
+                            .font(.system(size: 15, weight: .medium, design: .rounded).monospacedDigit())
+                            .foregroundStyle(Theme.Palette.ink2)
+                            .frame(minWidth: 18, alignment: .trailing)
+                        Text(Self.inline(item, emphasis: Theme.Palette.ink))
                             .chatBody()
                     }
                 }
@@ -83,14 +82,13 @@ struct MarkdownView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(Theme.FontStyle.code(12.5))
-                    .foregroundStyle(Theme.Palette.fg1)
+                    .foregroundStyle(Theme.Palette.ink)
                     .lineSpacing(3)
                     .fixedSize()
-                    .padding(12)
+                    .padding(14)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Palette.bg2, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.Palette.borderSubtle))
+            .background(Theme.Palette.ground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
         case .chart(let chart):
             CoachInlineChartView(chart: chart)
@@ -179,12 +177,13 @@ struct MarkdownView: View {
             }
             if intent.contains(.code) {
                 attr[run.range].font = Theme.FontStyle.code(13.5)
-                attr[run.range].foregroundColor = Theme.Palette.fg0
-                attr[run.range].backgroundColor = Color.white.opacity(0.07)
+                attr[run.range].foregroundColor = Theme.Palette.ink
+                attr[run.range].backgroundColor = Theme.Palette.ground
             }
         }
         for run in attr.runs where run.link != nil {
-            attr[run.range].foregroundColor = Theme.Palette.ai
+            attr[run.range].foregroundColor = Theme.Palette.ink
+            attr[run.range].underlineStyle = .single
         }
         return attr
     }
@@ -214,9 +213,8 @@ struct MarkdownView: View {
 private extension View {
     func chatBody() -> some View {
         self
-            .font(Theme.FontStyle.sans(15))
-            .foregroundStyle(Theme.Palette.fg1)
-            .lineSpacing(4)
+            .typeRole(.heroCaption)
+            .foregroundStyle(Theme.Palette.ink)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -235,8 +233,6 @@ private struct MarkdownTableView: View {
                 records
             }
         }
-        .background(Color.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.Palette.borderSubtle))
     }
 
     private var grid: some View {
@@ -244,53 +240,47 @@ private struct MarkdownTableView: View {
             GridRow {
                 ForEach(Array(header.enumerated()), id: \.offset) { index, cell in
                     Text(MarkdownView.plain(cell))
-                        .font(Theme.FontStyle.sans(11, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.fg3)
+                        .typeRole(.chartLabel)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Theme.Palette.ink2)
                         .gridColumnAlignment(index == 0 ? .leading : .trailing)
                 }
             }
-            .padding(.vertical, 10)
+            .padding(.bottom, 6)
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                Divider().overlay(Theme.Palette.borderSubtle)
                 GridRow {
                     ForEach(Array(header.indices), id: \.self) { index in
-                        Text(MarkdownView.inline(cell(row, index), emphasis: Theme.Palette.fg0))
-                            .font(Theme.FontStyle.sans(14))
-                            .monospacedDigit()
-                            .foregroundStyle(index == 0 ? Theme.Palette.fg1 : Theme.Palette.fg0)
+                        Text(MarkdownView.inline(cell(row, index), emphasis: Theme.Palette.ink))
+                            .font(.system(size: 15, weight: index == 0 ? .semibold : .regular).monospacedDigit())
+                            .foregroundStyle(Theme.Palette.ink)
                             .multilineTextAlignment(index == 0 ? .leading : .trailing)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 14)
     }
 
     private var records: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
-                if rowIndex > 0 {
-                    Divider().overlay(Theme.Palette.borderSubtle)
-                }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     firstColumnHeadline(row)
                     ForEach(1..<header.count, id: \.self) { index in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text(MarkdownView.plain(header[index]))
-                                .font(Theme.FontStyle.sans(12.5))
-                                .foregroundStyle(Theme.Palette.fg3)
+                                .typeRole(.rowNote)
+                                .foregroundStyle(Theme.Palette.ink2)
                             Spacer(minLength: 8)
-                            Text(MarkdownView.inline(cell(row, index), emphasis: Theme.Palette.fg0))
-                                .font(Theme.FontStyle.sans(13.5))
-                                .monospacedDigit()
-                                .foregroundStyle(Theme.Palette.fg1)
+                            Text(MarkdownView.inline(cell(row, index), emphasis: Theme.Palette.ink))
+                                .font(.system(size: 15).monospacedDigit())
+                                .foregroundStyle(Theme.Palette.ink)
                                 .multilineTextAlignment(.trailing)
                         }
                     }
                 }
-                .padding(14)
+                .padding(.vertical, 10)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -308,11 +298,11 @@ private struct MarkdownTableView: View {
         let pair = MarkdownFirstColumn.display(header: MarkdownView.plain(header[0]), value: MarkdownView.plain(cell(row, 0)))
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(pair.label)
-                .font(Theme.FontStyle.sans(12.5))
-                .foregroundStyle(Theme.Palette.fg3)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
             Text(pair.value)
-                .font(Theme.FontStyle.sans(14, weight: .semibold))
-                .foregroundStyle(Theme.Palette.fg0)
+                .typeRole(.rowLabel)
+                .foregroundStyle(Theme.Palette.ink)
         }
     }
 }

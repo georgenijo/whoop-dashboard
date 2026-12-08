@@ -215,21 +215,21 @@ struct CoachPresentationBlocksView: View {
     @ViewBuilder private func blockView(_ block: CoachPresentationBlock) -> some View {
         switch block {
         case .metricStrip(let strip):
-            MetricStripView(strip: strip).coachCard(padding: 0)
+            MetricStripView(strip: strip).coachBlock()
         case .comparison(let comparison):
-            ComparisonView(comparison: comparison).coachCard()
+            ComparisonView(comparison: comparison).coachBlock()
         case .chart(let chart):
             CoachChartCard(block: chart)
         case .actionPlan(let plan):
-            ActionPlanView(plan: plan).coachCard()
+            ActionPlanView(plan: plan).coachBlock()
         case .dataFreshness(let freshness):
-            DataFreshnessView(block: freshness, api: api).coachCard()
+            DataFreshnessView(block: freshness, api: api).coachBlock()
         case .workoutPlan(let plan):
-            WorkoutPlanView(plan: plan).coachCard()
+            WorkoutPlanView(plan: plan).coachBlock()
         case .evidence(let evidence):
             EvidenceView(evidence: evidence).frame(maxWidth: .infinity, alignment: .leading)
         case .fallback(let text):
-            MarkdownView(content: text, style: .chat).coachCard()
+            MarkdownView(content: text, style: .chat).coachBlock()
         }
     }
 
@@ -239,10 +239,10 @@ struct CoachPresentationBlocksView: View {
 }
 
 private extension View {
-    func coachCard(padding: CGFloat = Theme.Spacing.md) -> some View {
+    /// A presentation block sits on the page like the words around it: no
+    /// card, no outline, no rule between its rows.
+    func coachBlock() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(padding: padding)
-            .overlay(Rectangle().strokeBorder(Theme.Palette.borderDefault, lineWidth: 1))
     }
 }
 
@@ -274,14 +274,8 @@ enum CoachUnitDisplay {
 }
 
 private enum Tone {
-    static func color(_ tone: String) -> Color {
-        switch tone {
-        case "positive": return Theme.Palette.success
-        case "negative": return Theme.Palette.danger
-        case "warning": return Theme.Palette.warning
-        default: return Theme.Palette.fg3
-        }
-    }
+    /// Direction is drawn as an arrow in ink; tone never adds a hue.
+    static func color(_ tone: String) -> Color { Theme.Palette.ink2 }
 
     static func arrow(_ direction: String) -> String? {
         switch direction {
@@ -324,19 +318,14 @@ private struct MetricStripView: View {
         }
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
-                if rowIndex > 0 { CoachLedgerRule() }
                 HStack(spacing: 0) {
                     ForEach(0..<columns, id: \.self) { column in
                         Group {
                             if column < row.count { tile(row[column]) } else { Color.clear }
                         }
-                        .padding(Theme.Spacing.sm)
+                        .padding(.vertical, Theme.Spacing.sm)
+                        .padding(.trailing, column < columns - 1 ? Theme.Spacing.sm : 0)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .trailing) {
-                            if column < columns - 1 {
-                                Rectangle().fill(CoachLedger.rule).frame(width: 1)
-                            }
-                        }
                     }
                 }
             }
@@ -373,8 +362,8 @@ private struct MetricStripView: View {
 
     private func value(_ metric: MetricStrip.Metric) -> some View {
         Text(metric.displayValue)
-            .font(Theme.FontStyle.mono(22, weight: .medium))
-            .foregroundStyle(Theme.Palette.fg0)
+            .typeRole(.rowFigure)
+            .foregroundStyle(Theme.Palette.ink)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
             .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.7)
             .fixedSize(horizontal: false, vertical: true)
@@ -384,8 +373,8 @@ private struct MetricStripView: View {
     private func unit(_ metric: MetricStrip.Metric) -> some View {
         if showsUnit(metric) {
             Text(metric.unit)
-                .font(Theme.FontStyle.mono(12))
-                .foregroundStyle(Theme.Palette.fg3)
+                .typeRole(.rowUnit)
+                .foregroundStyle(Theme.Palette.ink2)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         }
     }
@@ -419,12 +408,9 @@ private struct ComparisonView: View {
         VStack(alignment: .leading, spacing: 0) {
             CoachCardLabel(comparison.title)
                 .padding(.bottom, 6)
-            ForEach(Array(comparison.items.enumerated()), id: \.offset) { index, item in
-                if index > 0 {
-                    CoachLedgerRule()
-                }
+            ForEach(Array(comparison.items.enumerated()), id: \.offset) { _, item in
                 row(item)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 8)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -443,12 +429,12 @@ private struct ComparisonView: View {
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(item.current.map(CoachNumber.format) ?? "—")
-                        .font(Theme.FontStyle.mono(18, weight: .medium))
-                        .foregroundStyle(Theme.Palette.fg0)
+                        .typeRole(.rowFigure)
+                        .foregroundStyle(Theme.Palette.ink)
                     if !item.unit.isEmpty {
                         Text(item.unit)
-                            .font(Theme.FontStyle.mono(12))
-                            .foregroundStyle(Theme.Palette.fg3)
+                            .typeRole(.rowUnit)
+                            .foregroundStyle(Theme.Palette.ink2)
                     }
                 }
             }
@@ -499,8 +485,7 @@ private struct ActionPlanView: View {
                 .foregroundStyle(Theme.Palette.fg0)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 8)
-            ForEach(Array(plan.sections.enumerated()), id: \.offset) { index, section in
-                if index > 0 { CoachLedgerRule() }
+            ForEach(Array(plan.sections.enumerated()), id: \.offset) { _, section in
                 let layout = dynamicTypeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
@@ -540,10 +525,6 @@ private struct DataFreshnessView: View {
             CoachCardLabel("Data freshness")
             ForEach(block.sources, id: \.source) { source in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Circle()
-                        .fill(color(source.status))
-                        .frame(width: 7, height: 7)
-                        .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 2 }
                     let layout = dynamicTypeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
                         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
@@ -557,42 +538,23 @@ private struct DataFreshnessView: View {
                             .font(Theme.FontStyle.mono(12))
                             .foregroundStyle(Theme.Palette.fg2)
                         Text(source.status.capitalized)
-                            .font(Theme.FontStyle.mono(11, weight: .medium))
-                            .foregroundStyle(color(source.status))
+                            .typeRole(.rowNote)
+                            .fontWeight(source.status == "fresh" ? .regular : .semibold)
+                            .foregroundStyle(source.status == "fresh" ? Theme.Palette.ink2 : Theme.Palette.ink)
                             .frame(minWidth: 52, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
                     }
                 }
                 .accessibilityElement(children: .combine)
             }
             if block.syncAvailable {
-                Button {
+                InkTextButton(state.isEmpty ? "Sync now" : state) {
                     Task {
                         state = "Syncing…"
                         do { _ = try await api.postSync(); state = "Sync requested" } catch { state = "Sync failed" }
                     }
-                } label: {
-                    Label(state.isEmpty ? "Sync now" : state, systemImage: "arrow.triangle.2.circlepath")
-                        .font(Theme.FontStyle.sans(13, weight: .medium))
-                        .foregroundStyle(Theme.Palette.fg0)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .background(Theme.Palette.bg2, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Theme.Palette.borderDefault))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .disabled(state == "Syncing…")
             }
-        }
-    }
-
-    private func color(_ status: String) -> Color {
-        switch status {
-        case "fresh": return Theme.Palette.success
-        case "stale": return Theme.Palette.warning
-        case "missing": return Theme.Palette.danger
-        default: return Theme.Palette.info
         }
     }
 
@@ -626,10 +588,7 @@ private struct WorkoutPlanView: View {
                 }
             }
             .padding(.bottom, 8)
-            ForEach(Array(plan.exercises.enumerated()), id: \.offset) { index, exercise in
-                if index > 0 {
-                    CoachLedgerRule()
-                }
+            ForEach(Array(plan.exercises.enumerated()), id: \.offset) { _, exercise in
                 VStack(alignment: .leading, spacing: 3) {
                     layout {
                         Text(exercise.name)
@@ -657,8 +616,8 @@ private struct WorkoutPlanView: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .font(Theme.FontStyle.sans(13, weight: .medium))
-                .foregroundStyle(Theme.Palette.fg0)
+                .typeRole(.link)
+                .foregroundStyle(Theme.Palette.ink2)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -682,9 +641,6 @@ private struct EvidenceView: View {
                 withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.Palette.fg3)
                     Text(evidence.title)
                         .font(Theme.FontStyle.sans(12.5))
                         .foregroundStyle(Theme.Palette.fg2)
@@ -716,7 +672,7 @@ private struct EvidenceView: View {
                     }
                     ForEach(evidence.points, id: \.self) { point in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Circle().fill(Theme.Palette.fg3).frame(width: 4, height: 4)
+                            Circle().fill(Theme.Palette.ink2).frame(width: 4, height: 4)
                                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 2 }
                             Text(point)
                                 .font(Theme.FontStyle.sans(13))

@@ -202,36 +202,4 @@ final class CoachRenderingTests: XCTestCase {
         XCTAssertFalse(CoachUnitDisplay.shows(unit: "%", displayValue: "85%"))
         XCTAssertTrue(CoachUnitDisplay.shows(unit: "m", displayValue: "420 min"))
     }
-
-    // MARK: Chat day-divider precompute
-
-    private func message(id: Int, day: Int, hour: Int = 9) -> ChatMessage {
-        var components = DateComponents()
-        components.year = 2026
-        components.month = 9
-        components.day = day
-        components.hour = hour
-        let date = Calendar.current.date(from: components)!
-        return ChatMessage(id: id, role: .user, content: "hi", createdAt: date)
-    }
-
-    func testDayLabelsMarksOnlyTheFirstMessageOfEachDay() {
-        let rows: [ChatView.ChatRow] = [
-            .persisted(message(id: 1, day: 10)),
-            .persisted(message(id: 2, day: 10, hour: 14)),
-            .persisted(message(id: 3, day: 11)),
-            .typing,
-            .persisted(message(id: 4, day: 11, hour: 20))
-        ]
-        let labels = ChatView.dayLabels(for: rows)
-        XCTAssertEqual(Set(labels.keys), [0, 2])
-    }
-
-    func testDayLabelsIgnoreNonPersistedRows() {
-        let rows: [ChatView.ChatRow] = [
-            .optimistic(id: UUID(), content: "hi", attachments: []),
-            .typing
-        ]
-        XCTAssertTrue(ChatView.dayLabels(for: rows).isEmpty)
-    }
 }

@@ -13,18 +13,6 @@ struct CoachAccountSettings: View {
     @State private var loading = false
     @State private var saving = false
     @State private var message: String?
-    @State private var distanceUnit = CoachDistanceUnit.kilometers
-    @State private var savingUnit = false
-
-    private var distanceBinding: Binding<CoachDistanceUnit> {
-        Binding(
-            get: { distanceUnit },
-            set: { next in
-                guard next != distanceUnit else { return }
-                Task { await saveDistanceUnit(next) }
-            }
-        )
-    }
 
     var body: some View {
         Form {
@@ -42,18 +30,8 @@ struct CoachAccountSettings: View {
             } footer: {
                 Text("Tell Coach about your goals, preferences, or constraints. These instructions apply to future conversations alongside its coaching guidance. Up to 10,000 characters.")
             }
-            Section {
-                Picker("Distance units", selection: distanceBinding) {
-                    ForEach(CoachDistanceUnit.allCases) { unit in
-                        Text(unit.label).tag(unit)
-                    }
-                }
-                .disabled(!loaded || savingUnit)
-            } footer: {
-                Text("Coach reports every distance and pace in miles or kilometers, whichever you pick.")
-            }
             if let message {
-                Section { Text(message).foregroundStyle(Theme.Palette.fg2) }
+                Section { Text(message).foregroundStyle(Theme.Palette.ink2) }
             }
             if !loaded {
                 Section {
@@ -61,12 +39,8 @@ struct CoachAccountSettings: View {
                         .disabled(loading)
                 }
             }
-            Section("Provider keys") {
-                NavigationLink("Anthropic") { ProviderKeySettings(provider: .anthropic) }
-                NavigationLink("Cursor") { ProviderKeySettings(provider: .cursor) }
-            }
         }
-        .navigationTitle("Coach preferences")
+        .navigationTitle("Instructions")
         .navigationBarTitleDisplayMode(.inline)
         .task { if !loaded { await load() } }
     }
@@ -80,30 +54,10 @@ struct CoachAccountSettings: View {
             let settings: InstructionSettings = try await api.get("/api/settings")
             instructions = settings.systemPrompt
             originalInstructions = settings.systemPrompt
-            distanceUnit = CoachDistanceUnit(serverValue: settings.distanceUnit)
             loaded = true
             message = nil
         } catch {
             message = "Couldn’t load your instructions. Your saved settings have not changed."
-        }
-    }
-
-    @MainActor
-    private func saveDistanceUnit(_ next: CoachDistanceUnit) async {
-        guard loaded, !savingUnit else { return }
-        savingUnit = true
-        defer { savingUnit = false }
-        let previous = distanceUnit
-        distanceUnit = next
-        do {
-            let saved: InstructionSettings = try await api.post(
-                "/api/settings", body: DistanceUnitUpdate(distanceUnit: next.rawValue)
-            )
-            distanceUnit = CoachDistanceUnit(serverValue: saved.distanceUnit)
-            message = nil
-        } catch {
-            distanceUnit = previous
-            message = "Couldn’t save your distance units. Please try again."
         }
     }
 
@@ -131,9 +85,13 @@ struct InstructionSettings: Codable {
     /// decodes, and nil is never encoded, so saving instructions can't touch
     /// the unit.
     var distanceUnit: String? = nil
+    /// False until a unit was saved; the server then reports its km default.
+    /// Read-only, and nil when an older server doesn't send it.
+    var distanceUnitSet: Bool? = nil
     enum CodingKeys: String, CodingKey {
         case systemPrompt = "system_prompt"
         case distanceUnit = "distance_unit"
+        case distanceUnitSet = "distance_unit_set"
     }
 }
 

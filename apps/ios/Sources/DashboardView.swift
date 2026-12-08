@@ -1,7 +1,10 @@
 import SwiftUI
 
 struct DashboardView: View {
-    var onOpenSettings: () -> Void = {}
+    /// Settings is a page pushed onto Today's stack, so the root decides when
+    /// it is open (the profile button, ⌘, and a Whoop reconnect push).
+    var showsSettings: Binding<Bool> = .constant(false)
+    var onSignOut: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
@@ -38,7 +41,7 @@ struct DashboardView: View {
             .background(Theme.Palette.canvas)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: onOpenSettings) {
+                    Button { showsSettings.wrappedValue = true } label: {
                         Label("Settings", systemImage: "person.crop.circle")
                             .labelStyle(.iconOnly)
                             .frame(minWidth: 44, minHeight: 44)
@@ -48,6 +51,9 @@ struct DashboardView: View {
             .refreshable { await load(showSpinner: false) }
             .sheet(item: $analysis) { insight in
                 InsightFullSheet(insight: insight, historical: !insight.isCurrent)
+            }
+            .navigationDestination(isPresented: showsSettings) {
+                SettingsView(onSignOut: onSignOut)
             }
             .navigationDestination(item: $detail) { href in
                 MetricHistoryView(kind: href)

@@ -159,6 +159,8 @@ struct LiveToolActivity: Identifiable, Hashable {
     var message: String? = nil
     var isComplete = false
     var error: String? = nil
+    /// Rows the finished call returned, when the server said.
+    var rows: Int? = nil
 
     /// A terminal failure may have no error text in the SSE payload.
     var hasFailed: Bool { error != nil || (isComplete && stage == "Failed") }

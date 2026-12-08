@@ -69,15 +69,28 @@ enum PlansPresentation {
         }
     }
 
-    /// "4 sessions · by Coach · updated Nov 2"
+    /// "4 sessions, by Coach, updated Nov 2"
     static func savedMeta(_ plan: WorkoutPlan) -> String {
         var parts = [countText(plan)]
         if let author = authorText(plan.createdBy) { parts.append(author) }
         if let updated = monthDay(plan.updatedAt) { parts.append("updated \(updated)") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
-    /// "Made by Coach on Nov 2 · updated Nov 9"
+    /// "By Coach, active, updated Nov 2": the note under a saved plan.
+    static func savedNote(_ plan: WorkoutPlan) -> String {
+        var parts: [String] = []
+        switch plan.createdBy {
+        case .coach: parts.append("By Coach")
+        case .user: parts.append("By you")
+        case .unknown: break
+        }
+        if plan.isActive { parts.append("active") }
+        if let updated = monthDay(plan.updatedAt) { parts.append("updated \(updated)") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// "Made by Coach on Nov 2, updated Nov 9"
     static func provenance(_ plan: WorkoutPlan) -> String? {
         var parts: [String] = []
         let created = monthDay(plan.createdAt)
@@ -90,7 +103,7 @@ enum PlansPresentation {
         case (.unknown, nil): break
         }
         if let updated = monthDay(plan.updatedAt), updated != created { parts.append("updated \(updated)") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     /// The first few exercise names, then how many more.
