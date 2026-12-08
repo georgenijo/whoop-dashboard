@@ -120,8 +120,8 @@ struct RunDetailScreen: View {
             labelAbove: true,
             titleClear: CGRect(x: -40, y: 40, width: pane.leftPage.lowerBound + 330 + 40, height: 84 + 64 + 6 - 40),
             // A shorter fade keeps the Maps logo, which sits where it begins,
-            // clear of the date above it.
-            bottomFade: 56)
+            // at least 28 pt under the date's baseline (56 put it 5 pt under).
+            bottomFade: 34)
         let lowerTop = pane.lowerPageTop ?? upper + 56
         return ScrollView {
             if model.hasRoute {
