@@ -470,7 +470,7 @@ private struct FoldedScrollKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-private extension View {
+extension View {
     /// A row cut by the bottom of its scroll window fades out over the last
     /// 20 pt instead of being sliced mid-letter: an alpha mask, not a painted
     /// gradient, so the ground behind shows through.

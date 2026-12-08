@@ -130,9 +130,15 @@ struct ActivityLogModel: Equatable {
     struct Row: Equatable, Identifiable {
         enum Kind: Equatable { case run, other, quiet }
         var id: String
-        /// "6" with `weekday` "Sun": the date figure; nil on a day's later rows.
-        var dayNumber: String?
-        var weekday: String?
+        /// The session's own number, in the margin: its distance when it has
+        /// one ("5.20" in `figureUnit` "mi"), else its duration ("1.2" "h").
+        /// Nil on rows that are not sessions.
+        var figure: String?
+        var figureUnit: String?
+        /// The calendar day the row belongs to ("2026-12-06"), so a day's rows
+        /// are kept together when a page is split into columns.
+        var day: String?
+        /// The sport ("Run", "Soccer", "Two walks").
         var label: String
         /// Set in `ink2`, after `label`, in running's colour ("Longest run yet").
         var labelSuffix: String?
@@ -216,13 +222,12 @@ enum ActivityLogBuilder {
         let heroModel = heroText(week: hero, sessions: sessions, lens: lens, isCurrent: heroIsCurrent, when: when,
                                  records: records, year: year, today: todayDay, context: context)
 
-        var rows = rowsFor(sessions: sessions, records: records, lens: lens, context: context)
+        var rows = rowsFor(sessions: sessions, records: records, lens: lens, context: context, week: hero)
         if heroIndex == 1, lens == .all {
-            rows.insert(.init(id: "nothing-yet", dayNumber: todayDay.dayNumber(locale),
-                              weekday: todayDay.weekdayShort(locale), label: "Nothing yet this week", note: nil,
-                              kind: .quiet, hard: false, openId: nil), at: 0)
+            rows.insert(.init(id: "nothing-yet", figure: nil, figureUnit: nil, day: nil, label: "Nothing yet this week",
+                              note: nil, kind: .quiet, hard: false, openId: nil), at: 0)
         } else if hero != nil, sessions.isEmpty {
-            rows.append(.init(id: "empty", dayNumber: nil, weekday: nil,
+            rows.append(.init(id: "empty", figure: nil, figureUnit: nil, day: nil,
                               label: heroIsCurrent ? "Nothing yet this week" : "Nothing this week", note: nil,
                               kind: .quiet, hard: false, openId: nil))
         }
@@ -231,9 +236,9 @@ enum ActivityLogBuilder {
         let history: [ActivityLogModel.Week] = past.compactMap { week in
             let filtered = week.sessions.filter { lens.includes(ActivitySport($0.sport)) }
             if lens != .all, filtered.isEmpty { return nil }
-            var rows = rowsFor(sessions: filtered, records: records, lens: lens, context: context)
+            var rows = rowsFor(sessions: filtered, records: records, lens: lens, context: context, week: week)
             if filtered.isEmpty {
-                rows = [.init(id: "empty-\(week.start)", dayNumber: nil, weekday: nil, label: "No sessions",
+                rows = [.init(id: "empty-\(week.start)", figure: nil, figureUnit: nil, day: nil, label: "No sessions",
                               note: nil, kind: .quiet, hard: false, openId: nil)]
             }
             var heading = weekHeading(week, filtered: filtered, lens: lens, context: context)
@@ -374,32 +379,40 @@ enum ActivityLogBuilder {
 
     // MARK: Rows
 
-    /// One row per sport per day; the first row of a day carries its date.
-    /// `sessions` arrive newest first, and so do the rows.
+    /// One row per sport per day, each with its own number in the margin and
+    /// its day at the start of the note. `sessions` arrive newest first, and so
+    /// do the rows. `week` is the span the rows sit under: a day inside it is
+    /// named by its weekday ("Sunday"); one outside it needs the date too.
     static func rowsFor(sessions: [ActivityPayload.Session], records: ActivityPayload.Records, lens: ActivityLens,
-                        context: Context) -> [ActivityLogModel.Row] {
-        let locale = context.locale
+                        context: Context, week: ActivityPayload.Week? = nil) -> [ActivityLogModel.Row] {
         var order: [String] = []
         var byDay: [String: [ActivityPayload.Session]] = [:]
         for session in sessions {
             if byDay[session.date] == nil { order.append(session.date) }
             byDay[session.date, default: []].append(session)
         }
+        let span = week.flatMap { w in CalendarDay(key: w.start).flatMap { s in CalendarDay(key: w.end).map { (s, $0) } } }
         var rows: [ActivityLogModel.Row] = []
         for dayKey in order {
             let day = CalendarDay(key: dayKey)
-            var firstOfDay = true
+            let dayName = day.map { dayName($0, span: span, locale: context.locale) }
             for group in collapse(byDay[dayKey] ?? []) {
                 var row = row(for: group, records: records, lens: lens, units: context.units)
-                if firstOfDay, let day {
-                    row.dayNumber = day.dayNumber(locale)
-                    row.weekday = day.weekdayShort(locale)
-                }
-                firstOfDay = false
+                row.day = dayKey
+                if let dayName { row.note = [dayName, row.note].compactMap { $0 }.joined(separator: ", ") }
                 rows.append(row)
             }
         }
         return rows
+    }
+
+    /// "Sunday" inside the week the rows sit under; "Sun, Dec 6" outside it,
+    /// where the weekday alone could be any of several days.
+    static func dayName(_ day: CalendarDay, span: (CalendarDay, CalendarDay)?, locale: Locale) -> String {
+        if let span, day < span.0 || day > span.1 {
+            return "\(day.weekdayShort(locale)), \(day.monthDay(locale))"
+        }
+        return day.weekdayLong(locale)
     }
 
     /// Several sessions of one sport on one day become one group, in order of
@@ -433,31 +446,27 @@ enum ActivityLogBuilder {
         // The longest session of the group opens, so "Two runs" lands on the main one.
         let opens = group.max { ($0.distanceM ?? 0, $0.durationSec) < ($1.distanceM ?? 0, $1.durationSec) } ?? first
 
-        var label: String
-        var suffix: String?
-        var note: String?
-        var accents = true
+        // The margin holds the session's own number: its distance, else its time.
+        let figure: String
+        let figureUnit: String
+        if meters > 0 {
+            figure = units.distanceText(meters: meters)
+            figureUnit = units.distanceLabel
+        } else {
+            (figure, figureUnit) = durationFigure(duration)
+        }
+
+        let label: String
         if sport == .run {
-            let distance = units.distanceWithUnit(meters: meters)
-            if lens == .runs {
-                label = distance
-                accents = false
-                suffix = isLongest ? "Longest run yet" : nil
-                note = group.count > 1
-                    ? "\(ActivityWords.capitalizedNumber(group.count)) runs, " + noteParts.joined(separator: ", ")
-                    : noteParts.joined(separator: ", ")
-            } else {
-                let noun = group.count > 1 ? "\(ActivityWords.capitalizedNumber(group.count)) runs" : "Run"
-                label = isLongest ? "Longest run yet, \(distance)" : "\(noun), \(distance)"
-                note = noteParts.joined(separator: ", ")
-            }
+            label = group.count > 1 ? "\(ActivityWords.capitalizedNumber(group.count)) runs" : "Run"
         } else {
             label = group.count > 1 ? "\(ActivityWords.capitalizedNumber(group.count)) \(plural(name, sport: sport))" : name
-            note = noteParts.joined(separator: ", ")
         }
-        return .init(id: opens.id + (group.count > 1 ? "+\(group.count)" : ""), dayNumber: nil, weekday: nil,
-                     label: label, labelSuffix: suffix, note: note, kind: sport == .run ? .run : .other, hard: hard,
-                     openId: opens.id, accentsLabel: accents)
+        return .init(id: opens.id + (group.count > 1 ? "+\(group.count)" : ""), figure: figure, figureUnit: figureUnit, day: nil,
+                     label: label, labelSuffix: isLongest ? "Longest run yet" : nil, note: noteParts.joined(separator: ", "),
+                     kind: sport == .run ? .run : .other, hard: hard, openId: opens.id,
+                     // In the Runs lens every row is a run, so only the suffix is coloured.
+                     accentsLabel: lens != .runs)
     }
 
     private static func plural(_ name: String, sport: ActivitySport) -> String {
