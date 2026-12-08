@@ -67,7 +67,12 @@ Build each primitive once in `Shared/` and reuse it everywhere.
      - a bold label marks a hard session (strain ≥ 10).
 2. **`Landform`.** A smoothed, flat-filled area chart: the one distinctive shape on a screen.
    - It bleeds off the leading, trailing and bottom edges of its pane and stops at the fold band.
-   - A dotted average line (`ink3`) carries a small label ("Average 57").
+   - It plots a trend, never the raw readings:
+     - a Gaussian (reflected at both ends) with sigma 1.9 days for a 30-day window, 2 days for 90 days and 1.3 weeks for a weekly series, with knots at least 9 pt apart;
+     - the last four knots are pulled toward the latest reading (weights 1, 0.62, 0.32, 0.12), so the dot sits on the true value;
+     - a Catmull-Rom curve runs through the knots;
+     - the scale runs from 12% of the range below the lowest knot to 6% above the highest.
+   - A dotted average line (`ink3`) carries a small whole-number label ("Average 57"). The label is `ink2` over the canvas and the fill's label color over the fill; where the ridge runs through it, it moves to the nearest clear span, or is drawn twice, clipped along the ridge.
    - An ink dot with a canvas ring marks "now" or the selected point.
    - Start and end labels sit along the bottom ("Nov 8", "Today").
    - The fill is a state color (recovery), `run` (weekly running distance) or `ground` (anything else).
@@ -92,7 +97,9 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 | Outer (folded) | 458 × 667 | 24…362, then the rail |
 
 - **Vertical rhythm:** title top at 28 (landscape and portrait) or 22 (folded). Hero top at 138 in landscape. The right page's first row starts at the hero figure's cap height.
-- **Bottom alignment:** the `InkCapsule` bottom-aligns 32 pt above the pane bottom.
+- **Bottom alignment:** the `InkCapsule` bottom-aligns 32 pt above the pane bottom, with its one link line (82 pt in all) reserved under it whether or not there is a link.
+- **Pinning:** the capsule and its link are pinned outside the scroll view, rows scroll above them, and a `Landform` is fixed to the pane bottom; it never scrolls with the rows. Folded, the ground sinks away as the page scrolls and the rows are clipped above it, so no band of ground sits between two groups of rows.
+- **Line height:** each type role sets its line height (caption 23, label 22, note 20), half above and half below, so the pitch matches the spec.
 - **Pinning:** pin the sidebar or pane widths to the hinge (`hinge.upperBound`) instead of a flexible range.
 - **Insets:** use the same horizontal inset for chat content, composer and lists. No 12/16/20 mixing.
 - **Chart plots:** run edge to edge of the text column. Axis labels go inside the plot, never on a trailing axis.

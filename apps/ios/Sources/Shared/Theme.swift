@@ -391,9 +391,42 @@ private struct TypeRoleModifier: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func body(content: Content) -> some View {
+        // SwiftUI sets a line at its font's natural height, which is shorter
+        // than the spec's (caption 23, label 22, note 20). The difference is
+        // added as line spacing between lines, and half of it above and below
+        // the block, which is how CSS leading works: the first baseline and
+        // the pitch from one line, or one stacked Text, to the next both match.
+        let extra = role.extraLeading(dynamicTypeSize)
         content
             .font(role.font(dynamicTypeSize))
             .tracking(role.tracking)
+            .lineSpacing(extra)
+            .padding(.vertical, extra / 2)
+    }
+}
+
+extension Theme.TypeRole {
+    /// The UIKit font of the role at `pointSize`, for measuring.
+    func uiFont(pointSize: CGFloat) -> UIFont {
+        let uiWeight: UIFont.Weight
+        switch weight {
+        case .bold: uiWeight = .bold
+        case .semibold: uiWeight = .semibold
+        case .medium: uiWeight = .medium
+        default: uiWeight = .regular
+        }
+        let base = UIFont.systemFont(ofSize: pointSize, weight: uiWeight)
+        guard design == .rounded, let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
+        return UIFont(descriptor: descriptor, size: pointSize)
+    }
+
+    /// Points to add to one line to reach the role's line height at `dynamicTypeSize`
+    /// (zero when the spec gives none, or the font is already taller).
+    func extraLeading(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        guard let lineHeight else { return 0 }
+        let pointSize = scaledSize(dynamicTypeSize)
+        let target = lineHeight * pointSize / size
+        return max(0, target - uiFont(pointSize: pointSize).lineHeight)
     }
 }
 

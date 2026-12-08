@@ -87,7 +87,7 @@ struct TodayCopyContext {
 enum TodayCopy {
     /// The hero: figure, caption and the quiet comparison line.
     struct Hero: Equatable {
-        /// "45", or "—" when there is no reading.
+        /// "52", or "—" when there is no reading.
         var figure: String
         /// The first clause, set semibold: the state.
         var lead: String
@@ -119,8 +119,8 @@ enum TodayCopy {
         let figure = context.number(score.rounded())
         let quiet = comparison(score: score, average: facts.recoveryAverage, context: context)
         if facts.isFallback {
-            let whose = facts.scoreDate.map { "\(context.weekday($0))'s" } ?? "the latest day's"
-            return Hero(figure: figure, lead: "Today's reading hasn't arrived.",
+            let whose = facts.scoreDate.map { "\(context.weekday($0))’s" } ?? "the latest day’s"
+            return Hero(figure: figure, lead: "Today’s reading hasn’t arrived.",
                         rest: "This is \(whose): \(band.lowercased()) recovery.",
                         quiet: quiet, hasReading: true)
         }
@@ -128,7 +128,7 @@ enum TodayCopy {
                     quiet: quiet, hasReading: true)
     }
 
-    /// "12 below your 30-day average." Nil without a baseline to compare with.
+    /// "9 below your 30-day average." Nil without a baseline to compare with.
     static func comparison(score: Double, average: Double?, context: TodayCopyContext = .current) -> String? {
         guard let average else { return nil }
         let diff = Int(score.rounded() - average.rounded())
@@ -153,7 +153,7 @@ enum TodayCopy {
         }
     }
 
-    /// "Soccer and a 6.25-mile run": sessions by sport, in the order they happened.
+    /// "Soccer and a 4.25-mile run": sessions by sport, in the order they happened.
     static func workoutPhrase(_ sessions: [TodayFacts.Workout], context: TodayCopyContext = .current) -> String {
         var order: [String] = []
         var grouped: [String: [TodayFacts.Workout]] = [:]
@@ -188,7 +188,7 @@ enum TodayCopy {
         return joined.prefix(1).uppercased() + joined.dropFirst()
     }
 
-    /// 6.25 miles, written as a phrase ("6.25 miles") and as an adjective ("6.25-mile").
+    /// 4.25 miles, written as a phrase ("4.25 miles") and as an adjective ("4.25-mile").
     static func distanceText(meters: Double, context: TodayCopyContext = .current) -> (value: Double, phrase: String, adjective: String) {
         let value = context.usesMiles ? meters / 1609.344 : meters / 1000
         let text = context.number(value, fractionDigits: 0...2)
@@ -197,7 +197,7 @@ enum TodayCopy {
         return (value, "\(text) \(plural)", "\(text)-\(noun)")
     }
 
-    /// "5.6 hours": one decimal at most, "1 hour" for exactly one.
+    /// "6.1 hours": one decimal at most, "1 hour" for exactly one.
     static func hoursText(_ hours: Double, context: TodayCopyContext = .current) -> String {
         let text = context.number(hours, fractionDigits: 0...1)
         return text == "1" ? "1 hour" : "\(text) hours"
@@ -250,7 +250,7 @@ enum TodayCopy {
             let figure = facts.strain.map { context.number($0, fractionDigits: 1...1) } ?? "—"
             return Row(id: "strain", figure: .value(figure), label: "Latest strain", note: nil)
         }
-        let label = facts.strainDay.map { "Strain on \(context.weekday($0))" } ?? "Yesterday's strain"
+        let label = facts.strainDay.map { "Strain on \(context.weekday($0))" } ?? "Yesterday’s strain"
         guard let strain = facts.strain else {
             return Row(id: "strain", figure: .value("—"), label: label, note: "Not recorded")
         }

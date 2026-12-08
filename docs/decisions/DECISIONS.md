@@ -949,3 +949,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/web/src/app/api/ios/activity/route.ts`, `apps/web/src/app/api/ios/activity/contract.ts`, `apps/web/src/lib/ios/activity.ts`
+
+---
+
+## 2026-12-08: A landform plots a trend, and the rows scroll above a fixed ground
+
+**Decision:** `LandformShape` never plots raw readings. It applies a reflected Gaussian (sigma 1.9 days for 30 days, 2 for 90, 1.3 weeks for a weekly series), keeps knots at least 9 pt apart, pulls the newest knots onto the latest reading, and draws a Catmull-Rom curve on a scale of 12% below the lowest knot to 6% above the highest. On Today the capsule and its one link are pinned outside the scroll view, the rows scroll above them, and the ground is fixed to the pane bottom; "Yesterday and earlier days" is the last row of the day rows, not a second link under the capsule. Folded, the ground sinks away as the page scrolls and the rows are clipped above it.
+
+**Rationale:** On a real month the raw readings flip by 20 or more points a day, so a ridge through them is a comb that reads as a chart, and the one distinctive shape on a screen has to read as ground. A fixed ground and a pinned capsule keep the page from growing when a day has workouts; the old layout pushed the capsule off the pane. Monotone cubics (the first build) were swapped for Catmull-Rom because the Gaussian already removes the spikes a monotone curve exists to tame.
+
+**Status:** active
+
+**References:** `docs/design/coach-design-system.md`, `apps/ios/Sources/Shared/LandformShape.swift`, `apps/ios/Sources/Dashboard/TodayScreen.swift`, PR #723

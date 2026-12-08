@@ -72,6 +72,7 @@ struct Landform: View {
     var trailingEdge: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var drawn = false
 
     var body: some View {
@@ -92,7 +93,7 @@ struct Landform: View {
                     // Where the line crosses the fill it is drawn darker.
                     line.stroke(fill.ruleColor, style: dots).clipShape(area)
                     if let averageLabel {
-                        label(averageLabel, color: Theme.Palette.ink2, trailing: false, top: y - 22, in: shape)
+                        averageLabelView(averageLabel, lineY: y, area: area, in: shape)
                     }
                 }
                 Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
@@ -129,6 +130,50 @@ struct Landform: View {
             .padding(.leading, trailing ? 0 : leadingEdge)
             .padding(.trailing, trailing ? shape.layout.size.width - trailingEdge : 0)
             .offset(y: top)
+    }
+
+    /// "Average 57" above the dotted line, colored for what is under it: `ink2`
+    /// over the canvas, the fill's label color over the fill. Where the ridge
+    /// runs through the label's usual place it moves to the nearest span that
+    /// is clear; when there is none it is drawn twice, each half clipped to
+    /// its side of the ridge.
+    private func averageLabelView(_ text: String, lineY: CGFloat, area: Path, in shape: LandformShape) -> some View {
+        let font = UIFont.systemFont(ofSize: Theme.TypeRole.chartLabel.scaledSize(dynamicTypeSize), weight: .medium)
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let height = ceil(font.lineHeight)
+        let top = lineY - 22
+        let placement = shape.averageLabelPlacement(width: width, top: top, height: height,
+                                                    leading: leadingEdge, trailing: trailingEdge)
+        return ZStack(alignment: .topLeading) {
+            switch placement.overlap {
+            case .clear:
+                placedLabel(text, color: Theme.Palette.ink2, at: placement.x, top: top, frame: shape.layout.size)
+            case .onFill:
+                placedLabel(text, color: fill.labelColor, at: placement.x, top: top, frame: shape.layout.size)
+            case .straddling:
+                placedLabel(text, color: Theme.Palette.ink2, at: placement.x, top: top, frame: shape.layout.size)
+                    .mask {
+                        Rectangle().fill(Color.black)
+                            .overlay { area.fill(Color.black).blendMode(.destinationOut) }
+                            .compositingGroup()
+                    }
+                placedLabel(text, color: fill.labelColor, at: placement.x, top: top, frame: shape.layout.size)
+                    .mask { area.fill(Color.black) }
+            }
+        }
+        .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
+    }
+
+    /// The label at (`x`, `top`) inside a frame the size of the whole landform,
+    /// so a mask made from the landform's own path lines up with it.
+    private func placedLabel(_ text: String, color: Color, at x: CGFloat, top: CGFloat, frame: CGSize) -> some View {
+        Text(text)
+            .typeRole(.chartLabel)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
+            .offset(x: x, y: top)
+            .frame(width: frame.width, height: frame.height, alignment: .topLeading)
     }
 
     private var accessibilitySummary: String {

@@ -49,8 +49,9 @@ struct PaneGeometry: Equatable, Sendable {
     static let assumedBand: CGFloat = 40
     /// The primary capsule sits this far above the pane bottom.
     static let capsuleBottomInset: CGFloat = 32
-    /// Portrait: space kept clear under the rows for the 166 pt ridge and its labels.
-    static let portraitGroundReserve: CGFloat = 190
+    /// The capsule (50), 14 pt, and its one link line (18): the slot every
+    /// page reserves, so the capsule sits at the same height with or without a link.
+    static let actionsHeight: CGFloat = 82
 
     /// Resolves the pose and text edges for a container.
     /// - Parameters:

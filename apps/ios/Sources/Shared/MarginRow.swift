@@ -16,7 +16,7 @@ import SwiftUI
 /// - `emphasized` sets the label bold to mark a hard session (strain 10 and up).
 struct MarginRow: View {
     enum Figure: Equatable {
-        /// A measurement with an optional unit in `ink2` at 15 pt ("5.6 h").
+        /// A measurement with an optional unit in `ink2` at 15 pt ("6.1 h").
         case value(String, unit: String? = nil)
         /// A date such as "Dec 3".
         case date(String)
@@ -84,7 +84,8 @@ struct MarginRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(figure.text)
                 .typeRole(.rowFigure)
-                .foregroundStyle(Theme.Palette.ink)
+                // A missing figure is a quiet dash, not a heavy mark.
+                .foregroundStyle(figure.text == "—" ? Theme.Palette.ink3 : Theme.Palette.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             if let unit = figure.unit {

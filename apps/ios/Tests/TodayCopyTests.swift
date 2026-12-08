@@ -22,13 +22,13 @@ final class TodayCopyTests: XCTestCase {
     /// A moderate morning with everything known; tests change one thing at a time.
     private func facts(_ edit: (inout TodayFacts) -> Void = { _ in }) -> TodayFacts {
         var f = TodayFacts(
-            score: 45, scoreDate: date("2026-12-07"), isFallback: false, recoveryAverage: 57,
-            sleepHours: 5.6, sleepNeedHours: 10.8,
-            hrv: 37, hrvChange: -1, hrvAverage: 38, rhr: 63, rhrChange: 1, rhrAverage: 63,
-            strain: 20.5, strainDay: date("2026-12-06"), hardest: .since(date("2026-02-21")), hasBrief: true,
-            stepsToday: 676, stepsYesterday: 5013,
+            score: 52, scoreDate: date("2026-12-07"), isFallback: false, recoveryAverage: 61,
+            sleepHours: 6.1, sleepNeedHours: 8.4,
+            hrv: 41, hrvChange: -1, hrvAverage: 43, rhr: 58, rhrChange: 1, rhrAverage: 59,
+            strain: 17.2, strainDay: date("2026-12-06"), hardest: .since(date("2026-03-09")), hasBrief: true,
+            stepsToday: 812, stepsYesterday: 6240,
             yesterdayWorkouts: [.init(sport: "soccer", distanceM: nil, durationSec: 3600),
-                                .init(sport: "running", distanceM: 10_060, durationSec: 3000)],
+                                .init(sport: "running", distanceM: 6_840, durationSec: 3000)],
             yesterday: date("2026-12-06"))
         edit(&f)
         return f
@@ -38,10 +38,10 @@ final class TodayCopyTests: XCTestCase {
 
     func testModerateHeroNamesTheStateAndWhatDroveIt() {
         let hero = TodayCopy.hero(facts(), context: ctx)
-        XCTAssertEqual(hero.figure, "45")
+        XCTAssertEqual(hero.figure, "52")
         XCTAssertEqual(hero.lead, "Moderate recovery.")
-        XCTAssertEqual(hero.rest, "Soccer and a 6.25-mile run on Sunday, then 5.6 hours of sleep.")
-        XCTAssertEqual(hero.quiet, "12 below your 30-day average.")
+        XCTAssertEqual(hero.rest, "Soccer and a 4.25-mile run on Sunday, then 6.1 hours of sleep.")
+        XCTAssertEqual(hero.quiet, "9 below your 30-day average.")
         XCTAssertTrue(hero.hasReading)
     }
 
@@ -56,7 +56,7 @@ final class TodayCopyTests: XCTestCase {
         XCTAssertEqual(TodayCopy.comparison(score: 92, average: 56, context: ctx), "36 above your 30-day average.")
         XCTAssertEqual(TodayCopy.comparison(score: 30, average: 60, context: ctx), "30 below your 30-day average.")
         XCTAssertEqual(TodayCopy.comparison(score: 57.4, average: 56.6, context: ctx), "In line with your 30-day average.")
-        XCTAssertNil(TodayCopy.comparison(score: 45, average: nil, context: ctx), "no baseline, no comparison")
+        XCTAssertNil(TodayCopy.comparison(score: 52, average: nil, context: ctx), "no baseline, no comparison")
     }
 
     func testNoReadingYetSaysSoAndShowsNoPercentSign() {
@@ -69,18 +69,18 @@ final class TodayCopyTests: XCTestCase {
 
     func testFallbackLabelsTheLatestDayByName() {
         let hero = TodayCopy.hero(facts { $0.isFallback = true; $0.scoreDate = date("2026-12-06") }, context: ctx)
-        XCTAssertEqual(hero.lead, "Today's reading hasn't arrived.")
-        XCTAssertEqual(hero.rest, "This is Sunday's: moderate recovery.")
+        XCTAssertEqual(hero.lead, "Today’s reading hasn’t arrived.")
+        XCTAssertEqual(hero.rest, "This is Sunday’s: moderate recovery.")
         XCTAssertEqual(TodayCopy.landformEnd(facts { $0.isFallback = true; $0.scoreDate = date("2026-12-06") }, context: ctx), "Sunday")
         XCTAssertEqual(TodayCopy.landformEnd(facts(), context: ctx), "Today")
     }
 
     func testDriversCoverMissingSleepAndNoWorkouts() {
         XCTAssertEqual(TodayCopy.drivers(facts { $0.sleepHours = nil }, context: ctx),
-                       "Soccer and a 6.25-mile run on Sunday.")
+                       "Soccer and a 4.25-mile run on Sunday.")
         XCTAssertEqual(TodayCopy.drivers(facts { $0.yesterdayWorkouts = [] }, context: ctx),
-                       "No workouts on Sunday, then 5.6 hours of sleep.")
-        XCTAssertEqual(TodayCopy.drivers(facts { $0.yesterdayWorkouts = nil }, context: ctx), "5.6 hours of sleep.")
+                       "No workouts on Sunday, then 6.1 hours of sleep.")
+        XCTAssertEqual(TodayCopy.drivers(facts { $0.yesterdayWorkouts = nil }, context: ctx), "6.1 hours of sleep.")
         XCTAssertNil(TodayCopy.drivers(facts { $0.yesterdayWorkouts = nil; $0.sleepHours = nil }, context: ctx),
                      "nothing known, nothing claimed")
     }
@@ -107,16 +107,16 @@ final class TodayCopyTests: XCTestCase {
     func testHoursTextIsSingularForOne() {
         XCTAssertEqual(TodayCopy.hoursText(1, context: ctx), "1 hour")
         XCTAssertEqual(TodayCopy.hoursText(7.04, context: ctx), "7 hours")
-        XCTAssertEqual(TodayCopy.hoursText(5.55, context: ctx), "5.6 hours")
+        XCTAssertEqual(TodayCopy.hoursText(6.06, context: ctx), "6.1 hours")
     }
 
     // MARK: Rows
 
     func testSleepRowAgainstNeed() {
         let row = TodayCopy.sleepRow(facts(), context: ctx)
-        XCTAssertEqual(row.figure, .value("5.6", unit: "h"))
+        XCTAssertEqual(row.figure, .value("6.1", unit: "h"))
         XCTAssertEqual(row.label, "Sleep")
-        XCTAssertEqual(row.note, "Against a need of 10.8 h")
+        XCTAssertEqual(row.note, "Against a need of 8.4 h")
     }
 
     func testSleepRowWithoutNeedOrWithoutSleep() {
@@ -127,18 +127,18 @@ final class TodayCopyTests: XCTestCase {
     }
 
     func testVitalRowsSayChangeAndAverage() {
-        XCTAssertEqual(TodayCopy.hrvRow(facts(), context: ctx).note, "Down 1. Your average is 38.")
-        XCTAssertEqual(TodayCopy.rhrRow(facts(), context: ctx).note, "Up 1. Your average is 63.")
-        XCTAssertEqual(TodayCopy.hrvRow(facts(), context: ctx).figure, .value("37", unit: "ms"))
-        XCTAssertEqual(TodayCopy.rhrRow(facts(), context: ctx).figure, .value("63", unit: "bpm"))
+        XCTAssertEqual(TodayCopy.hrvRow(facts(), context: ctx).note, "Down 1. Your average is 43.")
+        XCTAssertEqual(TodayCopy.rhrRow(facts(), context: ctx).note, "Up 1. Your average is 59.")
+        XCTAssertEqual(TodayCopy.hrvRow(facts(), context: ctx).figure, .value("41", unit: "ms"))
+        XCTAssertEqual(TodayCopy.rhrRow(facts(), context: ctx).figure, .value("58", unit: "bpm"))
     }
 
     func testVitalRowsOmitWhatIsNotKnown() {
-        XCTAssertEqual(TodayCopy.hrvRow(facts { $0.hrvChange = nil }, context: ctx).note, "Your average is 38.")
+        XCTAssertEqual(TodayCopy.hrvRow(facts { $0.hrvChange = nil }, context: ctx).note, "Your average is 43.")
         XCTAssertEqual(TodayCopy.hrvRow(facts { $0.hrvAverage = nil }, context: ctx).note, "Down 1.")
         XCTAssertNil(TodayCopy.hrvRow(facts { $0.hrvChange = nil; $0.hrvAverage = nil }, context: ctx).note)
-        XCTAssertEqual(TodayCopy.hrvRow(facts { $0.hrvChange = 0 }, context: ctx).note, "Same as yesterday. Your average is 38.")
-        XCTAssertEqual(TodayCopy.hrvRow(facts { $0.hrvChange = 0.3 }, context: ctx).note, "Barely changed. Your average is 38.")
+        XCTAssertEqual(TodayCopy.hrvRow(facts { $0.hrvChange = 0 }, context: ctx).note, "Same as yesterday. Your average is 43.")
+        XCTAssertEqual(TodayCopy.hrvRow(facts { $0.hrvChange = 0.3 }, context: ctx).note, "Barely changed. Your average is 43.")
         let none = TodayCopy.hrvRow(facts { $0.hrv = nil }, context: ctx)
         XCTAssertEqual(none.figure, .value("—"))
         XCTAssertEqual(none.note, "No reading yet")
@@ -147,9 +147,9 @@ final class TodayCopyTests: XCTestCase {
     func testStrainRowNamesYesterdayAndTheHardestDaySince() {
         let now = date("2026-12-07")
         let row = TodayCopy.strainRow(facts(), now: now, context: ctx)
-        XCTAssertEqual(row.figure, .value("20.5"))
+        XCTAssertEqual(row.figure, .value("17.2"))
         XCTAssertEqual(row.label, "Strain on Sunday")
-        XCTAssertEqual(row.note, "Hardest day since Feb 21")
+        XCTAssertEqual(row.note, "Hardest day since Mar 9")
     }
 
     func testHardestNoteNeedsAGapOrARecord() {
@@ -160,8 +160,8 @@ final class TodayCopyTests: XCTestCase {
                        "Hardest day since Nov 22")
         XCTAssertEqual(TodayCopy.strainRow(facts { $0.hardest = .record }, now: now, context: ctx).note, "Hardest day on record")
         XCTAssertNil(TodayCopy.strainRow(facts { $0.hardest = .unknown }, now: now, context: ctx).note)
-        XCTAssertEqual(TodayCopy.strainRow(facts { $0.hardest = .since(date("2025-02-21")) }, now: now, context: ctx).note,
-                       "Hardest day since Feb 21, 2025")
+        XCTAssertEqual(TodayCopy.strainRow(facts { $0.hardest = .since(date("2025-03-09")) }, now: now, context: ctx).note,
+                       "Hardest day since Mar 9, 2025")
     }
 
     func testStrainRowWhenNotRecordedOrOnAnOlderServer() {
@@ -175,9 +175,9 @@ final class TodayCopyTests: XCTestCase {
 
     func testStepsRowSoFarWithYesterday() {
         let row = TodayCopy.stepsRow(facts(), context: ctx)
-        XCTAssertEqual(row.figure, .value("676"))
+        XCTAssertEqual(row.figure, .value("812"))
         XCTAssertEqual(row.label, "Steps so far today")
-        XCTAssertEqual(row.note, "5,013 yesterday")
+        XCTAssertEqual(row.note, "6,240 yesterday")
         let none = TodayCopy.stepsRow(facts { $0.stepsToday = nil; $0.stepsYesterday = nil }, context: ctx)
         XCTAssertEqual(none.figure, .value("—"), "no steps yet is not zero steps")
         XCTAssertNil(none.note)
@@ -204,7 +204,7 @@ final class TodayCopyTests: XCTestCase {
     // MARK: Landform labels
 
     func testLandformLabels() {
-        XCTAssertEqual(TodayCopy.averageLabel(57.2, context: ctx), "Average 57")
+        XCTAssertEqual(TodayCopy.averageLabel(61.2, context: ctx), "Average 61")
         XCTAssertNil(TodayCopy.averageLabel(nil, context: ctx))
         XCTAssertEqual(TodayCopy.landformStart(now: date("2026-12-07"), context: ctx), "Nov 8")
     }
@@ -214,38 +214,38 @@ final class TodayCopyTests: XCTestCase {
     func testFactsFromAServerWithoutTheBriefStillWork() throws {
         let json = """
         {"data_date":"2026-12-07","is_fallback":false,
-         "recovery_hero":{"score":45,"hrv_ms":37,"rhr_bpm":63,"updated_at":null},
-         "kpi":[{"key":"sleep","label":"Sleep","value":5.6,"unit":"h","precision":1,"delta":null,"href":"/sleep","color_hex":"#000000"},
-                {"key":"hrv","label":"HRV","value":37,"unit":"ms","precision":0,"delta":{"label":"↓ 1 ms vs yesterday","dir":"down"},"href":"/recovery","color_hex":"#000000"}],
+         "recovery_hero":{"score":52,"hrv_ms":41,"rhr_bpm":58,"updated_at":null},
+         "kpi":[{"key":"sleep","label":"Sleep","value":6.1,"unit":"h","precision":1,"delta":null,"href":"/sleep","color_hex":"#000000"},
+                {"key":"hrv","label":"HRV","value":41,"unit":"ms","precision":0,"delta":{"label":"↓ 1 ms vs yesterday","dir":"down"},"href":"/recovery","color_hex":"#000000"}],
          "prs":{},"recovery_trend":[]}
         """
         let payload = try JSONDecoder().decode(DashboardPayload.self, from: Data(json.utf8))
         XCTAssertNil(payload.brief)
         let f = TodayFacts(payload: payload, now: date("2026-12-07"), calendar: ctx.calendar)
         XCTAssertFalse(f.hasBrief)
-        XCTAssertEqual(f.sleepHours, 5.6)
+        XCTAssertEqual(f.sleepHours, 6.1)
         XCTAssertEqual(f.hrvChange, -1)
         XCTAssertNil(f.yesterdayWorkouts)
-        XCTAssertEqual(TodayCopy.hero(f, context: ctx).rest, "5.6 hours of sleep.")
+        XCTAssertEqual(TodayCopy.hero(f, context: ctx).rest, "6.1 hours of sleep.")
     }
 
     func testFactsFromTheBrief() throws {
         let json = """
         {"data_date":"2026-12-07","is_fallback":false,
-         "recovery_hero":{"score":45,"hrv_ms":37,"rhr_bpm":63,"updated_at":null},
+         "recovery_hero":{"score":52,"hrv_ms":41,"rhr_bpm":58,"updated_at":null},
          "kpi":[],"prs":{},"recovery_trend":[],
-         "brief":{"sleep_need_hours":10.8,"hrv_avg_30d":38.2,"rhr_avg_30d":62.6,"steps_today":676,
-                  "yesterday":{"date":"2026-12-06","strain":20.5,"hardest_since":"2026-02-21","hardest_on_record":false,
-                               "steps":5013,"workouts":[{"sport":"soccer","distance_m":null,"duration_sec":3600}]}}}
+         "brief":{"sleep_need_hours":8.4,"hrv_avg_30d":43.2,"rhr_avg_30d":59.2,"steps_today":812,
+                  "yesterday":{"date":"2026-12-06","strain":17.2,"hardest_since":"2026-03-09","hardest_on_record":false,
+                               "steps":6240,"workouts":[{"sport":"soccer","distance_m":null,"duration_sec":3600}]}}}
         """
         let payload = try JSONDecoder().decode(DashboardPayload.self, from: Data(json.utf8))
         let f = TodayFacts(payload: payload, now: date("2026-12-07"), calendar: ctx.calendar)
         XCTAssertTrue(f.hasBrief)
-        XCTAssertEqual(f.sleepNeedHours, 10.8)
-        XCTAssertEqual(f.hrvAverage, 38.2)
-        XCTAssertEqual(f.strain, 20.5)
-        XCTAssertEqual(f.stepsYesterday, 5013)
-        XCTAssertEqual(f.hardest, .since(date("2026-02-21")))
+        XCTAssertEqual(f.sleepNeedHours, 8.4)
+        XCTAssertEqual(f.hrvAverage, 43.2)
+        XCTAssertEqual(f.strain, 17.2)
+        XCTAssertEqual(f.stepsYesterday, 6240)
+        XCTAssertEqual(f.hardest, .since(date("2026-03-09")))
         XCTAssertEqual(f.yesterdayWorkouts?.count, 1)
     }
 
@@ -266,7 +266,7 @@ final class TodayCopyTests: XCTestCase {
         XCTAssertEqual(DashboardView.analysisTitle(.init(text: "x", createdAt: "2026-12-03T09:00:00Z", isStale: false),
                                                     calendar: utc, locale: Locale(identifier: "en_US")), "Last analysis, Dec 3")
         let now = ISO8601DateFormatter().string(from: Date())
-        XCTAssertEqual(DashboardView.analysisTitle(.init(text: "x", createdAt: now, isStale: false)), "Today's analysis")
+        XCTAssertEqual(DashboardView.analysisTitle(.init(text: "x", createdAt: now, isStale: false)), "Today’s analysis")
     }
 }
 
