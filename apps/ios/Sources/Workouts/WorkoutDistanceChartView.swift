@@ -21,7 +21,6 @@ struct WorkoutDistanceChartView: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             Text("DISTANCE PER WORKOUT")
                 .font(Theme.FontStyle.sans(10, weight: .semibold))
-                .tracking(0.7)
                 .foregroundStyle(Theme.Palette.fg2)
             if plotRows.isEmpty {
                 VStack(spacing: 8) {

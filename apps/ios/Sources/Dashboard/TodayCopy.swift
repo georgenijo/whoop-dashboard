@@ -1,0 +1,376 @@
+import Foundation
+
+/// Where the figures and sentences on Today come from. Pure: it takes plain
+/// values and returns strings, so every state of the screen is testable. The
+/// rule for every sentence is that it is true of the data it was built from:
+/// a missing value is said to be missing, never shown as zero.
+struct TodayFacts: Equatable {
+    /// The recovery reading on show: today's, or the latest day's when today's hasn't arrived.
+    var score: Double?
+    /// The day that reading belongs to.
+    var scoreDate: Date?
+    /// True when `score` is not today's.
+    var isFallback = false
+    /// Mean recovery over the last 30 days; nil with fewer than 7 readings.
+    var recoveryAverage: Double?
+
+    var sleepHours: Double?
+    var sleepNeedHours: Double?
+
+    var hrv: Double?
+    /// Change since yesterday, nil unless the comparison really is with yesterday.
+    var hrvChange: Double?
+    var hrvAverage: Double?
+
+    var rhr: Double?
+    var rhrChange: Double?
+    var rhrAverage: Double?
+
+    var strain: Double?
+    /// The day `strain` belongs to (yesterday).
+    var strainDay: Date?
+    var hardest: Hardest = .unknown
+    /// Whether the server sent the extended figures (`brief`). Without them
+    /// the rows fall back to the older KPI tiles.
+    var hasBrief = false
+
+    var stepsToday: Double?
+    var stepsYesterday: Double?
+
+    /// Yesterday's workouts; nil when unknown (an older server).
+    var yesterdayWorkouts: [Workout]?
+    var yesterday: Date?
+
+    enum Hardest: Equatable {
+        case unknown
+        /// The last earlier day at least as hard.
+        case since(Date)
+        /// Harder than every earlier day, with enough history to say so.
+        case record
+    }
+
+    struct Workout: Equatable {
+        var sport: String?
+        var distanceM: Double?
+        var durationSec: Double?
+    }
+}
+
+/// How numbers and dates are written: locale, calendar and unit system, kept
+/// out of the copy rules so tests can pin them.
+struct TodayCopyContext {
+    var locale: Locale = .current
+    var calendar: Calendar = .current
+    /// Distances in miles rather than kilometres.
+    var usesMiles: Bool { locale.measurementSystem == .us }
+
+    static let current = TodayCopyContext()
+
+    func weekday(_ date: Date) -> String { format(date, "EEEE") }
+    func monthDay(_ date: Date) -> String { format(date, "MMM d") }
+    func monthDayYear(_ date: Date) -> String { format(date, "MMM d, yyyy") }
+
+    private func format(_ date: Date, _ pattern: String) -> String {
+        let f = DateFormatter()
+        f.locale = locale
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.setLocalizedDateFormatFromTemplate(pattern)
+        return f.string(from: date)
+    }
+
+    func number(_ value: Double, fractionDigits: ClosedRange<Int> = 0...0) -> String {
+        value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
+    }
+}
+
+enum TodayCopy {
+    /// The hero: figure, caption and the quiet comparison line.
+    struct Hero: Equatable {
+        /// "45", or "—" when there is no reading.
+        var figure: String
+        /// The first clause, set semibold: the state.
+        var lead: String
+        /// What follows on the same paragraph (what drove it), if anything.
+        var rest: String?
+        /// The quiet second line, set in `ink2`.
+        var quiet: String?
+        /// Whether a reading is on show (the "%" sign and landform need one).
+        var hasReading: Bool
+    }
+
+    /// A figure row.
+    struct Row: Equatable, Identifiable {
+        var id: String
+        var figure: MarginRow.Figure
+        var label: String
+        var note: String?
+    }
+
+    // MARK: Hero
+
+    static func hero(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Hero {
+        guard let score = facts.score else {
+            return Hero(figure: "—", lead: "No reading yet.",
+                        rest: "Recovery appears once Whoop has scored a night of sleep.",
+                        quiet: nil, hasReading: false)
+        }
+        let band = RecoveryZone(score: score).bandName
+        let figure = context.number(score.rounded())
+        let quiet = comparison(score: score, average: facts.recoveryAverage, context: context)
+        if facts.isFallback {
+            let whose = facts.scoreDate.map { "\(context.weekday($0))'s" } ?? "the latest day's"
+            return Hero(figure: figure, lead: "Today's reading hasn't arrived.",
+                        rest: "This is \(whose): \(band.lowercased()) recovery.",
+                        quiet: quiet, hasReading: true)
+        }
+        return Hero(figure: figure, lead: "\(band) recovery.", rest: drivers(facts, context: context),
+                    quiet: quiet, hasReading: true)
+    }
+
+    /// "12 below your 30-day average." Nil without a baseline to compare with.
+    static func comparison(score: Double, average: Double?, context: TodayCopyContext = .current) -> String? {
+        guard let average else { return nil }
+        let diff = Int(score.rounded() - average.rounded())
+        if diff == 0 { return "In line with your 30-day average." }
+        return "\(context.number(Double(abs(diff)))) \(diff > 0 ? "above" : "below") your 30-day average."
+    }
+
+    /// What drove the reading: yesterday's workouts, then the night's sleep.
+    /// Nil when neither is known.
+    static func drivers(_ facts: TodayFacts, context: TodayCopyContext = .current) -> String? {
+        let day = facts.yesterday.map(context.weekday) ?? "yesterday"
+        var workouts: String?
+        if let sessions = facts.yesterdayWorkouts {
+            workouts = sessions.isEmpty ? "No workouts on \(day)" : "\(workoutPhrase(sessions, context: context)) on \(day)"
+        }
+        let sleep = facts.sleepHours.map { "\(hoursText($0, context: context)) of sleep" }
+        switch (workouts, sleep) {
+        case let (w?, s?): return "\(w), then \(s)."
+        case let (w?, nil): return "\(w)."
+        case let (nil, s?): return "\(s.prefix(1).uppercased() + s.dropFirst())."
+        case (nil, nil): return nil
+        }
+    }
+
+    /// "Soccer and a 6.25-mile run": sessions by sport, in the order they happened.
+    static func workoutPhrase(_ sessions: [TodayFacts.Workout], context: TodayCopyContext = .current) -> String {
+        var order: [String] = []
+        var grouped: [String: [TodayFacts.Workout]] = [:]
+        for session in sessions {
+            let key = TrendsFormat.sport(session.sport)
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(session)
+        }
+        let phrases = order.map { sport -> String in
+            let group = grouped[sport] ?? []
+            let meters = group.compactMap(\.distanceM).reduce(0, +)
+            let lower = sport.lowercased()
+            if meters > 0 {
+                let distance = distanceText(meters: meters, context: context)
+                let noun = lower.contains("run") ? "run" : lower.contains("walk") ? "walk"
+                    : (lower.contains("cycl") || lower.contains("bik")) ? "ride" : nil
+                if group.count == 1 {
+                    if let noun { return "a \(distance.adjective) \(noun)" }
+                    return "\(sport) for \(distance.phrase)"
+                }
+                let plural = noun.map { "\($0)s" } ?? "\(lower) sessions"
+                return "\(group.count) \(plural), \(distance.phrase)"
+            }
+            return group.count == 1 ? sport : "\(group.count) \(lower) sessions"
+        }
+        let joined: String
+        switch phrases.count {
+        case 0: joined = ""
+        case 1: joined = phrases[0]
+        default: joined = phrases.dropLast().joined(separator: ", ") + " and " + phrases[phrases.count - 1]
+        }
+        return joined.prefix(1).uppercased() + joined.dropFirst()
+    }
+
+    /// 6.25 miles, written as a phrase ("6.25 miles") and as an adjective ("6.25-mile").
+    static func distanceText(meters: Double, context: TodayCopyContext = .current) -> (value: Double, phrase: String, adjective: String) {
+        let value = context.usesMiles ? meters / 1609.344 : meters / 1000
+        let text = context.number(value, fractionDigits: 0...2)
+        let noun = context.usesMiles ? "mile" : "km"
+        let plural = context.usesMiles ? (text == "1" ? "mile" : "miles") : "km"
+        return (value, "\(text) \(plural)", "\(text)-\(noun)")
+    }
+
+    /// "5.6 hours": one decimal at most, "1 hour" for exactly one.
+    static func hoursText(_ hours: Double, context: TodayCopyContext = .current) -> String {
+        let text = context.number(hours, fractionDigits: 0...1)
+        return text == "1" ? "1 hour" : "\(text) hours"
+    }
+
+    // MARK: Overnight rows
+
+    static func sleepRow(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Row {
+        guard let hours = facts.sleepHours else {
+            return Row(id: "sleep", figure: .value("—"), label: "Sleep", note: "Not recorded yet")
+        }
+        let note = facts.sleepNeedHours.map { "Against a need of \(context.number($0, fractionDigits: 1...1)) h" }
+            ?? "Last night"
+        return Row(id: "sleep", figure: .value(context.number(hours, fractionDigits: 1...1), unit: "h"),
+                   label: "Sleep", note: note)
+    }
+
+    static func hrvRow(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Row {
+        vitalRow(id: "hrv", label: "Heart rate variability", unit: "ms", value: facts.hrv,
+                 change: facts.hrvChange, average: facts.hrvAverage, context: context)
+    }
+
+    static func rhrRow(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Row {
+        vitalRow(id: "rhr", label: "Resting heart rate", unit: "bpm", value: facts.rhr,
+                 change: facts.rhrChange, average: facts.rhrAverage, context: context)
+    }
+
+    private static func vitalRow(id: String, label: String, unit: String, value: Double?, change: Double?,
+                                 average: Double?, context: TodayCopyContext) -> Row {
+        guard let value else {
+            return Row(id: id, figure: .value("—"), label: label, note: "No reading yet")
+        }
+        var sentences: [String] = []
+        if let change {
+            let amount = Int(abs(change).rounded())
+            if change == 0 { sentences.append("Same as yesterday.") }
+            else if amount == 0 { sentences.append("Barely changed.") }
+            else { sentences.append("\(change > 0 ? "Up" : "Down") \(context.number(Double(amount))).") }
+        }
+        if let average { sentences.append("Your average is \(context.number(average.rounded())).") }
+        return Row(id: id, figure: .value(context.number(value.rounded()), unit: unit), label: label,
+                   note: sentences.isEmpty ? nil : sentences.joined(separator: " "))
+    }
+
+    // MARK: Day rows
+
+    /// The strain of the day before, with a "Hardest day since …" note when that is true.
+    static func strainRow(_ facts: TodayFacts, now: Date = Date(), context: TodayCopyContext = .current) -> Row {
+        guard facts.hasBrief else {
+            let figure = facts.strain.map { context.number($0, fractionDigits: 1...1) } ?? "—"
+            return Row(id: "strain", figure: .value(figure), label: "Latest strain", note: nil)
+        }
+        let label = facts.strainDay.map { "Strain on \(context.weekday($0))" } ?? "Yesterday's strain"
+        guard let strain = facts.strain else {
+            return Row(id: "strain", figure: .value("—"), label: label, note: "Not recorded")
+        }
+        return Row(id: "strain", figure: .value(context.number(strain, fractionDigits: 1...1)), label: label,
+                   note: hardestNote(facts, now: now, context: context))
+    }
+
+    /// Only a day that stands out earns a note: yesterday's strain must have
+    /// been unmatched for at least two weeks.
+    static func hardestNote(_ facts: TodayFacts, now: Date = Date(), context: TodayCopyContext = .current) -> String? {
+        switch facts.hardest {
+        case .unknown: return nil
+        case .record: return "Hardest day on record"
+        case .since(let date):
+            let days = context.calendar.dateComponents([.day], from: date, to: facts.strainDay ?? now).day ?? 0
+            guard days >= 14 else { return nil }
+            let sameYear = context.calendar.component(.year, from: date) == context.calendar.component(.year, from: now)
+            return "Hardest day since \(sameYear ? context.monthDay(date) : context.monthDayYear(date))"
+        }
+    }
+
+    static func stepsRow(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Row {
+        guard facts.hasBrief else {
+            let figure = facts.stepsToday.map { context.number($0) } ?? "—"
+            return Row(id: "steps", figure: .value(figure), label: "Steps", note: nil)
+        }
+        let figure = facts.stepsToday.map { context.number($0) } ?? "—"
+        let note = facts.stepsYesterday.map { "\(context.number($0)) yesterday" }
+        return Row(id: "steps", figure: .value(figure), label: "Steps so far today", note: note)
+    }
+
+    // MARK: Workout rows
+
+    static func workoutRow(_ workout: StrainPayload.TodayWorkout, context: TodayCopyContext = .current) -> (row: Row, hard: Bool) {
+        var figure: MarginRow.Figure = .value("—")
+        var parts: [String] = []
+        if let time = TrendsFormat.timeOfDay(workout.startTimeIso) { parts.append(time) }
+        if let meters = workout.distanceM, meters > 0 {
+            let distance = distanceText(meters: meters, context: context)
+            figure = .value(context.number(distance.value, fractionDigits: 0...2), unit: context.usesMiles ? "mi" : "km")
+            if let d = workout.durationSec { parts.append(TrendsFormat.hoursMinutes(seconds: d)) }
+        } else if let d = workout.durationSec, d > 0 {
+            let minutes = d / 60
+            figure = minutes < 100
+                ? .value(context.number(minutes.rounded()), unit: "min")
+                : .value(context.number(minutes / 60, fractionDigits: 0...1), unit: "h")
+        }
+        if let hr = workout.avgHr { parts.append("\(context.number(hr.rounded())) bpm") }
+        let row = Row(id: workout.id, figure: figure, label: TrendsFormat.sport(workout.sport),
+                      note: parts.isEmpty ? nil : parts.joined(separator: " · "))
+        return (row, (workout.strain ?? 0) >= 10)
+    }
+
+    // MARK: Landform labels
+
+    static func averageLabel(_ average: Double?, context: TodayCopyContext = .current) -> String? {
+        average.map { "Average \(context.number($0.rounded()))" }
+    }
+
+    /// "Nov 8": the first day of the 30-day window ending `now`.
+    static func landformStart(now: Date, context: TodayCopyContext = .current) -> String {
+        let start = context.calendar.date(byAdding: .day, value: -29, to: now) ?? now
+        return context.monthDay(start)
+    }
+
+    /// "Today", or the weekday of the latest reading when today's hasn't arrived.
+    static func landformEnd(_ facts: TodayFacts, context: TodayCopyContext = .current) -> String {
+        guard facts.isFallback, let date = facts.scoreDate else { return "Today" }
+        return context.weekday(date)
+    }
+}
+
+extension TodayFacts {
+    /// Builds the facts from the dashboard payload.
+    /// A `yyyy-MM-dd` day key as midnight in the calendar's own zone, so the
+    /// day reads the same in every formatter that shares that calendar.
+    private static func day(_ key: String, calendar: Calendar) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = calendar.timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: key)
+    }
+
+    init(payload: DashboardPayload, now: Date = Date(), calendar: Calendar = .current) {
+        func tile(_ key: KPITile.Key) -> KPITile? { payload.kpi.first { $0.key == key } }
+        /// A change only when the server compared with yesterday.
+        func change(_ tile: KPITile?) -> Double? {
+            guard let delta = tile?.delta, KPIDeltaText(delta).context == "vs yesterday" else { return nil }
+            return TodayFormat.signedAmount(of: delta.label)
+        }
+        score = payload.recoveryHero.score
+        scoreDate = payload.dataDate.flatMap { Self.day($0, calendar: calendar) }
+        isFallback = payload.isFallback
+        recoveryAverage = RecoveryHeroView.thirtyDayAverage(payload.recoveryTrend, now: now, calendar: calendar)
+        sleepHours = tile(.sleep)?.value
+        hrv = payload.recoveryHero.hrvMs
+        hrvChange = change(tile(.hrv))
+        rhr = payload.recoveryHero.rhrBpm
+        rhrChange = change(tile(.rhr))
+        strain = tile(.strain)?.value
+        stepsToday = tile(.steps)?.value
+
+        guard let brief = payload.brief else { return }
+        hasBrief = true
+        sleepNeedHours = brief.sleepNeedHours
+        hrvAverage = brief.hrvAvg30d
+        rhrAverage = brief.rhrAvg30d
+        stepsToday = brief.stepsToday
+        if let y = brief.yesterday {
+            yesterday = Self.day(y.date, calendar: calendar)
+            strainDay = yesterday
+            strain = y.strain
+            stepsYesterday = y.steps
+            yesterdayWorkouts = y.workouts.map { Workout(sport: $0.sport, distanceM: $0.distanceM, durationSec: $0.durationSec) }
+            if y.hardestOnRecord { hardest = .record }
+            else if let since = y.hardestSince.flatMap { Self.day($0, calendar: calendar) } { hardest = .since(since) }
+        } else {
+            strain = nil
+        }
+    }
+}

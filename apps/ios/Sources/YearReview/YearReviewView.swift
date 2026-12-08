@@ -276,7 +276,6 @@ private struct YearHeaderCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("YEAR IN REVIEW")
                 .font(Theme.FontStyle.mono(11, weight: .medium))
-                .tracking(1)
                 .foregroundStyle(Theme.Palette.fg3)
             Text(String(review.year))
                 .font(Theme.FontStyle.display(40))

@@ -163,7 +163,6 @@ private struct StaleBadge: View {
     var body: some View {
         Text("STALE")
             .font(Theme.FontStyle.sans(11, weight: .semibold))
-            .tracking(0.4)
             .foregroundStyle(Theme.Palette.warning)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)

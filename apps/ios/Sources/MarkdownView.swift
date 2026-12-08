@@ -243,9 +243,8 @@ private struct MarkdownTableView: View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 0) {
             GridRow {
                 ForEach(Array(header.enumerated()), id: \.offset) { index, cell in
-                    Text(MarkdownView.plain(cell).uppercased())
+                    Text(MarkdownView.plain(cell))
                         .font(Theme.FontStyle.sans(11, weight: .semibold))
-                        .tracking(0.4)
                         .foregroundStyle(Theme.Palette.fg3)
                         .gridColumnAlignment(index == 0 ? .leading : .trailing)
                 }

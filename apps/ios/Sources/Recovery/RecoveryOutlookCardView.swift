@@ -108,9 +108,8 @@ private struct ReadyBody: View {
     }
 
     private func confidenceChip(_ band: RecoveryOutlook.Band) -> some View {
-        Text(RecoveryOutlookFormat.confidence(band).uppercased())
+        Text(RecoveryOutlookFormat.confidence(band))
             .font(Theme.FontStyle.mono(10.5, weight: .medium))
-            .tracking(0.6)
             .foregroundStyle(Theme.Palette.fg2)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
@@ -119,9 +118,8 @@ private struct ReadyBody: View {
     }
 
     private func sectionLabel(_ text: String) -> some View {
-        Text(text.uppercased())
+        Text(text)
             .font(Theme.FontStyle.mono(10.5))
-            .tracking(0.6)
             .foregroundStyle(Theme.Palette.fg3)
             .padding(.horizontal, Theme.Spacing.md)
             .padding(.top, Theme.Spacing.sm)

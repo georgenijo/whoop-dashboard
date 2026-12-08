@@ -343,7 +343,6 @@ private struct StatCell: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
                 .font(Theme.FontStyle.sans(9, weight: .semibold))
-                .tracking(0.5)
                 .foregroundStyle(Theme.Palette.fg3)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
@@ -491,7 +490,6 @@ private struct HRCurveSection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("HEART RATE")
                         .font(Theme.FontStyle.sans(10, weight: .semibold))
-                        .tracking(0.7)
                         .foregroundStyle(Theme.Palette.fg2)
                     Text("\(plot.sampleCount) points")
                         .font(Theme.FontStyle.mono(10))
@@ -592,7 +590,6 @@ private struct HRCurveSection: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             Text("HEART RATE")
                 .font(Theme.FontStyle.sans(10, weight: .semibold))
-                .tracking(0.7)
                 .foregroundStyle(Theme.Palette.fg2)
             VStack(spacing: 8) {
                 Image(systemName: "waveform.path.ecg")
@@ -687,7 +684,6 @@ private struct ZonesSection: View {
             HStack {
                 Text("HR ZONES")
                     .font(Theme.FontStyle.sans(10, weight: .semibold))
-                    .tracking(0.7)
                     .foregroundStyle(Theme.Palette.fg2)
                 Spacer()
                 if let mh = effectiveMaxHr(workout) {
@@ -798,7 +794,6 @@ private struct EffortSection: View {
                 HStack {
                     Text("EFFORT & RECOVERY")
                         .font(Theme.FontStyle.sans(10, weight: .semibold))
-                        .tracking(0.7)
                         .foregroundStyle(Theme.Palette.fg2)
                     Spacer()
                     HStack(spacing: 4) {
@@ -813,7 +808,6 @@ private struct EffortSection: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(cell.label)
                                 .font(Theme.FontStyle.sans(9, weight: .semibold))
-                                .tracking(0.4)
                                 .foregroundStyle(Theme.Palette.fg3)
                             Text(cell.value)
                                 .font(Theme.FontStyle.display(18, weight: .medium))

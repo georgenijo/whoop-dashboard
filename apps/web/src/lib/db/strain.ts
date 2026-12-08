@@ -26,6 +26,30 @@ export function getPreviousCycle(userId: number): CycleRow | null {
   return row ?? null;
 }
 
+export type HardestDaySince = {
+  /** The most recent earlier day that was at least as hard; null when none was. */
+  since: string | null;
+  /** Earlier days with a recorded strain, so "hardest on record" can be told from "no history". */
+  priorDays: number;
+};
+
+/**
+ * How long ago a day of `strain` on `date` was last matched or beaten, looking
+ * only at earlier days. Pure SQL so it needs no full-history fetch.
+ */
+export function getHardestDaySince(userId: number, date: string, strain: number): HardestDaySince {
+  const since = forUser(userId).get<{ date: string }>(
+    "SELECT date FROM cycles WHERE date < ? AND strain >= ? AND user_id = ? ORDER BY date DESC LIMIT 1",
+    date,
+    strain,
+  );
+  const prior = forUser(userId).get<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM cycles WHERE date < ? AND strain IS NOT NULL AND user_id = ?",
+    date,
+  );
+  return { since: since?.date ?? null, priorDays: prior?.n ?? 0 };
+}
+
 export function getStrainTrend(userId: number, days: number): CycleRow[] {
   const limit = safeDays(days);
   const rows = forUser(userId).all<CycleRow>(

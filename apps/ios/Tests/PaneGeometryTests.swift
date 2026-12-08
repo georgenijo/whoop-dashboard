@@ -1,0 +1,94 @@
+import XCTest
+@testable import Coach
+
+final class PaneGeometryTests: XCTestCase {
+    /// The spec's geometry table, measured as `measuresFold()` sees it.
+    private let landscape = PaneGeometry.resolve(size: CGSize(width: 867, height: 670), hinge: 455 ... 495, isRegular: true)
+    private let portrait = PaneGeometry.resolve(size: CGSize(width: 662, height: 941), band: 451 ... 491, isRegular: true)
+    private let folded = PaneGeometry.resolve(size: CGSize(width: 386, height: 667), isRegular: false)
+
+    func testLandscapeTextEdges() {
+        XCTAssertEqual(landscape.pose, .landscape)
+        XCTAssertEqual(landscape.leftPage, 32 ... 431)
+        XCTAssertEqual(landscape.rightPage, 519 ... 843)
+        XCTAssertEqual(landscape.band, 455 ... 495)
+        XCTAssertEqual(landscape.leftWidth, 399)
+        XCTAssertEqual(landscape.rightWidth, 324)
+    }
+
+    func testNothingCrossesTheFoldInLandscape() {
+        let band = landscape.band!
+        XCTAssertLessThan(landscape.leftPage.upperBound, band.lowerBound)
+        XCTAssertGreaterThan(landscape.rightPage!.lowerBound, band.upperBound)
+        XCTAssertEqual(landscape.bleedTrailing, 455, "a landform stops at the fold band")
+        XCTAssertEqual(landscape.leadingEdge, 32)
+        XCTAssertEqual(landscape.trailingEdge, 843)
+    }
+
+    func testPortraitTextEdgesAndColumns() throws {
+        XCTAssertEqual(portrait.pose, .portrait)
+        XCTAssertEqual(portrait.leftPage, 36 ... 626)
+        let columns = try XCTUnwrap(portrait.columns)
+        XCTAssertEqual(columns.leading, 36 ... 319)
+        XCTAssertEqual(columns.trailing, 343 ... 626)
+        XCTAssertEqual(portrait.lowerPageTop, 507, "16 pt under the fold band")
+        XCTAssertEqual(portrait.upperPageBottom, 451)
+        XCTAssertEqual(portrait.bleedTrailing, 662, "no vertical fold: the landform runs the full width")
+    }
+
+    func testFoldedTextEdges() {
+        XCTAssertEqual(folded.pose, .folded)
+        XCTAssertEqual(folded.leftPage, 24 ... 362)
+        XCTAssertNil(folded.rightPage)
+        XCTAssertNil(folded.band)
+        XCTAssertNil(folded.columns)
+    }
+
+    func testPoseFollowsTheFoldTheDisplayReports() {
+        // A vertical fold always means landscape; a horizontal one means portrait.
+        XCTAssertEqual(PaneGeometry.resolve(size: CGSize(width: 662, height: 941), hinge: 300 ... 340, isRegular: true).pose, .landscape)
+        XCTAssertEqual(PaneGeometry.resolve(size: CGSize(width: 867, height: 670), band: 300 ... 340, isRegular: true).pose, .portrait)
+    }
+
+    func testNoFoldReportedFallsBackToAnAssumedBandAtTheCentre() {
+        let wide = PaneGeometry.resolve(size: CGSize(width: 1000, height: 700), isRegular: true)
+        XCTAssertEqual(wide.pose, .landscape)
+        XCTAssertEqual(wide.band, 480 ... 520)
+        XCTAssertEqual(wide.leftPage, 32 ... 456)
+        XCTAssertEqual(wide.rightPage, 544 ... 976)
+        let tall = PaneGeometry.resolve(size: CGSize(width: 700, height: 1000), isRegular: true)
+        XCTAssertEqual(tall.pose, .portrait)
+        XCTAssertEqual(tall.band, 480 ... 520)
+    }
+
+    func testCompactWidthIsAlwaysFolded() {
+        let phone = PaneGeometry.resolve(size: CGSize(width: 402, height: 874), hinge: nil, isRegular: false)
+        XCTAssertEqual(phone.pose, .folded)
+        XCTAssertEqual(phone.leftPage, 24 ... 378)
+        XCTAssertEqual(phone.heroFigureSize, 136, "a tall phone isn't the compact first screen")
+    }
+
+    func testHeroFigureSizesFollowThePose() {
+        XCTAssertEqual(landscape.heroFigureSize, 140)
+        XCTAssertEqual(portrait.heroFigureSize, 168)
+        XCTAssertEqual(folded.heroFigureSize, 108, "the outer display's first screen is compact")
+    }
+
+    func testRowMetricsFollowThePose() {
+        XCTAssertEqual(landscape.figureColumn, 96)
+        XCTAssertEqual(portrait.figureColumn, 92)
+        XCTAssertEqual(folded.figureColumn, 96)
+        XCTAssertEqual(landscape.rowMinHeight, 58)
+        XCTAssertEqual(folded.rowMinHeight, 56)
+        XCTAssertEqual([landscape.titleTop, portrait.titleTop, folded.titleTop], [28, 28, 22])
+    }
+
+    // MARK: Pinning the Coach list to the hinge
+
+    func testCoachListIsPinnedToTheHingeWhenThereIsOne() throws {
+        let layout = try XCTUnwrap(CoachPaneLayout.compute(fold: FoldGeometry(width: 867, hinge: 455 ... 495), regular: true))
+        XCTAssertEqual(layout.minWidth, 495)
+        XCTAssertEqual(layout.idealWidth, 495)
+        XCTAssertEqual(layout.maxWidth, 495, "a flexible range let the sidebar straddle the crease (#626)")
+    }
+}

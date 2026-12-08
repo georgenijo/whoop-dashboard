@@ -75,12 +75,12 @@ final class CoachRefineTests: XCTestCase {
 
     // MARK: Pane layout
 
-    func testListOpensToTheFoldAndCanBeResized() throws {
+    func testListIsPinnedToTheFold() throws {
         let layout = try XCTUnwrap(CoachPaneLayout.compute(
             fold: FoldGeometry(width: 867, hinge: 455 ... 495), regular: true))
         XCTAssertEqual(layout.idealWidth, 495, "the conversation starts where the fold ends")
-        XCTAssertEqual(layout.minWidth, 280)
-        XCTAssertEqual(layout.maxWidth, 567, "the conversation keeps a usable width")
+        XCTAssertEqual(layout.minWidth, 495, "pinned: a flexible range straddled the crease (#626)")
+        XCTAssertEqual(layout.maxWidth, 495)
     }
 
     func testListRowsStopAtTheFoldOnlyWhenThePaneEndsInIt() {

@@ -15,7 +15,6 @@ struct SportFrequencyChartView: View {
     private var title: some View {
         Text("SPORT BREAKDOWN")
             .font(Theme.FontStyle.sans(10, weight: .semibold))
-            .tracking(0.7)
             .foregroundStyle(Theme.Palette.fg2)
     }
 

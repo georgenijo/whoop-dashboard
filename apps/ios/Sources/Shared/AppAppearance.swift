@@ -15,8 +15,10 @@ enum AppAppearance {
         appearance.shadowColor = .clear
 
         let titleColor = UIColor(Theme.Palette.fg0)
-        let largeFont = UIFont(name: Theme.Typeface.sansMedium, size: 32) ?? UIFont.systemFont(ofSize: 32, weight: .medium)
-        let inlineFont = UIFont(name: Theme.Typeface.sansMedium, size: 17) ?? UIFont.systemFont(ofSize: 17, weight: .medium)
+        // Page titles are SF Pro Rounded bold; the inline title is SF Pro.
+        let rounded = UIFont.systemFont(ofSize: 34, weight: .bold).fontDescriptor.withDesign(.rounded)
+        let largeFont = rounded.map { UIFont(descriptor: $0, size: 34) } ?? UIFont.systemFont(ofSize: 34, weight: .bold)
+        let inlineFont = UIFont.systemFont(ofSize: 17, weight: .semibold)
 
         appearance.titleTextAttributes = [
             .foregroundColor: titleColor,
@@ -25,7 +27,6 @@ enum AppAppearance {
         appearance.largeTitleTextAttributes = [
             .foregroundColor: titleColor,
             .font: largeFont,
-            .kern: -0.96,
         ]
 
         UINavigationBar.appearance().standardAppearance = appearance
@@ -35,12 +36,12 @@ enum AppAppearance {
     }
 
     private static func configureTabBar() {
+        // The tab bar and side rail are system chrome: Liquid Glass, no
+        // custom fill or hairline.
         let appearance = UITabBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = UIColor(Theme.Palette.bg0)
-        appearance.shadowColor = UIColor(Theme.Palette.borderSubtle)
+        appearance.configureWithDefaultBackground()
 
-        let labelFont = UIFont(name: Theme.Typeface.sansMedium, size: 10) ?? UIFont.systemFont(ofSize: 10, weight: .medium)
+        let labelFont = UIFont.systemFont(ofSize: 10, weight: .semibold)
         let inactiveColor = UIColor.secondaryLabel
         let activeColor = UIColor(Theme.Palette.accent)
 

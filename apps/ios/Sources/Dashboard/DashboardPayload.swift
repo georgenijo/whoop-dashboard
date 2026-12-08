@@ -14,6 +14,86 @@ struct DashboardPayload: Decodable {
     let recoveryTrend: [TrendPoint]
     /// Workouts on the user's local calendar day. Absent on servers that predate the field.
     var today: Today?
+    /// Figures the redesigned Today shows beside the score. Absent on servers that predate it.
+    var brief: Brief?
+
+    /// Sleep need, 30-day vitals averages, and yesterday's strain, steps and workouts.
+    /// Every field is optional: a missing value means "not known", never zero.
+    struct Brief: Decodable, Equatable {
+        var sleepNeedHours: Double?
+        var hrvAvg30d: Double?
+        var rhrAvg30d: Double?
+        var yesterday: Yesterday?
+        /// Steps counted on the user's current day so far.
+        var stepsToday: Double?
+
+        struct Yesterday: Decodable, Equatable {
+            /// The user's local date (yyyy-MM-dd) before today.
+            var date: String
+            var strain: Double?
+            /// The last earlier day at least as hard. Nil when there was none.
+            var hardestSince: String?
+            /// True only when there is enough history to call yesterday a record.
+            var hardestOnRecord: Bool
+            var steps: Double?
+            var workouts: [Workout]
+
+            struct Workout: Decodable, Equatable {
+                var sport: String?
+                var distanceM: Double?
+                var durationSec: Double?
+
+                enum CodingKeys: String, CodingKey {
+                    case sport
+                    case distanceM = "distance_m"
+                    case durationSec = "duration_sec"
+                }
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case date, strain, steps, workouts
+                case hardestSince = "hardest_since"
+                case hardestOnRecord = "hardest_on_record"
+            }
+
+            init(date: String, strain: Double? = nil, hardestSince: String? = nil, hardestOnRecord: Bool = false,
+                 steps: Double? = nil, workouts: [Workout] = []) {
+                self.date = date
+                self.strain = strain
+                self.hardestSince = hardestSince
+                self.hardestOnRecord = hardestOnRecord
+                self.steps = steps
+                self.workouts = workouts
+            }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                date = try c.decode(String.self, forKey: .date)
+                strain = try c.decodeIfPresent(Double.self, forKey: .strain)
+                hardestSince = try c.decodeIfPresent(String.self, forKey: .hardestSince)
+                hardestOnRecord = try c.decodeIfPresent(Bool.self, forKey: .hardestOnRecord) ?? false
+                steps = try c.decodeIfPresent(Double.self, forKey: .steps)
+                workouts = try c.decodeIfPresent([Workout].self, forKey: .workouts) ?? []
+            }
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case yesterday
+            case sleepNeedHours = "sleep_need_hours"
+            case hrvAvg30d = "hrv_avg_30d"
+            case rhrAvg30d = "rhr_avg_30d"
+            case stepsToday = "steps_today"
+        }
+
+        init(sleepNeedHours: Double? = nil, hrvAvg30d: Double? = nil, rhrAvg30d: Double? = nil,
+             yesterday: Yesterday? = nil, stepsToday: Double? = nil) {
+            self.sleepNeedHours = sleepNeedHours
+            self.hrvAvg30d = hrvAvg30d
+            self.rhrAvg30d = rhrAvg30d
+            self.yesterday = yesterday
+            self.stepsToday = stepsToday
+        }
+    }
 
     struct Today: Decodable {
         /// The user's local date (yyyy-MM-dd) the workouts belong to.
@@ -96,6 +176,7 @@ struct DashboardPayload: Decodable {
         case prs
         case recoveryTrend = "recovery_trend"
         case today
+        case brief
     }
 }
 
@@ -112,6 +193,7 @@ extension DashboardPayload {
         prs = try c.decode(PRs.self, forKey: .prs)
         recoveryTrend = try c.decode([TrendPoint].self, forKey: .recoveryTrend)
         today = try c.decodeIfPresent(Today.self, forKey: .today)
+        brief = try? c.decodeIfPresent(Brief.self, forKey: .brief)
     }
 }
 

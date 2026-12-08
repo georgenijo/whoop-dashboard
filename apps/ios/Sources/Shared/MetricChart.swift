@@ -252,19 +252,9 @@ struct MetricChart: View {
                     .font(Theme.FontStyle.mono(10))
             }
         }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Theme.Palette.borderDefault)
-                AxisValueLabel {
-                    if let v = value.as(Double.self) {
-                        Text(axisLabel(v, domain: domain))
-                            .font(Theme.FontStyle.mono(10))
-                            .foregroundStyle(Theme.Palette.fg3)
-                    }
-                }
-            }
-        }
+        // No trailing axis: the plot runs to the text edges, and the headline
+        // and the dotted average carry the scale.
+        .chartYAxis(.hidden)
         .frame(height: height)
         .accessibilityLabel(title)
         .accessibilityValue(accessibilitySummary)
@@ -393,17 +383,6 @@ struct MetricChart: View {
         let lower = mid - span * 0.62
         let upper = mid + span * 0.62
         return (lo >= 0 ? max(0, lower) : lower) ... upper
-    }
-
-    /// Axis precision follows tick spacing (~3 ticks), not the headline's
-    /// precision, so neighbouring ticks never print the same number.
-    private func axisLabel(_ value: Double, domain: ClosedRange<Double>) -> String {
-        if abs(value) >= 10_000 {
-            return (value / 1000).formatted(.number.precision(.fractionLength(0))) + "k"
-        }
-        let step = (domain.upperBound - domain.lowerBound) / 3
-        let digits = value.rounded() == value || step >= 1 ? 0 : (step >= 0.1 ? 1 : 2)
-        return value.formatted(.number.precision(.fractionLength(digits)))
     }
 
     private var empty: some View {
