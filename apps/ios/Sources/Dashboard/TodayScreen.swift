@@ -116,6 +116,7 @@ struct TodayScreen: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(width: pane.rightWidth, height: capsuleTop - 12, alignment: .topLeading)
+                .fadesBottomEdge()
                 .padding(.leading, right.lowerBound)
                 actions
                     .frame(width: pane.rightWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
@@ -137,7 +138,8 @@ struct TodayScreen: View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let lowerTop = pane.lowerPageTop ?? 507
-        let capsuleTop = lowerTop + 2 * pane.rowMinHeight + 22
+        // Two and a half rows: the next row peeks, so rows below are visibly there.
+        let capsuleTop = lowerTop + 2.5 * pane.rowMinHeight + 22
         if pinsActions {
             ZStack(alignment: .topLeading) {
                 landformLayer
@@ -160,6 +162,7 @@ struct TodayScreen: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(width: widthOne, height: max(0, capsuleTop - 22 - lowerTop), alignment: .topLeading)
+                .fadesBottomEdge()
                 .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
                 .padding(.top, lowerTop)
                 actions
@@ -465,4 +468,19 @@ private extension View {
 private struct FoldedScrollKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private extension View {
+    /// A row cut by the bottom of its scroll window fades out over the last
+    /// 20 pt instead of being sliced mid-letter: an alpha mask, not a painted
+    /// gradient, so the ground behind shows through.
+    func fadesBottomEdge(_ height: CGFloat = 20) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: height)
+            }
+        }
+    }
 }

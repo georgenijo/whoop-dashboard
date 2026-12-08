@@ -37,6 +37,9 @@ function settingsPayload(userId: number) {
   return {
     system_prompt: normalizeCustomInstructions(settings?.system_prompt) ?? "",
     distance_unit: resolveDistanceUnit(settings?.distance_unit),
+    // False until the user (or a client acting for them) saves a unit, so a
+    // client can show its own default for an unset preference.
+    distance_unit_set: isDistanceUnit(settings?.distance_unit),
     model_pref: modelPrefForSelection(selection),
     coach_effort: parseCoachEffort(settings?.coach_effort),
     cursor_model_params: settings?.cursor_model_params ?? {},

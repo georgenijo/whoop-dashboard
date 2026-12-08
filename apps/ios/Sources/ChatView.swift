@@ -15,6 +15,7 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.paneGeometry) private var pane
     private let conversation: UUID?
     private let onComposerInteraction: (() -> Void)?
     @State private var threadId: Int?
@@ -89,9 +90,9 @@ struct ChatView: View {
 
     /// Each starter names the data Coach reads for it.
     static let starterPrompts: [(prompt: String, reads: String)] = [
-        ("Why is my recovery where it is today?", "Recovery · HRV · Sleep"),
-        ("What should I train today?", "Plans · Strain"),
-        ("How did I sleep this week?", "Sleep · 7 nights"),
+        ("Why is my recovery where it is today?", "Recovery, HRV, sleep"),
+        ("What should I train today?", "Plans, strain"),
+        ("How did I sleep this week?", "Sleep, 7 nights"),
         ("Compare this week to last week", "All metrics")
     ]
 
@@ -134,6 +135,9 @@ struct ChatView: View {
         }
     }
 
+    /// The one pair of text edges the conversation, banners and composer share.
+    private var insets: CoachInsets { CoachInsets.chat(pane: pane) }
+
     var body: some View {
         messagesList
             .onChange(of: isComposerFocused) { _, focused in
@@ -159,7 +163,7 @@ struct ChatView: View {
                     }
                     composer
                 }
-                .background(Theme.Palette.bg0.ignoresSafeArea())
+                .background(Theme.Palette.canvas.ignoresSafeArea())
                 .overlay(alignment: .top) {
                     JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty && queue.isEmpty) {
                         jumpRequest += 1
@@ -180,9 +184,12 @@ struct ChatView: View {
         } action: { hasSideRail = $0 }
         .navigationTitle(currentTitle ?? initialTitle ?? "New chat")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Theme.Palette.bg0, for: .navigationBar)
+        .toolbarBackground(Theme.Palette.canvas, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
+            // The conversation opens on its first question, which is its title;
+            // the bar keeps the name for the system (Back, accessibility) but draws none.
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
             // A navigation-bar item (not `.keyboard`, which floats over the composer),
             // so iPhone Duo's cover display puts it on the side rail with Back/New chat.
             if isComposerFocused {
@@ -260,94 +267,53 @@ struct ChatView: View {
         }
     }
 
+    /// One sentence on the text edge and ink text buttons: no tinted box.
+    private func notice<Actions: View>(_ text: String, @ViewBuilder actions: () -> Actions) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(text)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 20) { actions() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
+        .padding(.top, 8)
+        .accessibilityElement(children: .contain)
+    }
+
     private func recoveryBar(_ status: RecoveryStatus) -> some View {
-        HStack(spacing: 8) {
-            if status == .checking {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(Theme.Palette.accent)
-            } else {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Theme.Palette.accent)
-            }
-            Text(status == .checking ? "Checking for reply…" : "Reply is still running…")
-                .font(Theme.FontStyle.sans(11.5))
-                .foregroundStyle(Theme.Palette.fg2)
-            Spacer()
+        notice(status == .checking ? "Checking for reply…" : "Reply is still running…") {
             if status == .waiting {
-                Button("Check now") {
+                InkTextButton("Check now") {
                     Task {
                         await reconcileDroppedTurn(
                             baselineMessageId: recoveryBaselineMessageId
                         )
                     }
                 }
-                .font(Theme.FontStyle.sans(11.5, weight: .medium))
-                .foregroundStyle(Theme.Palette.accent)
-                Button("Stop waiting") {
+                InkTextButton("Stop waiting") {
                     showAbandonRecoveryConfirmation = true
                 }
-                .font(Theme.FontStyle.sans(11.5, weight: .medium))
-                .foregroundStyle(Theme.Palette.fg3)
             }
         }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, 7)
-        .background(Theme.Palette.accent.opacity(0.06))
     }
 
     private var queuePausedBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "pause.circle")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Theme.Palette.accent)
-            Text("Queued messages paused")
-                .font(Theme.FontStyle.sans(11.5))
-                .foregroundStyle(Theme.Palette.fg2)
-            Spacer()
-            Button("Resume") { Task { await resumeQueue() } }
-                .font(Theme.FontStyle.sans(11.5, weight: .medium))
-                .foregroundStyle(Theme.Palette.accent)
-            Button("Clear") { queue.clear() }
-                .font(Theme.FontStyle.sans(11.5, weight: .medium))
-                .foregroundStyle(Theme.Palette.fg3)
+        notice("Queued messages paused.") {
+            InkTextButton("Resume") { Task { await resumeQueue() } }
+            InkTextButton("Clear") { queue.clear() }
         }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, 7)
-        .background(Theme.Palette.accent.opacity(0.06))
     }
 
     private func sendErrorBanner(_ text: String, onDismiss: (() -> Void)? = nil) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Theme.Palette.danger)
-                .font(.system(size: 14, weight: .semibold))
-                .padding(.top, 1)
-            Text(text)
-                .font(Theme.FontStyle.sans(12.5))
-                .foregroundStyle(Theme.Palette.fg0)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
+        notice(text) {
+            InkTextButton("Dismiss") {
                 if let onDismiss { onDismiss() } else { sendError = nil }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.fg2)
-                    .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Dismiss error")
         }
-        .padding(.horizontal, Theme.Spacing.md)
-        .padding(.vertical, 10)
-        .background(Theme.Palette.danger.opacity(0.12))
-        .overlay(
-            Rectangle()
-                .fill(Theme.Palette.danger.opacity(0.4))
-                .frame(height: 1),
-            alignment: .top
-        )
     }
 
     private static let bottomAnchorId = "chat-bottom"
@@ -355,42 +321,33 @@ struct ChatView: View {
 
 
     private func loadErrorCard(_ loadError: String) -> some View {
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Couldn’t load this conversation", systemImage: "exclamationmark.bubble")
-                    .font(Theme.FontStyle.sans(15, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.fg0)
-                Text(loadError)
-                    .font(Theme.FontStyle.sans(13))
-                    .foregroundStyle(Theme.Palette.fg2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    Task { await loadHistory() }
-                } label: {
-                    Text("Retry")
-                        .font(Theme.FontStyle.sans(14, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.bg0)
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 40)
-                        .background(Theme.Palette.fg0, in: Capsule())
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard()
-            .padding(Theme.Spacing.md)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Couldn’t load this conversation.")
+                .typeRole(.rowLabel)
+                .foregroundStyle(Theme.Palette.ink)
+            Text(loadError)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            InkTextButton("Retry") { Task { await loadHistory() } }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
+        .padding(.top, 24)
     }
 
     @ViewBuilder
     private var messagesList: some View {
         if rows.isEmpty, queue.isEmpty, let loadError {
             loadErrorCard(loadError)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if rows.isEmpty && queue.isEmpty && threadId != nil {
-            ChatLoadingPlaceholder()
-                .padding(.horizontal, Theme.Spacing.md)
-                .padding(.top, Theme.Spacing.lg)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if rows.isEmpty && queue.isEmpty && threadId != nil {
+            // History is on its way: the canvas and the composer, nothing
+            // shaped like text and nothing that pulses.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Loading conversation")
         } else if rows.isEmpty && queue.isEmpty {
             ScrollView {
                 emptyAsk
@@ -399,28 +356,20 @@ struct ChatView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    let dayLabels = Self.dayLabels(for: rows)
-                    LazyVStack(spacing: 14) {
+                    LazyVStack(spacing: 0) {
                         if rows.isEmpty, let loadError {
                             loadErrorCard(loadError)
                         }
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            VStack(alignment: .leading, spacing: 0) {
-                                if let day = dayLabels[index] {
-                                    ChatDayDivider(text: day)
-                                        .padding(.top, index == 0 ? 0 : 14)
-                                        .padding(.bottom, 16)
-                                }
-                                MessageBubble(
-                                    row: row,
-                                    activeTools: activeTools,
-                                    api: api,
-                                    cache: attachmentCache,
-                                    onAttachmentTap: { selectedAttachment = $0 }
-                                )
-                            }
-                            .padding(.top, index > 0 && row.startsTurn ? 18 : 0)
-                            .id(row.id)
+                        ForEach(Array(Self.turns(rows).enumerated()), id: \.element.id) { index, turn in
+                            ChatTurnView(
+                                rows: turn.rows,
+                                portrait: pane?.pose == .portrait,
+                                activeTools: activeTools,
+                                api: api,
+                                cache: attachmentCache,
+                                onAttachmentTap: { selectedAttachment = $0 }
+                            )
+                            .padding(.top, index > 0 ? 30 : 0)
                             .transition(
                                 .asymmetric(
                                     insertion: .opacity.combined(with: .offset(y: 14)),
@@ -435,7 +384,7 @@ struct ChatView: View {
                                 onRemove: { queue.remove(item.id) }
                             )
                             .id("q-\(item.id.uuidString)")
-                            .padding(.top, 18)
+                            .padding(.top, 30)
                         }
                         Color.clear
                             .frame(height: 1)
@@ -452,9 +401,11 @@ struct ChatView: View {
                             }
                     }
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows.count)
-                    .padding(.horizontal, Theme.Spacing.md)
-                    .padding(.top, Theme.Spacing.md)
-                    .padding(.bottom, Theme.Spacing.sm)
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
+                    .padding(.top, 28)
+                    .padding(.bottom, Theme.Spacing.md)
+                    .environment(\.coachInsets, insets)
                     .frame(maxWidth: ChatLayoutRules.readingColumn)
                     .frame(maxWidth: .infinity)
                 }
@@ -489,102 +440,79 @@ struct ChatView: View {
         }
     }
 
-    /// A day caption before the first message of each calendar day. Computed
-    /// once per render in a single forward pass — the old per-row lookup
-    /// rescanned the whole preceding transcript for every row, which is
-    /// quadratic over a long thread.
-    static func dayLabels(for rows: [ChatRow]) -> [Int: String] {
-        let calendar = Calendar.current
-        var result: [Int: String] = [:]
-        var previousDate: Date?
-        for (index, row) in rows.enumerated() {
-            guard case .persisted(let message) = row else { continue }
-            if let priorDate = previousDate, calendar.isDate(priorDate, inSameDayAs: message.createdAt) {
-                previousDate = message.createdAt
-                continue
-            }
-            result[index] = dayText(message.createdAt)
-            previousDate = message.createdAt
-        }
-        return result
+    /// The rows of one turn: a question and what answers it. Rows before the
+    /// first question (an answer that opened the thread) form a turn of their own.
+    struct Turn: Identifiable {
+        let rows: [ChatRow]
+        var id: String { rows.first?.id ?? "empty" }
     }
 
-    static func dayText(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
-        return sameYear
-            ? date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
-            : date.formatted(.dateTime.month(.abbreviated).day().year())
+    static func turns(_ rows: [ChatRow]) -> [Turn] {
+        var result: [[ChatRow]] = []
+        for row in rows {
+            if row.startsTurn || result.isEmpty { result.append([row]) } else { result[result.count - 1].append(row) }
+        }
+        return result.map(Turn.init)
     }
 
     private var emptyAsk: some View {
         VStack(alignment: .leading, spacing: 28) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Understand your day")
-                    .font(Theme.FontStyle.sans(24, weight: .medium))
-                    .foregroundStyle(Theme.Palette.fg0)
+                    .typeRole(.pageTitle)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text("Coach reads your recovery, sleep and training before it answers.")
-                    .font(Theme.FontStyle.sans(15))
-                    .foregroundStyle(Theme.Palette.fg2)
+                    .typeRole(.heroCaption)
+                    .foregroundStyle(Theme.Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if ChatComposerRules.showsStarters(text: input, imageCount: pendingImages.count) {
-            VStack(spacing: 0) {
-                ForEach(Array(Self.starterPrompts.enumerated()), id: \.offset) { index, starter in
-                    Button {
-                        input = starter.prompt
-                        isComposerFocused = true
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(Self.starterPrompts.enumerated()), id: \.offset) { _, starter in
+                        Button {
+                            input = starter.prompt
+                            isComposerFocused = true
+                        } label: {
+                            VStack(alignment: .leading, spacing: 1) {
                                 Text(starter.prompt)
-                                    .font(Theme.FontStyle.sans(15))
-                                    .foregroundStyle(Theme.Palette.fg0)
+                                    .typeRole(.rowLabel)
+                                    .foregroundStyle(Theme.Palette.ink)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Text(starter.reads)
-                                    .font(Theme.FontStyle.sans(11))
-                                    .foregroundStyle(Theme.Palette.fg3)
+                                    .typeRole(.rowNote)
+                                    .foregroundStyle(Theme.Palette.ink2)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Theme.Palette.fg3)
+                            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 12)
-                        .padding(.horizontal, Theme.Spacing.sm)
-                        .frame(minHeight: 52)
-                        .contentShape(Rectangle())
-                        .overlay(alignment: .top) {
-                            if index > 0 { Rectangle().fill(CoachLedger.rule).frame(height: 1) }
-                        }
+                        .buttonStyle(MarginRowButtonStyle())
+                        .accessibilityLabel("\(starter.prompt). Reads \(starter.reads).")
+                        .accessibilityHint("Fills the message field")
                     }
-                    .buttonStyle(ChatPressStyle())
-                    .accessibilityLabel("\(starter.prompt). Reads \(starter.reads).")
-                    .accessibilityHint("Fills the message field")
                 }
             }
-            .coachLedgerOutline()
-            }
         }
-        .padding(.horizontal, Theme.Spacing.lg)
-        .padding(.top, Theme.Spacing.xl)
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
+        .padding(.top, 28)
         .padding(.bottom, Theme.Spacing.md)
         .frame(maxWidth: ChatLayoutRules.readingColumn, alignment: .topLeading)
         .frame(maxWidth: .infinity, alignment: .top)
     }
 
+    /// A glass field in the place the capsule would sit, with the model as a
+    /// quiet link under it. Send is ink only when there is something to send.
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !pendingImages.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !pendingImages.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 8) {
                             ForEach(pendingImages) { image in
                                 ZStack(alignment: .topTrailing) {
                                     if let thumbnail = image.image {
@@ -592,29 +520,17 @@ struct ChatView: View {
                                             .resizable()
                                             .aspectRatio(contentMode: .fill)
                                             .frame(width: 54, height: 54)
-                                            .clipShape(RoundedRectangle(cornerRadius: 9))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 9)
-                                                    .strokeBorder(Theme.Palette.borderDefault)
-                                            )
+                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     }
                                     Button {
                                         removePendingImage(image.id)
                                     } label: {
-                                        ZStack {
-                                            Circle()
-                                                .fill(Color.black.opacity(0.82))
-                                                .frame(width: 18, height: 18)
-                                                .overlay(
-                                                    Circle()
-                                                        .strokeBorder(Color.white.opacity(0.25))
-                                                )
-                                            Image(systemName: "xmark")
-                                                .font(.system(size: 8, weight: .bold))
-                                                .foregroundStyle(Color.white)
-                                        }
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Rectangle())
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 18))
+                                            .foregroundStyle(Theme.Palette.ink)
+                                            .background(Circle().fill(Theme.Palette.canvas))
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     .offset(x: 13, y: -13)
@@ -624,45 +540,29 @@ struct ChatView: View {
                                 .padding(.trailing, 13)
                             }
                         }
+                        .padding(.horizontal, 16)
                     }
                 }
-                .padding(.horizontal, 2)
-            }
 
-            if isPreparingImages {
-                HStack(spacing: 7) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("Preparing images…")
-                        .font(Theme.FontStyle.sans(11))
-                        .foregroundStyle(Theme.Palette.fg2)
+                if isPreparingImages {
+                    HStack(spacing: 7) {
+                        ProgressView().controlSize(.mini)
+                        Text("Preparing images…")
+                            .typeRole(.rowNote)
+                            .foregroundStyle(Theme.Palette.ink2)
+                    }
+                    .padding(.horizontal, 16)
                 }
-            }
 
-            VStack(alignment: .leading, spacing: 0) {
-                TextField("Message Coach", text: $input,
-                          prompt: Text(rows.isEmpty ? "Ask about recovery, sleep, strain…" : "Ask a follow-up…")
-                              .foregroundColor(Theme.Palette.fg2),
-                          axis: .vertical)
-                    .font(Theme.FontStyle.sans(15))
-                    .foregroundStyle(Theme.Palette.fg0)
-                    .tint(Theme.Palette.accent)
-                    .lineLimit(1...6)
-                    .textFieldStyle(.plain)
-                    .focused($isComposerFocused)
-                    .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount))
-                    .padding(.horizontal, 4)
-                    .accessibilityIdentifier("chat-message-input")
-
-                HStack(spacing: 2) {
+                HStack(alignment: .center, spacing: 0) {
                     PhotosPicker(
                         selection: $photoPickerItems,
                         maxSelectionCount: max(1, 3 - pendingImages.count),
                         matching: .images
                     ) {
                         Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Theme.Palette.fg1)
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(Theme.Palette.ink)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
@@ -671,21 +571,32 @@ struct ChatView: View {
                     .accessibilityLabel("Attach photos")
                     .accessibilityValue("\(pendingImages.count) of 3 selected")
 
-                    Spacer(minLength: 4)
-
-                    CoachModelPicker(disabled: isSending)
+                    TextField("Message Coach", text: $input,
+                              prompt: Text(rows.isEmpty ? "Ask about your day" : "Ask a follow-up")
+                                  .foregroundColor(Theme.Palette.ink2),
+                              axis: .vertical)
+                        .font(.system(size: 17))
+                        .foregroundStyle(Theme.Palette.ink)
+                        .tint(Theme.Palette.ink)
+                        .lineLimit(1...6)
+                        .textFieldStyle(.plain)
+                        .focused($isComposerFocused)
+                        .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 8)
+                        .accessibilityIdentifier("chat-message-input")
 
                     Button {
                         submit()
                     } label: {
                         ZStack {
                             Circle()
-                                .fill(canSend ? Theme.Palette.accent : Theme.Palette.bg3)
+                                .fill(canSend ? Theme.Palette.button : Theme.Palette.ground)
                             Image(systemName: isBusy ? "text.append" : "arrow.up")
                                 .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(canSend ? Theme.Palette.bg0 : Theme.Palette.fg3)
+                                .foregroundStyle(canSend ? Theme.Palette.buttonInk : Theme.Palette.ink3)
                         }
-                        .frame(width: 34, height: 34)
+                        .frame(width: 36, height: 36)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                     }
@@ -694,32 +605,36 @@ struct ChatView: View {
                     .accessibilityLabel(isBusy ? "Queue message" : "Send message")
                     .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
                 }
+                .padding(.horizontal, 4)
             }
+            .padding(.vertical, pendingImages.isEmpty && !isPreparingImages ? 3 : 8)
+            .frame(minHeight: 50)
+            .coachGlass(in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                // Replacing the field drops focus; give it back if it had it.
+                let hadFocus = isComposerFocused
+                composerFieldWidth = width
+                if hadFocus { Task { @MainActor in isComposerFocused = true } }
+            }
+
+            CoachModelPicker(disabled: isSending)
+                .padding(.top, 14)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            // Replacing the field drops focus; give it back if it had it.
-            let hadFocus = isComposerFocused
-            composerFieldWidth = width
-            if hadFocus { Task { @MainActor in isComposerFocused = true } }
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
-        .background(Theme.Palette.composerSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(
-                    isComposerFocused ? Theme.Palette.accent : Theme.Palette.borderDefault,
-                    lineWidth: 1
-                )
-        )
-        .padding(.horizontal, Theme.Spacing.sm)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
+        .padding(.top, 8)
+        .padding(.bottom, composerBottomInset)
         .frame(maxWidth: ChatLayoutRules.readingColumn)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer")
+    }
+
+    /// The model line ends 32 pt above the pane bottom beside the rail (24
+    /// folded), or 16 above the tab bar when it is along the bottom edge.
+    private var composerBottomInset: CGFloat {
+        if hasSideRail { return pane?.pose == .folded ? PaneGeometry.foldedInset : PaneGeometry.capsuleBottomInset }
+        return pane?.pose == .portrait ? 16 : 8
     }
 
     private var canSend: Bool {
@@ -987,13 +902,14 @@ struct ChatView: View {
                         activeTools[idx].message = message
                     }
 
-                case .toolUseEnd(let id, let name, let status, _, _, let error):
+                case .toolUseEnd(let id, let name, let status, let rows, _, let error):
                     if let idx = activeTools.lastIndex(where: { activity in
                         id.map { activity.id == $0 } ?? (activity.name == name && !activity.isComplete)
                     }) {
                         activeTools[idx].isComplete = true
                         activeTools[idx].stage = status == "error" ? "Failed" : "Complete"
                         activeTools[idx].error = error
+                        activeTools[idx].rows = rows
                     }
 
                 case .done(let reply, let workLog, let blocks):
@@ -1322,30 +1238,107 @@ private struct ComposerFieldIdentity: Hashable {
     let resets: Int
 }
 
-private struct MessageBubble: View {
-    let row: ChatView.ChatRow
+/// One turn: the question, what Coach read, and the answer, in three voices
+/// and no bubbles. Beside the fold (landscape) and folded it is one column.
+/// Held portrait it is two, 24 apart: the question and what Coach read on the
+/// left, the answer on the right, and any chart across both.
+private struct ChatTurnView: View {
+    let rows: [ChatView.ChatRow]
+    let portrait: Bool
     let activeTools: [LiveToolActivity]
     let api: APIClient
     let cache: ChatAttachmentCache
     let onAttachmentTap: (ChatAttachment) -> Void
-    @State private var copied = false
+
+    private func bubble(_ row: ChatView.ChatRow, _ part: MessageBubble.Part, first: Bool = false) -> MessageBubble {
+        MessageBubble(row: row, part: part, first: first, activeTools: activeTools, api: api, cache: cache,
+                      onAttachmentTap: onAttachmentTap)
+    }
+
+    var body: some View {
+        if portrait { twoColumns } else { oneColumn }
+    }
+
+    private var oneColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                bubble(row, .whole)
+                    .padding(.top, index == 0 ? 0 : MessageBubble.gapBefore(row))
+                    .id(row.id)
+            }
+        }
+    }
+
+    private var twoColumns: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        bubble(row, .margin, first: index == 0)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(rows) { row in bubble(row, .answer) }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            ForEach(rows) { row in bubble(row, .blocks) }
+            // Where the transcript scrolls to for each row.
+            ForEach(rows) { row in Color.clear.frame(height: 0).id(row.id) }
+        }
+    }
+}
+
+/// One row's pieces: the question is semibold 17, what Coach read is `ink2`
+/// 15, the answer regular 17. Copy and Share live in the answer's long-press menu.
+private struct MessageBubble: View {
+    /// Which pieces of the row to draw.
+    enum Part {
+        /// Everything, in one column.
+        case whole
+        /// The question and what Coach read (the left column in portrait).
+        case margin
+        /// The answer's text (the right column).
+        case answer
+        /// Charts and tables across both columns.
+        case blocks
+    }
+
+    let row: ChatView.ChatRow
+    var part: Part = .whole
+    /// The first piece of its column: no gap above it.
+    var first = false
+    let activeTools: [LiveToolActivity]
+    let api: APIClient
+    let cache: ChatAttachmentCache
+    let onAttachmentTap: (ChatAttachment) -> Void
+
+    /// 6 pt under the question when Coach read something, 12 when it answers directly.
+    static func gapBefore(_ row: ChatView.ChatRow) -> CGFloat {
+        switch row {
+        case .typing: return 6
+        case .persisted(let message), .completed(_, let message):
+            return message.role == .assistant && CoachWorkLogView.sentence(for: message.workLog) != nil ? 6 : 12
+        default: return 12
+        }
+    }
 
     var body: some View {
         switch row {
         case .persisted(let message), .completed(_, let message):
             if message.role == .assistant && message.status == .error {
-                failedTurnNotice(message.content)
+                if part == .whole || part == .answer { failedTurnNotice(message.content) }
             } else {
-            bubble(
-                role: message.role,
-                content: message.content,
-                attachments: message.attachments,
-                pendingAttachments: [],
-                workLog: message.workLog,
-                presentationBlocks: message.presentationBlocks,
-                dimmed: false,
-                createdAt: message.createdAt
-            )
+                bubble(
+                    role: message.role,
+                    content: message.content,
+                    attachments: message.attachments,
+                    pendingAttachments: [],
+                    workLog: message.workLog,
+                    presentationBlocks: message.presentationBlocks,
+                    dimmed: false
+                )
             }
         case .optimistic(_, let content, let attachments):
             bubble(
@@ -1374,23 +1367,18 @@ private struct MessageBubble: View {
                 dimmed: false
             )
         case .typing:
-            LiveCoachWorkView(tools: activeTools)
+            if part == .whole || part == .margin { LiveCoachWorkView(tools: activeTools) }
         }
     }
 
     /// A stored failed-turn notice: the server's explanation, not a Coach answer.
     private func failedTurnNotice(_ content: String) -> some View {
-        Label {
-            Text(content)
-                .font(Theme.FontStyle.sans(14))
-                .foregroundStyle(Theme.Palette.fg2)
-        } icon: {
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(Theme.Palette.fg3)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        Text(content)
+            .typeRole(.rowNote)
+            .foregroundStyle(Theme.Palette.ink2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -1401,31 +1389,19 @@ private struct MessageBubble: View {
         pendingAttachments: [PendingChatImage],
         workLog: CoachWorkLog?,
         presentationBlocks: [CoachPresentationBlock],
-        dimmed: Bool,
-        createdAt: Date? = nil
+        dimmed: Bool
     ) -> some View {
-        Group {
-            if role == .user {
+        if role == .user {
+            if part == .whole || part == .margin {
                 userMessage(
                     content: content,
                     attachments: attachments,
                     pendingAttachments: pendingAttachments,
                     dimmed: dimmed
                 )
-            } else {
-                bubbleContent(
-                    role: role,
-                    content: content,
-                    attachments: attachments,
-                    pendingAttachments: pendingAttachments,
-                    workLog: workLog,
-                    presentationBlocks: presentationBlocks,
-                    createdAt: createdAt
-                )
-                    .foregroundStyle(Theme.Palette.fg1)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+        } else {
+            assistantMessage(content: content, workLog: workLog, presentationBlocks: presentationBlocks)
         }
     }
 
@@ -1435,7 +1411,7 @@ private struct MessageBubble: View {
         pendingAttachments: [PendingChatImage],
         dimmed: Bool
     ) -> some View {
-        VStack(alignment: .trailing, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             if !attachments.isEmpty || !pendingAttachments.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(attachments) { attachment in
@@ -1449,178 +1425,89 @@ private struct MessageBubble: View {
                                 contentMode: .fill
                             )
                             .frame(width: 76, height: 76)
-                            .background(Color.black.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 11))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11)
-                                    .strokeBorder(Theme.Palette.borderDefault)
-                            )
+                            .background(Theme.Palette.ground)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Open attached image")
                     }
-                    ForEach(pendingAttachments) { attachment in
-                        if let image = attachment.image {
-                            Image(uiImage: image)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 76, height: 76)
-                                .clipShape(RoundedRectangle(cornerRadius: 11))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 11)
-                                        .strokeBorder(Theme.Palette.borderDefault)
-                                )
-                                .accessibilityLabel("Pending attached image")
-                        }
-                    }
+                    ChatThumbnails(images: pendingAttachments)
                 }
                 .opacity(dimmed ? 0.72 : 1)
             }
             if !content.isEmpty {
                 Text(content)
-                    .font(Theme.FontStyle.sans(15))
-                    .foregroundStyle(Theme.Palette.fg0.opacity(dimmed ? 0.7 : 1))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Theme.Palette.bg3.opacity(dimmed ? 0.6 : 1))
-                    .overlay(bubbleBorder(role: .user))
-                    .clipShape(bubbleShape(role: .user))
+                    .typeRole(.heroCaption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.Palette.ink.opacity(dimmed ? 0.6 : 1))
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.leading, 48)
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
-    private func bubbleContent(
-        role: ChatMessage.Role,
+    private func assistantMessage(
         content: String,
-        attachments: [ChatAttachment],
-        pendingAttachments: [PendingChatImage],
         workLog: CoachWorkLog?,
-        presentationBlocks: [CoachPresentationBlock],
-        createdAt: Date? = nil
+        presentationBlocks: [CoachPresentationBlock]
     ) -> some View {
-        if role == .assistant {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Coach")
-                        .font(Theme.FontStyle.sans(13, weight: .medium))
-                        .foregroundStyle(Theme.Palette.fg2)
-                    if let createdAt {
-                        Text(createdAt.formatted(.dateTime.hour().minute()))
-                            .font(Theme.FontStyle.sans(11))
-                            .foregroundStyle(Theme.Palette.fg3)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                MarkdownView(content: content, style: .chat)
-                if !presentationBlocks.isEmpty {
-                    CoachPresentationBlocksView(blocks: presentationBlocks)
-                        .padding(.top, 2)
-                }
-                if case .streaming = row {
-                    // Partial answers are not yet saved or ready to share.
-                } else {
-                    let summary = ([content] + presentationBlocks.map(\.fallbackText))
-                        .filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    HStack(spacing: 20) {
-                        Button {
-                            UIPasteboard.general.string = summary
-                            copied = true
-                        } label: {
-                            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .accessibilityIdentifier("coach-copy-answer")
-                        ShareLink(item: summary) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                    }
-                    .font(Theme.FontStyle.sans(12, weight: .medium))
-                    .foregroundStyle(Theme.Palette.fg2)
-                    .buttonStyle(.plain)
-                    .frame(minHeight: 44)
-                    if let workLog {
-                        CoachWorkLogView(workLog: workLog)
-                    }
-                }
-            }
+        let isStreaming: Bool = { if case .streaming = row { return true } else { return false } }()
+        let readsSomething = !isStreaming && CoachWorkLogView.sentence(for: workLog) != nil
+        let summary = ([content] + presentationBlocks.map(\.fallbackText))
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let log = Group {
+            if readsSomething, let workLog { CoachWorkLogView(workLog: workLog) }
+        }
+        let text = MarkdownView(content: content, style: .chat)
+            .foregroundStyle(Theme.Palette.ink)
             .frame(maxWidth: 640, alignment: .leading)
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                if !attachments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            ForEach(attachments) { attachment in
-                                Button {
-                                    onAttachmentTap(attachment)
-                                } label: {
-                                    ChatAttachmentImage(
-                                        attachment: attachment,
-                                        api: api,
-                                        cache: cache,
-                                        contentMode: .fill
-                                    )
-                                    .frame(width: 92, height: 92)
-                                    .background(Color.black.opacity(0.2))
-                                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Open attached image")
-                            }
-                        }
-                    }
-                }
-                if !pendingAttachments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            ForEach(pendingAttachments) { attachment in
-                                if let image = attachment.image {
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .frame(width: 92, height: 92)
-                                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                                        .accessibilityLabel("Pending attached image")
-                                }
-                            }
-                        }
-                    }
-                }
-                if !content.isEmpty {
-                    Text(content)
-                        .font(Theme.FontStyle.sans(13))
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .modifier(AnswerMenu(summary: summary, enabled: !isStreaming))
+        let blocks = CoachPresentationBlocksView(blocks: presentationBlocks)
+            .foregroundStyle(Theme.Palette.ink)
+            .padding(.top, 4)
+        switch part {
+        case .whole:
+            VStack(alignment: .leading, spacing: 0) {
+                log
+                text.padding(.top, readsSomething ? 12 : 0)
+                if !presentationBlocks.isEmpty { blocks.padding(.top, 12) }
             }
+        case .margin:
+            if readsSomething { log.padding(.top, first ? 0 : 6) }
+        case .answer:
+            text
+        case .blocks:
+            if !presentationBlocks.isEmpty { blocks.padding(.top, 12) }
         }
     }
+}
 
-    private func bubbleBackground(role: ChatMessage.Role, dimmed: Bool) -> some View {
-        Group {
-            if role == .user {
-                Theme.Palette.bg3.opacity(dimmed ? 0.6 : 1)
-            } else {
-                Color.clear
-            }
-        }
-    }
+/// Copy and Share for a finished answer, on a long press.
+private struct AnswerMenu: ViewModifier {
+    let summary: String
+    let enabled: Bool
 
-    private func bubbleBorder(role: ChatMessage.Role) -> some View {
-        bubbleShape(role: role)
-            .strokeBorder(role == .user ? Theme.Palette.borderDefault : .clear, lineWidth: 1)
-    }
-
-    private func bubbleShape(role: ChatMessage.Role) -> UnevenRoundedRectangle {
-        if role == .user {
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 6, bottomLeading: 6, bottomTrailing: 6, topTrailing: 6), style: .continuous)
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = summary
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                    .accessibilityIdentifier("coach-copy-answer")
+                    ShareLink(item: summary) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                }
+                .accessibilityAction(named: "Copy answer") { UIPasteboard.general.string = summary }
         } else {
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 14, bottomLeading: 4, bottomTrailing: 14, topTrailing: 14))
+            content
         }
     }
 }
@@ -1629,61 +1516,6 @@ struct ChatPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.6 : 1)
-    }
-}
-
-private struct ChatDayDivider: View {
-    let text: String
-
-    var body: some View {
-        HStack(spacing: 10) {
-            line
-            Text(text)
-                .font(Theme.FontStyle.mono(11))
-                .foregroundStyle(Theme.Palette.fg3)
-                .fixedSize()
-            line
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private var line: some View {
-        Rectangle()
-            .fill(Theme.Palette.borderSubtle)
-            .frame(height: 1)
-    }
-}
-
-/// Shaped stand-in for a thread while its history loads.
-private struct ChatLoadingPlaceholder: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Spacer(minLength: 80)
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
-                    .frame(width: 200, height: 40)
-            }
-            RoundedRectangle(cornerRadius: 4)
-                .fill(Color.white.opacity(0.05))
-                .frame(width: 120, height: 12)
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach([1.0, 0.94, 0.98, 0.6], id: \.self) { fraction in
-                    GeometryReader { proxy in
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(Color.white.opacity(0.06))
-                            .frame(width: proxy.size.width * fraction)
-                    }
-                    .frame(height: 13)
-                }
-            }
-        }
-        .phaseAnimator([0.55, 1.0]) { content, phase in
-            content.opacity(phase)
-        } animation: { _ in .easeInOut(duration: 0.9) }
-        .accessibilityLabel("Loading conversation")
     }
 }
 
@@ -1763,18 +1595,6 @@ private struct ChatAttachmentViewer: View {
     NavigationStack {
         ChatView(threadId: nil, initialTitle: nil)
     }
-    .preferredColorScheme(.dark)
-}
-
-#Preview("Loading + day divider") {
-    VStack(spacing: 24) {
-        ChatDayDivider(text: "Saturday, Sep 26")
-        ChatLoadingPlaceholder()
-    }
-    .padding()
-    .frame(maxHeight: .infinity, alignment: .top)
-    .background(Color.black)
-    .preferredColorScheme(.dark)
 }
 
 /// Holds scroll position outside ChatView's own state. Only JumpToLatestButton
@@ -1831,14 +1651,12 @@ private struct JumpToLatestButton: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
                 Text("Latest reply")
-                    .font(Theme.FontStyle.sans(13, weight: .medium))
+                    .typeRole(.chartLabel)
             }
-            .foregroundStyle(Theme.Palette.fg0)
+            .foregroundStyle(Theme.Palette.ink)
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
-            .background(Theme.Palette.bg3, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.Palette.borderDefault))
-            .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+            .coachGlass(in: Capsule())
             .frame(minHeight: 44)
             .contentShape(Capsule())
         }

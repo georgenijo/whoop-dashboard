@@ -1,65 +1,61 @@
 import SwiftUI
 
 /// A message waiting behind a running reply. Not part of the transcript rows,
-/// so history reloads never touch it.
+/// so history reloads never touch it. It reads as the question it will become,
+/// in `ink2`, with one quiet line under it: "Queued until Coach answers. Remove".
 struct QueuedMessageBubble: View {
     let draft: ChatDraft
     let isPaused: Bool
     let onRemove: () -> Void
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             if !draft.images.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(draft.images) { attachment in
-                        if let image = attachment.image {
-                            Image(uiImage: image)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 76, height: 76)
-                                .clipShape(RoundedRectangle(cornerRadius: 11))
-                                .accessibilityLabel("Queued attached image")
-                        }
-                    }
-                }
-                .opacity(0.72)
+                ChatThumbnails(images: draft.images, size: 76, accessibilityLabel: "Queued attached image")
+                    .opacity(0.72)
             }
             let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
                 Text(text)
-                    .font(Theme.FontStyle.sans(15))
-                    .foregroundStyle(Theme.Palette.fg0.opacity(0.7))
-                    .lineSpacing(3)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Theme.Palette.bg3.opacity(0.6))
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(
-                                Theme.Palette.borderDefault,
-                                style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                            )
-                    )
+                    .typeRole(.heroCaption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 2) {
-                Label(isPaused ? "Queued, paused" : "Queued", systemImage: "clock")
-                    .font(Theme.FontStyle.sans(11))
-                    .foregroundStyle(Theme.Palette.fg3)
-                Button(action: onRemove) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.Palette.fg2)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            (Text(isPaused ? "Queued, paused. " : "Queued until Coach answers. ")
+                + Text("Remove").fontWeight(.semibold).foregroundColor(Theme.Palette.ink))
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onRemove)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("Remove queued message")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Small image previews, rounded and unoutlined.
+struct ChatThumbnails: View {
+    let images: [PendingChatImage]
+    var size: CGFloat = 76
+    var accessibilityLabel = "Pending attached image"
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(images) { attachment in
+                if let image = attachment.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size, height: size)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityLabel(accessibilityLabel)
+                }
             }
         }
-        .padding(.leading, 48)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityElement(children: .contain)
     }
 }

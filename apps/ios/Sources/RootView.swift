@@ -10,30 +10,29 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            DashboardView(onOpenSettings: { showsSettings = true })
-                .tabItem { Label("Today", systemImage: "sun.max") }
+            DashboardView(showsSettings: $showsSettings, onSignOut: {
+                showsSettings = false
+                onSignOut()
+            })
+                .tabItem { Label("Today", systemImage: "sun.max.fill") }
                 .tag(Tab.home)
             CoachView()
-                .tabItem { Label("Coach", systemImage: "bubble.left.and.bubble.right") }
+                .tabItem { Label("Coach", systemImage: "message.fill") }
                 .tag(Tab.coach)
-            ActivityView(onOpenSettings: { showsSettings = true })
+            ActivityView(onOpenSettings: {
+                tab = .home
+                showsSettings = true
+            })
                 .tabItem { Label("Activity", systemImage: "chart.xyaxis.line") }
                 .tag(Tab.activity)
             PlansView()
-                .tabItem { Label("Plans", systemImage: "figure.strengthtraining.traditional") }
+                .tabItem { Label("Plans", systemImage: "dumbbell.fill") }
                 .tag(Tab.plans)
         }
         .background { keyboardShortcuts }
         .environment(\.appNavigation, navigation)
         .tint(Theme.Palette.accent)
         .background(Theme.Palette.bg0)
-        .sheet(isPresented: $showsSettings) {
-            SettingsView(onSignOut: {
-                showsSettings = false
-                onSignOut()
-            })
-            .pageSizedSheet()
-        }
         .onAppear { applyPendingPushRoute() }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
             applyPendingPushRoute()
@@ -57,7 +56,11 @@ struct RootView: View {
                 tab = .coach
             }
             .keyboardShortcut("n", modifiers: .command)
-            Button("Settings") { showsSettings = true }.keyboardShortcut(",", modifiers: .command)
+            Button("Settings") {
+                tab = .home
+                showsSettings = true
+            }
+            .keyboardShortcut(",", modifiers: .command)
         }
         .frame(width: 0, height: 0)
         .opacity(0)
@@ -74,20 +77,6 @@ struct RootView: View {
             showsSettings = true
         case nil:
             break
-        }
-    }
-}
-
-private extension View {
-    /// On iPad a default form sheet is a narrow column, too tight for
-    /// Settings' two sections side by side. Page sizing gives it the larger
-    /// sheet; on iPhone sheets are full width either way.
-    @ViewBuilder
-    func pageSizedSheet() -> some View {
-        if #available(iOS 18.0, *) {
-            presentationSizing(.page)
-        } else {
-            self
         }
     }
 }

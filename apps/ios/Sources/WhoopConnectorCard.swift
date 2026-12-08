@@ -31,39 +31,31 @@ struct WhoopConnectorCard: View {
     @State private var confirmingDisconnect = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            HStack(alignment: .top, spacing: Theme.Spacing.sm) {
-                LedgerIcon(systemName: "waveform.path.ecg")
-                VStack(alignment: .leading, spacing: 6) {
-                    name
-                    statusBadge
-                    Text(detailText)
-                        .font(Theme.FontStyle.sans(13))
-                        .foregroundStyle(Theme.Palette.fg2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(statusSentence)
+                .typeRole(.heroCaption)
+                .foregroundStyle(Theme.Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(detailText)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
             if let status = connector?.status {
                 if status != .connected {
-                    Button(status == .disconnected ? "Connect Whoop" : "Reconnect Whoop") {
+                    InkTextButton(status == .disconnected ? "Connect Whoop" : "Reconnect Whoop") {
                         Task { await handleReconnect() }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .buttonStyle(.bordered)
-                    .tint(Theme.Palette.accent)
                     .disabled(reconnecting)
                 } else {
-                    Button("Disconnect Whoop", role: .destructive) { confirmingDisconnect = true }
-                        .frame(minHeight: 44)
+                    InkTextButton("Disconnect Whoop", role: .destructive) { confirmingDisconnect = true }
                         .disabled(reconnecting)
                 }
             } else if loadError != nil {
-                Button("Retry") { Task { await refresh(force: true) } }
-                    .tint(Theme.Palette.accent)
-                    .frame(minHeight: 44)
+                InkTextButton("Retry") { Task { await refresh(force: true) } }
             }
-            if reconnecting { ProgressView("Updating connection…") }
+            if reconnecting {
+                Text("Updating connection…").typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .confirmationDialog("Disconnect Whoop?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
@@ -81,25 +73,12 @@ struct WhoopConnectorCard: View {
         }
     }
 
-    private var name: some View {
-        Text("Whoop")
-            .font(Theme.FontStyle.sans(15, weight: .medium))
-            .foregroundStyle(Theme.Palette.fg0)
-    }
-
-    @ViewBuilder
-    private var statusBadge: some View {
-        if let status = connector?.status {
-            HStack(spacing: 4) {
-                Image(systemName: badgeSymbol(for: status))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(badgeColor(for: status))
-                Text(badgeLabel(for: status))
-                    .font(Theme.FontStyle.sans(13, weight: .medium))
-                    .foregroundStyle(badgeColor(for: status))
-            }
-        } else if loading {
-            ProgressView().controlSize(.small)
+    private var statusSentence: String {
+        switch connector?.status {
+        case .connected: return "Whoop is connected."
+        case .needsReconnect: return "Whoop needs to be reconnected."
+        case .disconnected: return "Whoop is not connected."
+        case nil: return loading ? "Checking Whoop…" : "Whoop"
         }
     }
 
@@ -111,30 +90,6 @@ struct WhoopConnectorCard: View {
             return "Last sync \(formatted)"
         }
         return "No sync yet"
-    }
-
-    private func badgeColor(for status: WhoopConnectorStatus) -> Color {
-        switch status {
-        case .connected: return Theme.Palette.success
-        case .needsReconnect: return Theme.Palette.warning
-        case .disconnected: return Theme.Palette.fg3
-        }
-    }
-
-    private func badgeSymbol(for status: WhoopConnectorStatus) -> String {
-        switch status {
-        case .connected: return "checkmark"
-        case .needsReconnect: return "exclamationmark.triangle"
-        case .disconnected: return "minus"
-        }
-    }
-
-    private func badgeLabel(for status: WhoopConnectorStatus) -> String {
-        switch status {
-        case .connected: return "Connected"
-        case .needsReconnect: return "Reconnect needed"
-        case .disconnected: return "Disconnected"
-        }
     }
 
     @MainActor

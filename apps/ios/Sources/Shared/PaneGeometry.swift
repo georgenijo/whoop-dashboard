@@ -53,6 +53,17 @@ struct PaneGeometry: Equatable, Sendable {
     /// page reserves, so the capsule sits at the same height with or without a link.
     static let actionsHeight: CGFloat = 82
 
+    /// Top of the capsule slot: the capsule, its 14 pt and its link line end
+    /// 32 pt above the pane bottom, so a page's capsule sits at the same height
+    /// with or without a link (y 556 of 670 in landscape).
+    var capsuleTop: CGFloat { size.height - Self.capsuleBottomInset - Self.actionsHeight }
+
+    /// A right page's head ("No plans yet", the session's name) starts here in
+    /// landscape, and its rows from `landscapeBodyTop`, level with the left
+    /// page's rows.
+    static let landscapeHeadTop: CGFloat = 162
+    static let landscapeBodyTop: CGFloat = 232
+
     /// Resolves the pose and text edges for a container.
     /// - Parameters:
     ///   - fold: width, height and fold bands of the container.

@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 struct CoachChartSpec: Hashable {
@@ -244,427 +243,162 @@ enum CoachSeriesEncoding {
     }
 }
 
-/// Coach chart in the app's MetricChart language: a headline number that follows
-/// the scrub, restrained axes, dashed reference rules, and highlighted anomalies.
+/// What a Coach chart's landform is built from. Pure, so the choices (fill,
+/// average line, window) are testable without a view.
+enum CoachLandformData {
+    /// The series as readings by day; a missing reading leaves a gap the ridge bridges.
+    static func samples(_ values: [Double?]) -> [LandformShape.Sample] {
+        values.enumerated().compactMap { index, value in
+            value.map { LandformShape.Sample(day: index, value: $0) }
+        }
+    }
+
+    /// Recovery keeps its state color, the fill of the latest reading; every
+    /// other chart stands on neutral ground.
+    static func fill(title: String, series: ChartBlock.Series?) -> Landform.Fill {
+        let text = "\(title) \(series?.label ?? "")".lowercased()
+        guard text.contains("recovery"), let last = series?.values.last(where: { $0 != nil }) ?? nil else {
+            return .ground
+        }
+        return Landform.Fill(recoveryScore: last)
+    }
+
+    /// The dotted line: the chart's own reference when it has one, else the
+    /// mean of what is drawn. `label` is what the caption row says beside the
+    /// dotted key ("30-day average, 57"), as a whole number where the series
+    /// is large enough for one.
+    static func average(_ block: ChartBlock, series: ChartBlock.Series?) -> (value: Double, label: String)? {
+        if let reference = block.references.first {
+            return (reference.value, "\(reference.label), \(figure(reference.value))")
+        }
+        let values = (series?.values ?? []).compactMap { $0 }
+        guard values.count >= LandformShape.minimumSamples else { return nil }
+        let mean = values.reduce(0, +) / Double(values.count)
+        return (mean, "Average, \(figure(mean))")
+    }
+
+    /// 57, not 56.8; a series of single digits keeps its decimal.
+    static func figure(_ value: Double) -> String {
+        abs(value) >= 10
+            ? value.formatted(.number.precision(.fractionLength(0)))
+            : value.formatted(.number.precision(.fractionLength(0...1)))
+    }
+
+    /// The first and last of the chart's own period labels ("Nov 24", "Today").
+    static func ends(_ labels: [String]) -> (start: String?, end: String?) {
+        (labels.first, labels.count > 1 ? labels.last : nil)
+    }
+}
+
+/// A Coach chart as a landform: recovery in its state color, anything else on
+/// `ground`. A caption row sits 6 pt above a 112 pt plot: what the chart is on
+/// the left, the dotted key and the average on the right. The plot bleeds to
+/// the edges of the screen, under the rail, and its labels sit on the text
+/// edges. The first series is the ridge; a chart with too few readings to
+/// draw is a table instead.
 struct CoachChartCard: View {
     let block: ChartBlock
     var yDomain: ClosedRange<Double>? = nil
 
-    @State private var selectedKey: String?
-    @State private var showsTable = false
+    @Environment(\.coachInsets) private var insets
+    @State private var width: CGFloat = 0
+    /// Where the column ends and how wide the window is, in window coordinates.
+    @State private var columnEdge: CGFloat = 0
+    @State private var windowWidth: CGFloat = 0
 
-    private struct Mark: Identifiable {
-        let series: Int
-        let seriesId: String
-        let index: Int
-        let value: Double
-        let isBar: Bool
-        /// True when both neighbouring points in the same series are missing,
-        /// so a line series would otherwise draw nothing for this value.
-        let isIsolated: Bool
-        var id: String { "\(seriesId):\(index)" }
-        var key: String { String(index) }
+    /// The system rail beside the column, which the fill runs under: what lies
+    /// between the column's trailing page inset and the edge of the display.
+    private var rail: CGFloat {
+        guard windowWidth > 0, columnEdge > 0 else { return 0 }
+        return max(0, windowWidth - columnEdge - insets.trailing)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            titleRow
-            if showsTable {
-                table
-            } else {
-                headline
-                chart
-                footnotes
-            }
-        }
-        .glassCard(padding: Theme.Spacing.md)
-        .overlay(Rectangle().strokeBorder(Theme.Palette.borderDefault, lineWidth: 1))
-    }
-
-    // MARK: Derived
-
-    private var primaryIndex: Int {
-        block.series.firstIndex { $0.kind == "bar" } ?? 0
-    }
+    /// The plot's height; the caption sits 6 pt above it.
+    static let plotHeight: CGFloat = 112
+    /// Ground at the top and bottom of the plot's scale, so the ridge travels
+    /// about 50 pt and the labels still sit on the fill.
+    static let band: CGFloat = 101
+    static let floor: CGFloat = 50
 
     private var primary: ChartBlock.Series? {
-        block.series.indices.contains(primaryIndex) ? block.series[primaryIndex] : nil
+        block.series.first { $0.kind != "bar" } ?? block.series.first
     }
 
-    private var accent: Color {
-        CoachAccent.color(for: "\(block.title) \(primary?.label ?? "") \(primary?.unit ?? "")")
+    private var samples: [LandformShape.Sample] { CoachLandformData.samples(primary?.values ?? []) }
+    private var drawsLandform: Bool { samples.count >= LandformShape.minimumSamples }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if drawsLandform {
+                caption
+                landform.padding(.top, 6)
+            } else {
+                Text(block.title)
+                    .typeRole(.chartLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 8)
+                table
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .background {
+            // What lies between the column's trailing page inset and the edge
+            // of the display: the system rail. Measured against the window, so
+            // it holds whether or not the column's frame runs under the rail.
+            Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX } action: { maxX in
+                columnEdge = maxX
+            }
+        }
+        .background { WindowWidthReader { windowWidth = $0 } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(block.fallback)
     }
 
-    private var hasBars: Bool { block.series.contains { $0.kind == "bar" } }
-
-    private var keys: [String] { block.labels.indices.map(String.init) }
-
-    private var anomalies: [Int: String] {
-        Dictionary(
-            block.anomalies
-                .filter { block.labels.indices.contains($0.index) }
-                .map { ($0.index, $0.label) },
-            uniquingKeysWith: { first, _ in first }
-        )
+    /// "Recovery, last 14 days" on the text edge; the dotted key and the
+    /// average, right-aligned.
+    private var caption: some View {
+        let average = CoachLandformData.average(block, series: primary)
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(block.title)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if let average {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    DottedKey()
+                    Text(average.label).lineLimit(1)
+                }
+                .layoutPriority(1)
+            }
+        }
+        .typeRole(.chartLabel)
+        .foregroundStyle(Theme.Palette.ink2)
+        .frame(minHeight: 18)
     }
 
-    private var selectedIndex: Int? { selectedKey.flatMap { Int($0) } }
-
-    private var focusIndex: Int? {
-        if let selectedIndex { return selectedIndex }
-        return primary.flatMap { series in series.values.lastIndex { $0 != nil } }
+    private var landform: some View {
+        let full = width + insets.leading + insets.trailing + rail
+        let average = CoachLandformData.average(block, series: primary)
+        let ends = CoachLandformData.ends(block.labels)
+        let layout = LandformShape.Layout(
+            size: CGSize(width: max(full, 1), height: Self.plotHeight), startX: -24,
+            nowX: insets.leading + width - 7, band: Self.band, floor: Self.floor)
+        let shape = LandformShape.make(
+            samples: samples, days: max(primary?.values.count ?? 0, 2),
+            average: average?.value, layout: layout, sigma: LandformShape.Sigma.exact)
+        return Landform(
+            shape: shape, fill: CoachLandformData.fill(title: block.title, series: primary),
+            averageLabel: nil, startLabel: ends.start, endLabel: ends.end,
+            leadingEdge: insets.leading, trailingEdge: insets.leading + width, labelInset: 27)
+            .frame(width: max(full, 1), height: Self.plotHeight, alignment: .topLeading)
+            .padding(.leading, -insets.leading)
+            .padding(.trailing, -(insets.trailing + rail))
+            .frame(height: Self.plotHeight)
     }
 
     private func value(_ series: ChartBlock.Series, _ index: Int) -> Double? {
         series.values.indices.contains(index) ? series.values[index] : nil
-    }
-
-    private var marks: [Mark] {
-        block.series.enumerated().flatMap { seriesIndex, series in
-            block.labels.indices.compactMap { index -> Mark? in
-                guard let v = value(series, index) else { return nil }
-                return Mark(
-                    series: seriesIndex,
-                    seriesId: series.id,
-                    index: index,
-                    value: v,
-                    isBar: series.kind == "bar",
-                    isIsolated: CoachSeriesEncoding.isIsolated(values: series.values, at: index)
-                )
-            }
-        }
-    }
-
-    private var domain: ClosedRange<Double> {
-        if let yDomain { return yDomain }
-        let all = marks.map(\.value) + block.references.map(\.value)
-        let lo = all.min() ?? 0
-        let hi = all.max() ?? 1
-        return CoachChartDomain.range(lo: lo, hi: hi, hasBars: hasBars)
-    }
-
-    /// Stable position of a non-primary series among the other series, used to
-    /// index into `CoachSeriesEncoding` so each secondary series (line or bar)
-    /// keeps the same color/dash across marks and legend.
-    private func secondaryEncodingIndex(for seriesIndex: Int) -> Int {
-        block.series.indices.filter { $0 != primaryIndex }.firstIndex(of: seriesIndex) ?? 0
-    }
-
-    private func secondaryColor(for seriesIndex: Int) -> Color {
-        CoachSeriesEncoding.color(at: secondaryEncodingIndex(for: seriesIndex), excluding: accent)
-    }
-
-    private func secondaryDash(for seriesIndex: Int) -> [CGFloat] {
-        CoachSeriesEncoding.dash(at: secondaryEncodingIndex(for: seriesIndex))
-    }
-
-    // MARK: Header
-
-    private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(block.title)
-                    .font(Theme.FontStyle.sans(13, weight: .medium))
-                    .foregroundStyle(Theme.Palette.fg1)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let baseline = baselineNote {
-                    Text(baseline)
-                        .font(Theme.FontStyle.sans(11))
-                        .foregroundStyle(Theme.Palette.fg3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                withAnimation(.snappy) { showsTable.toggle() }
-            } label: {
-                Label(showsTable ? "Chart" : "Table",
-                      systemImage: showsTable ? "chart.xyaxis.line" : "tablecells")
-                    .font(Theme.FontStyle.sans(13, weight: .medium))
-                    .foregroundStyle(Theme.Palette.accent)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.vertical, -12)
-            .accessibilityLabel(showsTable ? "Show chart" : "Show table")
-            .sensoryFeedback(.selection, trigger: showsTable)
-        }
-    }
-
-    /// Names the dashed reference line so the line is never unexplained.
-    private var baselineNote: String? {
-        guard let reference = block.references.first else { return nil }
-        let value = CoachNumber.format(reference.value)
-        let unit = reference.unit.isEmpty ? "" : " \(reference.unit)"
-        return "dashed line: \(value)\(unit) \(reference.label.lowercased())"
-    }
-
-    private var headline: some View {
-        let focus = focusIndex
-        let focusValue = focus.flatMap { index in primary.flatMap { value($0, index) } }
-        return HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(focusValue.map(CoachNumber.format) ?? "—")
-                    .font(Theme.FontStyle.mono(30, weight: .medium))
-                    .foregroundStyle(Theme.Palette.fg0)
-                    .contentTransition(.numericText())
-                if let unit = primary?.unit, !unit.isEmpty {
-                    Text(unit)
-                        .font(Theme.FontStyle.mono(13))
-                        .foregroundStyle(accent)
-                }
-            }
-            Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 2) {
-                if let focus, block.labels.indices.contains(focus) {
-                    Text(selectedIndex == nil ? "Latest · \(block.labels[focus])" : block.labels[focus])
-                        .font(Theme.FontStyle.mono(11, weight: .medium))
-                        .foregroundStyle(selectedIndex == nil ? Theme.Palette.fg2 : Theme.Palette.fg0)
-                        .lineLimit(1)
-                }
-                Text(secondaryCaption(focus))
-                    .font(Theme.FontStyle.mono(11))
-                    .foregroundStyle(Theme.Palette.fg3)
-                    .lineLimit(1)
-            }
-        }
-        .animation(.snappy(duration: 0.15), value: selectedKey)
-    }
-
-    private func secondaryCaption(_ focus: Int?) -> String {
-        if selectedIndex != nil, let focus,
-           let other = block.series.enumerated().first(where: { $0.offset != primaryIndex })?.element,
-           let v = value(other, focus) {
-            return "\(other.label.lowercased()) \(CoachNumber.format(v))"
-        }
-        guard let primary else { return "" }
-        let values = primary.values.compactMap { $0 }
-        guard !values.isEmpty else { return "" }
-        return "avg \(CoachNumber.format(values.reduce(0, +) / Double(values.count)))"
-    }
-
-    // MARK: Chart
-
-    private var chart: some View {
-        let marks = marks
-        let domain = domain
-        let anomalies = anomalies
-        let selected = selectedIndex
-        let barsDimmed = !anomalies.isEmpty
-        let area = LinearGradient(colors: [accent.opacity(0.26), accent.opacity(0)], startPoint: .top, endPoint: .bottom)
-        return Chart {
-            ForEach(Array(block.references.enumerated()), id: \.offset) { _, reference in
-                RuleMark(y: .value("Reference", reference.value))
-                    .foregroundStyle(Theme.Palette.fg3.opacity(0.8))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                    .annotation(position: .top, alignment: .leading, spacing: 3) {
-                        Text("\(reference.label) · \(CoachNumber.format(reference.value))")
-                            .font(Theme.FontStyle.mono(11))
-                            .foregroundStyle(Theme.Palette.fg2)
-                            .lineLimit(1)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Theme.Palette.bg1.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                    }
-            }
-
-            ForEach(marks) { mark in
-                if mark.isBar {
-                    BarMark(
-                        x: .value("Period", mark.key),
-                        y: .value("Value", mark.value),
-                        width: .ratio(0.72)
-                    )
-                    .position(by: .value("Series", mark.seriesId))
-                    .foregroundStyle(barColor(mark).opacity(
-                        barOpacity(mark, selected: selected, highlighted: anomalies[mark.index] != nil, dimmed: barsDimmed)
-                    ))
-                    .clipShape(RoundedRectangle(cornerRadius: 2))
-                } else if mark.series == primaryIndex {
-                    AreaMark(
-                        x: .value("Period", mark.key),
-                        yStart: .value("Floor", domain.lowerBound),
-                        yEnd: .value("Value", mark.value),
-                        series: .value("Series", mark.seriesId)
-                    )
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(area)
-                    LineMark(
-                        x: .value("Period", mark.key),
-                        y: .value("Value", mark.value),
-                        series: .value("Series", mark.seriesId)
-                    )
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(accent)
-                    .lineStyle(StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round))
-                    if mark.isIsolated {
-                        PointMark(x: .value("Period", mark.key), y: .value("Value", mark.value))
-                            .symbolSize(36)
-                            .foregroundStyle(accent)
-                    }
-                    if anomalies[mark.index] != nil {
-                        PointMark(x: .value("Period", mark.key), y: .value("Value", mark.value))
-                            .symbol(Circle().strokeBorder(lineWidth: 2))
-                            .symbolSize(64)
-                            .foregroundStyle(Theme.Palette.warning)
-                    }
-                } else {
-                    LineMark(
-                        x: .value("Period", mark.key),
-                        y: .value("Value", mark.value),
-                        series: .value("Series", mark.seriesId)
-                    )
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(secondaryColor(for: mark.series))
-                    .lineStyle(StrokeStyle(
-                        lineWidth: 1.5,
-                        lineCap: .round,
-                        lineJoin: .round,
-                        dash: secondaryDash(for: mark.series)
-                    ))
-                    if mark.isIsolated {
-                        PointMark(x: .value("Period", mark.key), y: .value("Value", mark.value))
-                            .symbolSize(30)
-                            .foregroundStyle(secondaryColor(for: mark.series))
-                    }
-                }
-            }
-
-            if let selected {
-                RuleMark(x: .value("Selected", String(selected)))
-                    .foregroundStyle(Theme.Palette.fg2.opacity(0.5))
-                    .lineStyle(StrokeStyle(lineWidth: 1))
-                if !hasBars, let primary, let v = value(primary, selected) {
-                    PointMark(x: .value("Period", String(selected)), y: .value("Value", v))
-                        .symbolSize(80)
-                        .foregroundStyle(Theme.Palette.fg0)
-                }
-            }
-        }
-        .chartLegend(.hidden)
-        .chartXScale(domain: keys)
-        .chartYScale(domain: domain)
-        .chartXSelection(value: $selectedKey)
-        .chartXAxis {
-            AxisMarks(values: tickKeys) { value in
-                AxisValueLabel(anchor: anchor(for: value.as(String.self))) {
-                    if let key = value.as(String.self), let index = Int(key), block.labels.indices.contains(index) {
-                        Text(block.labels[index])
-                            .font(Theme.FontStyle.mono(11))
-                            .foregroundStyle(Theme.Palette.fg3)
-                    }
-                }
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Theme.Palette.borderDefault)
-                AxisValueLabel {
-                    if let v = value.as(Double.self) {
-                        Text(CoachNumber.axis(v, domain: domain))
-                            .font(Theme.FontStyle.mono(11))
-                            .foregroundStyle(Theme.Palette.fg3)
-                    }
-                }
-            }
-        }
-        .frame(height: 180)
-        .sensoryFeedback(.selection, trigger: selectedKey)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(block.title)
-        .accessibilityValue(block.fallback)
-    }
-
-    private var tickKeys: [String] {
-        let n = block.labels.count
-        guard n > 0 else { return [] }
-        if n <= 6 { return keys }
-        var seen = Set<Int>()
-        return [0, n / 3, (2 * n) / 3, n - 1].filter { seen.insert($0).inserted }.map(String.init)
-    }
-
-    private func anchor(for key: String?) -> UnitPoint {
-        guard block.labels.count > 6, let key, let index = Int(key) else { return .top }
-        if index == 0 { return .topLeading }
-        if index == block.labels.count - 1 { return .topTrailing }
-        return .top
-    }
-
-    private func barColor(_ mark: Mark) -> Color {
-        mark.series == primaryIndex ? accent : secondaryColor(for: mark.series)
-    }
-
-    private func barOpacity(_ mark: Mark, selected: Int?, highlighted: Bool, dimmed: Bool) -> Double {
-        if let selected { return selected == mark.index ? 1 : 0.3 }
-        if dimmed { return highlighted ? 1 : 0.45 }
-        return 0.85
-    }
-
-    // MARK: Footnotes
-
-    @ViewBuilder
-    private var footnotes: some View {
-        let others = block.series.enumerated().filter { $0.offset != primaryIndex }
-        let notes = anomalies.sorted { $0.key < $1.key }
-        if !others.isEmpty || !notes.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                if !others.isEmpty, let primary {
-                    HStack(spacing: 14) {
-                        legendItem(primary.label, color: accent, isLine: primary.kind != "bar")
-                        ForEach(others, id: \.element.id) { offset, series in
-                            legendItem(
-                                series.label,
-                                color: secondaryColor(for: offset),
-                                isLine: series.kind != "bar",
-                                dash: secondaryDash(for: offset)
-                            )
-                        }
-                    }
-                }
-                ForEach(notes, id: \.key) { note in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle()
-                            .fill(hasBars ? accent : Theme.Palette.warning)
-                            .frame(width: 6, height: 6)
-                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 2 }
-                        Text(anomalyText(index: note.key, label: note.value))
-                            .font(Theme.FontStyle.sans(12.5))
-                            .foregroundStyle(Theme.Palette.fg2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            .padding(.top, 2)
-        }
-    }
-
-    private func anomalyText(index: Int, label: String) -> String {
-        let period = block.labels[index]
-        return label.localizedCaseInsensitiveContains(period) ? label : "\(period) · \(label)"
-    }
-
-    private func legendItem(_ label: String, color: Color, isLine: Bool, dash: [CGFloat] = []) -> some View {
-        HStack(spacing: 6) {
-            if isLine {
-                Path { path in
-                    path.move(to: CGPoint(x: 0, y: 1))
-                    path.addLine(to: CGPoint(x: 12, y: 1))
-                }
-                .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: dash))
-                .frame(width: 12, height: 2)
-            } else {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(color)
-                    .frame(width: 8, height: 8)
-            }
-            Text(label)
-                .font(Theme.FontStyle.mono(11))
-                .foregroundStyle(Theme.Palette.fg2)
-                .lineLimit(1)
-        }
     }
 
     // MARK: Table
@@ -672,38 +406,69 @@ struct CoachChartCard: View {
     private var table: some View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
             GridRow {
-                Text("PERIOD")
+                Text("Period")
                 ForEach(block.series) { series in
                     Text(series.unit.isEmpty ? series.label : "\(series.label) (\(series.unit))")
                         .lineLimit(2)
                         .gridColumnAlignment(.trailing)
                 }
             }
-            .font(Theme.FontStyle.sans(11, weight: .semibold))
-            .foregroundStyle(Theme.Palette.fg3)
-            .padding(.bottom, 8)
+            .typeRole(.chartLabel)
+            .fontWeight(.semibold)
+            .foregroundStyle(Theme.Palette.ink2)
+            .padding(.bottom, 6)
             ForEach(Array(block.labels.enumerated()), id: \.offset) { index, label in
-                Divider().overlay(Theme.Palette.borderSubtle)
                 GridRow {
-                    HStack(spacing: 6) {
-                        Text(label)
-                            .foregroundStyle(Theme.Palette.fg2)
-                        if anomalies[index] != nil {
-                            Circle().fill(accent).frame(width: 5, height: 5)
-                        }
-                    }
+                    Text(label).foregroundStyle(Theme.Palette.ink2)
                     ForEach(block.series) { series in
                         Text(value(series, index).map(CoachNumber.format) ?? "—")
-                            .foregroundStyle(Theme.Palette.fg0)
+                            .foregroundStyle(Theme.Palette.ink)
                     }
                 }
-                .font(Theme.FontStyle.mono(12.5))
-                .monospacedDigit()
-                .padding(.vertical, 7)
+                .font(.system(size: 15, design: .rounded).monospacedDigit())
+                .padding(.vertical, 6)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(block.title) table")
+    }
+}
+
+/// Reports the width of the window the view sits in; 0 until it has one.
+struct WindowWidthReader: UIViewRepresentable {
+    let onChange: (CGFloat) -> Void
+
+    final class Probe: UIView {
+        var onChange: (CGFloat) -> Void = { _ in }
+        override func didMoveToWindow() { super.didMoveToWindow(); report() }
+        override func layoutSubviews() { super.layoutSubviews(); report() }
+        private func report() {
+            let width = window?.bounds.width ?? 0
+            DispatchQueue.main.async { [onChange] in onChange(width) }
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.onChange = onChange
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) { probe.onChange = onChange }
+}
+
+/// Five dots on a line: the key of the dotted average, as drawn on the plot.
+struct DottedKey: View {
+    var body: some View {
+        Path { p in
+            p.move(to: CGPoint(x: 1, y: 1))
+            p.addLine(to: CGPoint(x: 24, y: 1))
+        }
+        .stroke(Theme.Palette.ink2, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [0.1, 5.5]))
+        .frame(width: 26, height: 3)
+        .alignmentGuide(.firstTextBaseline) { $0[.top] + 4.8 }
+        .accessibilityHidden(true)
     }
 }
 
@@ -733,7 +498,6 @@ struct CoachChartCard: View {
         }
         .padding()
     }
-    .background(Color.black)
-    .preferredColorScheme(.dark)
+    .background(Theme.Palette.canvas)
 }
 
