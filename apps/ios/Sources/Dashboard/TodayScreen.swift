@@ -29,7 +29,7 @@ struct TodayScreen: View {
     var interactive = true
     var context = TodayCopyContext.current
 
-    var onOpen: (KPITile.Href) -> Void = { _ in }
+    var onOpen: (MetricKind) -> Void = { _ in }
     var onReview: () -> Void = {}
     var onOpenAnalysis: () -> Void = {}
     var onRetry: () -> Void = {}
@@ -358,16 +358,16 @@ struct TodayScreen: View {
 
     private var overnightRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row(TodayCopy.sleepRow(facts, context: context), href: .sleep)
-            row(TodayCopy.hrvRow(facts, context: context), href: .recovery)
-            row(TodayCopy.rhrRow(facts, context: context), href: .recovery)
+            row(TodayCopy.sleepRow(facts, context: context), kind: .sleep)
+            row(TodayCopy.hrvRow(facts, context: context), kind: .hrv)
+            row(TodayCopy.rhrRow(facts, context: context), kind: .rhr)
         }
     }
 
     private var dayRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row(TodayCopy.strainRow(facts, now: now, context: context), href: .strain)
-            row(TodayCopy.stepsRow(facts, context: context), href: .steps)
+            row(TodayCopy.strainRow(facts, now: now, context: context), kind: .strain)
+            row(TodayCopy.stepsRow(facts, context: context), kind: .steps)
             workoutRows
             earlierDaysLink
         }
@@ -391,7 +391,7 @@ struct TodayScreen: View {
                     let view = MarginRow(figure: built.row.figure, label: built.row.label, note: built.row.note,
                                          emphasized: built.hard)
                     if interactive {
-                        NavigationLink { WorkoutDetailView(id: workout.id) } label: { view }
+                        NavigationLink { RunDetailView(id: workout.id) } label: { view }
                             .buttonStyle(MarginRowButtonStyle())
                     } else {
                         view
@@ -423,10 +423,10 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder
-    private func row(_ row: TodayCopy.Row, href: KPITile.Href) -> some View {
+    private func row(_ row: TodayCopy.Row, kind: MetricKind) -> some View {
         let view = MarginRow(figure: row.figure, label: row.label, note: loading ? nil : row.note)
         if interactive {
-            Button { onOpen(href) } label: { view }
+            Button { onOpen(kind) } label: { view }
                 .buttonStyle(MarginRowButtonStyle())
         } else {
             view

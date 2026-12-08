@@ -20,10 +20,14 @@ struct MarginRow: View {
         case value(String, unit: String? = nil)
         /// A date such as "Dec 3".
         case date(String)
+        /// An empty figure column, for a day's later rows in a log: the
+        /// label keeps the baseline the first row gave it.
+        case blank
 
         var text: String {
             switch self {
             case .value(let text, _), .date(let text): return text
+            case .blank: return " "
             }
         }
         var unit: String? {
@@ -37,8 +41,16 @@ struct MarginRow: View {
     var note: String?
     /// A hard session: the label is bold.
     var emphasized = false
+    /// A quiet row (an easy session, or something that has not happened yet):
+    /// the label is regular weight instead of semibold.
+    var quiet = false
+    /// Figure color; ink, or `ink2` for a row about something that has not happened.
+    var figureColor: Color = Theme.Palette.ink
     /// Label color; ink everywhere except run rows (`Theme.Palette.runText`).
     var labelColor: Color = Theme.Palette.ink
+    /// Words after the label in regular weight and `suffixColor` ("Longest run yet").
+    var labelSuffix: String?
+    var suffixColor: Color = Theme.Palette.runText
     var showsChevron = false
     /// Overrides the figure column width; by default 96, or 92 in portrait.
     var figureColumn: CGFloat?
@@ -57,10 +69,8 @@ struct MarginRow: View {
             figureView
                 .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : column, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
-                Text(label)
+                labelText
                     .typeRole(.rowLabel)
-                    .fontWeight(emphasized ? .bold : .semibold)
-                    .foregroundStyle(labelColor)
                 if let note {
                     Text(note)
                         .typeRole(.rowNote)
@@ -80,14 +90,23 @@ struct MarginRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var labelText: Text {
+        let main = Text(label)
+            .fontWeight(emphasized ? .bold : (quiet ? .regular : .semibold))
+            .foregroundColor(labelColor)
+        guard let labelSuffix else { return main }
+        return main + Text(" ") + Text(labelSuffix).fontWeight(.regular).foregroundColor(suffixColor)
+    }
+
     private var figureView: some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(figure.text)
                 .typeRole(.rowFigure)
                 // A missing figure is a quiet dash, not a heavy mark.
-                .foregroundStyle(figure.text == "—" ? Theme.Palette.ink3 : Theme.Palette.ink)
+                .foregroundStyle(figure == .blank ? Color.clear : (figure.text == "—" ? Theme.Palette.ink3 : figureColor))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .accessibilityHidden(figure == .blank)
             if let unit = figure.unit {
                 Text(unit)
                     .typeRole(.rowUnit)

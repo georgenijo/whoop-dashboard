@@ -29,3 +29,14 @@ extension EnvironmentValues {
         set { self[AppNavigationKey.self] = newValue }
     }
 }
+
+/// Where the pages that left Activity still link to. The Trends hub, Weekly,
+/// Training load and the other pages it listed are gone, and the charts they
+/// opened are now Metric history. Health alerts, Health report and Data health
+/// keep compiling against these until the Settings page hosts them.
+enum TrendsRoute: Hashable {
+    case metric(MetricKind)
+    case healthAlerts(DateRange)
+    case healthReport
+    case dataHealth
+}

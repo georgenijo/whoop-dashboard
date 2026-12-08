@@ -115,8 +115,11 @@ enum HealthAlertsFormat {
         return n == 1 ? top.title : "\(top.title) · +\(n - 1) more"
     }
 
+    /// Which recovery series an alert's link points at.
+    enum RecoveryFocus: Hashable { case score, hrv, rhr, spo2 }
+
     enum ChartTarget: Equatable {
-        case recovery(RecoveryView.Focus)
+        case recovery(RecoveryFocus)
         case sleep
         case settings
     }

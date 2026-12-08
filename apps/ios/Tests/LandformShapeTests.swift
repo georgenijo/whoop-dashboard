@@ -271,6 +271,49 @@ final class LandformShapeTests: XCTestCase {
         XCTAssertEqual(placement.overlap, .straddling)
     }
 
+    // MARK: The unfinished unit
+
+    func testAnUnfinishedLastWeekRampsInsteadOfPullingTheRidge() throws {
+        let weekly = LandformShape.Layout(size: CGSize(width: 455, height: 670), startX: -24, nowX: 424, band: 218, floor: 70)
+        let values: [Double] = [4, 5, 4, 6, 5, 4, 5, 6, 5, 4, 5, 1]
+        let plain = try XCTUnwrap(LandformShape.make(samples: samples(values), days: 12, average: nil, layout: weekly,
+                                                     sigma: LandformShape.Sigma.weekly))
+        let ramped = try XCTUnwrap(LandformShape.make(samples: samples(values), days: 12, average: nil, layout: weekly,
+                                                      sigma: LandformShape.Sigma.weekly, partialLast: true))
+        // The finished weeks are trend like the rest: the ridge a week before the end is not dragged down.
+        let before = weekly.startX + 10 * (weekly.nowX - weekly.startX) / 11
+        XCTAssertLessThan(ramped.ridgeY(at: before), plain.ridgeY(at: before) + 0.001,
+                          "Held out of the trend, the unfinished week does not pull the one before it")
+        // The unfinished week is the last knot, at its own value.
+        XCTAssertEqual(ramped.nowPoint.x, weekly.nowX, accuracy: 0.001)
+        XCTAssertGreaterThan(ramped.nowPoint.y, ramped.ridgeY(at: before), "A low week sits below the ridge before it")
+    }
+
+    func testPartialLastIsIgnoredWhenThereAreNoFinishedUnitsToFitAgainst() throws {
+        let three = try XCTUnwrap(LandformShape.make(samples: samples([3, 4, 1]), days: 3, average: nil, layout: layout,
+                                                     sigma: LandformShape.Sigma.weekly, partialLast: true))
+        let plain = try XCTUnwrap(LandformShape.make(samples: samples([3, 4, 1]), days: 3, average: nil, layout: layout,
+                                                     sigma: LandformShape.Sigma.weekly))
+        XCTAssertEqual(three.points, plain.points)
+    }
+
+    func testRidgePointIsOnTheRidgeAtThatUnit() throws {
+        let shape = try XCTUnwrap(LandformShape.make(samples: samples(noisy()), days: 30, average: nil, layout: layout))
+        let point = shape.ridgePoint(atUnit: 29, of: 30)
+        XCTAssertEqual(point.x, layout.nowX, accuracy: 0.001)
+        XCTAssertEqual(point.y, shape.nowPoint.y, accuracy: 0.5)
+        let first = shape.ridgePoint(atUnit: 0, of: 30)
+        XCTAssertEqual(first.x, layout.startX, accuracy: 0.001)
+        XCTAssertEqual(first.y, shape.ridgeY(at: layout.startX), accuracy: 0.001)
+    }
+
+    func testTheMetricMonthSigmaIsTighterThanTheTodayMonth() {
+        XCTAssertEqual(LandformShape.Sigma.metricMonth, 0.8)
+        XCTAssertEqual(LandformShape.Sigma.quarter, 2.0)
+        XCTAssertEqual(LandformShape.Sigma.weekly, 1.3)
+        XCTAssertLessThan(LandformShape.Sigma.metricMonth, LandformShape.Sigma.month)
+    }
+
     // MARK: Today's samples
 
     func testTodaySamplesAreIndexedByCalendarDay() {

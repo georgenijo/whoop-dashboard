@@ -86,3 +86,13 @@ extension View {
         if embedded { self.padding(padding) } else { self.glassCard(padding: padding) }
     }
 }
+
+/// Cards sharing one outline; callers place `LedgerRule()` between them.
+struct LedgerGroup<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0, content: content)
+            .glassCard(padding: 0)
+    }
+}

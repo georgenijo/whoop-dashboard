@@ -132,21 +132,6 @@ final class RefineTodayHealthTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(TrendsStats.recentAverage(points)), 8_714.2857, accuracy: 0.01)
     }
 
-    func testVoiceOverSummaryAnnouncesPartialLatestAndSkipsItInTheAverage() {
-        let show: (Double) -> String = { String(Int($0.rounded())) }
-        let summary = TrendsA11y.summary(values: Array(repeating: 10_000, count: 7), unit: "", show: show,
-                                         context: [], partialLatest: 1_000)
-        XCTAssertEqual(summary, "Latest 1000 so far today, a partial day, average of completed days 10000")
-        XCTAssertEqual(TrendsA11y.summary(values: [40, 50], unit: "ms", show: show, context: []),
-                       "Latest 50 ms, average 45")
-    }
-
-    func testRangeCaptionCountsTheWindowInclusively() {
-        let now = ISO8601DateFormatter().date(from: "2026-11-14T12:00:00Z")!
-        let caption = TrendsFormat.rangeCaption(days: 30, now: now, calendar: utc)
-        XCTAssertEqual(caption, "Oct 16 – Nov 14 · today is partial")
-    }
-
     // MARK: Progress
 
     func testYoyVerdict() {
@@ -183,33 +168,6 @@ final class RefineTodayHealthTests: XCTestCase {
 
     // MARK: Recovery and Sleep
 
-    func testRecoveryFactorsAreNeutralAndCarryAnAverage() {
-        let hrv = (0..<10).map { i -> TrendPoint in
-            let d = ChartDate.key(Date().addingTimeInterval(Double(-i) * 86_400))
-            return TrendPoint(date: d, raw: 46, ma7: nil, ma30: nil)
-        }
-        let payload = RecoveryPayload(
-            rangeLabel: "30 days",
-            kpi: [
-                KPITile(key: .recovery, label: "Recovery", value: 48, unit: "%", precision: 0, delta: nil, href: nil, colorHex: "#000"),
-                KPITile(key: .hrv, label: "HRV", value: 41, unit: "ms", precision: 0,
-                        delta: .init(label: "↓ 5 ms vs yesterday", dir: .down), href: nil, colorHex: "#000"),
-                KPITile(key: .sleep, label: "Sleep", value: 5.3, unit: "h", precision: 1, delta: nil, href: nil, colorHex: "#000")
-            ],
-            recoveryTrend: hrv,
-            hrvTrend: .init(points: hrv, anomalies: []),
-            rhrTrend: [],
-            spo2Trend: nil)
-        let factors = RecoveryLogic.factors(payload, baseline: payload)
-        XCTAssertEqual(factors.map(\.label), ["HRV", "Time in bed"])
-        XCTAssertEqual(factors[0].delta, "↓ 5 ms")
-        XCTAssertEqual(factors[0].average, "46")
-        XCTAssertEqual(factors[0].unit, "ms")
-        XCTAssertEqual(factors[1].value, "5h 18m")
-        XCTAssertEqual(factors[1].unit, "")
-        XCTAssertNil(factors[1].average)
-    }
-
     private func recoveryPayload(days: Int, hrv: Double) -> RecoveryPayload {
         let points = (0..<days).map { i -> TrendPoint in
             TrendPoint(date: ChartDate.key(Date().addingTimeInterval(Double(-i) * 86_400)), raw: hrv, ma7: nil, ma30: nil)
@@ -220,40 +178,6 @@ final class RefineTodayHealthTests: XCTestCase {
                 KPITile(key: .sleep, label: "Sleep", value: 5.3, unit: "h", precision: 1, delta: nil, href: nil, colorHex: "#000")
             ],
             recoveryTrend: points, hrvTrend: .init(points: points, anomalies: []), rhrTrend: [], spo2Trend: nil)
-    }
-
-    func testBaselineNeverFollowsTheRangePicker() {
-        let seven = recoveryPayload(days: 7, hrv: 40)
-        let thirty = recoveryPayload(days: 30, hrv: 70)
-        // A 7-day range uses only the fetched 30-day history, never itself.
-        XCTAssertNil(RecoveryLogic.baselinePayload(rangeDays: 7, current: seven, fetched: nil))
-        XCTAssertEqual(RecoveryLogic.baselinePayload(rangeDays: 7, current: seven, fetched: thirty)?.hrvTrend.points.count, 30)
-        XCTAssertEqual(RecoveryLogic.baselinePayload(rangeDays: 90, current: thirty, fetched: nil)?.hrvTrend.points.count, 30)
-        // Without a baseline there is no "avg", rather than a 7-day one labeled 30.
-        XCTAssertNil(RecoveryLogic.factors(seven, baseline: nil)[0].average)
-        XCTAssertEqual(RecoveryLogic.factors(seven, baseline: thirty)[0].average, "70")
-    }
-
-    func testSleepBaselineTrendFollowsTheSameRule() {
-        let short = [TrendPoint(date: "2026-11-14", raw: 50, ma7: nil, ma30: nil)]
-        let long = [TrendPoint(date: "2026-11-13", raw: 80, ma7: nil, ma30: nil)]
-        XCTAssertNil(SleepLogic.baselineTrend(rangeDays: 14, current: short, fetched: nil))
-        XCTAssertEqual(SleepLogic.baselineTrend(rangeDays: 14, current: short, fetched: long)?.first?.raw, 80)
-        XCTAssertEqual(SleepLogic.baselineTrend(rangeDays: 30, current: long, fetched: nil)?.first?.raw, 80)
-    }
-
-    func testBaselineFollowsLoadedRangeNotPicker() {
-        let seven = recoveryPayload(days: 7, hrv: 40)
-        let thirty = recoveryPayload(days: 30, hrv: 70)
-        // Picker moved to 30d while the 7d payload is still shown: the fetched
-        // 30d baseline is used, never the 7-day series labelled as 30-day.
-        XCTAssertEqual(RecoveryLogic.baselinePayload(rangeDays: 7, current: seven, fetched: thirty)?.hrvTrend.points.count, 30)
-        XCTAssertNil(RecoveryLogic.baselinePayload(rangeDays: 7, current: seven, fetched: nil))
-        XCTAssertNil(RecoveryLogic.baselinePayload(rangeDays: nil, current: seven, fetched: thirty))
-        let short = [TrendPoint(date: "2026-11-14", raw: 50, ma7: nil, ma30: nil)]
-        let long = [TrendPoint(date: "2026-11-13", raw: 80, ma7: nil, ma30: nil)]
-        XCTAssertNil(SleepLogic.baselineTrend(rangeDays: 7, current: short, fetched: nil))
-        XCTAssertNil(SleepLogic.baselineTrend(rangeDays: nil, current: short, fetched: long))
     }
 
     func testLatestReadingDateIgnoresServerToday() {
@@ -269,32 +193,4 @@ final class RefineTodayHealthTests: XCTestCase {
         XCTAssertNil(TrendsStats.latestReadingDate([TrendPoint(date: today, raw: nil, ma7: nil, ma30: nil)]))
     }
 
-    func testRecoveryCaptionSaysInBed() {
-        let caption = RecoveryLogic.caption(recoveryPayload(days: 10, hrv: 46))
-        XCTAssertTrue(caption?.hasSuffix("after 5h 18m in bed") == true)
-        XCTAssertFalse(caption?.contains("asleep") == true)
-    }
-
-    func testSleepStagePercentsIncludeAwakeAndAddUp() {
-        let stages = SleepPayload.LatestSleep.Stages(lightMs: 9_660_000, deepMs: 4_320_000, remMs: 5_100_000, awakeMs: 1_860_000)
-        let entries = SleepStageBarView.entries(stages)
-        XCTAssertEqual(entries.map(\.name), ["Awake", "Light", "Deep", "REM"])
-        XCTAssertEqual(entries.map(\.percent), [9, 46, 21, 24])
-        XCTAssertEqual(entries.map(\.percent).reduce(0, +), 100)
-    }
-
-    func testEfficiencyIsAsleepOverInBed() {
-        let stages = SleepPayload.LatestSleep.Stages(lightMs: 9_660_000, deepMs: 4_320_000, remMs: 5_100_000, awakeMs: 1_860_000)
-        XCTAssertEqual(SleepLogic.efficiencyPercent(stages), 91)
-        XCTAssertNil(SleepLogic.efficiencyPercent(.init(lightMs: 0, deepMs: 0, remMs: 0, awakeMs: 0)))
-    }
-
-    func testSleepNeedPartsAddUpToTheTotal() {
-        let need = SleepPayload.LatestSleep.NeedBreakdown(baselineMs: 27_000_000, debtMs: 6_600_000, strainMs: 1_500_000, napMs: 0)
-        XCTAssertEqual(SleepNeedBreakdownView.total(need), 35_100_000)
-        let parts = SleepNeedBreakdownView.parts(need)
-        XCTAssertEqual(parts.map(\.label), ["Baseline", "From strain", "Sleep debt", "Nap credit"])
-        XCTAssertEqual(SleepNeedBreakdownView.format(parts[1]), "+25m")
-        XCTAssertEqual(SleepNeedBreakdownView.format(parts[3]), "0m")
-    }
 }

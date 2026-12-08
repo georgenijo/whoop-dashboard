@@ -92,8 +92,10 @@ struct HealthAlertsView: View {
 
     private func route(for alert: HealthAlertsPayload.Alert) -> TrendsRoute? {
         switch HealthAlertsFormat.chartTarget(alert) {
-        case .recovery(let focus): return .recovery(range, focus)
-        case .sleep: return .sleep(range)
+        case .recovery(.hrv): return .metric(.hrv)
+        case .recovery(.rhr): return .metric(.rhr)
+        case .recovery: return .metric(.recovery)
+        case .sleep: return .metric(.sleep)
         case .settings, nil: return nil
         }
     }

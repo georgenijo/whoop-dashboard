@@ -373,7 +373,7 @@ private struct DayWorkoutsCard: View {
                     ForEach(Array(workouts.enumerated()), id: \.element.id) { index, w in
                         if index > 0 { Divider().overlay(Theme.Palette.borderSubtle) }
                         NavigationLink {
-                            WorkoutDetailView(id: w.id)
+                            RunDetailView(id: w.id)
                         } label: {
                             row(w)
                         }

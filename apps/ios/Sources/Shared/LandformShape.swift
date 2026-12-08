@@ -74,6 +74,14 @@ struct LandformShape: Equatable {
     /// The newest reading: where the dot goes.
     var nowPoint: CGPoint { points[points.count - 1] }
 
+    /// A point on the ridge `unit` units from the oldest, of a window of `days`
+    /// units: where a dot goes when it marks something other than now.
+    func ridgePoint(atUnit unit: Int, of days: Int) -> CGPoint {
+        let step = (layout.nowX - layout.startX) / CGFloat(max(days - 1, 1))
+        let x = layout.startX + CGFloat(unit) * step
+        return CGPoint(x: x, y: ridgeY(at: x))
+    }
+
     /// Fewer readings than this don't make a landform worth drawing.
     static let minimumSamples = 3
     /// Knots are never closer than this, so a long window doesn't plot a comb.
@@ -81,8 +89,10 @@ struct LandformShape: Equatable {
 
     /// Gaussian sigma, in units of the series, per kind of window.
     enum Sigma {
-        /// 30 days of recovery.
+        /// 30 days of recovery on Today.
         static let month = 1.9
+        /// 30 days of a metric on its history page (0.8 days).
+        static let metricMonth = 0.8
         /// 90 days.
         static let quarter = 2.0
         /// A weekly series (Year).
@@ -100,9 +110,13 @@ struct LandformShape: Equatable {
     ///   - days: length of the window (30 for a month).
     ///   - average: the value of the dotted line, drawn at its height on the same scale.
     ///   - sigma: Gaussian width in units of the series (`Sigma`).
+    ///   - partialLast: the newest unit is still in progress (this week so
+    ///     far). It is not a reading like the others: the trend runs through
+    ///     the finished units and then ramps to its value over one full unit's
+    ///     width, instead of being smoothed with them and pulled onto it.
     /// - Returns: nil when there are too few readings to draw.
     static func make(samples: [Sample], days: Int, average: Double?, layout: Layout,
-                     sigma: Double = Sigma.month) -> LandformShape? {
+                     sigma: Double = Sigma.month, partialLast: Bool = false) -> LandformShape? {
         let clean = Dictionary(grouping: samples.filter { $0.value.isFinite && (0..<max(days, 1)).contains($0.day) },
                                by: \.day)
             .compactMap { $0.value.last }
@@ -111,15 +125,26 @@ struct LandformShape: Equatable {
 
         let step = (layout.nowX - layout.startX) / CGFloat(days - 1)
         let stride = max(1, Int((minimumKnotSpacing / max(step, 0.001)).rounded(.up)))
-        let knotDays = knots(from: first.day, to: last.day, stride: stride)
-        var trend = knotDays.map { smoothed(clean, at: Double($0), from: first.day, to: last.day, sigma: sigma) }
+        // A unit still in progress is held out of the trend and added back as
+        // the last knot.
+        let ramps = partialLast && clean.count > minimumSamples
+        let fitted = ramps ? Array(clean.dropLast()) : clean
+        guard let fitLast = fitted.last else { return nil }
+        var knotDays = knots(from: first.day, to: fitLast.day, stride: stride)
+        var trend = knotDays.map { smoothed(fitted, at: Double($0), from: first.day, to: fitLast.day, sigma: sigma) }
 
         // Land on the latest reading: the newest knots move by the same gap,
         // fading out over the next few days.
-        let gap = last.value - smoothed(clean, at: Double(last.day), from: first.day, to: last.day, sigma: sigma)
-        for (i, day) in knotDays.enumerated() {
-            let back = last.day - day
+        // (Not when the newest unit is held out: the finished ones are trend
+        // like the rest, and the ridge ramps to the unfinished one.)
+        let gap = fitLast.value - smoothed(fitted, at: Double(fitLast.day), from: first.day, to: fitLast.day, sigma: sigma)
+        for (i, day) in knotDays.enumerated() where !ramps {
+            let back = fitLast.day - day
             if back < latestPull.count { trend[i] += gap * latestPull[back] }
+        }
+        if ramps {
+            knotDays.append(last.day)
+            trend.append(last.value)
         }
 
         let scale = Scale(values: trend + (average.map { [$0] } ?? []), layout: layout)
