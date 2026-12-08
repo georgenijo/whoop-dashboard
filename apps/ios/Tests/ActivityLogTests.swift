@@ -86,8 +86,7 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(model.hero.rest, "Your biggest running week this year.")
         XCTAssertEqual(model.hero.quiet, "Five sessions in 5 h 14 min. Recovery averaged 64%.")
         XCTAssertEqual(model.heroRows.first?.label, "Nothing yet this week")
-        XCTAssertEqual(model.heroRows.first?.dayNumber, "7")
-        XCTAssertEqual(model.heroRows.first?.weekday, "Mon")
+        XCTAssertNil(model.heroRows.first?.figure, "A row that is not a session has no figure")
     }
 
     func testHeroIsThisWeekOnceItHasSessions() {
@@ -129,7 +128,8 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(model.hero.rest, "Three runs, and your biggest running week this year.")
         XCTAssertEqual(model.hero.quiet, "130.5 mi in 22 runs so far in 2026.")
         XCTAssertNil(model.heroRows.first(where: { $0.id == "nothing-yet" }), "The lens drops the empty-today row")
-        XCTAssertEqual(model.heroRows.first?.label, "5.20 mi")
+        XCTAssertEqual(model.heroRows.first?.label, "Run")
+        XCTAssertEqual(model.heroRows.first?.figure, "5.20")
     }
 
     // MARK: Rows
@@ -137,27 +137,35 @@ final class ActivityLogTests: XCTestCase {
     func testHardSessionsAreBoldAndRunsAreRunBlue() throws {
         let rows = build().heroRows
         let run = try XCTUnwrap(rows.first { $0.openId == "run-a" })
-        XCTAssertEqual(run.label, "Run, 5.20 mi")
-        XCTAssertEqual(run.note, "1 h 11 min, strain 16.4")
+        XCTAssertEqual(run.label, "Run")
+        XCTAssertEqual(run.figure, "5.20")
+        XCTAssertEqual(run.figureUnit, "mi")
+        XCTAssertEqual(run.note, "Sunday, 1 h 11 min, strain 16.4")
         XCTAssertEqual(run.kind, .run)
         XCTAssertTrue(run.hard)
         let walk = try XCTUnwrap(rows.first { $0.openId == "walk-a" })
         XCTAssertFalse(walk.hard)
         XCTAssertEqual(walk.label, "Walk")
-        XCTAssertEqual(walk.note, "38 min, strain 4.6")
+        XCTAssertEqual(walk.note, "Tuesday, 38 min, strain 4.6")
+        XCTAssertEqual(walk.figure, "38", "No distance: the figure is the time")
+        XCTAssertEqual(walk.figureUnit, "min")
         let soccer = try XCTUnwrap(rows.first { $0.openId == "soc-a" })
         XCTAssertEqual(soccer.kind, .other)
-        XCTAssertEqual(soccer.note, "1 h 03 min, strain 12.1")
-        XCTAssertEqual(soccer.dayNumber, nil, "Only a day's first row carries its date")
-        XCTAssertEqual(run.dayNumber, "6")
-        XCTAssertEqual(run.weekday, "Sun")
+        XCTAssertEqual(soccer.note, "Sunday, 1 h 03 min, strain 12.1")
+        XCTAssertEqual(soccer.label, "Soccer")
+        XCTAssertEqual(soccer.figure, "1.1")
+        XCTAssertEqual(soccer.figureUnit, "h")
+        XCTAssertEqual(soccer.day, run.day, "A day's rows share it, so a column split never cuts a day")
     }
 
     func testTheLongestRunRowSaysSo() throws {
         let row = try XCTUnwrap(build().heroRows.first { $0.openId == "run-long" })
-        XCTAssertEqual(row.label, "Longest run yet, 6.80 mi")
+        XCTAssertEqual(row.label, "Run")
+        XCTAssertEqual(row.labelSuffix, "Longest run yet")
+        XCTAssertEqual(row.figure, "6.80")
         let runs = try XCTUnwrap(build(lens: .runs).heroRows.first { $0.openId == "run-long" })
-        XCTAssertEqual(runs.label, "6.80 mi")
+        XCTAssertEqual(runs.label, "Run")
+        XCTAssertEqual(runs.figure, "6.80")
         XCTAssertEqual(runs.labelSuffix, "Longest run yet")
         XCTAssertFalse(runs.accentsLabel, "In the Runs lens only the suffix is coloured")
         XCTAssertTrue(try XCTUnwrap(build().heroRows.first { $0.openId == "run-a" }).accentsLabel)
@@ -168,10 +176,11 @@ final class ActivityLogTests: XCTestCase {
         let rows = past.rows
         XCTAssertEqual(rows.count, 3, "Two runs on the 28th are one row")
         let two = rows[0]
-        XCTAssertEqual(two.label, "Two runs, 3.73 mi")
-        XCTAssertEqual(two.note, "50 min, strain up to 11.0")
+        XCTAssertEqual(two.label, "Two runs")
+        XCTAssertEqual(two.figure, "3.73")
+        XCTAssertEqual(two.note, "Saturday, 50 min, strain up to 11.0")
         XCTAssertEqual(two.openId, "run-c", "The bigger run opens")
-        XCTAssertEqual(two.dayNumber, "28")
+        XCTAssertEqual(two.day, "2026-11-28")
         // Different sports on one day stay separate rows.
         let day: (String, String, String, Double, Double?, Double?) -> ActivityPayload.Session = {
             ActivityFixtures.session($0, $1, $2, seconds: $3, meters: $4, strain: $5)
@@ -186,6 +195,37 @@ final class ActivityLogTests: XCTestCase {
             records: .init(), lens: .all, units: ActivityFixtures.units)
         XCTAssertEqual(walks.label, "Three walks")
         XCTAssertEqual(walks.note, "35 min, strain up to 4.0")
+    }
+
+    func testADayOutsideTheWeekNeedsItsDate() throws {
+        let sunday = try XCTUnwrap(CalendarDay(key: "2026-12-06"))
+        let start = try XCTUnwrap(CalendarDay(key: "2026-11-30"))
+        let end = try XCTUnwrap(CalendarDay(key: "2026-12-06"))
+        XCTAssertEqual(ActivityLogBuilder.dayName(sunday, span: (start, end), locale: en), "Sunday")
+        XCTAssertEqual(ActivityLogBuilder.dayName(sunday, span: nil, locale: en), "Sunday")
+        let next = try XCTUnwrap(CalendarDay(key: "2026-12-07"))
+        XCTAssertEqual(ActivityLogBuilder.dayName(next, span: (start, end), locale: en), "Mon, Dec 7")
+        let earlier = try XCTUnwrap(CalendarDay(key: "2026-11-28"))
+        XCTAssertEqual(ActivityLogBuilder.dayName(earlier, span: (start, end), locale: en), "Sat, Nov 28")
+    }
+
+    func testEveryRowOfADayNamesItsDayAndKeepsItsOwnFigure() throws {
+        let rows = build().heroRows.filter { $0.day == "2026-12-06" }
+        XCTAssertGreaterThan(rows.count, 1)
+        for row in rows {
+            XCTAssertNotNil(row.figure)
+            XCTAssertTrue(try XCTUnwrap(row.note).hasPrefix("Sunday, "), row.note ?? "")
+        }
+    }
+
+    func testRowsSplitIntoColumnsOnDayBoundaries() {
+        func row(_ id: String, _ day: String) -> ActivityLogModel.Row {
+            .init(id: id, figure: "1", figureUnit: "mi", day: day, label: "Run", note: nil, kind: .run, hard: false, openId: id)
+        }
+        let rows = [row("a", "d1"), row("b", "d1"), row("c", "d1"), row("d", "d2")]
+        let (left, right) = ActivityScreen.splitRows(rows)
+        XCTAssertEqual(left.map(\.id), ["a", "b", "c"], "Three rows of one day stay together")
+        XCTAssertEqual(right.map(\.id), ["d"])
     }
 
     // MARK: Week headings
