@@ -421,20 +421,18 @@ enum ActivityLogBuilder {
         let opens = group.max { ($0.distanceM ?? 0, $0.durationSec) < ($1.distanceM ?? 0, $1.durationSec) } ?? first
 
         let accents = sport != .run || lens != .runs
-        var label: String
+        var label = group.count > 1
+            ? "\(ActivityWords.capitalizedNumber(group.count)) \(sport == .run ? "runs" : plural(name, sport: sport))"
+            : (sport == .run ? "Run" : name)
         var note = time
-        if sport == .run, meters > 0 {
+        if meters > 0 {
             let distance = units.distanceWithUnit(meters: meters)
-            if lens == .runs {
+            if sport == .run, lens == .runs {
                 label = distance
                 if group.count > 1 { note = "\(ActivityWords.count(group.count, "run", "runs")) · \(time)" }
             } else {
-                let noun = group.count > 1 ? "\(ActivityWords.capitalizedNumber(group.count)) runs" : "Run"
-                label = "\(noun), \(distance)"
+                label += ", \(distance)"
             }
-        } else {
-            label = group.count > 1 ? "\(ActivityWords.capitalizedNumber(group.count)) \(plural(name, sport: sport))" : name
-            if meters > 0 { label += ", \(units.distanceWithUnit(meters: meters))" }
         }
         return .init(id: opens.id + (group.count > 1 ? "+\(group.count)" : ""), dayNumber: nil, weekday: nil,
                      label: label, badge: sport == .run && isLongest ? longestBadge : nil, note: note, strain: strain,
