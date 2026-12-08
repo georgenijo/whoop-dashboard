@@ -180,6 +180,21 @@ describe("GET /api/ios/activity", () => {
     expect(body.year.sessions).toBe(2);
   });
 
+  it("drops a HealthKit-only session that duplicates another source's, whatever its sport", async () => {
+    seed("whoop-soccer", "2026-12-03", "2026-12-03T17:00:00Z", 60 * MIN, { sport: "soccer" });
+    seed("hk-dup", "2026-12-03", "2026-12-03T17:01:00Z", 59 * MIN, { sport: "workout" });
+    seed("hk-solo", "2026-12-03", "2026-12-03T20:00:00Z", 30 * MIN, { sport: "walking" });
+    const d = testDb.db();
+    try {
+      d.prepare("UPDATE workouts SET source = 'healthkit' WHERE id IN ('hk-dup', 'hk-solo')").run();
+    } finally {
+      d.close();
+    }
+    const body = await get();
+    expect(body.weeks[1].sessions.map((s) => s.id)).toEqual(["hk-solo", "whoop-soccer"]);
+    expect(body.year.sessions).toBe(2);
+  });
+
   it("counts only SCORED Whoop records", async () => {
     const { upsertWorkout, upsertRecovery } = await import("@/lib/whoop/upsert");
     const zones = {

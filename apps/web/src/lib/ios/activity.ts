@@ -18,6 +18,14 @@ import type { WorkoutSource } from "@/lib/workout-sources";
  */
 export const MIN_SESSION_SEC = 3 * 60;
 
+/**
+ * A HealthKit-only session that overlaps another source's session by at least
+ * this share of the shorter one is the same session logged twice. HealthKit
+ * often labels it with a generic sport ("workout" against Whoop's "soccer"),
+ * which the ingest sport match refuses to merge, so it is dropped here instead.
+ */
+export const DUPLICATE_OVERLAP = 0.8;
+
 export const DEFAULT_WEEKS = 6;
 export const MAX_WEEKS = 26;
 /** Length of the weekly running-distance series. */
@@ -52,6 +60,8 @@ export type ActivityInput = {
   before: string | null;
   sources: Record<string, WorkoutSource[]>;
   routeIds: Set<string>;
+  /** Ids of rows whose own source is HealthKit (not Whoop rows enriched by it). */
+  healthKitOnlyIds?: Set<string>;
   /** Scored recovery by local date. */
   recovery: { date: string; recovery_score: number | null }[];
   /** Non-nap asleep hours by local date (one row per sleep). */
@@ -119,6 +129,7 @@ function toSessions(input: ActivityInput): Session[] {
       sortKey: r.start_utc ?? `${date}T00:00:00Z`,
     });
   }
+  dropHealthKitDuplicates(out, input.healthKitOnlyIds ?? new Set());
   // Newest first; the id keeps equal timestamps in a stable order.
   out.sort((a, b) =>
     a.date !== b.date
@@ -130,6 +141,31 @@ function toSessions(input: ActivityInput): Session[] {
           : 1,
   );
   return out;
+}
+
+function span(s: Session): [number, number] | null {
+  if (!s.start) return null;
+  const t = Date.parse(s.start);
+  return Number.isNaN(t) ? null : [t, t + s.duration_sec * 1000];
+}
+
+/** Removes, in place, HealthKit-only sessions that duplicate another source's. */
+function dropHealthKitDuplicates(sessions: Session[], healthKitOnly: Set<string>): void {
+  if (healthKitOnly.size === 0) return;
+  const others = sessions
+    .filter((s) => !healthKitOnly.has(s.id))
+    .map(span)
+    .filter((x): x is [number, number] => x != null);
+  for (let i = sessions.length - 1; i >= 0; i--) {
+    if (!healthKitOnly.has(sessions[i].id)) continue;
+    const a = span(sessions[i]);
+    if (!a) continue;
+    const duplicate = others.some((b) => {
+      const overlap = Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+      return overlap > 0 && overlap >= DUPLICATE_OVERLAP * Math.min(a[1] - a[0], b[1] - b[0]);
+    });
+    if (duplicate) sessions.splice(i, 1);
+  }
 }
 
 function mean(values: number[]): number | null {

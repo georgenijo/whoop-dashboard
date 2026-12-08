@@ -81,6 +81,12 @@ export async function GET(req: Request) {
     );
     const routeIds = garmin ? getGarminRouteWorkoutIds(user.id, pageIds) : new Set<string>();
 
+    // Row origins over all history: records and the year need them too.
+    const healthKitOnlyIds = new Set<string>();
+    for (const [id, m] of getWorkoutSourceMarkers(user.id, "0000-01-01", horizon)) {
+      if (m.source === "healthkit") healthKitOnlyIds.add(id);
+    }
+
     const recovery = getRecoveryRange(user.id, pageStart, pageEnd);
     const sleep = getSleepRange(user.id, pageStart, pageEnd).map((s) => ({
       date: s.date,
@@ -95,6 +101,7 @@ export async function GET(req: Request) {
       before,
       sources,
       routeIds,
+      healthKitOnlyIds,
       recovery,
       sleep,
     });
