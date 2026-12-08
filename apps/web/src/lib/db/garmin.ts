@@ -103,6 +103,34 @@ export function getGarminLinkedWorkoutIds(userId: number): Set<string> {
   return out;
 }
 
+/** Which of the given workouts have a linked Garmin activity with usable route
+ *  points (>= 2, the same bar `toRoute` applies), in ONE scoped read that never
+ *  loads the points themselves. Empty when the Garmin tables do not exist. */
+export function getGarminRouteWorkoutIds(
+  userId: number,
+  workoutIds: string[],
+): Set<string> {
+  const out = new Set<string>();
+  if (workoutIds.length === 0) return out;
+  try {
+    const placeholders = workoutIds.map(() => "?").join(", ");
+    const rows = forUser(userId).all<{ workout_id: string }>(
+      `SELECT g.workout_id
+       FROM garmin_activities g
+       JOIN garmin_activity_streams s
+         ON s.user_id = g.user_id AND s.activity_id = g.activity_id
+       WHERE g.workout_id IN (${placeholders}) AND s.status = 'ok' AND s.route IS NOT NULL
+         AND CASE WHEN json_valid(s.route) THEN json_array_length(s.route, '$.points') ELSE 0 END >= 2
+         AND g.user_id = ?`,
+      ...workoutIds,
+    );
+    for (const r of rows) out.add(r.workout_id);
+  } catch {
+    // "no such table": a DB that never ran the Garmin migration.
+  }
+  return out;
+}
+
 export function getGarminMetricsForWorkout(
   userId: number,
   workoutId: string,
