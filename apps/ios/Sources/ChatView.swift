@@ -1922,8 +1922,13 @@ enum ChatTurnLayout {
     }
 
     static func isShort(_ content: String) -> Bool {
-        let lines = content.split(whereSeparator: \.isNewline)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return lines.count <= shortAnswerLines && MarkdownView.plain(content).count <= shortAnswerCharacters
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard lines.count <= shortAnswerLines else { return false }
+        let hasStructure = lines.contains { line in
+            let s = line.trimmingCharacters(in: .whitespaces)
+            return s.hasPrefix("- ") || s.hasPrefix("* ") || s.hasPrefix("|") || s.hasPrefix("#")
+        }
+        return !hasStructure && MarkdownView.plain(trimmed).count <= shortAnswerCharacters
     }
 }
