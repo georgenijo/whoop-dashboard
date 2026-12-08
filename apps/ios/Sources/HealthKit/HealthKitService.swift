@@ -45,6 +45,9 @@ actor HealthKitService {
         do {
             (workouts, newAnchor) = try await fetchWorkouts(anchor: anchor)
         } catch {
+            // A locked phone keeps Health data encrypted; the next unlocked
+            // sync picks up where this one stopped, so it isn't a failure.
+            if Self.isLockedDeviceError(error) { return }
             ClientLogger.shared.warn(
                 "healthkit_fetch_failed",
                 details: ["error": String(describing: error)]
@@ -103,6 +106,7 @@ actor HealthKitService {
         do {
             daily = try await fetchDailySteps()
         } catch {
+            if Self.isLockedDeviceError(error) { return }
             ClientLogger.shared.warn(
                 "healthkit_steps_fetch_failed",
                 details: ["error": String(describing: error)]
@@ -126,6 +130,13 @@ actor HealthKitService {
                 details: ["error": String(describing: error)]
             )
         }
+    }
+
+    /// HealthKit refuses reads while the device is locked
+    /// (`errorDatabaseInaccessible`, "Protected health data is inaccessible").
+    /// Background deliveries hit it routinely.
+    static func isLockedDeviceError(_ error: Error) -> Bool {
+        (error as? HKError)?.code == .errorDatabaseInaccessible
     }
 
     // MARK: - Authorization
