@@ -13,69 +13,7 @@ import XCTest
 /// tests on a compact-width simulator for the folded (outer-display) layout.
 ///
 ///     xcodebuild test -scheme CoachUI -destination 'id=<simulator>'
-final class TabSwitchingUITests: XCTestCase {
-    private static let tabs = ["Today", "Coach", "Activity", "Plans"]
-
-    override func setUp() {
-        continueAfterFailure = false
-        // The system's notification prompt must not stop a tap.
-        addUIInterruptionMonitor(withDescription: "system alerts") { alert in
-            for label in ["Allow", "OK", "Don’t Allow"] where alert.buttons[label].exists {
-                alert.buttons[label].tap()
-                return true
-            }
-            return false
-        }
-    }
-
-    override func tearDown() {
-        XCUIDevice.shared.orientation = .portrait
-    }
-
-    private func launch() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-COACH_UI_FIXTURES", "1", "-COACH_DEBUG_TOKEN", "ui-test-fixture",
-                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-        XCTAssertNotNil(waitForTab("Today", in: app, timeout: 30), "the tab bar never appeared")
-        // Which pose this run is in: the window's size says compact or regular.
-        print("POSE window=\(app.windows.firstMatch.frame.size)")
-        return app
-    }
-
-    /// The real tab button: a tab bar's, or a rail's. The hidden keyboard-
-    /// shortcut buttons share the labels but have no size, so only a button
-    /// that is on screen counts.
-    private func tabButton(_ name: String, in app: XCUIApplication) -> XCUIElement {
-        let bar = app.tabBars.buttons[name]
-        if bar.exists { return bar }
-        let candidates = app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
-        return candidates.first { $0.frame.width > 1 && $0.frame.height > 1 } ?? candidates.first ?? app.buttons[name]
-    }
-
-    /// Waits for the real tab button to be on screen.
-    private func waitForTab(_ name: String, in app: XCUIApplication, timeout: TimeInterval = 10) -> XCUIElement? {
-        let deadline = Date().addingTimeInterval(timeout)
-        repeat {
-            let button = tabButton(name, in: app)
-            if button.exists, button.frame.width > 1 { return button }
-            Thread.sleep(forTimeInterval: 0.25)
-        } while Date() < deadline
-        return nil
-    }
-
-    private func press(_ name: String, in app: XCUIApplication, by keys: Bool, round: Int) {
-        if keys {
-            let number = (Self.tabs.firstIndex(of: name) ?? 0) + 1
-            app.typeKey("\(number)", modifierFlags: .command)
-        } else {
-            let button = waitForTab(name, in: app)
-            XCTAssertNotNil(button, "no \(name) tab in round \(round)")
-            button?.tap()
-        }
-        XCTAssertEqual(app.state, .runningForeground, "the app died switching to \(name) in round \(round)")
-    }
-
+final class TabSwitchingUITests: CoachUITestCase {
     private func switchFast(_ app: XCUIApplication, rounds: Int, keys: Bool) {
         for round in 0..<rounds {
             // Forward and back, with no waiting in between.

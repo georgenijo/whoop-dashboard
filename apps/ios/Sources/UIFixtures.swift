@@ -7,13 +7,19 @@ import SwiftUI
 /// `APIClient` request is answered in-process, so a test drives the real
 /// screens without a server, a network or anyone's data. DEBUG only.
 ///
+/// `-COACH_UI_FIXTURES scale` answers the same routes with a long-time user's
+/// volume of data (see `ScaleFixtures`): about 950 workouts, 35 conversations.
+///
 /// Nothing here is a real person's data: the names, dates and numbers are
 /// made up, and there is no location.
 enum UIFixtures {
-    static var isOn: Bool {
-        ProcessInfo.processInfo.environment["COACH_UI_FIXTURES"] == "1"
-            || UserDefaults.standard.string(forKey: "COACH_UI_FIXTURES") == "1"
+    private static var setting: String? {
+        ProcessInfo.processInfo.environment["COACH_UI_FIXTURES"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_FIXTURES")
     }
+
+    static var isOn: Bool { setting == "1" || setting == "scale" }
+    static var isScale: Bool { setting == "scale" }
 
     /// The session `APIClient` should use: stubbed when fixtures are on.
     static var session: URLSession {
@@ -24,7 +30,8 @@ enum UIFixtures {
     }
 
     /// The JSON body for a request path, or nil for "no such route" (404).
-    static func body(for path: String) -> String? {
+    static func body(for path: String, query: [String: String] = [:], scale: Bool = isScale) -> String? {
+        if scale, let body = scaleBody(for: path, query: query) { return body }
         switch path {
         case "/api/ios/dashboard": return dashboard
         case "/api/ios/activity": return activity
@@ -34,6 +41,24 @@ enum UIFixtures {
         case "/api/settings": return #"{"system_prompt":"","distance_unit":"mi","distance_unit_set":true}"#
         default:
             if path.hasPrefix("/api/threads/") { return threadDetail }
+            return nil
+        }
+    }
+
+    /// The routes whose payloads grow with an account's history.
+    private static func scaleBody(for path: String, query: [String: String]) -> String? {
+        switch path {
+        case "/api/ios/dashboard": return ScaleFixtures.dashboard
+        case "/api/ios/activity":
+            return ScaleFixtures.activity(weeks: Int(query["weeks"] ?? "") ?? 6, before: query["before"])
+        case "/api/threads": return ScaleFixtures.threads
+        default:
+            if path.hasPrefix("/api/threads/"), let id = Int(path.dropFirst("/api/threads/".count)) {
+                return ScaleFixtures.threadDetail(id: id)
+            }
+            if path.hasPrefix("/api/ios/workouts/") {
+                return ScaleFixtures.workoutDetail(id: String(path.dropFirst("/api/ios/workouts/".count)))
+            }
             return nil
         }
     }
@@ -187,7 +212,11 @@ final class FixtureProtocol: URLProtocol {
 
     override func startLoading() {
         let path = request.url?.path ?? ""
-        let body = UIFixtures.body(for: path)
+        let query = Dictionary(
+            (URLComponents(url: request.url ?? URL(string: "https://fixture.invalid")!, resolvingAgainstBaseURL: false)?
+                .queryItems ?? []).map { ($0.name, $0.value ?? "") },
+            uniquingKeysWith: { first, _ in first })
+        let body = UIFixtures.body(for: path, query: query)
         let response = HTTPURLResponse(
             url: request.url ?? URL(string: "https://fixture.invalid")!,
             statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",

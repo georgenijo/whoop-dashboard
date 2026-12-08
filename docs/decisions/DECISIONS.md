@@ -1009,3 +1009,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/ios/Sources/UIFixtures.swift`, `apps/ios/UITests/TabSwitchingUITests.swift`, `apps/ios/project.yml`
+
+---
+
+## 2026-12-08: iOS UI fixtures at account scale, and a 1 s main-thread budget
+
+**Decision:** `-COACH_UI_FIXTURES scale` answers the same routes as `1` with an account's worth of generated data (`UIFixturesScale.swift`): about 950 workouts over three years (some runs carry a synthetic route and heart-rate series), 35 conversations, one of them 60 long Markdown messages, paged `/api/ios/activity` weeks. It is deterministic and has no real dates, titles or places. `ScaleHangUITests` (`CoachUI` scheme) drives tab switches, Activity history scrolling, Year and the long conversation against it and fails if any step holds the main thread for 1 s or more.
+
+**Rationale:** TestFlight build 180 was killed by the scene-update watchdog (10 s in one SwiftUI layout pass on the main thread) on an account with about 943 workouts. The `1` fixtures have a handful of rows, so a cost that grows with history never showed. A budget of 1 s is four times the old 250 ms: the simulator's first Coach visit is about 0.4 s with or without scale, and the aim is to catch a hang, not to police frames. The simulator has no fold and no Duo inner display, so regular width is the iPad simulator and the folded layout is the Duo's outer display.
+
+**Status:** active
+
+**References:** `apps/ios/Sources/UIFixturesScale.swift`, `apps/ios/UITests/ScaleHangUITests.swift`
