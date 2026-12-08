@@ -63,6 +63,9 @@ struct CoachView: View {
     @State private var createdThreads: [UUID: Int] = [:]
     /// The conversation shown in the detail column when nothing is selected.
     @State private var blankChat = UUID()
+    /// Global y of the container the fold is measured in, so views inside can
+    /// turn their own frames into pane coordinates.
+    @State private var paneTop: CGFloat = 0
 
     /// One split view at every width. On iPhone Duo's inner display it shows
     /// the list beside the conversation; on a compact width the system
@@ -81,6 +84,8 @@ struct CoachView: View {
             chat: { chat(for: $0) },
             newChat: { selection = .new(id: UUID(), draft: nil); compactColumn = .detail }
         )
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { paneTop = $0 }
+        .environment(\.coachPaneTop, paneTop)
         .measuresFold()
         .task { consumeComposeRequest() }
         .onChange(of: navigation.composeRequest) { _, _ in consumeComposeRequest() }
@@ -223,6 +228,20 @@ private struct SidebarWidth: ViewModifier {
         } else {
             content.navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
         }
+    }
+}
+
+private struct CoachPaneTopKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Global y of the Coach pane's top edge: the container `measuresFold()`
+    /// measured, whose space `PaneGeometry` coordinates are in. Zero where the
+    /// pane is the window (previews and render tests).
+    var coachPaneTop: CGFloat {
+        get { self[CoachPaneTopKey.self] }
+        set { self[CoachPaneTopKey.self] = newValue }
     }
 }
 

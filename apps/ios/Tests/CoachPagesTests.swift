@@ -283,4 +283,117 @@ final class CoachPagesTests: XCTestCase {
         XCTAssertEqual(SettingsFormat.connectionLabel(.disconnected), "Not connected")
         XCTAssertEqual(SettingsFormat.connectionLabel(nil), "")
     }
+
+    // MARK: Conversation layout
+
+    private let portrait = PaneGeometry.resolve(size: CGSize(width: 662, height: 941), band: 451 ... 491, isRegular: true)
+    private let landscape = PaneGeometry.resolve(size: CGSize(width: 867, height: 670), hinge: 455 ... 495, isRegular: true)
+    private let folded = PaneGeometry.resolve(size: CGSize(width: 386, height: 667), isRegular: false)
+
+    private func message(_ id: Int, _ role: ChatMessage.Role, _ content: String,
+                         status: ChatMessage.Status = .complete) -> ChatView.ChatRow {
+        .persisted(ChatMessage(id: id, role: role, content: content, createdAt: day(2026, 12, 7), status: status))
+    }
+
+    func testOpeningStartsOnThePaneRhythm() {
+        XCTAssertEqual(ChatOpeningLayout(pane: landscape, contentTop: 0).headingPadding, 159)
+        XCTAssertEqual(ChatOpeningLayout(pane: portrait, contentTop: 0).headingPadding, 180)
+        XCTAssertEqual(ChatOpeningLayout(pane: folded, contentTop: 0).headingPadding, 100)
+        XCTAssertEqual(ChatOpeningLayout(pane: landscape, contentTop: 50).headingPadding, 109, "under a bar it pads less")
+        XCTAssertEqual(ChatOpeningLayout(pane: nil, contentTop: 0).headingPadding, ChatOpeningLayout.fallbackTop)
+        XCTAssertEqual(ChatOpeningLayout(pane: portrait, contentTop: nil).headingPadding, ChatOpeningLayout.fallbackTop)
+    }
+
+    func testPortraitOpeningPutsTheQuestionsOnTheLowerPage() throws {
+        let layout = ChatOpeningLayout(pane: portrait, contentTop: 0)
+        let headerHeight: CGFloat = 85
+        let questionsTop = layout.headingPadding + headerHeight + layout.startersGap(headerHeight: headerHeight)
+        XCTAssertEqual(questionsTop, try XCTUnwrap(portrait.lowerPageTop))
+        XCTAssertLessThan(layout.headingPadding + headerHeight, 451, "the heading stays on the upper page")
+        XCTAssertEqual(ChatOpeningLayout(pane: landscape, contentTop: 0).startersGap(headerHeight: headerHeight), 24)
+        XCTAssertEqual(ChatOpeningLayout(pane: folded, contentTop: 0).startersGap(headerHeight: headerHeight), 24)
+    }
+
+    func testFollowUpsOnlyUnderOneFinishedTurn() {
+        let oneTurn = [message(1, .user, "Why?"), message(2, .assistant, "Sleep.")]
+        XCTAssertTrue(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: false, hasQueue: false, composerEmpty: true))
+        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: true, hasQueue: false, composerEmpty: true))
+        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: false, hasQueue: true, composerEmpty: true))
+        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: false, hasQueue: false, composerEmpty: false))
+        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: [message(1, .user, "Why?")], busy: false, hasQueue: false,
+                                                        composerEmpty: true), "no answer yet")
+        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(
+            rows: [message(1, .user, "Why?"), message(2, .assistant, "Failed", status: .error)],
+            busy: false, hasQueue: false, composerEmpty: true))
+        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(
+            rows: oneTurn + [message(3, .user, "And?"), message(4, .assistant, "Rest.")],
+            busy: false, hasQueue: false, composerEmpty: true), "two turns")
+        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: [message(1, .user, "Why?"), .typing],
+                                                        busy: false, hasQueue: false, composerEmpty: true))
+    }
+
+    func testFollowUpsEndAboveTheComposer() {
+        XCTAssertEqual(ChatFollowUpRules.gap(viewport: 827, transcript: 245, followUps: 120, chrome: 45), 417)
+        XCTAssertEqual(ChatFollowUpRules.gap(viewport: 827, transcript: 900, followUps: 120, chrome: 45),
+                       ChatFollowUpRules.minimumGap, "a long answer keeps a turn's gap")
+        XCTAssertEqual(ChatFollowUpRules.gap(viewport: 0, transcript: 0, followUps: 0, chrome: 45), ChatFollowUpRules.minimumGap)
+    }
+
+    func testThinkingCueOnlyForAnOwedReplyWithNothingShowingIt() {
+        let waiting = [message(1, .user, "Why?"), message(2, .assistant, "Sleep."), message(3, .user, "And?")]
+        XCTAssertTrue(ChatFollowUpRules.needsThinkingCue(rows: waiting, awaitingReply: true))
+        XCTAssertFalse(ChatFollowUpRules.needsThinkingCue(rows: waiting, awaitingReply: false))
+        XCTAssertFalse(ChatFollowUpRules.needsThinkingCue(rows: waiting + [.typing], awaitingReply: true))
+    }
+
+    func testPortraitSplitsColumnsOnlyForAShortFinishedAnswer() {
+        let question = message(1, .user, "Why is my recovery 52% today?")
+        XCTAssertTrue(ChatTurnLayout.splitsColumns([question, message(2, .assistant, "Mostly the night. You slept 6.1 hours.")]))
+        let long = """
+        Your recovery is **52%**. Two things explain it:
+
+        - Yesterday’s strain was 17.2.
+        - You slept 6.1 of the 8.4 hours you needed.
+
+        Keep today easy.
+        """
+        XCTAssertFalse(ChatTurnLayout.splitsColumns([question, message(2, .assistant, long)]), "more than four lines")
+        XCTAssertFalse(ChatTurnLayout.splitsColumns([question, message(2, .assistant, String(repeating: "word ", count: 50))]),
+                       "more than 220 characters")
+        XCTAssertFalse(ChatTurnLayout.splitsColumns([question]), "an unanswered question is one column")
+        XCTAssertFalse(ChatTurnLayout.splitsColumns([question, .typing]))
+        XCTAssertFalse(ChatTurnLayout.splitsColumns([question, .streaming(id: UUID(), content: "Mostly")]))
+    }
+
+    func testInlineChartClearsThePortraitFold() {
+        let band: ClosedRange<CGFloat> = 451 ... 491
+        XCTAssertEqual(FoldClearanceRules.clearance(top: 393, height: 130, band: band), 114, "moves to 507, the lower page")
+        XCTAssertEqual(FoldClearanceRules.clearance(top: 460, height: 130, band: band), 47)
+        XCTAssertEqual(FoldClearanceRules.clearance(top: 200, height: 130, band: band), 0, "above the fold")
+        XCTAssertEqual(FoldClearanceRules.clearance(top: 321, height: 130, band: band), 0, "ends at the band")
+        XCTAssertEqual(FoldClearanceRules.clearance(top: 507, height: 130, band: band), 0, "below the fold")
+        XCTAssertEqual(FoldClearanceRules.clearance(top: 400, height: 0, band: band), 0, "not measured yet")
+    }
+
+    // MARK: Thread list
+
+    func testThreadTimeIsRelativeTodayAndTheTimeOfDayBefore() {
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 12))!
+        func time(_ date: Date) -> String {
+            // Newer ICU puts a narrow no-break space before "PM".
+            ThreadListLogic.relativeTime(date, now: now, calendar: calendar, locale: us)
+                .replacingOccurrences(of: "\u{202F}", with: " ")
+        }
+        XCTAssertEqual(time(now.addingTimeInterval(-20)), "Now")
+        XCTAssertEqual(time(now.addingTimeInterval(-12 * 60)), "12 min ago")
+        XCTAssertEqual(time(now.addingTimeInterval(-(3 * 3600 + 46 * 60))), "3 h ago")
+        let yesterday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 19, minute: 40))!
+        XCTAssertEqual(time(yesterday), "7:40 PM")
+    }
+
+    func testPinnedNewChatSitsInTheCapsuleSlotOrAboveATabBar() {
+        XCTAssertEqual(ThreadListLogic.capsuleBottomPadding(hasBottomBar: false), 64,
+                       "the capsule's 14 pt and link line, then 32 pt to the pane bottom")
+        XCTAssertEqual(ThreadListLogic.capsuleBottomPadding(hasBottomBar: true), 16)
+    }
 }

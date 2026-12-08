@@ -501,3 +501,73 @@ struct DottedKey: View {
     .background(Theme.Palette.canvas)
 }
 
+
+/// The transcript's scroll content as the fold sees it: where its top sits in
+/// pane coordinates before any scrolling, and the portrait fold band. Set only
+/// held portrait; inline charts read it to stay off the crease.
+struct FoldClearanceSpace: Equatable {
+    /// The coordinate space on the transcript's scroll content.
+    static let contentSpace = "coach-transcript-content"
+
+    /// Pane y of the content's top.
+    var originY: CGFloat
+    /// The fold band's y extent in the pane.
+    var band: ClosedRange<CGFloat>
+}
+
+private struct FoldClearanceKey: EnvironmentKey {
+    static let defaultValue: FoldClearanceSpace? = nil
+}
+
+extension EnvironmentValues {
+    var foldClearance: FoldClearanceSpace? {
+        get { self[FoldClearanceKey.self] }
+        set { self[FoldClearanceKey.self] = newValue }
+    }
+}
+
+enum FoldClearanceRules {
+    /// Space between the fold band and a chart pushed below it: the lower
+    /// page's top (`PaneGeometry.lowerPageTop`).
+    static let gap: CGFloat = 16
+
+    /// Extra space above a block whose natural frame (`top`, `height`, pane
+    /// y) would cross `band`, so it starts on the lower page instead.
+    static func clearance(top: CGFloat, height: CGFloat, band: ClosedRange<CGFloat>) -> CGFloat {
+        guard height > 0, top < band.upperBound, top + height > band.lowerBound else { return 0 }
+        return band.upperBound + gap - top
+    }
+}
+
+/// Moves an inline chart below the portrait fold when its natural position
+/// would cross it. The position is read above the added space, from the
+/// transcript's content space, so scrolling and the clearance itself never
+/// move it.
+struct FoldBandClearance: ViewModifier {
+    var enabled = true
+    @Environment(\.foldClearance) private var space
+    @State private var naturalTop: CGFloat?
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if enabled, let space {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .frame(height: 0)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.frame(in: .named(FoldClearanceSpace.contentSpace)).minY
+                    } action: { naturalTop = $0 }
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                    .padding(.top, clearance(in: space))
+            }
+        } else {
+            content
+        }
+    }
+
+    private func clearance(in space: FoldClearanceSpace) -> CGFloat {
+        guard let naturalTop else { return 0 }
+        return FoldClearanceRules.clearance(top: space.originY + naturalTop, height: height, band: space.band)
+    }
+}
