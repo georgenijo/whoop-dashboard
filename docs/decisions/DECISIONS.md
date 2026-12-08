@@ -937,3 +937,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/web/src/lib/coach/persistence.ts`, `apps/web/src/lib/db/coach.ts`, `apps/web/src/app/api/chat/route.ts`, issue #316 (aborted path)
+
+---
+
+## 2026-12-08: `/api/ios/activity` buckets by the session's local start, not its stored date
+
+**Decision:** `GET /api/ios/activity` returns the Activity tab's training log as calendar weeks (Monday to Sunday). A session's week comes from its start instant in the user's timezone (saved `tz`, then the account's, then UTC), falling back to the stored `workouts.date` only when the row has no timestamp. Sessions under 3 minutes (`MIN_SESSION_SEC`) are dropped from the log, totals, records and year counts. `longest_run` is all-time; `biggest_run_week` and `year` are the current calendar year.
+
+**Rationale:** A run late on Sunday evening is already Monday in UTC, and stored dates have been filed under the wrong day before (#345). Deciding from the instant keeps a week's totals right whichever way a row was dated. The 3-minute floor removes auto-detected false starts that otherwise split a day's run into "Two runs" and inflate the session count.
+
+**Status:** active
+
+**References:** `apps/web/src/app/api/ios/activity/route.ts`, `apps/web/src/app/api/ios/activity/contract.ts`, `apps/web/src/lib/ios/activity.ts`
