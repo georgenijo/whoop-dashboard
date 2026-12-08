@@ -59,7 +59,7 @@ struct DashboardView: View {
                 MetricHistoryView(kind: href)
             }
         }
-        .task { await load(showSpinner: true) }
+        .task { await loadIfNeeded() }
         .task(id: pollKey) { await pollWhileWriting() }
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await load(showSpinner: false) }
@@ -158,6 +158,18 @@ struct DashboardView: View {
         .padding(.leading, pane.leadingEdge)
         .padding(.top, pane.titleTop + 64)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The tab's task restarts every time the tab comes back, and a tab switch
+    /// cancels it. Reload only when there is nothing to show yet (the first
+    /// load never finished) or what is shown has gone stale; otherwise a fast
+    /// switch would refetch and rebuild the whole page each time.
+    @MainActor
+    private func loadIfNeeded() async {
+        if case .loaded = phase, let last = lastFetched, Date().timeIntervalSince(last) < Self.staleInterval {
+            return
+        }
+        await load(showSpinner: true)
     }
 
     @MainActor

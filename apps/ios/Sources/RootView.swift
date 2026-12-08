@@ -30,6 +30,11 @@ struct RootView: View {
                 .tag(Tab.plans)
         }
         .background { keyboardShortcuts }
+        #if DEBUG
+        .overlay(alignment: .topLeading) {
+            if UIFixtures.isOn { MainThreadStallLabel() }
+        }
+        #endif
         .environment(\.appNavigation, navigation)
         .tint(Theme.Palette.accent)
         .background(Theme.Palette.bg0)

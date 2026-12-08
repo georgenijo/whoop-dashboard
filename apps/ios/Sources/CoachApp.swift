@@ -79,7 +79,14 @@ struct CoachApp: App {
         return true
     }()
 
-    private let api = APIClient()
+    private let api: APIClient = {
+        #if DEBUG
+        // `-COACH_UI_FIXTURES 1` answers every request in-process (UI tests).
+        return APIClient(session: UIFixtures.session)
+        #else
+        return APIClient()
+        #endif
+    }()
     private let isDebugSession = DebugSession.isActive
     @State private var chatInFlight = ChatInFlightStore()
     @State private var wasBackgrounded = false
