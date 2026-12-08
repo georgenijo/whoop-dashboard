@@ -69,7 +69,9 @@ final class TodayRenderTests: XCTestCase {
                              insets: UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 72), hinge: nil, band: nil, regular: false)
 
     private func outputDirectory() throws -> URL {
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["COACH_SHOT_DIR"], "COACH_SHOT_DIR not set")
+        guard let path = ProcessInfo.processInfo.environment["COACH_SHOT_DIR"], !path.isEmpty else {
+            throw XCTSkip("COACH_SHOT_DIR not set; renders are a local design check, not a CI test")
+        }
         let url = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
