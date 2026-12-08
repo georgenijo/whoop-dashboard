@@ -1,0 +1,398 @@
+#if DEBUG
+import Foundation
+
+/// Fixtures at the size of a long-time user's account (`-COACH_UI_FIXTURES scale`):
+/// about 950 workouts over three years, a year and more of daily figures, and
+/// 35 conversations with long Markdown replies. The small fixtures (`1`) are
+/// too light to show a cost that grows with history; this is the same app,
+/// the same screens, with the data a real account has.
+///
+/// Everything is generated, deterministically, from a fixed seed. Nothing here
+/// is a real person's data: no real dates, titles, values or places. The
+/// routes loop around (0°, 0°) in the Gulf of Guinea, which has no land.
+enum ScaleFixtures {
+    static let today = "2026-12-07"
+    static let workoutCount = 950
+    static let threadCount = 35
+
+    // MARK: Randomness
+
+    /// A small deterministic generator (SplitMix64), so every run sees the same data.
+    struct Rng {
+        var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
+        mutating func range(_ low: Double, _ high: Double) -> Double { low + (high - low) * unit() }
+        mutating func int(_ count: Int) -> Int { Int(next() % UInt64(max(count, 1))) }
+        mutating func pick<T>(_ items: [T]) -> T { items[int(items.count)] }
+    }
+
+    /// A hash that is the same in every process (`hashValue` is seeded per launch).
+    private static func stable(_ text: String) -> Int {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
+        return Int(hash >> 2)
+    }
+
+    // MARK: Calendar
+
+    private static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.firstWeekday = 2
+        return calendar
+    }()
+
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static func date(_ key: String) -> Date { dayFormatter.date(from: key)! }
+    private static func key(_ date: Date) -> String { dayFormatter.string(from: date) }
+    private static func shift(_ date: Date, days: Int) -> Date { calendar.date(byAdding: .day, value: days, to: date)! }
+
+    /// Monday of the week holding `date`.
+    private static func monday(of date: Date) -> Date {
+        let weekday = calendar.component(.weekday, from: date)   // 1 = Sunday
+        return shift(date, days: -((weekday + 5) % 7))
+    }
+
+    // MARK: Workouts
+
+    struct Workout {
+        var id: String
+        var date: String
+        var start: String
+        var sport: String
+        var durationSec: Double
+        var distanceM: Double?
+        var strain: Double
+        var avgHr: Double
+        var hasRoute: Bool
+    }
+
+    /// About `workoutCount` sessions over about three years ending today,
+    /// newest first. Runs and walks carry a distance; some runs a route.
+    static let workouts: [Workout] = {
+        var rng = Rng(seed: 0xC0AC_4001)
+        let end = date(today)
+        let days = 3 * 365
+        var all: [Workout] = []
+        for offset in 0..<days {
+            let day = shift(end, days: -offset)
+            // About 6 sessions a week, a little fewer in the deep past, and one
+            // week in eight with none (an injury, a trip).
+            let weekIndex = offset / 7
+            let quietWeek = weekIndex % 8 == 5
+            let chance = quietWeek ? 0.0 : 0.9 - Double(offset) / Double(days) * 0.14
+            guard rng.unit() < chance else { continue }
+            let sessions = rng.unit() < 0.2 ? 2 : 1
+            for slot in 0..<sessions {
+                let roll = rng.unit()
+                let sport: String
+                switch roll {
+                case ..<0.34: sport = "running"
+                case ..<0.62: sport = "walking"
+                case ..<0.72: sport = "cycling"
+                case ..<0.82: sport = "functional-fitness"
+                case ..<0.89: sport = "soccer"
+                case ..<0.94: sport = "yoga"
+                default: sport = "swimming"
+                }
+                var duration = rng.range(1500, 4800)
+                var distance: Double?
+                switch sport {
+                case "running":
+                    let pace = rng.range(5.0, 6.6) * 60            // seconds per km
+                    duration = rng.range(1500, 5400)
+                    distance = duration / pace * 1000
+                case "walking":
+                    duration = rng.range(1200, 4200)
+                    distance = duration / (rng.range(10.5, 12.5) * 60) * 1000
+                case "cycling":
+                    distance = duration / 3600 * rng.range(18, 27) * 1000
+                default: break
+                }
+                let hour = slot == 0 ? 6 + rng.int(4) : 17 + rng.int(3)
+                let minute = rng.int(60)
+                let stamp = String(format: "%@T%02d:%02d:00Z", key(day), hour, minute)
+                let number = all.count
+                all.append(Workout(
+                    id: "scale-\(number)", date: key(day), start: stamp, sport: sport,
+                    durationSec: duration.rounded(), distanceM: distance.map { $0.rounded() },
+                    strain: (rng.range(3, 17) * 10).rounded() / 10,
+                    avgHr: rng.range(98, 158).rounded(),
+                    hasRoute: sport == "running" && rng.unit() < 0.55))
+            }
+            if all.count >= workoutCount { break }
+        }
+        return all
+    }()
+
+    private static func sessionJSON(_ w: Workout) -> [String: Any] {
+        var json: [String: Any] = [
+            "id": w.id, "date": w.date, "start": w.start, "sport": w.sport,
+            "duration_sec": w.durationSec, "strain": w.strain, "avg_hr": w.avgHr,
+            "sources": ["whoop"], "has_route": w.hasRoute,
+        ]
+        if let distance = w.distanceM { json["distance_m"] = distance }
+        return json
+    }
+
+    // MARK: Activity
+
+    /// `/api/ios/activity?weeks=N&before=YYYY-MM-DD`, as the server pages it:
+    /// weeks start on Monday, newest first, `before` is exclusive.
+    static func activity(weeks pageSize: Int, before: String?) -> String {
+        let todayDate = date(today)
+        let newest = before.map { shift(date($0), days: -7) } ?? monday(of: todayDate)
+        let oldestWithData = workouts.last.map { monday(of: date($0.date)) } ?? newest
+        var byWeek: [String: [Workout]] = [:]
+        for workout in workouts { byWeek[key(monday(of: date(workout.date))), default: []].append(workout) }
+
+        var weeks: [[String: Any]] = []
+        var cursor = newest
+        while weeks.count < pageSize, cursor >= oldestWithData {
+            let start = key(cursor)
+            let sessions = byWeek[start] ?? []
+            let runMeters = sessions.filter { $0.sport == "running" }.compactMap(\.distanceM).reduce(0, +)
+            var week: [String: Any] = [
+                "start": start, "end": key(shift(cursor, days: 6)), "is_current": start == key(monday(of: todayDate)),
+                "sessions": sessions.map(sessionJSON),
+                "totals": ["sessions": sessions.count, "duration_sec": sessions.map(\.durationSec).reduce(0, +),
+                           "run_distance_m": runMeters],
+            ]
+            if !sessions.isEmpty {
+                week["recovery_avg"] = 55 + Double(stable(start) % 20)
+                week["sleep_avg_hours"] = 6.2 + Double(stable(start + "s") % 14) / 10
+            }
+            weeks.append(week)
+            cursor = shift(cursor, days: -7)
+        }
+        let next: Any = cursor >= oldestWithData ? key(shift(cursor, days: 7)) : NSNull()
+
+        // The 12 weeks ending with the newest week returned, oldest first.
+        let lastWeek = newest
+        let distances: [[String: Any]] = (0..<12).reversed().map { back in
+            let start = shift(lastWeek, days: -7 * back)
+            let meters = (byWeek[key(start)] ?? []).filter { $0.sport == "running" }.compactMap(\.distanceM).reduce(0, +)
+            return ["start": key(start), "distance_m": meters]
+        }
+
+        let runs = workouts.filter { $0.sport == "running" && $0.distanceM != nil }
+        let longest = runs.max { ($0.distanceM ?? 0) < ($1.distanceM ?? 0) }
+        let yearWorkouts = workouts.filter { $0.date.hasPrefix("2026") }
+        var sportCounts: [String: Int] = [:]
+        for workout in yearWorkouts { sportCounts[workout.sport, default: 0] += 1 }
+        var records: [String: Any] = [:]
+        if let longest, let distance = longest.distanceM {
+            records["longest_run"] = ["workout_id": longest.id, "date": longest.date, "distance_m": distance,
+                                      "previous_best_m": distance * 0.93]
+        }
+        let body: [String: Any] = [
+            "today": today, "weeks": weeks, "run_distance_by_week": distances, "records": records,
+            "year": [
+                "year": 2026, "sessions": yearWorkouts.count,
+                "duration_sec": yearWorkouts.map(\.durationSec).reduce(0, +),
+                "run_distance_m": yearWorkouts.filter { $0.sport == "running" }.compactMap(\.distanceM).reduce(0, +),
+                "sports": sportCounts.sorted { $0.value > $1.value }.map { ["sport": $0.key, "sessions": $0.value] },
+                "previous_year_sessions": workouts.filter { $0.date.hasPrefix("2025") }.count,
+            ] as [String: Any],
+            "next_before": next,
+        ]
+        return json(body)
+    }
+
+    // MARK: Today
+
+    static var dashboard: String {
+        var rng = Rng(seed: 0xDA5B_0001)
+        let end = date(today)
+        var level = 62.0
+        let trend: [[String: Any]] = (0..<30).reversed().map { back in
+            level = min(95, max(25, level + rng.range(-12, 12)))
+            let day = key(shift(end, days: -back))
+            return ["date": day, "raw": level.rounded(), "ma7": (level * 0.98).rounded(), "ma30": 62]
+        }
+        let todays = workouts.filter { $0.date == today }.map { w -> [String: Any] in
+            var json: [String: Any] = ["id": w.id, "sport": w.sport, "start_time_iso": w.start,
+                                       "duration_sec": w.durationSec, "avg_hr": w.avgHr, "max_hr": w.avgHr + 24,
+                                       "strain": w.strain]
+            if let distance = w.distanceM { json["distance_m"] = distance }
+            return json
+        }
+        let yesterday = key(shift(end, days: -1))
+        let body: [String: Any] = [
+            "data_date": today, "is_fallback": false,
+            "recovery_hero": ["score": 71, "hrv_ms": 64.2, "rhr_bpm": 52, "updated_at": "\(today)T07:30:00Z"] as [String: Any],
+            "ai_insight": ["text": "A steady week. Keep the easy days easy.", "created_at": "\(today)T07:35:00Z",
+                           "is_stale": false] as [String: Any],
+            "insight_refreshing": false, "kpi": [Any](), "prs": [String: Any](),
+            "recovery_trend": trend,
+            "today": ["date": today, "workouts": todays] as [String: Any],
+            "brief": [
+                "sleep_need_hours": 7.8, "hrv_avg_30d": 61.5, "rhr_avg_30d": 53, "steps_today": 4210,
+                "yesterday": ["date": yesterday, "strain": 14.2, "hardest_on_record": false, "steps": 11840,
+                              "workouts": [["sport": "running", "distance_m": 8200, "duration_sec": 2900]]] as [String: Any],
+            ] as [String: Any],
+        ]
+        return json(body)
+    }
+
+    // MARK: Coach
+
+    private static let titleTopics = [
+        "Easy week plan", "Sleep and recovery", "Long run build", "Strain balance", "Heart rate zones",
+        "Race week taper", "Rest day or not", "HRV dip", "Walking volume", "Morning stiffness",
+        "Cadence work", "Travel and sleep", "Soccer load", "Base building", "Resting heart rate",
+    ]
+
+    static var threads: String {
+        var rng = Rng(seed: 0x7A3E_AD01)
+        let end = date(today)
+        let list: [[String: Any]] = (1...threadCount).map { id in
+            let day = key(shift(end, days: -(id - 1) * 9 - rng.int(5)))
+            return [
+                "id": id, "title": "\(titleTopics[(id - 1) % titleTopics.count]) \(id > titleTopics.count ? "(\(id / titleTopics.count + 1))" : "")"
+                    .trimmingCharacters(in: .whitespaces),
+                "updated_at": "\(day)T08:00:00Z",
+                "message_count": messageCount(for: id),
+                "last_preview": "Keep the next few days easy and let the numbers settle.",
+            ]
+        }
+        return json(list)
+    }
+
+    private static func messageCount(for id: Int) -> Int { id == 1 ? 60 : 6 + (id * 7) % 18 }
+
+    /// Long Markdown the way the Coach writes it: headings, lists, a table, a
+    /// quote, emphasis and a code span, a screenful or two per reply.
+    private static func reply(thread: Int, turn: Int, rng: inout Rng) -> String {
+        let focus = rng.pick(["aerobic base", "recovery", "sleep debt", "strain", "easy volume", "heart rate drift"])
+        var parts: [String] = []
+        parts.append("## What the last few weeks show\n\nYour **\(focus)** has moved in a steady direction. Here is how I read it, turn \(turn) of thread \(thread).")
+        parts.append("""
+        | Week | Sessions | Easy share | Recovery avg |
+        |---|---|---|---|
+        | This week | \(2 + rng.int(4)) | \(60 + rng.int(30))% | \(55 + rng.int(25)) |
+        | Last week | \(2 + rng.int(4)) | \(60 + rng.int(30))% | \(55 + rng.int(25)) |
+        | Two weeks ago | \(2 + rng.int(4)) | \(60 + rng.int(30))% | \(55 + rng.int(25)) |
+        """)
+        let bullets = (0..<(4 + rng.int(4))).map { i in
+            "- **Point \(i + 1).** \(rng.pick(["Keep the long session easy enough to talk through.", "Put the hard day after a night of good sleep, not before.", "A lower resting heart rate for three days is the signal to add load.", "If HRV stays under your 30-day band, swap the hard session for a walk.", "Protect the first and last hour of the day: light and a steady bedtime.", "Add ten minutes to the easy run before adding any pace."])) \(rng.pick(["It compounds.", "This is the lever.", "Small, but it adds up.", "That is the whole trick."]))"
+        }
+        parts.append("### What I would do\n\n" + bullets.joined(separator: "\n"))
+        parts.append("> The goal is not a perfect week. It is a week you can repeat for another ten.")
+        parts.append("""
+        ### A plan for the next seven days
+
+        1. Monday: rest or a short walk, `~30 min`.
+        2. Tuesday: easy run, `40 min`, conversational.
+        3. Wednesday: strength, lower volume than usual.
+        4. Thursday: easy run, `40 min`.
+        5. Friday: rest.
+        6. Saturday: the longer run, `60-75 min`, still easy.
+        7. Sunday: walk, stretch, early night.
+        """)
+        parts.append("If your recovery falls under *50* on a day a session is planned, shorten it by a third and note how it felt. \(String(repeating: "More context, because a real reply keeps going. ", count: 2 + rng.int(3)))")
+        return parts.joined(separator: "\n\n")
+    }
+
+    static func threadDetail(id: Int) -> String {
+        var rng = Rng(seed: 0x51DE_0000 &+ UInt64(id))
+        let count = messageCount(for: id)
+        let end = date(today)
+        let base = shift(end, days: -(id - 1) * 9)
+        var messages: [[String: Any]] = []
+        for index in 0..<count {
+            let isUser = index % 2 == 0
+            let stamp = "\(key(base))T\(String(format: "%02d", 7 + index / 12)):\(String(format: "%02d", (index * 5) % 60)):00Z"
+            messages.append([
+                "id": id * 1000 + index, "role": isUser ? "user" : "assistant", "created_at": stamp,
+                "content": isUser
+                    ? rng.pick(["Plan an easy week.", "How is my recovery trending?", "Should I run tomorrow?", "Why was my sleep short?",
+                                "What should the long run feel like?", "Is my strain too high this month?"])
+                    : reply(thread: id, turn: index / 2 + 1, rng: &rng),
+            ])
+        }
+        let title = titleTopics[(id - 1) % titleTopics.count]
+        return json(["thread": ["id": id, "title": title] as [String: Any], "messages": messages])
+    }
+
+    // MARK: Run detail
+
+    /// One run with a route, a heart-rate series and laps, for the pages a run opens.
+    static func workoutDetail(id: String) -> String? {
+        guard let w = workouts.first(where: { $0.id == id }) else { return nil }
+        var rng = Rng(seed: 0x80AD_0000 &+ UInt64(stable(id)))
+        let duration = Int(w.durationSec)
+        let samples = duration / 5
+        let hr: [Int] = (0..<samples).map { i in
+            Int(w.avgHr + sin(Double(i) / 40) * 9 + Double(i) / Double(samples) * 8 + rng.range(-2, 2))
+        }
+        var detail: [String: Any] = [
+            "id": w.id, "date": w.date, "sport": w.sport, "source": "whoop",
+            "start_local": w.start, "end_local": w.start,
+            "duration_sec": w.durationSec, "strain": w.strain,
+            "avg_hr": Int(w.avgHr), "max_hr": Int(w.avgHr) + 24, "kilojoule": w.durationSec * 0.6,
+            "zones": ["z0_ms": 60_000, "z1_ms": 400_000, "z2_ms": 1_400_000, "z3_ms": 900_000, "z4_ms": 200_000, "z5_ms": 20_000],
+            "hr_series": ["interval_sec": 5, "start_offset_sec": 0, "bpm": hr],
+            "profile": ["max_hr": 190, "resting_hr": 52],
+            "derived": ["cardiac_drift_pct": 3.1, "recovery_rate_bpm": 24, "time_above_90_sec": 1200, "trimp": 88],
+            "sources": ["whoop"],
+        ]
+        if let distance = w.distanceM { detail["distance_m"] = distance }
+        if w.hasRoute, let distance = w.distanceM {
+            let points = 400
+            let radius = 0.0009 + Double(stable(id) % 7) * 0.0002
+            let route: [[Double]] = (0..<points).map { i in
+                let angle = Double(i) / Double(points) * 2 * .pi
+                return [sin(angle) * radius * 1.4, (cos(angle) - 1) * radius]
+            }
+            let lats = route.map { $0[0] }, lons = route.map { $0[1] }
+            let step = 5.0
+            let n = max(duration / 5, 2)
+            let pace = distance / Double(duration)
+            detail["garmin"] = [
+                "activity_id": "scale-\(w.id)", "type_key": "running", "distance_m": distance, "avg_hr": w.avgHr,
+                "max_hr": w.avgHr + 24, "avg_pace_sec_per_km": 1000 / pace, "avg_cadence_spm": 168,
+                "elevation_gain_m": 42,
+                "series": [
+                    "step_sec": step,
+                    "hr": (0..<n).map { Double(hr[min($0, hr.count - 1)]) },
+                    "speed": (0..<n).map { _ in pace + rng.range(-0.3, 0.3) },
+                    "alt": (0..<n).map { 12 + sin(Double($0) / 60) * 6 },
+                    "cad": (0..<n).map { _ in 166 + rng.range(-4, 4) },
+                    "dist": (0..<n).map { Double($0) * pace * step },
+                ] as [String: Any],
+                "route": ["points": route, "bbox": [lats.min()!, lons.min()!, lats.max()!, lons.max()!]] as [String: Any],
+                "laps": (0..<max(1, Int(distance / 1000))).map { lap in
+                    ["index": lap + 1, "start_sec": Double(lap) * 1000 / pace, "duration_sec": 1000 / pace,
+                     "distance_m": 1000, "avg_hr": w.avgHr + rng.range(-4, 6)] as [String: Any]
+                },
+            ] as [String: Any]
+            detail["sources"] = ["whoop", "garmin"]
+        }
+        return json(detail)
+    }
+
+    // MARK: Encoding
+
+    private static func json(_ object: Any) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+#endif
