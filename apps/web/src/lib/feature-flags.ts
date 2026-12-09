@@ -56,6 +56,7 @@ export const FEATURE_FLAGS = [
   { key: "COMMAND_PALETTE", group: "card", label: "Command palette", description: "The Cmd/Ctrl-K quick-jump palette." },
   { key: "DATA_EXPORT", group: "card", label: "Data export", description: "GET /api/export and the Export my data card in Settings." },
   { key: "GARMIN", group: "card", label: "Garmin activities", description: "Garmin Personal API activities: the connector card in Settings, the sync after each Whoop sync, Garmin sport/distance and run metrics on merged workouts, and the VO2 max trend." },
+  { key: "MULTI_DEVICE", group: "card", label: "Multiple devices", description: "One main device (Whoop, Oura or Apple Health) supplies daily metrics; other devices add workouts. Gates /api/me/devices and source-aware daily reads." },
 ] as const satisfies readonly FeatureFlagDefinition[];
 
 export type FeatureFlagKey = (typeof FEATURE_FLAGS)[number]["key"];

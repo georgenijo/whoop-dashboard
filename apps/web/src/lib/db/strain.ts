@@ -1,6 +1,6 @@
 import "server-only";
 import { TREND_MAX_POINTS, dateRangeClause, safeDays, sampledTrendSql } from "./connection";
-import { forUser } from "./scoped";
+import { forDaily } from "./daily-source";
 
 export type CycleRow = {
   date: string;
@@ -13,14 +13,14 @@ export type CycleRow = {
 const CYCLE_COLUMNS = "date, strain, kilojoule, avg_hr, max_hr";
 
 export function getLatestCycle(userId: number): CycleRow | null {
-  const row = forUser(userId).get<CycleRow>(
+  const row = forDaily(userId).get<CycleRow>(
     `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE user_id = ? ORDER BY date DESC LIMIT 1`,
   );
   return row ?? null;
 }
 
 export function getPreviousCycle(userId: number): CycleRow | null {
-  const row = forUser(userId).get<CycleRow>(
+  const row = forDaily(userId).get<CycleRow>(
     `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE user_id = ? ORDER BY date DESC LIMIT 1 OFFSET 1`,
   );
   return row ?? null;
@@ -38,12 +38,12 @@ export type HardestDaySince = {
  * only at earlier days. Pure SQL so it needs no full-history fetch.
  */
 export function getHardestDaySince(userId: number, date: string, strain: number): HardestDaySince {
-  const since = forUser(userId).get<{ date: string }>(
+  const since = forDaily(userId).get<{ date: string }>(
     "SELECT date FROM cycles WHERE date < ? AND strain >= ? AND user_id = ? ORDER BY date DESC LIMIT 1",
     date,
     strain,
   );
-  const prior = forUser(userId).get<{ n: number }>(
+  const prior = forDaily(userId).get<{ n: number }>(
     "SELECT COUNT(*) AS n FROM cycles WHERE date < ? AND strain IS NOT NULL AND user_id = ?",
     date,
   );
@@ -52,7 +52,7 @@ export function getHardestDaySince(userId: number, date: string, strain: number)
 
 export function getStrainTrend(userId: number, days: number): CycleRow[] {
   const limit = safeDays(days);
-  const rows = forUser(userId).all<CycleRow>(
+  const rows = forDaily(userId).all<CycleRow>(
     `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
   );
   return rows.reverse();
@@ -65,7 +65,7 @@ export function getStrainTrendSampled(
   maxPoints: number = TREND_MAX_POINTS,
 ): CycleRow[] {
   const limit = safeDays(days);
-  return forUser(userId).all<CycleRow>(
+  return forDaily(userId).all<CycleRow>(
     sampledTrendSql(
       CYCLE_COLUMNS,
       `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
@@ -80,7 +80,7 @@ export function getStrainRange(
   endDate: string,
 ): CycleRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<CycleRow>(
+  return forDaily(userId).all<CycleRow>(
     `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE ${range.clause} AND user_id = ? ORDER BY date ASC`,
     ...range.params,
   );

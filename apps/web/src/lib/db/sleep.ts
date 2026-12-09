@@ -1,6 +1,6 @@
 import "server-only";
 import { TREND_MAX_POINTS, dateRangeClause, safeDays, sampledTrendSql } from "./connection";
-import { forUser } from "./scoped";
+import { forDaily } from "./daily-source";
 
 export type SleepRow = {
   date: string;
@@ -70,14 +70,14 @@ export const SLEEP_DEDUP_WHERE = `
 `;
 
 export function getLatestSleep(userId: number): SleepRow | null {
-  const row = forUser(userId).get<SleepRow>(
+  const row = forDaily(userId).get<SleepRow>(
     `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date DESC LIMIT 1`,
   );
   return row ?? null;
 }
 
 export function getPreviousSleep(userId: number): SleepRow | null {
-  const row = forUser(userId).get<SleepRow>(
+  const row = forDaily(userId).get<SleepRow>(
     `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date DESC LIMIT 1 OFFSET 1`,
   );
   return row ?? null;
@@ -85,7 +85,7 @@ export function getPreviousSleep(userId: number): SleepRow | null {
 
 export function getSleepTrend(userId: number, days: number): SleepRow[] {
   const limit = safeDays(days);
-  const rows = forUser(userId).all<SleepRow>(
+  const rows = forDaily(userId).all<SleepRow>(
     `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date DESC LIMIT ${limit}`,
   );
   return rows.reverse();
@@ -98,7 +98,7 @@ export function getSleepTrendSampled(
   maxPoints: number = TREND_MAX_POINTS,
 ): SleepRow[] {
   const limit = safeDays(days);
-  return forUser(userId).all<SleepRow>(
+  return forDaily(userId).all<SleepRow>(
     sampledTrendSql(
       SLEEP_COLUMNS,
       `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date DESC LIMIT ${limit}`,
@@ -113,7 +113,7 @@ export function getSleepRange(
   endDate: string,
 ): SleepRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<SleepRow>(
+  return forDaily(userId).all<SleepRow>(
     `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${range.clause} AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date ASC`,
     ...range.params,
   );
@@ -138,7 +138,7 @@ export function getSleepRangeRaw(
   endDate: string,
 ): SleepRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<SleepRow>(
+  return forDaily(userId).all<SleepRow>(
     `SELECT ${SLEEP_COLUMNS} FROM sleep WHERE COALESCE(nap, 0) = 0 AND ${range.clause} AND user_id = ? ORDER BY date ASC`,
     ...range.params,
   );
@@ -146,7 +146,7 @@ export function getSleepRangeRaw(
 
 export function getFullSleepTrend(userId: number, days: number): SleepRow[] {
   const limit = safeDays(days);
-  return forUser(userId)
+  return forDaily(userId)
     .all<SleepRow>(
       `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date DESC LIMIT ${limit}`,
     )
@@ -159,7 +159,7 @@ export function getNaps(
   endDate: string,
 ): NapRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<NapRow>(
+  return forDaily(userId).all<NapRow>(
     `SELECT ${NAP_COLUMNS} FROM sleep WHERE COALESCE(nap, 0) = 1 AND ${range.clause} AND user_id = ? ORDER BY date ASC`,
     ...range.params,
   );

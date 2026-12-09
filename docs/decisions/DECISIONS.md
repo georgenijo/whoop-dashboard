@@ -6,6 +6,20 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-09: One main device supplies daily metrics; other devices add workouts
+
+**Decision:** A user has exactly one main device, chosen from Whoop, Oura or Apple Health (Apple Watch). It supplies every daily metric: sleep, recovery/readiness, HRV, resting heart rate and strain. Onboarding will ask for it; Settings will let the user connect more devices and toggle which connected one is main. There is no per-metric source picking. Every non-main device only contributes workouts (Garmin and Apple Health workouts already merge into Whoop workouts this way). Garmin stays a pasted Personal API key, is never a main device, and stays workouts and VO2 max only. This first change is the foundation only, behind `MULTI_DEVICE=1` (default off): a nullable `user_settings.primary_device` column (`whoop` | `oura` | `apple_health`; NULL means "infer": Whoop when the user has a Whoop connection or any Whoop daily row, else no main device), a connected-devices read model (`getConnectedDevices`: per device connected, main-capable, main, last data date; Apple Health counts as connected once any HealthKit-sourced row exists; Oura never reports connected yet), and `GET`/`PUT /api/me/devices` (PUT validates the device is known, main-capable and connected). No new data source, UI or iOS change ships with it.
+
+**Read seam:** Whoop data stays in `recovery`, `sleep`, `cycles` and `daily_summary`, untouched (the production database is never recreated, so nothing is migrated or copied). Every daily reader in `lib/db` (`recovery`, `sleep`, `strain`, `summary`, `prs`, `recovery-drivers`, and the Morning Brief snapshot) now takes its handle from `forDaily(userId)` in `lib/db/daily-source.ts` instead of `forUser(userId)`. `forDaily` resolves the user's main device and returns the plain `forUser` handle for Whoop, or an empty handle for any other main device (or none), so a user who moves to Oura never sees stale Whoop numbers as their daily data. With `MULTI_DEVICE` off it resolves to Whoop without a query, so behaviour is byte-identical for everyone. Workouts, steps and every other non-daily table keep using `forUser`, because non-main devices still add those. When Oura or Apple Health daily tables land, they add one branch to `forDaily` (and their own tables); no reader changes again. Considered and rejected: a `daily_metrics` table keyed by device (would mean copying or migrating live Whoop rows), and a guard at the top of each reader (about 30 places to keep in sync, the thing this seam removes).
+
+**Rationale:** George's call: people will wear different devices, and per-metric picking multiplies the states (and the Coach's explanations) for little value. One main device keeps every daily number explainable as "from your Whoop" or "from your Oura". Making the read layer source-aware before adding sources means later PRs add a source without touching every reader.
+
+**Status:** active
+
+**References:** `apps/web/src/lib/db/daily-source.ts`, `apps/web/src/lib/db/connected-devices.ts`, `apps/web/src/lib/devices.ts`, `apps/web/src/app/api/me/devices/route.ts`, `apps/web/src/lib/db/daily-source.test.ts`, `apps/web/src/lib/db/page-reads.equivalence.test.ts`
+
+---
+
 ## 2026-12-07: Cursor turn wall scales with reasoning effort; the iOS 130s coupling is retired
 
 **Decision:** The Cursor per-turn wall (the subprocess/ACP reaper) is no longer a fixed 120s duplicated in `cursor-loop.ts` (`MAX_CURSOR_WALL_MS`) and `cursor-acp-runtime.ts` (`CURSOR_ACP_WALL_MS`). Both transports now take it from `cursorWallMs(modelParameters)` in `lib/coach/cursor-wall.ts`: 120s by default (low, medium, no effort parameter), 300s when the reasoning/effort parameter is `high`, `xhigh`, `extra-high` or `max`. The wall still kills a stuck process; it only stops cutting off legitimate work. The Anthropic path has no wall of its own (bounded by `MAX_TOOL_ITERATIONS` and the SDK's request timeout), so nothing changes there. The iOS client is unchanged.

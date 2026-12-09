@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { Database as DB } from "better-sqlite3";
 import { hasColumn, hasTable } from "./connection";
 import { SLEEP_DEDUP_WHERE, getSleepRange } from "./sleep";
+import { getDailySourceWithDb } from "./daily-source";
 import { forUser } from "./scoped";
 import { getRecoveryRange } from "./recovery";
 import { getStrainRange } from "./strain";
@@ -344,7 +345,9 @@ function selectMetrics(
   requestedDate: string,
 ): MorningBrief["metrics"] {
   const startDate = subtractDays(requestedDate, 7);
-  const recovery = db
+  // Only the main device's daily rows may feed the brief (see daily-source.ts).
+  const whoopDaily = getDailySourceWithDb(db, userId) === "whoop";
+  const recovery = !whoopDaily ? [] : db
     .prepare(
       `SELECT date, recovery_score, hrv, rhr,
               CASE WHEN json_valid(raw) THEN json_extract(raw, '$.updated_at') END
@@ -354,7 +357,7 @@ function selectMetrics(
        ORDER BY date DESC`,
     )
     .all(startDate, requestedDate, userId) as RecoveryRow[];
-  const sleep = db
+  const sleep = !whoopDaily ? [] : db
     .prepare(
       `SELECT s.date, s.light_ms, s.deep_ms, s.rem_ms, s.performance,
               CASE WHEN json_valid(s.raw) THEN json_extract(s.raw, '$.start') END
@@ -371,7 +374,7 @@ function selectMetrics(
        ORDER BY s.date DESC`,
     )
     .all(startDate, requestedDate, userId) as SleepRow[];
-  const cycles = db
+  const cycles = !whoopDaily ? [] : db
     .prepare(
       `SELECT date, strain,
               CASE WHEN json_valid(raw) THEN json_extract(raw, '$.start') END
@@ -385,7 +388,7 @@ function selectMetrics(
        ORDER BY date DESC`,
     )
     .all(startDate, requestedDate, userId) as CycleRow[];
-  const whoopSteps = db
+  const whoopSteps = !whoopDaily ? [] : db
     .prepare(
       `SELECT date, step_count AS steps, cycle_start, cycle_end,
               upstream_updated_at, fetched_at
