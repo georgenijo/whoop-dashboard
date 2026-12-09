@@ -3,6 +3,7 @@ import { openWrite } from "@/lib/db/connection";
 import { forUser } from "@/lib/db/scoped";
 import { parseDate, recomputeDailySummary } from "@/lib/whoop/upsert";
 import { parseHrSeries, type HrSeries } from "@/lib/analytics/workoutMetrics";
+import { refreshAppleDailySummaries } from "./daily-ingest";
 import { MATCH_WINDOW_MS, SQL_WINDOW_MS, sportsCompatible } from "./match";
 
 // HealthKit workout ingestion (issue #425). The web app owns the `workouts`
@@ -251,6 +252,8 @@ export function ingestHealthKitWorkouts(
   for (const date of insertedDates) {
     recomputeDailySummary(date, userId);
   }
+  // Same for an Apple Health main-device user's own daily summary rows.
+  refreshAppleDailySummaries(insertedDates, userId);
 
   return result;
 }

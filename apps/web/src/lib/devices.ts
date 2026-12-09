@@ -20,6 +20,19 @@ export const DEVICE_LABELS: Record<DeviceId, string> = {
   oura: "Oura",
 };
 
+/**
+ * Which HRV statistic a device's `hrv` numbers are. Whoop and Oura report
+ * RMSSD; Apple Watch reports SDNN. The two are different statistics on
+ * different scales (SDNN is typically larger), so they must not be compared
+ * across devices or against RMSSD norms.
+ */
+export type HrvMetric = "rmssd" | "sdnn";
+
+export function hrvMetricFor(device: PrimaryDevice | null): HrvMetric | null {
+  if (device === null) return null;
+  return device === "apple_health" ? "sdnn" : "rmssd";
+}
+
 export function isPrimaryDevice(value: unknown): value is PrimaryDevice {
   return typeof value === "string" && (PRIMARY_DEVICES as readonly string[]).includes(value);
 }

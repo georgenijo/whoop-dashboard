@@ -19,6 +19,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getUserSettings, type ChatMessageInsert } from "@/lib/db";
 import { dbPath } from "@/lib/db/connection";
+import { getDailySource } from "@/lib/db/daily-source";
 import { buildCursorSystemPrompt } from "./prompts";
 import { formatNowLine, localDate, resolveCoachTimeZone } from "./local-time";
 import { resolveDistanceUnit } from "./distance-unit";
@@ -554,6 +555,7 @@ export function cursorSystemPromptForUser(userId: number): string {
     userSettings?.system_prompt ?? null,
     resolveDistanceUnit(userSettings?.distance_unit),
     userSettings?.tz ?? null,
+    getDailySource(userId),
   );
 }
 
