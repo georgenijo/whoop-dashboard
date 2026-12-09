@@ -768,6 +768,32 @@ describe("useChatSend stop and retry", () => {
     });
   });
 
+  it.each([
+    [503, "overloaded"],
+    [422, "model_unavailable"],
+  ])("tells a streamed model_unavailable %i apart by its status", async (status, errorClass) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        streamResponse([
+          sse("error", {
+            kind: "upstream_error",
+            reason: "model_unavailable",
+            status,
+            message: "Anthropic model discovery is unavailable. Try again shortly.",
+          }),
+        ]),
+      ),
+    );
+    const { result } = renderChat();
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(result.current.messages.at(-1)?.error?.errorClass).toBe(errorClass);
+  });
+
   it("classifies a dropped stream as a lost connection", async () => {
     vi.stubGlobal(
       "fetch",

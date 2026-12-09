@@ -42,19 +42,6 @@ applies again. Gates read the override per call through `isFeatureEnabled()`.
 API: `GET`/`POST /api/feature-flags` (admin-only, 404 for everyone else).
 Each change is logged to `server_logs` (`module = 'feature-flags'`).
 
-- `STRAIN_TARGET=1` — shows a **Today's strain target** card on `/strain`
-  (above the Today tiles and charts): a recommended day-strain range on
-  Whoop's 0–21 scale, a bar of today's strain so far against it, and a
-  one-line reason. Computed in `src/lib/analytics/strainTarget.ts` from
-  today's recovery band (falls back to the latest scored day up to 3 days
-  back, and says so), the 7-day average strain, training-stress balance
-  (the same CTL/ATL EWMA as the TSB chart), and capped by the existing
-  illness (`illness.ts`) and overtraining (`ots.ts`) signals. Thresholds are
-  named, documented constants in that file. Pure computation: no network or
-  LLM calls; the only extra read is 28 days of the user's recovery rows via
-  `getRecoveryRange`. Unset (default) or any other value: `/strain` renders
-  exactly as before and does no extra reads. Guidance only, not medical
-  advice — the card says so.
 - `DATA_EXPORT=1` — enables `GET /api/export` and the "Export my data" card on
   `/settings` (CSV/JSON download of the signed-in user's own data). Off by
   default: the route 404s and the settings page is unchanged. See
@@ -124,20 +111,6 @@ The logic lives in `src/lib/analytics/sleepPlan.ts` (pure, unit-tested):
   `getSleepRange`, `getStrainRange`), no network or LLM calls. Unset
   (default) or any other value: `/recovery` renders exactly as before and
   does no extra reads.
-- `RECOVERY_CALENDAR=1` — shows a **Recovery calendar** card on `/recovery`
-  (below the overtraining card): a GitHub-style heatmap of the trailing 12
-  months of daily recovery (53 week columns x 7 days, Monday-first per
-  `WEEK_START_DAY`), each cell colored by the shared `recoveryBand`
-  thresholds (High >=67, Mid 34–66, Low <34) with a hover tooltip (date,
-  score, HRV, RHR). Below it: a text legend with per-band counts, the current
-  and longest run of consecutive green days, best and worst month by average
-  (months with at least 7 scored days), and days-scored coverage. The grid is
-  `role="img"` with a one-sentence summary, backed by visually hidden monthly
-  and daily data tables for screen readers. Built by
-  `src/lib/analytics/recoveryCalendar.ts` from one extra user-scoped
-  `getRecoveryRange` read over the 12-month window; no network or LLM calls,
-  no client JS. Unset (default) or any other value: `/recovery` renders
-  exactly as before and does no extra reads.
 Server-side env flags, read at request time. Each is **off unless set to
 exactly `1`**; when off, nothing new is reachable or rendered and no extra DB
 reads run.
@@ -147,53 +120,18 @@ reads run.
 | `MORNING_BRIEF` | Adds a "Today" morning-brief card to the top of the Overview (`/`): readiness (recovery score, zone, vs the prior 7-day average), last night's sleep (hours vs need, performance, bed → wake), yesterday's strain and workouts, at most one "watch out" (illness signal from `lib/analytics/illness.ts`, else overtraining from `lib/analytics/ots.ts`), and one fixed-rule suggestion. Pure rules in `src/lib/analytics/morningBrief.ts`; reads via `readOverviewMorningBriefInputs` in `src/lib/db/morning-brief.ts` (existing user-scoped range readers, 30-day look-back). No AI, no network. If today's recovery is not scored yet it shows the latest scored day and says so; stale data shows the same "Last synced … · N days ago" banner as `/strain`. |
 Server-side env flags, off by default, read per request.
 
-### `RECORDS_PAGE=1` — Personal Records page (`/records`)
-
-- **Off (default, any value other than `1`):** `/records` returns 404 before
-  any auth or DB read, no Sidebar or BottomNav entry renders, and no other
-  page changes.
-- **On:** adds "Records" to the Sidebar's Dashboard group and the BottomNav
-  "More" drawer. The page is plain server-rendered markup (no client JS). For
-  best HRV, lowest resting HR, best recovery, highest day strain, longest
-  sleep (time asleep), best sleep performance, longest workout and most steps
-  it shows the standing record and its date, how it compares with the median
-  of the user's last 90 days, the previous three records it replaced, and the
-  days since it was last set or matched — plus the existing streak records.
-  Reads are the user's own rows only (`getRecordSeries` in
-  `src/lib/db/prs.ts`); the history logic is pure
-  (`src/lib/analytics/records.ts`). No tables, migrations or network calls.
 Server-side env flags; anything other than the exact value `1` is off.
 
-- `SIMILAR_WORKOUTS=1` — "Compared with similar sessions" card on
-  `/workouts/[id]`: this session vs your previous (up to 5) sessions of the
-  same sport within ±25% of its duration — avg/max HR, strain, distance, pace
-  and Z0–2 / Z3 / Z4–5 zone mix with deltas, plus a plain-language verdict
-  ("Higher intensity than usual", "Longest running this month"). Costs one
-  extra bounded, user-scoped read (`getSimilarWorkoutCandidates`, past year
-  through the end of the session's month, ≤250 rows). Also adds a small
-  "vs usual" chip to the `/workouts` table, computed from the rows that page
-  already loads (no extra query; comparisons only see the selected range).
-  Off: no extra reads, no card, no chip, identical markup. Logic lives in
-  `src/lib/analytics/similarWorkouts.ts`.
+### `TRAINING_LOAD=1` — Training load summary (iOS and Data health)
 
-### `TRAINING_LOAD=1` — Training Load balance page (`/load`)
-
-- **Off (default, any value other than `1`):** `/load` returns 404 before any
-  auth or DB read, no Sidebar or BottomNav entry renders, and no other page
-  changes.
-- **On:** adds "Load" to the Sidebar's Dashboard group and the BottomNav
-  "More" drawer. The page (server-rendered, no client JS) shows the
-  acute:chronic workload ratio from daily Whoop strain: acute = mean daily
-  strain over the last 7 calendar days, chronic = mean over the last 28,
-  counting only days with strain data. Zones: undertrained < 0.8, sweet spot
-  0.8–1.3, caution 1.3–1.5, high > 1.5 (constants in
-  `src/lib/analytics/trainingLoad.ts`). It also shows a 12-week ratio chart
-  with the zone bands, the projected ratio for tomorrow after a rest day
-  (strain 4) or a hard day (strain 16), and a one-line suggestion. With fewer
-  than 28 days of history it shows "building baseline"; a zero baseline shows
-  no ratio. "Today" is the user's `user_settings.tz` date. Reads go through
-  the existing user-scoped `getStrainRange`; the math is pure. No tables,
-  migrations, LLM or network calls.
+- **Off (default, any value other than `1`):** `GET /api/ios/load` returns 404
+  and Data health has no training-load row.
+- **On:** the acute:chronic workload ratio from daily Whoop strain (acute =
+  mean over the last 7 calendar days, chronic = mean over the last 28, counting
+  only days with strain data; zones undertrained < 0.8, sweet spot 0.8–1.3,
+  caution 1.3–1.5, high > 1.5), built by `src/lib/training-load-summary.ts`.
+  There is no web page for it any more: `/load` redirects to `/activity`.
+  Reads go through the user-scoped `getStrainRange`; no tables or network calls.
 
 ### `DATA_HEALTH=1` — Data health page (`/data-health`)
 
@@ -270,37 +208,17 @@ Server-side env flags; anything other than the exact value `1` is off.
 
 ## Feature flags
 
-### `WEEKLY_REVIEW=1` — Weekly Review page (`/weekly`)
+### `WEEKLY_REVIEW=1` — Weekly review (iOS and Data health)
 
 Off by default. Server-side env flag, read per request (`src/lib/weekly-flag.ts`);
 only the exact value `1` enables it.
 
-- **Off (unset or any other value):** `/weekly` renders Next's not-found page
-  before any auth or DB read, no Sidebar or BottomNav entry is rendered, and no
-  other page changes.
-- **On:** adds "Weekly review" to the Sidebar's Intelligence group and the
-  BottomNav "More" drawer. The page compares the last 7 days (today plus the 6
-  dates before, server-local date) with the 7 days before that: average
-  recovery, HRV, resting HR, sleep duration, sleep performance and efficiency,
-  and day strain, plus best/worst recovery day, nights under 7 h, bed/wake
-  spread (the Sleep page's `computeBedtimePatterns`, needs 5+ nights), and
-  workout count, time, and zone-2 minutes. It also shows 2–4 rule-based
-  highlights (no AI).
-- **Noise thresholds:** changes smaller than recovery 5 pts, HRV 3 ms, RHR
-  2 bpm, sleep 20 min, sleep performance 3 pts, efficiency 2 pts, or strain 1.0
-  read as "no real change". Week-over-week deltas need at least 4 scored
-  recovery days in each week, and at least 4 values per metric. Otherwise only
-  the current week is shown.
-- **Print:** the page has a Print button, and `@media print` styles
-  (`src/styles/weekly.css`) hide the app chrome and print black on white.
-- No new tables, migrations, dependencies, network calls, or LLM calls. It
-  reads through the existing user-scoped `getRecoveryRange`, `getSleepRange`,
-  `getStrainRange`, and `getWorkoutRowsRange` readers. All of the logic is in
-  `src/lib/analytics/weekly.ts`, which is pure.
+- **Off:** `GET /api/ios/weekly` returns 404 and Data health has no weekly row.
+- **On:** the last 7 days against the 7 before them (recovery, HRV, resting HR,
+  sleep, strain, workouts) with rule-based highlights, from
+  `src/lib/analytics/weekly.ts` (pure) over the user-scoped range readers.
+  There is no web page for it any more: `/weekly` redirects to `/activity`.
 
-To enable it in production, add `Environment=WEEKLY_REVIEW=1` to the
-`whoop-web` systemd drop-in and restart the service. That is an operator
-action; this change does not enable it anywhere.
 ### `PERIOD_COMPARE=1` — Compare periods (`/compare`)
 
 Off by default. With the flag unset (or any value other than exactly `1`),
@@ -331,7 +249,7 @@ extra DB reads.
 
 | Flag | Enables |
 |---|---|
-| `YEAR_REVIEW=1` | **Year in Review** at `/year` (`?y=YYYY`, defaults to the current year in the user's timezone; out-of-range or malformed years fall back to it) plus a "Year in review →" link on `/stats`. A printable annual summary: days scored, yearly and per-month averages (recovery, HRV, RHR, sleep), best/toughest month, longest green-recovery streak, highest-strain day, workout totals with HR-zone minutes and top sports, sleep-consistency trend, personal bests, and 3–5 deterministic highlight sentences. Pure computation in `src/lib/analytics/yearReview.ts` over the existing user-scoped range readers, bounded to one calendar year. Flag off → `/year` is a 404 and the Stats link is absent. |
+| `YEAR_REVIEW=1` | The year in review the iOS app reads (`GET /api/ios/year`, `?y=YYYY`, defaults to the current year in the user's timezone): days scored, yearly and per-month averages, best/toughest month, longest green-recovery streak, highest-strain day, workout totals, sleep-consistency trend, personal bests and a few deterministic highlight sentences. Pure computation in `src/lib/analytics/yearReview.ts` over the existing user-scoped range readers, bounded to one calendar year. Flag off → the route is a 404. The web has no page for it: `/year` redirects to `/activity/year`. |
 ### `HEALTH_ALERTS=1` — Health Alerts center (`/alerts`)
 
 Off by default. Server-side env flag, read per request
@@ -413,54 +331,18 @@ Server-side env flag, off by default, read per request.
   (`src/lib/analytics/dayDetail.ts`). No tables, migrations, AI calls or
   network calls.
 
-## Feature flag: `TODAY_HOME=1` — Today home page (`/`)
+## Today (`/`)
 
-Server-side env flag, off by default, read per request; also toggleable in
-Settings → Features.
+The home page is Today for everyone (the `TODAY_HOME` flag is retired). It
+follows the Coach design system (`docs/design/coach-design-system.md`): the
+recovery figure with a caption that says what is true (including when today's
+reading has not arrived), rows for sleep against need, HRV and resting heart
+rate against the 30-day average, yesterday's strain and steps so far, today's
+workouts, and the 30-day recovery landform. Figures and sentences are built in
+`src/lib/coach-ds/today-copy.ts` from `src/lib/today-page.ts`, which composes
+the same user-scoped readers as `GET /api/ios/dashboard`, so the web and the
+phone agree. "Yesterday and earlier days" links to `/day` when `DAY_DETAIL=1`.
 
-- **Off (default):** `/` renders the overview exactly as before.
-- **On:** `/` shows the user's current local date only (timezone from their
-  settings, UTC if unset): the AI recommendation, then today's recovery,
-  last night's sleep, strain so far and steps (each linking to its page),
-  today's workouts newest first (each linking to `/workouts/<id>`), and
-  today's journal entries when there are any. Nothing falls back to an older
-  date; missing values show an empty state, and the page empties itself at
-  local midnight. The recovery trend and personal records sit in a
-  collapsed History section. The top bar, sidebar and bottom nav call the
-  page "Today", and the top bar hides its range picker there. With `DAY_DETAIL=1` the header also links to
-  yesterday and offers an earlier-days picker; without it no `/day` link
-  renders.
-- Reads go through the existing user-scoped readers only
-  (`src/lib/today-home.ts` → `loadDayDetail`, `getStepsRange`,
-  `getWorkoutSourceMarkers`). No tables, migrations or network calls.
-
-## Feature flag: `CHART_MARKERS=1` — event markers on the recovery charts
-
-Server-side env flag, off by default, read per request.
-
-- **Off (default, any value other than `1`):** `/recovery` does no extra
-  reads, and the "Recovery score" and "HRV trend" charts render byte-identical
-  markup (pinned by baseline HTML in
-  `src/components/charts/__fixtures__/`).
-- **On:** both charts gain a marker lane under the plot and a legend toggle
-  row (**Workouts**, **Journal**, **Big drops**, each with a count). Markers:
-  ▲ workout day (sized by the day's highest workout strain: <10 small,
-  10–14 medium, ≥14 large), ◆ high-strain day (cycle strain ≥ 14, with or
-  without a logged workout), ■ journal entry (title / tags / mood), ▼ big drop
-  (recovery fell ≥ 20 points from the previous calendar day; a gap never
-  counts). Every kind has its own shape and a text label, so colour is never
-  the only cue. Each marker is a button: Tab reaches it, focus or hover shows
-  a tooltip naming the event and date, and its `aria-label` carries the same
-  sentence. Each category has its own row, so same-day events never overlap;
-  in dense ranges, neighbours closer than 2.5% of the chart width merge into
-  one counted marker whose label lists every event. A marker sits on its
-  date's plotted point, so a date with no score on that chart shows no marker.
-- Cost: two window-bounded, user-scoped reads (`getWorkoutRowsRange`,
-  `getJournalRange`; the journal read returns nothing when the optional
-  `journal` table is absent). Strain and recovery come from rows the page
-  already loads. Logic: `src/lib/analytics/chartMarkers.ts` (pure, string
-  dates, DST-proof). UI: `src/components/charts/ChartMarkers.tsx`. No tables,
-  migrations, AI calls or network calls.
 ## Feature flag: `SLEEP_REGULARITY=1` — Sleep regularity page (`/sleep/regularity`)
 
 Server-side env flag, off by default, read per request

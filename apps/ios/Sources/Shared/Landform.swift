@@ -288,7 +288,7 @@ struct Landform: View {
         let font = UIFont.systemFont(ofSize: Theme.TypeRole.chartLabel.scaledSize(dynamicTypeSize), weight: .medium)
         let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
         let height = ceil(font.lineHeight)
-        let top = lineY - 22
+        let top = lineY - LandformShape.Layout.averageLabelRise
         let placement = shape.averageLabelPlacement(width: width, top: top, height: height,
                                                     leading: leadingEdge, trailing: trailingEdge)
         return ZStack(alignment: .topLeading) {

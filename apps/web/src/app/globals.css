@@ -1,6 +1,8 @@
-/* Whoop+ Dashboard — Aurora refresh (ported from UI kit dashboard/styles.css)
+/* Whoop+ Dashboard legacy page styles (ported from the UI kit dashboard/styles.css).
+   The Coach design system tokens live in ../styles/coach-tokens.css.
    ------------------------------------------------------------------ */
 @import "./theme.css";
+@import "../styles/coach-tokens.css";
 @import "../styles/tokens.css";
 
 * { box-sizing: border-box; }
@@ -8,36 +10,6 @@ html, body { height: 100%; }
 body {
   overflow: hidden;
   background: var(--bg);
-}
-
-/* Quiet Instrument shell: the atmospheric Aurora belonged to the superseded
-   surface. The live product now groups by rhythm and hairlines. */
-.aurora { display: none; }
-
-/* ---------- Ambient aurora — the one big visual flourish ---------- */
-.aurora {
-  position: fixed; inset: 0; pointer-events: none; z-index: 0;
-  overflow: hidden;
-}
-.aurora::before, .aurora::after {
-  content: ""; position: absolute; border-radius: 50%;
-  filter: blur(120px); opacity: 0.55;
-  animation: drift 22s ease-in-out infinite alternate;
-}
-.aurora::before {
-  width: 620px; height: 620px;
-  background: radial-gradient(circle, rgba(255, 0, 67, 0.35), transparent 70%);
-  top: -180px; left: -120px;
-}
-.aurora::after {
-  width: 720px; height: 720px;
-  background: radial-gradient(circle, rgba(123, 97, 255, 0.32), transparent 70%);
-  bottom: -260px; right: -200px;
-  animation-delay: -8s;
-}
-@keyframes drift {
-  0%   { transform: translate(0, 0) scale(1); }
-  100% { transform: translate(40px, -30px) scale(1.08); }
 }
 
 /* =========================== LAYOUT =========================== */
@@ -49,85 +21,12 @@ body {
   color: var(--fg-1);
 }
 
-/* =========================== SIDEBAR ========================== */
-.sidebar {
-  padding: 22px 16px;
-  display: flex; flex-direction: column; gap: 24px;
-  background: rgba(6, 6, 10, 0.55);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  border-right: 1px solid rgba(255,255,255,0.05);
-}
-.sb-brand {
-  display: flex; align-items: center; gap: 11px;
-  padding: 4px 8px 18px;
-}
-.sb-brand .mark {
-  width: 30px; height: 30px; border-radius: 9px;
-  background: linear-gradient(135deg, #ff0043, #cc0036);
-  box-shadow: 0 4px 16px rgba(255,0,67,0.4), inset 0 1px 0 rgba(255,255,255,0.15);
-  display: flex; align-items: center; justify-content: center;
-  font-family: var(--font-display); font-weight: 700; font-size: 14px; color: #fff;
-}
-.sb-brand .wm {
-  font-family: var(--font-display); font-weight: 600; font-size: 19px;
-  letter-spacing: -0.02em; color: #fff;
-}
-.sb-brand .wm .plus { color: var(--brand-strain); margin-left: 1px; }
-
-.sb-nav { display: flex; flex-direction: column; gap: 2px; }
-.sb-link {
-  display: flex; align-items: center; gap: 12px;
-  padding: 10px 12px; border-radius: 10px;
-  font-family: var(--font-sans); font-size: 13px; font-weight: 500;
-  color: var(--fg-2);
-  cursor: pointer;
-  transition: all var(--dur-base) var(--ease-out);
-  position: relative;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  width: 100%;
-  text-decoration: none;
-  border-bottom: none;
-}
-.sb-link svg { width: 17px; height: 17px; opacity: 0.65; transition: opacity var(--dur-base); flex: 0 0 auto; }
-.sb-link:hover { background: rgba(255,255,255,0.03); color: var(--fg-0); }
-.sb-link:hover svg { opacity: 1; }
-.sb-link.active {
-  background: linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
-  color: var(--fg-0);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
-}
-.sb-link.active svg { opacity: 1; }
-.sb-link.active::before {
-  content: ""; position: absolute; left: 4px; top: 12px; bottom: 12px; width: 2px;
-  background: var(--brand-strain); border-radius: 2px;
-  box-shadow: 0 0 12px var(--brand-strain);
-}
+/* The rail and bottom bar live in ../styles/coach-shell.css. */
 .sb-group-label {
   font-family: var(--font-sans); font-size: 10px; font-weight: 600;
   letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--fg-3); padding: 0 12px 4px; margin-top: 12px;
 }
-
-.sb-profile {
-  margin-top: auto; padding: 12px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, rgba(255,255,255,0.04), rgba(255,255,255,0.01));
-  border: 1px solid rgba(255,255,255,0.06);
-  display: flex; align-items: center; gap: 10px;
-}
-.sb-profile .av {
-  width: 34px; height: 34px; border-radius: 50%;
-  background: linear-gradient(135deg, #ff0043, #7b61ff);
-  display: flex; align-items: center; justify-content: center;
-  font-family: var(--font-display); font-weight: 700; font-size: 13px; color: #fff;
-  box-shadow: 0 2px 10px rgba(255,0,67,0.3);
-}
-.sb-profile .who { line-height: 1.25; }
-.sb-profile .n { font-size: 12.5px; font-weight: 600; color: var(--fg-0); }
-.sb-profile .s { font-size: 10px; color: var(--fg-3); font-family: var(--font-mono); margin-top: 1px; }
 
 /* =========================== MAIN =========================== */
 .main {
@@ -456,66 +355,6 @@ body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.05); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: rgba(255,255,255,0.12); background-clip: padding-box; }
-
-/* =========================== BOTTOM NAV (mobile only) =========================== */
-.bottom-nav { display: none; }
-.bn-tabs { display: flex; flex: 1; }
-.bn-tab {
-  flex: 1; min-height: 52px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  background: transparent; border: 0;
-  font-family: var(--font-sans); font-size: 9px; font-weight: 600;
-  letter-spacing: 0.04em; text-transform: uppercase;
-  color: var(--fg-3); text-decoration: none; cursor: pointer;
-  transition: color var(--dur-base);
-  padding: 0;
-}
-.bn-tab svg { width: 20px; height: 20px; opacity: 0.6; transition: opacity var(--dur-base); }
-.bn-tab.active { color: var(--brand-strain); }
-.bn-tab.active svg { opacity: 1; }
-.bn-tab.active::before {
-  content: ""; position: absolute; top: 0; width: 28px; height: 2px;
-  background: var(--brand-strain); border-radius: 0 0 2px 2px;
-  box-shadow: 0 0 10px var(--brand-strain);
-}
-.bn-tab { position: relative; }
-
-.bn-drawer-backdrop {
-  position: fixed; inset: 0; z-index: 19;
-  background: rgba(0,0,0,0.5);
-  backdrop-filter: blur(4px);
-  animation: bn-fade 180ms var(--ease-out);
-}
-.bn-drawer {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
-  padding: 18px 14px calc(22px + env(safe-area-inset-bottom));
-  background: rgba(10,10,16,0.96);
-  backdrop-filter: blur(24px) saturate(140%);
-  border-top: 1px solid rgba(255,255,255,0.08);
-  border-radius: 18px 18px 0 0;
-  animation: bn-slide 220ms var(--ease-out);
-  display: flex; flex-direction: column; gap: 4px;
-}
-.bn-drawer-handle {
-  width: 36px; height: 4px; border-radius: 2px;
-  background: rgba(255,255,255,0.18);
-  margin: -10px auto 12px;
-}
-.bn-drawer-link {
-  display: flex; align-items: center; gap: 14px;
-  padding: 14px 12px; border-radius: 12px;
-  font-family: var(--font-sans); font-size: 14px; font-weight: 500;
-  color: var(--fg-1); text-decoration: none;
-  background: transparent;
-  border: 0; cursor: pointer; text-align: left; width: 100%;
-  transition: background var(--dur-base);
-}
-.bn-drawer-link svg { width: 18px; height: 18px; opacity: 0.75; flex: 0 0 auto; }
-.bn-drawer-link.active { background: rgba(255,255,255,0.05); color: var(--fg-0); }
-.bn-drawer-link.active svg { opacity: 1; }
-
-@keyframes bn-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes bn-slide { from { transform: translateY(100%); } to { transform: translateY(0); } }
 
 /* =========================== COACH THREADS =========================== */
 .coach-page {
@@ -1999,14 +1838,10 @@ body {
 
 /* =========================== MOBILE =========================== */
 @media (max-width: 768px) {
-  .aurora::before, .aurora::after { filter: blur(80px); opacity: 0.4; }
-
   .app {
     grid-template-columns: 1fr;
     height: 100dvh;
   }
-  .sidebar { display: none; }
-
   .topbar { padding: 14px 16px 10px; }
   .topbar .title-block h1 { font-size: 22px; }
   .topbar .title-block .date { font-size: 11px; }
@@ -2182,16 +2017,6 @@ body {
   }
   .coach-drawer .coach-thread-list {
     max-height: none;
-  }
-
-  .bottom-nav {
-    display: flex;
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-    padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
-    background: rgba(6, 6, 10, 0.9);
-    backdrop-filter: blur(20px) saturate(140%);
-    -webkit-backdrop-filter: blur(20px) saturate(140%);
-    border-top: 1px solid rgba(255,255,255,0.06);
   }
 }
 

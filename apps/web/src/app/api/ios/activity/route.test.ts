@@ -141,6 +141,43 @@ describe("GET /api/ios/activity", () => {
     expect((await get("?weeks=3")).weeks).toHaveLength(3);
   });
 
+  it("returns each week's daily steps with walking distance, and a 12-week mean-steps series", async () => {
+    testDb.seedSteps("2026-12-07", 10000);
+    testDb.seedSteps("2026-12-08", 4000);
+    testDb.seedSteps("2026-12-09", 9999); // tomorrow: not counted
+    testDb.seedSteps("2026-12-01", 7000);
+    const d = testDb.db();
+    try {
+      d.prepare("UPDATE daily_steps SET distance_m = 7200 WHERE user_id = 1 AND date = '2026-12-07'").run();
+    } finally {
+      d.close();
+    }
+    const body = await get();
+    expect(body.weeks[0].steps).toEqual([
+      { date: "2026-12-07", steps: 10000, distance_m: 7200 },
+      { date: "2026-12-08", steps: 4000, distance_m: null },
+    ]);
+    expect(body.weeks[1].steps).toEqual([{ date: "2026-12-01", steps: 7000, distance_m: null }]);
+    expect(body.weeks[2].steps).toEqual([]);
+    expect(body.steps_by_week).toHaveLength(12);
+    expect(body.steps_by_week.at(-1)).toEqual({ start: "2026-12-07", avg_steps: 7000 });
+    expect(body.steps_by_week.at(-2)).toEqual({ start: "2026-11-30", avg_steps: 7000 });
+    expect(body.steps_by_week[0]).toEqual({ start: "2026-09-21", avg_steps: null });
+  });
+
+  it("keeps the payload shape the iOS Steps lens decodes, with the web's shared loader behind it", async () => {
+    testDb.seedSteps("2026-12-08", 4000);
+    const body = await get();
+    expect(Object.keys(body).sort()).toEqual(
+      ["next_before", "records", "run_distance_by_week", "steps_by_week", "today", "week_start_day", "weeks", "year"].sort(),
+    );
+    expect(Object.keys(body.weeks[0]).sort()).toEqual(
+      ["end", "is_current", "recovery_avg", "sessions", "sleep_avg_hours", "start", "steps", "totals"].sort(),
+    );
+    expect(Object.keys(body.weeks[0].steps[0]).sort()).toEqual(["date", "distance_m", "steps"]);
+    expect(Object.keys(body.steps_by_week[0]).sort()).toEqual(["avg_steps", "start"]);
+  });
+
   it("returns the current week with zero sessions as an empty, current week", async () => {
     seed("old", "2026-11-25", "2026-11-25T14:00:00Z", 40 * MIN, { distance_m: 5000 });
     const body = await get();

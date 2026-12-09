@@ -27,6 +27,17 @@ beforeEach(() => {
 });
 
 describe("Anthropic model discovery", () => {
+  it("records that a key was accepted only when the catalog loads", async () => {
+    const rejected = { reason: "invalid_key" as const, at: new Date(Date.now() - 1000).toISOString() };
+    list.mockImplementationOnce(() => { throw new APIError(401, undefined, "bad key", new Headers()); });
+    const { listAnthropicModelsForKey } = await import("./anthropic-models");
+    const { currentTurnFailure } = await import("./key-acceptance");
+    await expect(listAnthropicModelsForKey("bad")).rejects.toThrow();
+    expect(currentTurnFailure(rejected, "anthropic", "bad")).toEqual(rejected);
+    list.mockImplementation(() => (async function* () { yield model("claude-sonnet-4-6"); })());
+    await listAnthropicModelsForKey("good");
+    expect(currentTurnFailure(rejected, "anthropic", "good")).toBeNull();
+  });
   it("consumes all pages and caches only within the same credential", async () => {
     list.mockImplementation(() => (async function* () {
       yield model("claude-sonnet-4-6");

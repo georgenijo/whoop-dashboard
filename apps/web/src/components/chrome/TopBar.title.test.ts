@@ -1,23 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { titleForPath } from "./TopBar";
+import { drawsOwnTitle, titleForPath } from "./TopBar";
 
 describe("titleForPath", () => {
   it("uses the exact title for top-level routes", () => {
-    expect(titleForPath("/stats")).toBe("Stats");
-    expect(titleForPath("/")).toBe("Overview");
-  });
-
-  it("gives nested routes their section's title (issue #430)", () => {
-    expect(titleForPath("/stats/HIIT%2FCircuit")).toBe("Stats");
-    expect(titleForPath("/workouts/abc-123")).toBe("Workouts");
-  });
-
-  it("falls back to Overview for unknown sections", () => {
-    expect(titleForPath("/nope/x")).toBe("Overview");
-  });
-
-  it("titles /compare instead of falling back to Overview", () => {
     expect(titleForPath("/compare")).toBe("Compare periods");
+    expect(titleForPath("/")).toBe("Today");
+  });
+
+  it("gives nested routes their section's title", () => {
+    expect(titleForPath("/day/2026-11-27")).toBe("Day detail");
+  });
+
+  it("falls back to Today for unknown sections", () => {
+    expect(titleForPath("/nope/x")).toBe("Today");
   });
 
   it("titles /data-health instead of falling back to Overview", () => {
@@ -26,10 +21,6 @@ describe("titleForPath", () => {
 
   it("titles /share/today instead of falling back to Overview", () => {
     expect(titleForPath("/share/today")).toBe("Share today");
-  });
-
-  it("titles /year instead of falling back to Overview", () => {
-    expect(titleForPath("/year")).toBe("Year in Review");
   });
 
   it("titles /day instead of falling back to Overview", () => {
@@ -42,22 +33,30 @@ describe("titleForPath", () => {
     expect(titleForPath("/sleep")).toBe("Sleep");
   });
 
-  it("titles every page added in the Nov 27 frontier batch, never Overview", () => {
+  it("titles the pages added in the Nov 27 frontier batch that still exist, never Overview", () => {
     const pages: Record<string, string> = {
-      "/weekly": "Weekly review",
       "/compare": "Compare periods",
-      "/records": "Records",
       "/alerts": "Alerts",
       "/report": "Health report",
-      "/load": "Training Load",
-      "/year": "Year in Review",
       "/day": "Day detail",
       "/day/2026-11-27": "Day detail",
-      "/stats/Running": "Stats",
-      "/workouts/abc-123": "Workouts",
     };
     for (const [path, title] of Object.entries(pages)) {
       expect(titleForPath(path)).toBe(title);
+    }
+  });
+});
+
+describe("drawsOwnTitle", () => {
+  it("is true for Today, the Activity log and Year, a session, and a metric history", () => {
+    for (const path of ["/", "/activity", "/activity/year", "/workouts/abc-123", "/history/recovery"]) {
+      expect(drawsOwnTitle(path)).toBe(true);
+    }
+  });
+
+  it("is false for every page that still has the bar", () => {
+    for (const path of ["/coach", "/plans", "/settings", "/recovery/drivers", "/sleep/regularity", "/day/2026-11-27"]) {
+      expect(drawsOwnTitle(path)).toBe(false);
     }
   });
 });

@@ -50,4 +50,19 @@ describe("ingestHealthKitSteps", () => {
     rows = getStepsRange(1, "2026-08-31", "2026-08-31");
     expect(rows[0]?.steps).toBe(9100);
   });
+
+  it("stores walking distance and keeps it when an older build resends steps only", async () => {
+    const { ingestHealthKitSteps } = await import("./steps-ingest");
+    const { getDailyMovementRange } = await import("@/lib/db/steps");
+
+    ingestHealthKitSteps([{ date: "2026-09-01", steps: 11000, distance_m: 8123.4 }], 1);
+    expect(getDailyMovementRange(1, "2026-09-01", "2026-09-01")).toEqual([
+      { date: "2026-09-01", steps: 11000, distance_m: 8123 },
+    ]);
+
+    ingestHealthKitSteps([{ date: "2026-09-01", steps: 11500 }], 1);
+    expect(getDailyMovementRange(1, "2026-09-01", "2026-09-01")).toEqual([
+      { date: "2026-09-01", steps: 11500, distance_m: 8123 },
+    ]);
+  });
 });

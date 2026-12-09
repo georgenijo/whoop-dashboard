@@ -454,7 +454,11 @@ function migrateSchema(db: DB): void {
         system_prompt TEXT,
         distance_unit TEXT,
         primary_device TEXT,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        -- When each provider key was last saved or removed. A Coach turn that
+        -- failed on an earlier key no longer describes the current one.
+        anthropic_key_set_at TEXT,
+        cursor_key_set_at TEXT
       );
       -- APNs device tokens for push notifications. Composite PK on
       -- (user_id, token); UNIQUE INDEX on token alone so a token reappearing
@@ -862,6 +866,14 @@ function migrateSchema(db: DB): void {
     if (!userSettingsCols.some((c) => c.name === "primary_device")) {
       db.exec("ALTER TABLE user_settings ADD COLUMN primary_device TEXT");
     }
+    // When each provider key was last saved or removed; NULL on rows from
+    // before this column (every logged failure then still counts).
+    if (!userSettingsCols.some((c) => c.name === "anthropic_key_set_at")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN anthropic_key_set_at TEXT");
+    }
+    if (!userSettingsCols.some((c) => c.name === "cursor_key_set_at")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN cursor_key_set_at TEXT");
+    }
     // Issue #493 — system_prompt moves from a single app-global app_settings
     // row (writable by ANY authenticated user, for every user) to a per-user
     // column here. NULL means "no per-user override" — no fallback: readers
@@ -1068,6 +1080,14 @@ function migrateSchema(db: DB): void {
     db.exec(
       "CREATE INDEX IF NOT EXISTS idx_daily_steps_date ON daily_steps(date DESC)"
     );
+    // Apple Health walking + running distance for the day, in meters. Null
+    // on rows sent by builds that predate it.
+    {
+      const stepCols = db.prepare("PRAGMA table_info(daily_steps)").all() as { name: string }[];
+      if (!stepCols.some((c) => c.name === "distance_m")) {
+        db.exec("ALTER TABLE daily_steps ADD COLUMN distance_m REAL");
+      }
+    }
 
     // Apple Health (Apple Watch) daily metrics, for users whose main device is
     // Apple Health. Same column shapes as the Whoop `recovery`, `cycles`,

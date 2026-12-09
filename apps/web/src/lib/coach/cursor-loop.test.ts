@@ -26,6 +26,7 @@ vi.mock("./prompts", () => ({
   buildCursorSystemPrompt: buildCursorSystemPromptMock,
 }));
 vi.mock("./tools", () => ({
+  chatLogToolSummaries: vi.fn(() => []),
   captureToolResponse: vi.fn((value: unknown) => value),
   redactToolPayload: vi.fn((value: unknown) => value),
   newToolTurnState: vi.fn(() => ({
@@ -65,6 +66,7 @@ import {
 import type { DetailState, Usage } from "./loop";
 import { CURSOR_COMPOSER_MODEL } from "./provider";
 import { executeTool } from "./tools";
+import { CoachWorkLogCollector } from "./work-log";
 import { CursorAgentError } from "./cursor-errors";
 
 type FakeChild = EventEmitter & {
@@ -584,6 +586,56 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
     child.stdout.end();
     child.emit("close", 0);
     await turn.catch(() => undefined);
+  });
+});
+
+describe("runCursorTurn work-log narration", () => {
+  // The stored work_log note for production turn 201/1800 read "…data
+  // now.Loading your workout query tools.Pulling…". The collector records the
+  // deltas the accumulator sends, so a new turn's note keeps the breaks.
+  it("stores separately streamed status sentences as separate paragraphs", async () => {
+    const child = fakeChild();
+    spawnMock.mockReturnValue(child);
+    const collector = new CoachWorkLogCollector();
+    const args = baseArgs({ iterations: 0 });
+    args.options = collector.wrap(args.options);
+    const turn = runCursorTurn(args);
+    await waitForSpawn();
+
+    const write = (event: unknown) => child.stdout.write(`${JSON.stringify(event)}\n`);
+    const say = (text: string) => write({ type: "assistant", message: { content: [{ type: "text", text }] } });
+    say("Checking your recent run data now.");
+    write({ type: "thinking", subtype: "delta", text: "…" });
+    say("Loading your workout query tools.");
+    write({ type: "thinking", subtype: "delta", text: "…" });
+    say("Pulling your recent workouts.");
+    write({
+      type: "tool_call",
+      subtype: "started",
+      call_id: "call-1",
+      tool_call: {
+        startedAtMs: "100",
+        mcpToolCall: { args: { toolName: "query_workouts", args: { start_date: "2026-12-01" } } },
+      },
+    });
+    write({
+      type: "tool_call",
+      subtype: "completed",
+      call_id: "call-1",
+      tool_call: {
+        startedAtMs: "100",
+        completedAtMs: "140",
+        mcpToolCall: { result: { success: { isError: false, content: [{ text: { text: '{"rows":[]}' } }] } } },
+      },
+    });
+    say("Easy week.");
+    child.stdout.write(JSON.stringify({ type: "result", subtype: "success", result: "Easy week.", duration_ms: 10 }));
+    child.emit("close", 0);
+    await turn;
+
+    expect(collector.complete(10, []).notes).toEqual([
+      "Checking your recent run data now.\n\nLoading your workout query tools.\n\nPulling your recent workouts.",
+    ]);
   });
 });
 

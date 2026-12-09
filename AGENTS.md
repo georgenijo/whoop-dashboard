@@ -15,4 +15,5 @@ Most repo rules are tests, not prose. A failing one says what to do: `src/repo-i
 - Whoop records count only when `score_state` is `SCORED`. Naps are excluded when querying (`nap = 0`), not when syncing.
 - A new top-level dependency is a design decision; justify it in the PR.
 - The full Content-Security-Policy is report-only on purpose. Read `src/lib/security-headers.ts` before changing it.
+- iOS work (anything under `apps/ios`) is done only when a TestFlight build containing your merged commit has finished processing, not at merge. Xcode Cloud doesn't always start Beta on push, so after merging run `scripts/ios-beta.py <merged-sha>` on the Mac mini, where the App Store Connect key lives (`ssh george-mac-mini@100.111.210.10`, `uv run --env-file ~/.appstoreconnect/asc.env scripts/ios-beta.py <sha>` from a checkout of main). It starts Beta if no run exists, waits for the archive and TestFlight processing, and prints the build number. Report that number; if it fails, fix it before calling the work done.
 - Read `docs/decisions/DECISIONS.md` before reversing a settled tradeoff, and log new ones there.

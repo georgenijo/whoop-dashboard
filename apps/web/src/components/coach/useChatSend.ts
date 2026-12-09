@@ -721,7 +721,11 @@ async function readChatStream(
         typeof payload.message === "string"
           ? payload.message
           : "Coach stream failed",
-        { kind: payload.kind, reason: payload.reason },
+        {
+          kind: payload.kind,
+          reason: payload.reason,
+          status: typeof payload.status === "number" ? payload.status : undefined,
+        },
       );
     }
   };

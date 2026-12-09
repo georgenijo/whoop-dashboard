@@ -36,10 +36,20 @@ final class ChatScrollStateTests: XCTestCase {
 
     func testKeyboardOrFoldResizeRecalculatesWithoutNewMarkerPosition() {
         let state = ChatScrollState()
+        var clock = Date(timeIntervalSince1970: 0)
+        state.now = { clock }
+        var holds = 0
+        state.onHoldBottom = { holds += 1 }
         state.viewportHeight = 650
         state.update(bottomEdge: 700)
         XCTAssertTrue(state.isAtBottom)
+        // A reader at the end is taken back to it rather than told they left.
         state.viewportHeight = 350
+        XCTAssertEqual(holds, 1)
+        XCTAssertTrue(state.isAtBottom)
+        // Once the hold has passed, the same viewport recalculates on its own.
+        clock = clock.addingTimeInterval(5)
+        state.update(bottomEdge: 700)
         XCTAssertFalse(state.isAtBottom)
         state.viewportHeight = 650
         XCTAssertTrue(state.isAtBottom)

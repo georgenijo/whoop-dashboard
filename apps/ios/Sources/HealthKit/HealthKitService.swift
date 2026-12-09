@@ -148,6 +148,7 @@ actor HealthKitService {
             HKObjectType.workoutType(),
             HKQuantityType(.heartRate),
             HKQuantityType(.stepCount),
+            HKQuantityType(.distanceWalkingRunning),
             // Apple Watch as a main device: nightly sleep and recovery signals.
             HKCategoryType(.sleepAnalysis),
             HKQuantityType(.heartRateVariabilitySDNN),
@@ -253,8 +254,22 @@ actor HealthKitService {
         }
     }
 
+    /// Daily step totals, each with the day's walking + running distance
+    /// when Health has one. A distance read that fails (or is not yet
+    /// authorized) still sends the steps.
     private func fetchDailySteps() async throws -> [HealthKitIngestDaily] {
-        let stepType = HKQuantityType(.stepCount)
+        let steps = try await dailySums(of: HKQuantityType(.stepCount), unit: .count())
+        let meters = (try? await dailySums(of: HKQuantityType(.distanceWalkingRunning), unit: .meter())) ?? [:]
+        return steps.keys.sorted().compactMap { date in
+            let count = Int((steps[date] ?? 0).rounded())
+            guard count > 0 else { return nil }
+            return HealthKitIngestDaily(date: date, steps: count, distanceM: meters[date].map { $0.rounded() })
+        }
+    }
+
+    /// One cumulative sum per local day over the lookback window, keyed by
+    /// `yyyy-MM-dd`.
+    private func dailySums(of type: HKQuantityType, unit: HKUnit) async throws -> [String: Double] {
         let calendar = Calendar.current
         let end = calendar.startOfDay(for: Date())
         guard
@@ -264,7 +279,7 @@ actor HealthKitService {
                 to: end
             )
         else {
-            return []
+            return [:]
         }
 
         return try await withCheckedThrowingContinuation { continuation in
@@ -272,7 +287,7 @@ actor HealthKitService {
             interval.day = 1
 
             let query = HKStatisticsCollectionQuery(
-                quantityType: stepType,
+                quantityType: type,
                 quantitySamplePredicate: nil,
                 options: .cumulativeSum,
                 anchorDate: end,
@@ -285,7 +300,7 @@ actor HealthKitService {
                     return
                 }
                 guard let collection else {
-                    continuation.resume(returning: [])
+                    continuation.resume(returning: [:])
                     return
                 }
 
@@ -295,19 +310,12 @@ actor HealthKitService {
                 formatter.timeZone = calendar.timeZone
                 formatter.dateFormat = "yyyy-MM-dd"
 
-                var rows: [HealthKitIngestDaily] = []
+                var sums: [String: Double] = [:]
                 collection.enumerateStatistics(from: start, to: calendar.date(byAdding: .day, value: 1, to: end)!) { stats, _ in
                     guard let quantity = stats.sumQuantity() else { return }
-                    let steps = Int(quantity.doubleValue(for: .count()).rounded())
-                    guard steps > 0 else { return }
-                    rows.append(
-                        HealthKitIngestDaily(
-                            date: formatter.string(from: stats.startDate),
-                            steps: steps
-                        )
-                    )
+                    sums[formatter.string(from: stats.startDate)] = quantity.doubleValue(for: unit)
                 }
-                continuation.resume(returning: rows)
+                continuation.resume(returning: sums)
             }
             store.execute(query)
         }

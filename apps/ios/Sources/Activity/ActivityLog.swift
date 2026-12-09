@@ -81,24 +81,27 @@ struct CalendarDay: Equatable, Hashable, Comparable {
 }
 
 /// What the Activity log is filtered to: the lens words under the title.
+/// `steps` is not a session filter: it shows everyday walking, day by day,
+/// from the step count (walks are rarely recorded as sessions).
 enum ActivityLens: CaseIterable, Hashable {
-    case all, runs, walks, other
+    case all, runs, steps, other
 
     var title: String {
         switch self {
         case .all: return "All sessions"
         case .runs: return "Runs"
-        case .walks: return "Walks"
+        case .steps: return "Steps"
         case .other: return "Other"
         }
     }
 
+    /// Recorded walks fall under Other now that walking has its own lens.
     func includes(_ sport: ActivitySport) -> Bool {
         switch self {
         case .all: return true
         case .runs: return sport == .run
-        case .walks: return sport == .walk
-        case .other: return sport == .other
+        case .steps: return false
+        case .other: return sport != .run
         }
     }
 }
@@ -162,8 +165,11 @@ struct ActivityLogModel: Equatable {
         var title: String
         /// One quiet line: "4 sessions · 8.7 mi · recovery 58%".
         var summary: String?
-        /// The summary mentions the week's recovery, so tapping it opens Recovery history.
-        var opensRecovery = false
+        /// The history a tap on the heading opens: Recovery when the summary
+        /// quotes the week's recovery, Steps on the Steps lens.
+        var opens: MetricKind?
+
+        var opensRecovery: Bool { opens == .recovery }
     }
 
     struct Week: Equatable, Identifiable {
@@ -212,11 +218,14 @@ enum ActivityLogBuilder {
     /// - Parameters:
     ///   - weeks: every page loaded so far, newest first.
     ///   - runDistanceByWeek: the server's 12-week series, oldest first.
+    ///   - stepsByWeek: the same 12 weeks' mean daily steps, for the Steps lens.
     static func build(weeks: [ActivityPayload.Week], runDistanceByWeek: [ActivityPayload.WeekDistance],
-                      records: ActivityPayload.Records, year: ActivityPayload.Year, today: String,
+                      stepsByWeek: [ActivityPayload.WeekSteps] = [], records: ActivityPayload.Records, year: ActivityPayload.Year, today: String,
                       lens: ActivityLens, context: Context) -> ActivityLogModel {
-        let locale = context.locale
         let todayDay = CalendarDay(key: today) ?? CalendarDay(year: 1970, month: 1, day: 1)
+        if lens == .steps {
+            return StepsLogBuilder.build(weeks: weeks, stepsByWeek: stepsByWeek, today: todayDay, context: context)
+        }
 
         // The hero is this week, or last week when this one has nothing yet.
         let newest = weeks.first
@@ -302,7 +311,6 @@ enum ActivityLogBuilder {
         let noun: (String, String)
         switch lens {
         case .runs: noun = ("run", "runs")
-        case .walks: noun = ("walk", "walks")
         default: noun = ("session", "sessions")
         }
         let counted = ActivityWords.count(count, noun.0, noun.1)
@@ -344,8 +352,8 @@ enum ActivityLogBuilder {
         switch lens {
         case .runs:
             parts = [ActivityWords.count(count, "run", "runs"), distance]
-        case .walks:
-            parts = [ActivityWords.count(count, "walk", "walks"), time]
+        case .steps:
+            break
         case .other:
             parts = [ActivityWords.count(count, "session", "sessions"), time]
         case .all:
@@ -359,7 +367,7 @@ enum ActivityLogBuilder {
             }
         }
         return .init(title: title, summary: parts.isEmpty ? nil : parts.joined(separator: " · "),
-                     opensRecovery: opensRecovery)
+                     opens: opensRecovery ? .recovery : nil)
     }
 
     // MARK: Rows

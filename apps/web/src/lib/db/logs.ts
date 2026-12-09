@@ -1,6 +1,6 @@
 import "server-only";
 import { evaluateCoachFailures, evaluateSyncStaleness } from "@/lib/alerts/failure-alerts";
-import { hasColumn, hasTable, openWrite, safeQuery } from "./connection";
+import { hasColumn, hasTable, openWrite, safeQuery, type DB } from "./connection";
 
 // route_logs rows are written through the shared process-wide write handle
 // (#589). The schema bootstrap — including route_logs' user_id migration and the
@@ -81,6 +81,61 @@ export function getChatLogs(userId: number, limit = 200): ChatLog[] {
         .all(userId, limit) as ChatLog[];
     }) ?? []
   );
+}
+
+/** A failure that keeps a provider unusable until the user acts on it. */
+export type ProviderTurnFailure = {
+  reason: "quota" | "invalid_key";
+  /** When the failed turn started (ISO 8601). */
+  at: string;
+};
+
+/**
+ * Why `provider`'s most recent Coach turn for this user failed, when that
+ * failure is one the user has to fix (plan or credits out of usage, key
+ * rejected). Nil when the latest turn succeeded, failed for a transient
+ * reason, or there is none: the next successful turn clears it. Read-only and
+ * tenant-scoped like `getChatLogs`.
+ */
+export function latestProviderTurnFailure(
+  userId: number,
+  provider: "anthropic" | "cursor",
+): ProviderTurnFailure | null {
+  return safeQuery((db) => {
+    if (!hasTable(db, "chat_logs")) return null;
+    if (!hasColumn(db, "chat_logs", "user_id") || !hasColumn(db, "chat_logs", "details")) return null;
+    // Rows are written when a turn ends, so id order is completion order: a
+    // slow turn on an old key can land after a quick one on its replacement.
+    // The latest turn is the one that started last.
+    const row = db
+      .prepare(
+        `SELECT started_at, status, json_extract(details, '$.error_class') AS error_class
+           FROM chat_logs
+          WHERE user_id = ? AND json_valid(details) AND json_extract(details, '$.provider') = ?
+          ORDER BY started_at DESC, id DESC LIMIT 1`,
+      )
+      .get(userId, provider) as { started_at: string; status: string; error_class: string | null } | undefined;
+    if (!row || row.status !== "error") return null;
+    if (row.error_class !== "quota" && row.error_class !== "invalid_key") return null;
+    // A turn that started before the key was last saved or removed failed on
+    // a key the user no longer has.
+    const keySetAt = providerKeySetAt(db, userId, provider);
+    if (keySetAt && row.started_at < keySetAt) return null;
+    return { reason: row.error_class, at: row.started_at };
+  });
+}
+
+function providerKeySetAt(
+  db: DB,
+  userId: number,
+  provider: "anthropic" | "cursor",
+): string | null {
+  const column = provider === "anthropic" ? "anthropic_key_set_at" : "cursor_key_set_at";
+  if (!hasTable(db, "user_settings") || !hasColumn(db, "user_settings", column)) return null;
+  const row = db.prepare(`SELECT ${column} AS set_at FROM user_settings WHERE user_id = ?`).get(userId) as
+    | { set_at: string | null }
+    | undefined;
+  return row?.set_at ?? null;
 }
 
 export type ChatThreadInfo = {

@@ -41,6 +41,13 @@ struct HealthKitIngestWorkout: Encodable {
 struct HealthKitIngestDaily: Encodable {
     let date: String
     let steps: Int
+    /// Walking + running distance in meters; nil when Health has none.
+    var distanceM: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case date, steps
+        case distanceM = "distance_m"
+    }
 }
 
 /// The night's sleep inside a daily-metrics record. Millisecond totals; the

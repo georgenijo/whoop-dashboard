@@ -384,3 +384,96 @@ describe("route_logs — tenant scoping (issue #499)", () => {
     chatDb?.close();
   });
 });
+
+describe("latestProviderTurnFailure", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  function turn(
+    logs: LogsModule,
+    userId: number,
+    startedAt: string,
+    provider: "anthropic" | "cursor",
+    status: "ok" | "error",
+    errorClass?: string,
+  ) {
+    logs.addChatLog({
+      user_id: userId,
+      started_at: startedAt,
+      prompt_preview: "prompt",
+      duration_ms: 10,
+      status,
+      response_length: 0,
+      error_message: status === "error" ? "failed" : null,
+      days_context: null,
+      type: "api",
+      source: "ios",
+      details: JSON.stringify({ provider, ...(errorClass ? { error_class: errorClass } : {}) }),
+      thread_id: null,
+    });
+  }
+
+  it("reports the latest turn's actionable failure per provider and user", async () => {
+    const logs = await bootstrap();
+    turn(logs, 1, "2026-12-09T10:00:00Z", "cursor", "error", "quota");
+    turn(logs, 1, "2026-12-09T10:01:00Z", "anthropic", "error", "invalid_key");
+    turn(logs, 2, "2026-12-09T10:02:00Z", "cursor", "ok");
+
+    expect(logs.latestProviderTurnFailure(1, "cursor")).toEqual({ reason: "quota", at: "2026-12-09T10:00:00Z" });
+    expect(logs.latestProviderTurnFailure(1, "anthropic")).toEqual({
+      reason: "invalid_key",
+      at: "2026-12-09T10:01:00Z",
+    });
+    // Another account's turns never leak in either direction.
+    expect(logs.latestProviderTurnFailure(2, "cursor")).toBeNull();
+    expect(logs.latestProviderTurnFailure(2, "anthropic")).toBeNull();
+  });
+
+  it("clears once a later turn succeeds and ignores transient failures", async () => {
+    const logs = await bootstrap();
+    turn(logs, 1, "2026-12-09T10:00:00Z", "cursor", "error", "quota");
+    turn(logs, 1, "2026-12-09T10:05:00Z", "cursor", "ok");
+    expect(logs.latestProviderTurnFailure(1, "cursor")).toBeNull();
+
+    turn(logs, 1, "2026-12-09T10:06:00Z", "anthropic", "error", "timeout");
+    expect(logs.latestProviderTurnFailure(1, "anthropic")).toBeNull();
+  });
+
+  it("takes the turn that started last, not the one written last", async () => {
+    const logs = await bootstrap();
+    // A quick turn on a replacement key finishes first; a slow turn on the
+    // rejected key, started earlier, is written after it.
+    turn(logs, 1, "2026-12-09T10:05:00Z", "anthropic", "ok");
+    turn(logs, 1, "2026-12-09T10:00:00Z", "anthropic", "error", "invalid_key");
+    expect(logs.latestProviderTurnFailure(1, "anthropic")).toBeNull();
+
+    // And the other way round: a failure that started last still counts.
+    turn(logs, 1, "2026-12-09T10:09:00Z", "cursor", "error", "quota");
+    turn(logs, 1, "2026-12-09T10:08:00Z", "cursor", "ok");
+    expect(logs.latestProviderTurnFailure(1, "cursor")).toEqual({ reason: "quota", at: "2026-12-09T10:09:00Z" });
+  });
+
+  it("ignores a failure on a key that has since been saved over or removed", async () => {
+    const logs = await bootstrap();
+    turn(logs, 1, "2026-12-09T10:00:00Z", "anthropic", "error", "invalid_key");
+    turn(logs, 1, "2026-12-09T10:00:00Z", "cursor", "error", "quota");
+    const raw = new Database(process.env.WHOOP_DB_PATH!);
+    raw
+      .prepare(
+        "INSERT INTO user_settings (user_id, updated_at, anthropic_key_set_at) VALUES (1, ?, ?)",
+      )
+      .run("2026-12-09T10:02:00Z", "2026-12-09T10:02:00Z");
+    raw.close();
+    expect(logs.latestProviderTurnFailure(1, "anthropic")).toBeNull();
+    // The Cursor key was not touched, so its failure stands.
+    expect(logs.latestProviderTurnFailure(1, "cursor")).toEqual({ reason: "quota", at: "2026-12-09T10:00:00Z" });
+
+    // A failure after the new key was saved is about the new key.
+    turn(logs, 1, "2026-12-09T10:03:00Z", "anthropic", "error", "invalid_key");
+    expect(logs.latestProviderTurnFailure(1, "anthropic")).toEqual({
+      reason: "invalid_key",
+      at: "2026-12-09T10:03:00Z",
+    });
+  });
+});

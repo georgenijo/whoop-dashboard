@@ -253,15 +253,23 @@ final class CoachStreamFixesTests: XCTestCase {
 
     @MainActor
     func testDisabledModelLineStaysLegibleInBothAppearances() throws {
-        let saved = CoachModelSelectionCache.latest
-        CoachModelSelectionCache.latest = .fallback
-        defer { CoachModelSelectionCache.latest = saved }
+        var store = CoachModelStore(cache: .fallback)
+        // The fallback (Claude) draws its maker's mark: a graphic, so WCAG's
+        // 3:1 for non-text contrast applies.
         for dark in [false, true] {
-            let disabled = try renderedContrast(CoachModelPicker(disabled: true), dark: dark)
-            XCTAssertGreaterThanOrEqual(disabled, 4.5, "disabled model line, \(dark ? "dark" : "light"): \(disabled):1")
+            let disabled = try renderedContrast(CoachModelPicker(disabled: true, store: store), dark: dark)
+            XCTAssertGreaterThanOrEqual(disabled, 3, "disabled model mark, \(dark ? "dark" : "light"): \(disabled):1")
             // The measurement is sensitive: the half fade this replaces fails it.
-            let faded = try renderedContrast(CoachModelPicker(disabled: true).opacity(0.5), dark: dark)
-            XCTAssertLessThan(faded, 4.5, "faded control, \(dark ? "dark" : "light")")
+            let faded = try renderedContrast(CoachModelPicker(disabled: true, store: store).opacity(0.5), dark: dark)
+            XCTAssertLessThan(faded, 3, "faded control, \(dark ? "dark" : "light")")
+        }
+        // A model with no known mark shows its name: text, so 4.5:1.
+        var unmarked = CoachModelSelection.fallback
+        unmarked.modelPref = "cursor:muse-spark-1-2"
+        store = CoachModelStore(cache: unmarked)
+        for dark in [false, true] {
+            let disabled = try renderedContrast(CoachModelPicker(disabled: true, store: store), dark: dark)
+            XCTAssertGreaterThanOrEqual(disabled, 4.5, "disabled model name, \(dark ? "dark" : "light"): \(disabled):1")
         }
     }
 
@@ -399,6 +407,45 @@ final class CoachStreamFixesTests: XCTestCase {
         XCTAssertEqual(deliver([.textDelta("Tomorrow"), done], to: &state).count, 2)
         XCTAssertEqual(ChatTurnOutcome.classify(stopped: state.plan(for: next), thrown: nil,
                                                 sawDone: true, sawError: false), .done)
+    }
+
+    func testA409ModelChangedIsItsOwnOutcome() {
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: APIError.conflict(code: "model_changed"),
+                                                sawDone: false, sawError: false), .modelChanged)
+        // Any other conflict stays a server error with its banner.
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: APIError.conflict(code: nil),
+                                                sawDone: false, sawError: false), .serverError(409))
+    }
+
+    func testAStopAsTheServerRefusesTheTurnIsNotAStoppedTurn() {
+        // Stop pressed in a known thread, then the 409 comes back: the server
+        // ran and kept nothing, so there is nothing to re-read.
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let turn = UUID()
+        state.turnStarted(turn, threadId: 5, baselineMessageId: 10)
+        XCTAssertEqual(state.stop(queue: &queue), .reread(threadId: 5))
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: state.plan(for: turn),
+                                                thrown: APIError.conflict(code: "model_changed"),
+                                                sawDone: false, sawError: false), .refusedAfterStop)
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: .restoreDraft,
+                                                thrown: APIError.conflict(code: "model_changed"),
+                                                sawDone: false, sawError: false), .refusedAfterStop)
+        XCTAssertTrue(queue.isHalted, "the queue stays paused")
+        // Retiring its marker leaves no placeholder for a question never stored.
+        state.rereadsFinished(turn: turn)
+        XCTAssertTrue(state.markers.isEmpty)
+    }
+
+    func testAStopAfterTheServerAcceptedTheTurnStillRereads() {
+        // #737: a stop of a turn the server took re-reads, whatever the
+        // cancelled request threw, and another 409 doesn't change that.
+        let plan = ChatStopState.Plan.reread(threadId: 5)
+        for thrown: Error? in [CancellationError(), APIError.network(URLError(.cancelled)),
+                               APIError.conflict(code: nil), nil] {
+            XCTAssertEqual(ChatTurnOutcome.classify(stopped: plan, thrown: thrown, sawDone: thrown == nil,
+                                                    sawError: false), .stopped(plan))
+        }
     }
 
     func testAStopBeforeTheThreadIdPutsTheDraftBack() {

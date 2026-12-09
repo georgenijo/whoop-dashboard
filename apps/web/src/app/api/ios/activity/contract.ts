@@ -46,6 +46,11 @@ export type ActivityWeek = {
   recovery_avg: number | null;
   /** Mean non-nap sleep hours over the week's days up to today; null with none. */
   sleep_avg_hours: number | null;
+  /**
+   * Everyday walking: one entry per day with a step count, oldest first.
+   * `distance_m` is Apple Health's walking + running distance (null without it).
+   */
+  steps: { date: string; steps: number; distance_m: number | null }[];
 };
 
 export type ActivityResponse = {
@@ -56,6 +61,8 @@ export type ActivityResponse = {
   weeks: ActivityWeek[];
   /** The 12 weeks ending with the newest returned week, oldest first. */
   run_distance_by_week: { start: string; distance_m: number }[];
+  /** Mean daily steps for the same 12 weeks, oldest first; null for a week with no step data. */
+  steps_by_week: { start: string; avg_steps: number | null }[];
   records: {
     /** Longest single run on record. */
     longest_run: {

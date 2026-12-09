@@ -56,16 +56,16 @@ final class ActivityRenderTests: XCTestCase {
 
     private func log(_ pose: Pose, lens: ActivityLens = .all, payload: ActivityPayload = ActivityFixtures.payload()) -> some View {
         let model = ActivityLogBuilder.build(
-            weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, records: payload.records, year: payload.year,
-            today: payload.today, lens: lens, context: .init(units: ActivityFixtures.units, locale: en))
+            weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, stepsByWeek: payload.stepsByWeek,
+            records: payload.records, year: payload.year, today: payload.today, lens: lens, context: .init(units: ActivityFixtures.units, locale: en))
         let locale = en
         return GeometryReader { viewport in
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             LensHost(lens: lens) { selection in
                 ActivityScreen(model: model, lens: selection, pane: pane, interactive: false, modelFor: { other in
                     ActivityLogBuilder.build(
-                        weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, records: payload.records,
-                        year: payload.year, today: payload.today, lens: other,
+                        weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, stepsByWeek: payload.stepsByWeek,
+                        records: payload.records, year: payload.year, today: payload.today, lens: other,
                         context: .init(units: ActivityFixtures.units, locale: locale))
                 })
             }
@@ -196,9 +196,11 @@ final class ActivityRenderTests: XCTestCase {
         ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap { allScrollViews(in: $0) }
     }
 
-    /// The folded Log is a row of pages, one per lens, and each page's rows
-    /// window scrolls on its own: the week's rows and the earlier weeks stay
-    /// reachable. Not a render: it runs without COACH_SHOT_DIR.
+    /// The folded Log is a row of pages, one per lens, turned by a sideways-only
+    /// pan rather than a scroll view (a scroll view let the page drift up, down
+    /// and diagonally). Each page's rows window scrolls on its own: the week's
+    /// rows and the earlier weeks stay reachable. Not a render: it runs without
+    /// COACH_SHOT_DIR.
     func testFoldedLogPagesByLensAndItsRowsScroll() throws {
         let host = UIHostingController(rootView: log(outer)
             .safeAreaInset(edge: .trailing, spacing: 0) { Color.clear.frame(width: outer.insets.right) }
@@ -211,10 +213,11 @@ final class ActivityRenderTests: XCTestCase {
         host.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(1.2))
         let scrolls = allScrollViews(in: host.view)
-        let pager = try XCTUnwrap(scrolls.first { $0.contentSize.width > $0.bounds.width * 1.5 },
-                                  "The folded Log pages sideways")
-        XCTAssertTrue(pager.isPagingEnabled || pager.contentSize.width >= pager.bounds.width * 2,
-                      "one page per lens")
+        XCTAssertNil(scrolls.first { $0.contentSize.width > $0.bounds.width + 1 },
+                     "Nothing on the folded Log scrolls sideways; pages turn only by the pager's pan")
+        // One page per lens, side by side: each has its own rows window.
+        let pageEdges = Set(scrolls.map { Int(($0.superview?.convert($0.frame, to: nil).minX ?? 0) / outer.window.width) })
+        XCTAssertEqual(pageEdges.count, ActivityLens.allCases.count, "The folded Log pages sideways, one page per lens")
         let rows = try XCTUnwrap(scrolls.first { $0.contentSize.height > $0.bounds.height + 100 && $0.contentSize.width <= $0.bounds.width + 1 },
                                  "The rows window scrolls vertically")
         XCTAssertLessThan(rows.bounds.height, outer.window.height - 250, "the window is a part of the screen, not all of it")
@@ -269,7 +272,7 @@ final class ActivityRenderTests: XCTestCase {
         try render(log(land, lens: .runs), pose: land, dark: true, name: "log-runs-land-dark")
         try render(log(outer, lens: .runs), pose: outer, dark: false, name: "log-runs-outer")
         try render(log(port, lens: .runs), pose: port, dark: false, name: "log-runs-port")
-        try render(log(land, lens: .walks), pose: land, dark: false, name: "log-walks-land")
+        try render(log(land, lens: .steps), pose: land, dark: false, name: "log-steps-land")
     }
 
     /// The folded log's lens pages: All and Runs in both appearances, a page
@@ -281,7 +284,7 @@ final class ActivityRenderTests: XCTestCase {
             try render(log(outer), pose: outer, dark: dark, name: "log-folded-all\(d)")
             try render(log(outer, lens: .runs), pose: outer, dark: dark, name: "log-folded-runs\(d)")
         }
-        try render(log(outer, lens: .walks), pose: outer, dark: false, name: "log-folded-walks")
+        try render(log(outer, lens: .steps), pose: outer, dark: false, name: "log-folded-steps")
         try render(log(outer, lens: .other), pose: outer, dark: false, name: "log-folded-other")
         try render(log(outer), pose: outer, dark: false, scrollTo: 260, name: "log-folded-all-scrolled")
         try render(log(outer), pose: outer, dark: true, scrollTo: 260, name: "log-folded-all-scrolled-dark")

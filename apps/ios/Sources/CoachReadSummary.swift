@@ -18,8 +18,16 @@ enum CoachReadSummary {
     struct Line: Equatable {
         var figure: String
         var unit: String?
-        var label: String
+        /// Nil when the unit already names what was read ("35 workouts",
+        /// not "35 workouts Workouts").
+        var label: String?
         var note: String?
+
+        /// One sentence for VoiceOver: "35 workouts, 38ms", "30 days, Recovery, 0.4s".
+        var spoken: String {
+            [[figure, unit].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "), label, note]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        }
     }
 
     /// How many items the sentence names before it says "and N more".
@@ -144,7 +152,10 @@ enum CoachReadSummary {
         let t = topic(for: call.name)
         let figure = call.rows.map(String.init) ?? "—"
         let unit = call.rows.map { $0 == 1 ? t.one : t.many }
-        return Line(figure: figure, unit: unit, label: t.title, note: note(call))
+        // A topic that is its own unit ("workouts") is already said by the
+        // unit; the title would only repeat it. Without a count it is the label.
+        let label = t.of == nil && unit != nil ? nil : t.title
+        return Line(figure: figure, unit: unit, label: label, note: note(call))
     }
 
     private static func note(_ call: Call) -> String? {

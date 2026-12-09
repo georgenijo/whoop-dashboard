@@ -39,8 +39,13 @@ enum UIFixtures {
         case "/api/threads": return threads
         case "/api/plans": return #"{"plans":[],"recovery":null}"#
         case "/api/feature-flags": return #"{"flags":[]}"#
-        case "/api/settings": return #"{"system_prompt":"","distance_unit":"mi","distance_unit_set":true}"#
+        case "/api/settings": return settings
+        case "/api/me/anthropic-models": return #"{"status":"invalid_key","models":[],"recent_failure":null}"#
+        case "/api/me/cursor-models": return cursorModels
+        case "/api/me/anthropic-key": return #"{"present":true,"masked":"sk-ant-…a1b2","fallback_available":false}"#
+        case "/api/me/cursor-key": return #"{"present":true,"masked":"key_…9f3c","fallback_available":false}"#
         default:
+            if path == "/api/threads/3" { return failedTurnsThread }
             if path.hasPrefix("/api/threads/") { return threadDetail }
             return nil
         }
@@ -53,6 +58,7 @@ enum UIFixtures {
         case "/api/ios/activity":
             return ScaleFixtures.activity(weeks: Int(query["weeks"] ?? "") ?? 6, before: query["before"])
         case "/api/threads": return ScaleFixtures.threads
+        case "/api/ios/steps": return ScaleFixtures.steps(range: query["range"])
         default:
             if path.hasPrefix("/api/threads/"), let id = Int(path.dropFirst("/api/threads/".count)) {
                 return ScaleFixtures.threadDetail(id: id)
@@ -130,12 +136,86 @@ enum UIFixtures {
     }
     """
 
+    /// The model choice and provider states the owner had when this was
+    /// written: Cursor's Gemini 4 Neon on high reasoning, the Cursor plan out of
+    /// usage, and the Anthropic key rejected.
+    /// The model choice a fixture session saved; starts as the owner's.
+    private static let savedChoice = FixtureModelChoice()
+
+    private static var settings: String {
+        let (model, effort) = savedChoice.value
+        return """
+        {"system_prompt":"","distance_unit":"mi","distance_unit_set":true,
+         "model_pref":"\(model)","coach_effort":"\(effort)","cursor_model_params":{},"cursor_available":true}
+        """
+    }
+
+    static var savedModel: String { savedChoice.value.0 }
+
+    static var slowSettingsSave: TimeInterval? {
+        let raw = ProcessInfo.processInfo.environment["COACH_UI_SLOW_SETTINGS_SAVE"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_SLOW_SETTINGS_SAVE")
+        return raw.flatMap(TimeInterval.init)
+    }
+
+    /// `-COACH_UI_CHAT_REFUSE <seconds>`: every chat request is refused as
+    /// the server refuses one naming a model it hasn't saved (409
+    /// `model_changed`), that many seconds after it is sent.
+    static var refuseChat: TimeInterval? {
+        let raw = ProcessInfo.processInfo.environment["COACH_UI_CHAT_REFUSE"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_CHAT_REFUSE")
+        return raw.flatMap(TimeInterval.init)
+    }
+
+    /// POST /api/settings: remember a new model or reasoning for this run, so
+    /// a choice made in one screen is what the server answers everywhere.
+    static func save(settings body: Data?) {
+        guard let body, let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
+        savedChoice.update(model: sent["model_pref"] as? String, effort: sent["coach_effort"] as? String)
+    }
+
+    private static let cursorModels = """
+    {"status":"ready","recent_failure":{"reason":"quota","at":"2026-12-09T15:40:00.000Z"},
+     "models":[
+      {"id":"gemini-4-neon","display_name":"Gemini 4 Neon","description":"Fast and thorough",
+       "parameters":[{"id":"reasoning","display_name":"Reasoning","values":[
+         {"value":"low","display_name":"Low"},{"value":"medium","display_name":"Medium"},{"value":"high","display_name":"High"}]}],
+       "variants":[{"params":[{"id":"reasoning","value":"high"}],"display_name":"Gemini 4 Neon","description":null,"is_default":true}]},
+      {"id":"composer-2.5","display_name":"Composer 2.5","description":"Cursor's own model"},
+      {"id":"gpt-5.5","display_name":"GPT-5.5","description":null,
+       "parameters":[{"id":"thinking","display_name":"Thinking","values":[{"value":"true"},{"value":"false"}]}],
+       "variants":[{"params":[{"id":"thinking","value":"true"}],"display_name":"GPT-5.5","description":null,"is_default":true}]}
+     ]}
+    """
+
     private static let threads = """
     [
       {"id": 1, "title": "Easy week plan", "updated_at": "2026-12-07T08:00:00Z", "message_count": 4, "last_preview": "Keep the long run easy."},
-      {"id": 2, "title": "Sleep and recovery", "updated_at": "2026-12-05T20:10:00Z", "message_count": 2, "last_preview": "Aim for a steady bedtime."}
+      {"id": 2, "title": "Sleep and recovery", "updated_at": "2026-12-05T20:10:00Z", "message_count": 2, "last_preview": "Aim for a steady bedtime."},
+      {"id": 3, "title": "Long run pacing", "updated_at": "2026-12-04T18:00:00Z", "message_count": 10, "last_preview": "This reply didn't finish."}
     ]
     """
+
+    /// Five turns whose last two answers failed, the shape of a conversation
+    /// that opened blank on the folded display.
+    private static let failedTurnsThread: String = {
+        let answer = "Keep the first half **easy** and let the second half come to you. "
+        let failed = "This reply didn't finish. The Coach took too long to answer. Send your message again to retry."
+        let turns: [(String, String, String)] = [
+            ("How should I pace a long run?", String(repeating: answer, count: 8), "complete"),
+            ("What heart rate is easy for me?", String(repeating: answer, count: 4), "complete"),
+            ("And on a hot day?", String(repeating: answer, count: 11), "complete"),
+            ("Should I eat during it?", failed, "error"),
+            ("Try again: should I eat during a 90 minute run?", failed, "error"),
+        ]
+        var messages: [String] = []
+        for (index, turn) in turns.enumerated() {
+            let minute = String(format: "%02d", index * 5)
+            messages.append(#"{"id": \#(300 + index * 2), "role": "user", "content": "\#(turn.0)", "created_at": "2026-12-04T17:\#(minute):00Z"}"#)
+            messages.append(#"{"id": \#(301 + index * 2), "role": "assistant", "status": "\#(turn.2)", "content": "\#(turn.1)", "created_at": "2026-12-04T17:\#(minute):30Z"}"#)
+        }
+        return #"{"thread": {"id": 3, "title": "Long run pacing"}, "messages": [\#(messages.joined(separator: ","))]}"#
+    }()
 
     private static let threadDetail = """
     {
@@ -207,9 +287,42 @@ struct MainThreadStallLabel: View {
 }
 
 /// Answers `APIClient` requests from `UIFixtures`, instantly and in-process.
+/// The fixture server's saved model and reasoning; requests arrive on
+/// URLSession's threads.
+final class FixtureModelChoice: @unchecked Sendable {
+    private let lock = NSLock()
+    private var model = "cursor:gemini-4-neon"
+    private var effort = "high"
+
+    var value: (String, String) { lock.withLock { (model, effort) } }
+
+    func update(model: String?, effort: String?) {
+        lock.withLock {
+            if let model { self.model = model }
+            if let effort { self.effort = effort }
+        }
+    }
+}
+
 final class FixtureProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    /// A request's body: URLSession hands a protocol a stream, not `httpBody`.
+    private static func bodyData(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            if read <= 0 { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
 
     override func startLoading() {
         let path = request.url?.path ?? ""
@@ -217,6 +330,13 @@ final class FixtureProtocol: URLProtocol {
             (URLComponents(url: request.url ?? URL(string: "https://fixture.invalid")!, resolvingAgainstBaseURL: false)?
                 .queryItems ?? []).map { ($0.name, $0.value ?? "") },
             uniquingKeysWith: { first, _ in first })
+        if request.httpMethod == "POST", path == "/api/settings" { UIFixtures.save(settings: Self.bodyData(of: request)) }
+        if request.httpMethod == "POST" {
+            // What a check can read back from the simulator's log: each write,
+            // and the saved model a chat request would run on.
+            let sent = Self.bodyData(of: request).map { String(decoding: $0.prefix(160), as: UTF8.self) } ?? ""
+            NSLog("CoachFixture POST %@ saved_model=%@ body=%@", path, UIFixtures.savedModel, sent)
+        }
         let body = UIFixtures.body(for: path, query: query)
         let url = request.url ?? URL(string: "https://fixture.invalid")!
         let answer = { [weak self] in
@@ -228,7 +348,22 @@ final class FixtureProtocol: URLProtocol {
             self.client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
             self.client?.urlProtocolDidFinishLoading(self)
         }
-        if DeviceCheckFixtures.isOn {
+        if request.httpMethod == "POST", path == "/api/chat", let delay = UIFixtures.refuseChat {
+            let refuse = { [weak self] in
+                guard let self else { return }
+                let response = HTTPURLResponse(
+                    url: url, statusCode: 409, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"])!
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: Data(#"{"error":"Your model changed while sending; check it and send again.","code":"model_changed"}"#.utf8))
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: refuse)
+        } else if request.httpMethod == "POST", path == "/api/settings", let delay = UIFixtures.slowSettingsSave {
+            // `-COACH_UI_SLOW_SETTINGS_SAVE <seconds>`: a model change that
+            // takes a while to save, to see a message wait for it.
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
+        } else if DeviceCheckFixtures.isOn {
             DispatchQueue.global().asyncAfter(deadline: .now() + DeviceCheckFixtures.latency, execute: answer)
         } else {
             answer()

@@ -59,6 +59,8 @@ For an iOS release, verify all of the following; a merged PR or green web build 
 - The uploaded TestFlight build finished processing and is ready for internal testing.
 - The build is assigned to the existing `Internal` group. Do not infer distribution from archive success alone.
 
+`scripts/ios-beta.py <merged-sha>` checks the second through fourth points in one step: it reuses the Beta run for that commit or, when Xcode Cloud did not start one on push, starts Beta on `main` (whose tip contains the merged commit), then waits until the run succeeds and its TestFlight build is `VALID`, and prints the build number. It exits 1 on a failed run, failed processing or timeout (`--timeout`, default 3600s), and 2 on a credential or configuration error. Run it with the same `--env-file` as `ios-cloud.py`; the key is on the Mac mini at `~/.appstoreconnect/asc.env`. Unlike `ios-cloud.py`, it starts builds. It does not check the `Internal` group assignment.
+
 If a run fails before starting, inspect the workflow's Xcode/macOS relationships and run `doctor` before retrying. Runs 42–44 in November 2026 failed with no actions and a null Xcode relationship after the old 26.4.1 pin disappeared from Apple's catalog.
 
 ## Identifiers and initial setup
@@ -71,3 +73,23 @@ If a run fails before starting, inspect the workflow's Xcode/macOS relationships
 Initial GitHub connection, signing, Beta archive, and TestFlight `Internal` post-action are configured through Xcode/App Store Connect. The reconciliation tool validates that existing Beta identity; it does not provision credentials, signing, or repository permissions. Generate the project locally with `xcodegen generate` in `apps/ios` before opening it. Export compliance is declared through `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption=NO` in `project.yml`.
 
 Apple's included compute allowance is finite. The daily Verify run consumes native build minutes; monitor Xcode Cloud usage and adjust cadence intentionally if needed. Do not silently disable validation or change the internal distribution audience.
+
+## Coach Lab
+
+Coach Lab is a permanent side-by-side test app for features still behind flags. It is the same source as Coach (the `CoachLab` target in `project.yml`, sharing one target template with `Coach`), bundle `com.georgenijo.coach.lab`, display name "Coach Lab", `COACH_LAB` compile condition, and a tinted "LAB" icon. It uses the production API and the same Apple ID, so it shows the same account. The server accepts `<APPLE_BUNDLE_ID>.lab` as an extra audience for native Sign in with Apple only.
+
+Lab-only behaviour: `BuildVariant.isLab` is the one switch. Today it forces the `MULTI_DEVICE` flag on client-side (the server still gates `/api/me/devices` on its own flag), shows "Coach Lab · build N" in Settings → About, and skips remote push registration. Push is skipped because the server sends with Coach's APNs topic (its bundle ID), which APNs rejects for the lab bundle; lab push needs a per-bundle topic on the server first.
+
+No Xcode Cloud workflow exists for Coach Lab yet, and `ci/workflows.json` / `scripts/ios-cloud.py` do not manage it. One-time manual step:
+
+1. In App Store Connect, create the app record for bundle `com.georgenijo.coach.lab` (the API cannot create apps).
+2. Add an Xcode Cloud workflow that builds the `CoachLab` scheme from branches and delivers to internal TestFlight.
+
+Build locally (from `apps/ios`):
+
+```sh
+xcodegen
+xcodebuild build -scheme CoachLab -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+```
+
+Unit tests stay on the `Coach` scheme.
