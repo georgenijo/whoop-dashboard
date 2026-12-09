@@ -9,7 +9,9 @@ import Observation
 @Observable
 final class CoachModelStore {
     private(set) var selection: CoachModelSelection
-    private(set) var isLoading = true
+    /// True only while nothing has loaded in this app session. A refresh of
+    /// a list already on screen runs quietly and never blocks the sheet.
+    private(set) var isLoading: Bool
     /// False until settings loaded once in this app session.
     private(set) var hasLoadedSettings: Bool
     private(set) var isSaving = false
@@ -22,6 +24,7 @@ final class CoachModelStore {
     init(cache: CoachModelSelection?) {
         selection = cache ?? .fallback
         hasLoadedSettings = cache != nil
+        isLoading = cache == nil
     }
 
     /// Nothing loaded yet in this app session: show a placeholder rather than
@@ -31,17 +34,23 @@ final class CoachModelStore {
     /// Whether a choice can be made now.
     var canChoose: Bool { hasLoadedSettings && !isLoading && !isSaving }
 
-    func load(api: APIClient) async {
-        isLoading = true
+    /// Every presenter shares one request (`CoachModelSelectionCache.refresh`),
+    /// and one confirmed less than `maxAge` seconds ago is reused. `force`
+    /// asks the server now, after a provider key changed or on a retry.
+    func load(api: APIClient, maxAge: TimeInterval = 0, force: Bool = false) async {
+        // A quiet refresh leaves the list usable; only a first load or an
+        // explicit re-check ("Check providers again") shows as loading.
+        if !hasLoadedSettings || force { isLoading = true }
         errorMessage = nil
         defer { isLoading = false }
-        let revision = CoachModelSelectionCache.revision
         do {
-            let loaded = try await CoachModelSelectionService(api: api).load()
-            // A save that started after this load began is newer; keep it.
-            guard revision == CoachModelSelectionCache.revision, !isSaving else { return }
-            selection = loaded
-            CoachModelSelectionCache.latest = loaded
+            // nil: a save or sign-out happened while the request ran, so its
+            // answer is older than what is shown.
+            guard
+                let loaded = try await CoachModelSelectionCache.refresh(api: api, ifOlderThan: maxAge, force: force),
+                !isSaving
+            else { return }
+            if selection != loaded { selection = loaded }
             hasLoadedSettings = true
             errorMessage = nil
         } catch is CancellationError {

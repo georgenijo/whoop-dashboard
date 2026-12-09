@@ -223,22 +223,80 @@ async function listCursorModelsForKeyLegacy(
   return options;
 }
 
-const ACP_CATALOG_TTL_MS = 60_000;
-const acpCatalogCache = new Map<
-  string,
-  { expiresAt: number; models: CursorModelOption[] }
->();
+const ACP_CATALOG_TTL_MS = 10 * 60_000;
+const MAX_ACP_CATALOG_ENTRIES = 64;
+type AcpCatalogEntry = {
+  expiresAt: number;
+  models: Promise<CursorModelOption[]>;
+};
+const acpCatalogCache = new Map<string, AcpCatalogEntry>();
+// One background refresh per catalog identity, so requests that arrive after
+// the freshness window share one cursor-agent instead of each starting one.
+const acpCatalogRefreshing = new Set<string>();
 
+function rememberAcpCatalog(cacheKey: string, entry: AcpCatalogEntry): void {
+  if (!acpCatalogCache.has(cacheKey)) {
+    while (acpCatalogCache.size >= MAX_ACP_CATALOG_ENTRIES) {
+      acpCatalogCache.delete(acpCatalogCache.keys().next().value!);
+    }
+  }
+  acpCatalogCache.set(cacheKey, entry);
+}
+
+function probeAcpCatalog(
+  apiKey: string,
+  userId: number,
+  credentialFingerprint: string,
+  promptFingerprint: string,
+): Promise<CursorModelOption[]> {
+  return (async () => {
+    const { CursorAcpRuntime } = await import("./cursor-acp-runtime");
+    let runtime: CursorAcpRuntime | null = null;
+    try {
+      runtime = await CursorAcpRuntime.start({
+        userId,
+        key: apiKey,
+        keyOrigin: "env",
+        credentialFingerprint,
+        promptFingerprint,
+        withMcp: false,
+      });
+      const response = await runtime.listAvailableModels();
+      if (!response || !Array.isArray(response.models)) {
+        throw new Error("Cursor ACP returned an invalid model catalog");
+      }
+      return cursorModelsFromAcp(response);
+    } catch (error) {
+      if (error instanceof CursorAgentError && error.reason === "auth") {
+        throw new CursorModelCatalogError("invalid_key", error.message);
+      }
+      throw new CursorModelCatalogError(
+        "unavailable",
+        error instanceof Error
+          ? error.message
+          : "Cursor ACP model discovery failed",
+      );
+    } finally {
+      await runtime?.dispose();
+    }
+  })();
+}
+
+/**
+ * Starting cursor-agent to list models takes seconds, and the Coach model
+ * picker asks on every open. Entries stay fresh for ten minutes; after that
+ * the previous catalog is served at once while one background refresh runs.
+ * Concurrent requests share the in-flight probe. A failed probe is never
+ * retained, and a refresh that finds the key rejected drops the entry so the
+ * next request reports it. `fresh` skips a stale entry (key validation).
+ */
 async function listCursorModelsForKeyAcp(
   apiKey: string,
   userId: number,
+  fresh: boolean,
 ): Promise<CursorModelOption[]> {
-  const [runtimeModule, registryModule] = await Promise.all([
-    import("./cursor-acp-runtime"),
-    import("./cursor-acp-registry"),
-  ]);
   const { cursorCredentialFingerprint, cursorPromptFingerprint } =
-    registryModule;
+    await import("./cursor-acp-registry");
   const credentialFingerprint = cursorCredentialFingerprint(apiKey);
   const cacheKey = [
     String(userId),
@@ -246,42 +304,54 @@ async function listCursorModelsForKeyAcp(
     process.env.COACH_CURSOR_AGENT_BIN || "cursor-agent",
     process.env.CURSOR_BACKEND_URL ?? "",
   ].join(":");
-  const cached = acpCatalogCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.models;
-
-  let runtime: CursorAcpRuntime | null = null;
-  try {
-    runtime = await runtimeModule.CursorAcpRuntime.start({
+  const probe = () =>
+    probeAcpCatalog(
+      apiKey,
       userId,
-      key: apiKey,
-      keyOrigin: "env",
       credentialFingerprint,
-      promptFingerprint: cursorPromptFingerprint("catalog-probe"),
-      withMcp: false,
-    });
-    const response = await runtime.listAvailableModels();
-    if (!response || !Array.isArray(response.models)) {
-      throw new Error("Cursor ACP returned an invalid model catalog");
-    }
-    const models = cursorModelsFromAcp(response);
-    acpCatalogCache.set(cacheKey, {
-      expiresAt: Date.now() + ACP_CATALOG_TTL_MS,
-      models,
-    });
-    return models;
-  } catch (error) {
-    if (error instanceof CursorAgentError && error.reason === "auth") {
-      throw new CursorModelCatalogError("invalid_key", error.message);
-    }
-    throw new CursorModelCatalogError(
-      "unavailable",
-      error instanceof Error
-        ? error.message
-        : "Cursor ACP model discovery failed",
+      cursorPromptFingerprint("catalog-probe"),
     );
-  } finally {
-    await runtime?.dispose();
+
+  const existing = acpCatalogCache.get(cacheKey);
+  if (existing && existing.expiresAt > Date.now()) return existing.models;
+  if (existing && !fresh) {
+    if (!acpCatalogRefreshing.has(cacheKey)) {
+      acpCatalogRefreshing.add(cacheKey);
+      const refreshed = probe();
+      refreshed
+        .then(() => {
+          if (acpCatalogCache.get(cacheKey) === existing) {
+            rememberAcpCatalog(cacheKey, {
+              expiresAt: Date.now() + ACP_CATALOG_TTL_MS,
+              models: refreshed,
+            });
+          }
+        })
+        .catch((error) => {
+          // Keep serving the previous catalog unless the key itself failed.
+          if (
+            error instanceof CursorModelCatalogError &&
+            error.reason === "invalid_key" &&
+            acpCatalogCache.get(cacheKey) === existing
+          ) {
+            acpCatalogCache.delete(cacheKey);
+          }
+        })
+        .finally(() => acpCatalogRefreshing.delete(cacheKey));
+    }
+    return existing.models;
   }
+
+  const models = probe();
+  const entry: AcpCatalogEntry = {
+    expiresAt: Date.now() + ACP_CATALOG_TTL_MS,
+    models,
+  };
+  rememberAcpCatalog(cacheKey, entry);
+  void models.catch(() => {
+    if (acpCatalogCache.get(cacheKey) === entry) acpCatalogCache.delete(cacheKey);
+  });
+  return models;
 }
 
 /**
@@ -298,8 +368,9 @@ export function listCursorModelsViaHttp(
 export async function listCursorModelsForKey(
   apiKey: string,
   userId = 1,
+  options: { fresh?: boolean } = {},
 ): Promise<CursorModelOption[]> {
   return cursorTransport() === "acp"
-    ? listCursorModelsForKeyAcp(apiKey, userId)
+    ? listCursorModelsForKeyAcp(apiKey, userId, options.fresh === true)
     : listCursorModelsForKeyLegacy(apiKey);
 }

@@ -17,6 +17,8 @@ struct CoachModelPicker: View {
     var body: some View {
         Button {
             presenting = true
+            // Opening shows the list at once; a quiet refresh catches changes.
+            Task { await store.load(api: api, maxAge: 30) }
         } label: {
             HStack(spacing: 6) {
                 if let problem {
@@ -57,12 +59,15 @@ struct CoachModelPicker: View {
             CoachModelSheet(store: store)
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
-            Task { await store.load(api: api) }
+            // A provider key changed: the catalogs must be fetched again.
+            Task { await store.load(api: api, force: true) }
         }
         .task {
             guard !didStartLoad else { return }
             didStartLoad = true
-            await store.load(api: api)
+            // Every conversation makes a picker; they share one request, and
+            // one that finished in the last minute is reused.
+            await store.load(api: api, maxAge: 60)
         }
     }
 
@@ -115,7 +120,7 @@ struct CoachModelSheet: View {
                     providerSection(.anthropic)
                     providerSection(.cursor)
                     if needsRecheck {
-                        Button("Check providers again") { Task { await store.load(api: api) } }
+                        Button("Check providers again") { Task { await store.load(api: api, force: true) } }
                             .typeRole(.link)
                             .foregroundStyle(Theme.Palette.ink)
                             .frame(minHeight: 44)
@@ -409,7 +414,7 @@ struct CoachModelSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             if !store.hasLoadedSettings {
-                Button("Retry") { Task { await store.load(api: api) } }
+                Button("Retry") { Task { await store.load(api: api, force: true) } }
                     .typeRole(.link)
                     .disabled(store.isLoading)
             }
