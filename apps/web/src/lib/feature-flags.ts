@@ -33,7 +33,6 @@ export const FEATURE_FLAGS = [
   { key: "TRAINING_LOAD", group: "page", label: "Training load", description: "The /load page and its nav entry." },
   { key: "HEALTH_ALERTS", group: "page", label: "Health alerts", description: "The /alerts center, its sidebar entry and badge." },
   { key: "DAY_DETAIL", group: "page", label: "Day detail", description: "The /day/[date] page and links to it." },
-  { key: "TODAY_HOME", group: "page", label: "Today home", description: "The Today home page: today's readings and workouts, cleared at midnight, with links to earlier days." },
   { key: "SLEEP_REGULARITY", group: "page", label: "Sleep regularity", description: "The /sleep/regularity page and its link on the Sleep page." },
   { key: "WEEKLY_REVIEW", group: "page", label: "Weekly review", description: "The /weekly page and its nav entry." },
   { key: "YEAR_REVIEW", group: "page", label: "Year in review", description: "The /year page and its link on the Stats page." },

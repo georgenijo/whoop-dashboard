@@ -413,26 +413,17 @@ Server-side env flag, off by default, read per request.
   (`src/lib/analytics/dayDetail.ts`). No tables, migrations, AI calls or
   network calls.
 
-## Feature flag: `TODAY_HOME=1` — Today home page (`/`)
+## Today (`/`)
 
-Server-side env flag, off by default, read per request; also toggleable in
-Settings → Features.
-
-- **Off (default):** `/` renders the overview exactly as before.
-- **On:** `/` shows the user's current local date only (timezone from their
-  settings, UTC if unset): the AI recommendation, then today's recovery,
-  last night's sleep, strain so far and steps (each linking to its page),
-  today's workouts newest first (each linking to `/workouts/<id>`), and
-  today's journal entries when there are any. Nothing falls back to an older
-  date; missing values show an empty state, and the page empties itself at
-  local midnight. The recovery trend and personal records sit in a
-  collapsed History section. The top bar, sidebar and bottom nav call the
-  page "Today", and the top bar hides its range picker there. With `DAY_DETAIL=1` the header also links to
-  yesterday and offers an earlier-days picker; without it no `/day` link
-  renders.
-- Reads go through the existing user-scoped readers only
-  (`src/lib/today-home.ts` → `loadDayDetail`, `getStepsRange`,
-  `getWorkoutSourceMarkers`). No tables, migrations or network calls.
+The home page is Today for everyone (the `TODAY_HOME` flag is retired). It
+follows the Coach design system (`docs/design/coach-design-system.md`): the
+recovery figure with a caption that says what is true (including when today's
+reading has not arrived), rows for sleep against need, HRV and resting heart
+rate against the 30-day average, yesterday's strain and steps so far, today's
+workouts, and the 30-day recovery landform. Figures and sentences are built in
+`src/lib/coach-ds/today-copy.ts` from `src/lib/today-page.ts`, which composes
+the same user-scoped readers as `GET /api/ios/dashboard`, so the web and the
+phone agree. "Yesterday and earlier days" links to `/day` when `DAY_DETAIL=1`.
 
 ## Feature flag: `CHART_MARKERS=1` — event markers on the recovery charts
 

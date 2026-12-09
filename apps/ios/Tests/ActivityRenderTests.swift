@@ -196,9 +196,11 @@ final class ActivityRenderTests: XCTestCase {
         ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap { allScrollViews(in: $0) }
     }
 
-    /// The folded Log is a row of pages, one per lens, and each page's rows
-    /// window scrolls on its own: the week's rows and the earlier weeks stay
-    /// reachable. Not a render: it runs without COACH_SHOT_DIR.
+    /// The folded Log is a row of pages, one per lens, turned by a sideways-only
+    /// pan rather than a scroll view (a scroll view let the page drift up, down
+    /// and diagonally). Each page's rows window scrolls on its own: the week's
+    /// rows and the earlier weeks stay reachable. Not a render: it runs without
+    /// COACH_SHOT_DIR.
     func testFoldedLogPagesByLensAndItsRowsScroll() throws {
         let host = UIHostingController(rootView: log(outer)
             .safeAreaInset(edge: .trailing, spacing: 0) { Color.clear.frame(width: outer.insets.right) }
@@ -211,10 +213,11 @@ final class ActivityRenderTests: XCTestCase {
         host.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(1.2))
         let scrolls = allScrollViews(in: host.view)
-        let pager = try XCTUnwrap(scrolls.first { $0.contentSize.width > $0.bounds.width * 1.5 },
-                                  "The folded Log pages sideways")
-        XCTAssertTrue(pager.isPagingEnabled || pager.contentSize.width >= pager.bounds.width * 2,
-                      "one page per lens")
+        XCTAssertNil(scrolls.first { $0.contentSize.width > $0.bounds.width + 1 },
+                     "Nothing on the folded Log scrolls sideways; pages turn only by the pager's pan")
+        // One page per lens, side by side: each has its own rows window.
+        let pageEdges = Set(scrolls.map { Int(($0.superview?.convert($0.frame, to: nil).minX ?? 0) / outer.window.width) })
+        XCTAssertEqual(pageEdges.count, ActivityLens.allCases.count, "The folded Log pages sideways, one page per lens")
         let rows = try XCTUnwrap(scrolls.first { $0.contentSize.height > $0.bounds.height + 100 && $0.contentSize.width <= $0.bounds.width + 1 },
                                  "The rows window scrolls vertically")
         XCTAssertLessThan(rows.bounds.height, outer.window.height - 250, "the window is a part of the screen, not all of it")

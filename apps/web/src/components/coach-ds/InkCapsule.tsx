@@ -1,0 +1,60 @@
+import Link from "next/link";
+import styles from "./coach-ds.module.css";
+
+type ActionProps = {
+  title: string;
+  /** A link target; without it the capsule is a button. */
+  href?: string;
+  onClick?: () => void;
+  className?: string;
+};
+
+/**
+ * The one primary action per screen: 50px tall, fully rounded, filled
+ * `--button` with `--button-ink` text. Never a second capsule on a page.
+ */
+export function InkCapsule({ title, href, onClick, className }: ActionProps) {
+  const cls = [styles.capsule, className ?? ""].filter(Boolean).join(" ");
+  if (href) {
+    return (
+      <Link href={href} className={cls}>
+        {title}
+      </Link>
+    );
+  }
+  return (
+    <button type="button" className={cls} onClick={onClick}>
+      {title}
+    </button>
+  );
+}
+
+/**
+ * A quiet ink2 text link that may sit under an `InkCapsule` ("Previous
+ * analysis, Dec 3 ›"). Never a second capsule.
+ */
+export function InkLink({ title, href, onClick, className }: ActionProps) {
+  const cls = [styles.inkLink, className ?? ""].filter(Boolean).join(" ");
+  const content = (
+    <>
+      {title}
+      <span className={styles.inkLinkChevron} aria-hidden="true">
+        ›
+      </span>
+    </>
+  );
+  if (href) {
+    return (
+      <Link href={href} className={cls}>
+        {content}
+      </Link>
+    );
+  }
+  return (
+    <button type="button" className={cls} onClick={onClick}>
+      {content}
+    </button>
+  );
+}
+
+export default InkCapsule;

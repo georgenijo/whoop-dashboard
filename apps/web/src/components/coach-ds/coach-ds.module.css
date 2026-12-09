@@ -1,0 +1,322 @@
+/* Coach design system primitives. Tokens and type roles come from
+   src/styles/coach-tokens.css. No cards, borders, chips, icons or gradients. */
+
+/* ---------- MarginRow ---------- */
+
+.row {
+  display: grid;
+  grid-template-columns: var(--figure-column) minmax(0, 1fr) auto;
+  align-items: baseline;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--row-min-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.rowInteractive {
+  cursor: pointer;
+}
+
+.rowInteractive:active {
+  opacity: 0.55;
+}
+
+.rowInteractive:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.figure {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+  color: var(--ink);
+  font: var(--type-row-figure);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+
+.figureMissing {
+  color: var(--ink-3);
+}
+
+.figureBlank {
+  visibility: hidden;
+}
+
+.unit {
+  color: var(--ink-2);
+  font: var(--type-row-unit);
+  letter-spacing: 0;
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.firstLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.label {
+  min-width: 0;
+  color: var(--ink);
+  font: var(--type-row-label);
+}
+
+.labelEmphasized {
+  font-weight: 700;
+}
+
+.labelQuiet {
+  font-weight: 400;
+}
+
+.labelRun {
+  color: var(--run-text);
+}
+
+.labelSuffix {
+  font-weight: 400;
+}
+
+.trailing {
+  margin-left: auto;
+  color: var(--ink-2);
+  font: 500 14px/20px var(--font-rounded);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.note {
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.chevron {
+  align-self: center;
+  margin-left: 12px;
+  color: var(--ink-3);
+  font: 600 17px/1 var(--font-words);
+}
+
+/* ---------- InkCapsule ---------- */
+
+.capsule {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--capsule-height);
+  padding: 0 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--button);
+  color: var(--button-ink);
+  font: var(--type-capsule);
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.capsule:active {
+  opacity: 0.7;
+}
+
+.capsule:focus-visible,
+.inkLink:focus-visible,
+.lensOption:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
+}
+
+.inkLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: var(--type-link);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.inkLink:active {
+  opacity: 0.7;
+}
+
+.inkLinkChevron {
+  font-size: 17px;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+/* ---------- Lens ---------- */
+
+.lens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+
+.lensOption {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: 400 17px/22px var(--font-words);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.lensSelected {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---------- WeekHeading ---------- */
+
+.weekHeading {
+  margin: 0;
+}
+
+.weekTitle {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-week-heading);
+}
+
+.weekSentence {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font: var(--type-hero-caption);
+}
+
+.weekSentence strong {
+  font-weight: 600;
+}
+
+.weekQuiet {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font: var(--type-hero-caption);
+}
+
+/* ---------- Landform ---------- */
+
+.landform {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.landformInteractive {
+  touch-action: pan-y;
+}
+
+.landformInteractive:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: -2px;
+}
+
+.landformSvg {
+  display: block;
+  overflow: visible;
+}
+
+.chartLabel {
+  font: var(--type-chart-label);
+}
+
+.readout {
+  position: absolute;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.readoutFigure {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  color: var(--ink);
+  font: var(--type-row-figure);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+}
+
+.readoutUnit {
+  color: var(--ink-2);
+  font: var(--type-row-unit);
+  letter-spacing: 0;
+}
+
+.readoutTitle {
+  color: var(--ink-2);
+  font: var(--type-chart-label);
+}
+
+/* The one moment of motion: the ridge draws in once on first appearance, the
+   dot settles after it. Reduce Motion skips all of it. */
+@keyframes ridgeDraw {
+  from {
+    width: 0;
+  }
+  to {
+    width: var(--landform-draw-width);
+  }
+}
+
+@keyframes dotSettle {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .drawMask {
+    animation: ridgeDraw 900ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+
+  .dot {
+    animation: dotSettle 250ms ease-out 700ms both;
+  }
+
+  .fades {
+    transition: opacity 150ms ease-out;
+  }
+
+  .fadesOut {
+    transition: opacity 250ms ease-out;
+  }
+}

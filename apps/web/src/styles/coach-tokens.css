@@ -1,0 +1,135 @@
+/* =========================================================================
+   COACH DESIGN SYSTEM: TOKENS AND TYPE ROLES
+   Source of truth: docs/design/coach-design-system.md (the iOS spec).
+   Mirrors apps/ios/Sources/Shared/Theme.swift, translated for the web:
+   SF Pro Rounded -> ui-rounded stack, SF Pro -> the system UI stack, pt -> px.
+
+   Light is the default. Dark follows `prefers-color-scheme`, and an explicit
+   `data-theme="light" | "dark"` on <html> wins over the system setting.
+
+   Color rules (from the spec):
+   - Recovery state colors appear only as the fill of a recovery landform.
+   - Running blue and the zone colors appear only on workouts.
+   - Everything else is ink on canvas. No gradients.
+   ========================================================================= */
+
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces and ink. Nothing sits on a tinted surface. */
+  --canvas: #ffffff;
+  --ink: #1c1b19;
+  --ink-2: #6d6a66; /* 5.3:1 on white */
+  --ink-3: rgb(28 27 25 / 0.3); /* non-text marks: dotted average lines, rulers */
+  --ground: #edece8; /* neutral landform */
+
+  /* Recovery state fills. Fill only; never text. */
+  --state-high: #a4dc80; /* 67 and up */
+  --state-moderate: #ffd257; /* 34 to 66 */
+  --state-low: #ff9a7e; /* 33 and under */
+  --on-state: rgb(28 27 25 / 0.74); /* labels drawn on a state fill; stays dark */
+  --on-state-rule: rgb(28 27 25 / 0.42); /* the dotted average line over a state fill */
+
+  /* Running's identity, and heart-rate zones (workouts only). */
+  --run: #2653d6;
+  --run-text: #2653d6;
+  --zone-1: #3f9fd8;
+  --zone-2: #2653d6;
+  --zone-3: #0b9b72;
+  --zone-4: #f0850f;
+  --zone-5: #de2f5d;
+
+  /* The single primary capsule. */
+  --button: #1c1b19;
+  --button-ink: #ffffff;
+
+  /* Type families. */
+  --font-rounded: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif;
+  --font-words: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type roles as `font` shorthands: weight size/line-height family. */
+  --type-page-title: 700 34px/41px var(--font-rounded);
+  --type-date: 500 17px/22px var(--font-words);
+  --type-hero-caption: 400 17px/23px var(--font-words);
+  --type-row-figure: 500 28px/34px var(--font-rounded);
+  --type-row-unit: 500 15px/20px var(--font-words);
+  --type-row-label: 600 17px/22px var(--font-words);
+  --type-row-note: 400 15px/20px var(--font-words);
+  --type-chart-label: 500 13px/16px var(--font-words);
+  --type-capsule: 600 17px/22px var(--font-words);
+  --type-link: 400 15px/20px var(--font-words);
+  --type-value: 400 17px/22px var(--font-words);
+  --type-section-label: 500 15px/20px var(--font-words);
+  --type-week-heading: 700 22px/28px var(--font-rounded);
+
+  /* The hero figure is regular weight, tracked in; the unit is 42% of it. */
+  --hero-figure-size: 140px;
+  --hero-figure-weight: 400;
+  --hero-figure-tracking: -0.0286em; /* -4 at 140 */
+  --hero-unit-scale: 0.42;
+
+  /* Geometry. Two text edges per pane; the figure column is fixed. */
+  --pane-inset: 32px;
+  --figure-column: 96px;
+  --row-min-height: 58px;
+  --capsule-height: 50px;
+  --rail-width: 176px;
+}
+
+/* A phone-width pane is one column with a smaller hero (the spec's folded pose). */
+@media (max-width: 760px) {
+  :root {
+    --hero-figure-size: 136px;
+    --pane-inset: 24px;
+    --figure-column: 92px;
+  }
+}
+
+/* The compact folded first screen: a display shorter than 700px. */
+@media (max-height: 700px) {
+  :root {
+    --hero-figure-size: 108px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --canvas: #000000;
+    --ink: #f5f3f0;
+    --ink-2: #a5a19c;
+    --ink-3: rgb(245 243 240 / 0.36);
+    --ground: #262523;
+    --run: #4468ec;
+    --run-text: #8aa5ff;
+    --zone-1: #4aa6d8;
+    --zone-2: #4468ec;
+    --zone-3: #19a67e;
+    --zone-4: #e2831f;
+    --zone-5: #ee4a78;
+    --button: #f5f3f0;
+    --button-ink: #141312;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #000000;
+  --ink: #f5f3f0;
+  --ink-2: #a5a19c;
+  --ink-3: rgb(245 243 240 / 0.36);
+  --ground: #262523;
+  --run: #4468ec;
+  --run-text: #8aa5ff;
+  --zone-1: #4aa6d8;
+  --zone-2: #4468ec;
+  --zone-3: #19a67e;
+  --zone-4: #e2831f;
+  --zone-5: #ee4a78;
+  --button: #f5f3f0;
+  --button-ink: #141312;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
