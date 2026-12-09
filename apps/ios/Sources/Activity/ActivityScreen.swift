@@ -283,10 +283,10 @@ struct ActivityHeadingView: View {
     var interactive = true
 
     var body: some View {
-        if interactive, heading.opensRecovery {
-            NavigationLink(value: ActivityRoute.metric(.recovery)) { content }
+        if interactive, let metric = heading.opens {
+            NavigationLink(value: ActivityRoute.metric(metric)) { content }
                 .buttonStyle(.plain)
-                .accessibilityHint("Opens recovery history")
+                .accessibilityHint("Opens \(metric.title.lowercased()) history")
         } else {
             content
         }
@@ -481,42 +481,52 @@ struct ActivityScreen: View {
     // MARK: Folded
 
     /// One page per lens, swiped sideways and kept in step with the lens words
-    /// at the top (which stay put). A page is one screen: the hero, then a
-    /// window of rows that scrolls and ends above the ridge, and the ground
-    /// fixed to the pane bottom. The ground never scrolls into the middle of
-    /// the list; earlier weeks continue inside the window, under their headings.
+    /// at the top (which stay put). A page is one screen: a window that
+    /// scrolls the hero and then the rows, ending above the ridge, and the
+    /// ground fixed to the pane bottom. The hero scrolls away with the rows, so
+    /// the window runs from under the lens words to the ridge instead of
+    /// starting below a 136 pt figure. Earlier weeks continue inside the
+    /// window, under their headings.
+    ///
+    /// The pager moves sideways only: each page is exactly the pager's size
+    /// (`containerRelativeFrame`) and the pager runs to the display's bottom
+    /// edge, so there is no vertical overflow to drag or rubber-band.
     private var folded: some View {
         let compact = pane.size.height < 700
-        return GeometryReader { viewport in
-            ZStack(alignment: .topLeading) {
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 0) {
-                        ForEach(ActivityLens.allCases, id: \.self) { page in
-                            foldedPage(page)
-                                .frame(width: viewport.size.width, height: pane.size.height, alignment: .topLeading)
-                                .id(page)
-                        }
+        return ZStack(alignment: .topLeading) {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(ActivityLens.allCases, id: \.self) { page in
+                        foldedPage(page)
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .id(page)
                     }
-                    .scrollTargetLayout()
                 }
-                .scrollTargetBehavior(.paging)
-                // Before the first swipe the page is the lens, so a log opened on Runs starts there.
-                .scrollPosition(id: Binding(get: { pagedLens ?? lens }, set: { pagedLens = $0 }))
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
-                titleBlock
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.top, compact ? 20 : pane.titleTop)
+                .scrollTargetLayout()
             }
+            .scrollTargetBehavior(.paging)
+            // Before the first swipe the page is the lens, so a log opened on Runs starts there.
+            .scrollPosition(id: Binding(get: { pagedLens ?? lens }, set: { pagedLens = $0 }))
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+            .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+            titleBlock
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.top, compact ? 20 : pane.titleTop)
         }
-        // The ground runs under the rail to the display's edge.
-        .ignoresSafeArea(.container, edges: .horizontal)
+        .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
         .onChange(of: pagedLens) { _, page in
             if let page, page != lens { lens = page }
         }
         .onChange(of: lens) { _, new in
             if pagedLens != new { withAnimation(.snappy) { pagedLens = new } }
         }
+    }
+
+    /// Where the folded window starts: just under the lens words.
+    private var foldedWindowTop: CGFloat {
+        let compact = pane.size.height < 700
+        return (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + 2
     }
 
     private func foldedPage(_ page: ActivityLens) -> some View {
@@ -528,29 +538,29 @@ struct ActivityScreen: View {
         let bottom = hasGround
             ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil, gap: 8)
             : pane.size.height - 16
-        let heroTop = (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + (compact ? 8 : 20)
-        return VStack(alignment: .leading, spacing: 0) {
-            heroBlock(for: pageModel).padding(.top, heroTop)
-            foldedRows(pageModel)
-                .padding(.top, compact ? 8 : 12)
-                .frame(maxHeight: .infinity)
-        }
-        .frame(width: pane.leftWidth, height: bottom, alignment: .topLeading)
-        .padding(.leading, pane.leftPage.lowerBound)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(alignment: .topLeading) {
-            if hasGround {
-                GeometryReader { proxy in landform(size: proxy.size, of: pageModel) }
-                    .allowsHitTesting(false)
+        let windowTop = foldedWindowTop
+        let heroInset = (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + (compact ? 8 : 20) - windowTop
+        return foldedWindow(pageModel, heroInset: max(0, heroInset), compact: compact)
+            .frame(width: pane.leftWidth, height: max(0, bottom - windowTop), alignment: .topLeading)
+            .padding(.top, windowTop)
+            .padding(.leading, pane.leftPage.lowerBound)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(alignment: .topLeading) {
+                if hasGround {
+                    GeometryReader { proxy in landform(size: proxy.size, of: pageModel) }
+                        .allowsHitTesting(false)
+                }
             }
-        }
     }
 
-    /// The rows window: this week's sessions, then earlier weeks, cut by a
-    /// 20 pt fade at its foot rather than mid-letter.
-    private func foldedRows(_ page: ActivityLogModel) -> some View {
+    /// The window: the hero, this week's rows, then earlier weeks, scrolling
+    /// together and cut by a short fade at each end rather than mid-letter.
+    private func foldedWindow(_ page: ActivityLogModel, heroInset: CGFloat, compact: Bool) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                heroBlock(for: page)
+                    .padding(.top, heroInset)
+                    .padding(.bottom, compact ? 8 : 12)
                 rows(page.heroRows)
                 ForEach(Array(page.history.enumerated()), id: \.element.id) { i, week in
                     weekPage(week, index: i, of: page.history.count).padding(.top, 36)
@@ -560,7 +570,7 @@ struct ActivityScreen: View {
             .padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Rows slide under the hero, not through it: a short fade at the top too.
+        .scrollIndicators(.hidden)
         .mask {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
@@ -640,11 +650,13 @@ extension PaneGeometry {
     /// Portrait: space kept clear under the rows for the ridge and its labels.
     static let portraitGroundReserve: CGFloat = 190
 
-    /// The Activity pages' hero size for `figure`. Landscape and folded use
-    /// the pane's. Portrait shares Today's anchor: 168 for up to three
+    /// The Activity pages' hero size for `figure`. Landscape uses the pane's;
+    /// folded too, at 80% for six characters or more. Portrait shares Today's anchor: 168 for up to three
     /// characters ("140", "55"), 140 for four or five ("16.4", "8,000"), and
     /// 112 past that, so the figure never crowds its caption off the page.
     func activityHeroSize(for figure: String) -> CGFloat {
+        // Folded: a six-character figure ("11,486") steps down so it stays on the page.
+        if pose == .folded { return figure.count >= 6 ? (heroFigureSize * 0.8).rounded() : heroFigureSize }
         guard pose == .portrait else { return heroFigureSize }
         switch figure.count {
         case ...3: return heroFigureSize
