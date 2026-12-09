@@ -9,6 +9,7 @@ import {
 import { cursorTransport } from "./cursor-transport";
 import { cursorModelsFromAcp } from "./cursor-acp-models";
 import { CursorAgentError } from "./cursor-errors";
+import { recordKeyAccepted } from "./key-acceptance";
 import type { CursorAcpRuntime } from "./cursor-acp-runtime";
 
 export type { CursorModelOption } from "./cursor-model-params";
@@ -168,6 +169,7 @@ function toVariants(value: unknown): CursorModelVariant[] {
 async function listCursorModelsForKeyLegacy(
   apiKey: string,
 ): Promise<CursorModelOption[]> {
+  const startedAt = Date.now();
   let response: Response;
   try {
     const baseUrl =
@@ -220,6 +222,7 @@ async function listCursorModelsForKeyLegacy(
     seen.add(option.id);
     options.push(option);
   }
+  recordKeyAccepted("cursor", apiKey, startedAt);
   return options;
 }
 
@@ -252,6 +255,7 @@ function probeAcpCatalog(
   return (async () => {
     const { CursorAcpRuntime } = await import("./cursor-acp-runtime");
     let runtime: CursorAcpRuntime | null = null;
+    const startedAt = Date.now();
     try {
       runtime = await CursorAcpRuntime.start({
         userId,
@@ -265,7 +269,9 @@ function probeAcpCatalog(
       if (!response || !Array.isArray(response.models)) {
         throw new Error("Cursor ACP returned an invalid model catalog");
       }
-      return cursorModelsFromAcp(response);
+      const models = cursorModelsFromAcp(response);
+      recordKeyAccepted("cursor", apiKey, startedAt);
+      return models;
     } catch (error) {
       if (error instanceof CursorAgentError && error.reason === "auth") {
         throw new CursorModelCatalogError("invalid_key", error.message);
