@@ -325,7 +325,7 @@ struct TodayScreen: View {
             .lineLimit(1)
             .fixedSize()
             if hero.hasReading {
-                Text("%")
+                Text(hero.unit)
                     .typeRole(.heroFigure(size: size * 0.42))
                     .foregroundStyle(Theme.Palette.ink2)
                     .fixedSize()
@@ -336,15 +336,16 @@ struct TodayScreen: View {
         .frame(height: size, alignment: .leading)
         return Group {
             if interactive, hero.hasReading {
-                Button { onOpen(.recovery) } label: { content }
+                Button { onOpen(hero.isVitals ? .hrv : .recovery) } label: { content }
                     .buttonStyle(MarginRowButtonStyle())
             } else {
                 content
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(hero.hasReading ? "Recovery, \(hero.figure) percent" : "Recovery, no reading yet")
-        .accessibilityHint(interactive && hero.hasReading ? "Opens recovery history" : "")
+        .accessibilityLabel(hero.accessibilityLabel
+            ?? (hero.hasReading ? "Recovery, \(hero.figure) percent" : "Recovery, no reading yet"))
+        .accessibilityHint(interactive && hero.hasReading ? (hero.isVitals ? "Opens history" : "Opens recovery history") : "")
     }
 
     @ViewBuilder

@@ -23,6 +23,10 @@ struct DashboardView: View {
     @State private var now = Date()
     /// Whether Day detail is on (DAY_DETAIL=1); nil until the first probe.
     @State private var dayDetailAvailable: Bool?
+    /// The devices, when Multiple devices is on (the route 404s otherwise, and
+    /// this stays nil, so Today is exactly as before).
+    @State private var devices: ConnectedDevices?
+    @State private var showsDeviceOnboarding = false
 
     private static let staleInterval: TimeInterval = 300
 
@@ -68,6 +72,16 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
             Task { await load(showSpinner: false) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .coachDevicesDidChange)) { _ in
+            Task { await load(showSpinner: false) }
+        }
+        .fullScreenCover(isPresented: $showsDeviceOnboarding) {
+            DeviceOnboardingView {
+                showsDeviceOnboarding = false
+                NotificationCenter.default.post(name: .coachDevicesDidChange, object: nil)
+            }
+            .environment(\.api, api)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             now = Date()
             Task { await load(showSpinner: false) }
@@ -102,7 +116,11 @@ struct DashboardView: View {
                         .accessibilityLabel("Loading today")
                         .accessibilityAddTraits(.updatesFrequently)
                 case .loaded(let payload):
-                    screen(payload, pane: pane, interactive: true)
+                    if DevicesPresentation.needsSetupPrompt(devices) {
+                        setupPrompt(pane: pane)
+                    } else {
+                        screen(payload, pane: pane, interactive: true)
+                    }
                 case .error(let message):
                     errorView(message, pane: pane)
                 }
@@ -119,8 +137,10 @@ struct DashboardView: View {
             ? TodayWorkoutsLogic.currentWorkouts(payload.today, now: now)
             : payload.today?.workouts
         let showsEarlier = interactive ? dayDetailAvailable == true : dayDetailAvailable != false
+        var facts = TodayFacts(payload: payload, now: now)
+        facts.vitalsHero = devices != nil
         return TodayScreen(
-            facts: TodayFacts(payload: payload, now: now),
+            facts: facts,
             trend: payload.recoveryTrend,
             workouts: workouts,
             earlierDay: showsEarlier ? TodayWorkoutsLogic.yesterdayKey(now: now) : nil,
@@ -141,6 +161,33 @@ struct DashboardView: View {
         if insight.isCurrent { return "Today’s analysis" }
         guard let date = InsightDate.parse(insight.createdAt) else { return "Last analysis" }
         return "Last analysis, \(TodayCopyContext(locale: locale, calendar: calendar).monthDay(date))"
+    }
+
+    /// Multiple devices is on and there is no main device: Today has nothing to
+    /// show yet, so it says so and offers the one next step.
+    private func setupPrompt(pane: PaneGeometry) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            Text("Today")
+                .typeRole(.pageTitle)
+                .foregroundStyle(Theme.Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text("Choose your main device")
+                .typeRole(.rowLabel)
+                .foregroundStyle(Theme.Palette.ink)
+                .padding(.top, Theme.Spacing.lg)
+            Text("Your main device supplies your sleep, recovery, HRV and resting heart rate. Connect Whoop or Apple Health to fill this page.")
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            InkCapsule(title: "Choose your device") { showsDeviceOnboarding = true }
+                .padding(.top, Theme.Spacing.xs)
+                .accessibilityIdentifier("today-choose-device")
+        }
+        .frame(width: pane.leftWidth, alignment: .leading)
+        .padding(.leading, pane.leadingEdge)
+        .padding(.top, pane.titleTop)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityIdentifier("today-setup-prompt")
     }
 
     private func errorView(_ message: String, pane: PaneGeometry) -> some View {
@@ -206,6 +253,7 @@ struct DashboardView: View {
             refreshError = nil
             lastFetched = Date()
             Task { await probeDayDetail(generation: generation) }
+            Task { await probeDevices(generation: generation) }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
@@ -260,6 +308,17 @@ struct DashboardView: View {
             await load(showSpinner: false, polling: true)
             if Task.isCancelled || !briefIsWriting { return }
         }
+    }
+
+    /// A 404 (Multiple devices off) clears the setup prompt and the vitals
+    /// hero; any other failure leaves them as they were.
+    @MainActor
+    private func probeDevices(generation: Int) async {
+        do {
+            let loaded = try await DevicesService(api: api).load()
+            guard loads.isCurrent(generation) else { return }
+            devices = loaded
+        } catch {}
     }
 
     /// A 404 (DAY_DETAIL off) hides the earlier-days row; any other failure

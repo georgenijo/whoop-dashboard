@@ -2,13 +2,14 @@ import { connection } from "next/server";
 import { headers } from "next/headers";
 import ExportDataCard from "./ExportDataCard";
 import FeatureFlagsCard from "./FeatureFlagsCard";
+import DevicesCard from "./DevicesCard";
 import GarminConnectorCard from "./GarminConnectorCard";
 import styles from "./settings.module.css";
 import exportStyles from "./export-data.module.css";
 import { isDataExportEnabled } from "@/lib/export/flag";
 import { isAdminUser } from "@/lib/admin";
 import { requireAuthOrSignin } from "@/lib/auth";
-import { listFeatureFlags } from "@/lib/feature-flags";
+import { isFeatureEnabled, listFeatureFlags } from "@/lib/feature-flags";
 import { isGarminEnabled } from "@/lib/garmin-flag";
 
 // Settings segment layout. The page itself is a Client Component, so the
@@ -24,14 +25,16 @@ export default async function SettingsLayout({ children }: { children: React.Rea
   const { user } = await requireAuthOrSignin(
     new Request("http://localhost", { headers: await headers() }),
   );
+  const showDevices = isFeatureEnabled("MULTI_DEVICE");
   const featureFlags = isAdminUser(user) ? listFeatureFlags() : null;
-  if (!showExport && !showGarmin && !featureFlags) return children;
+  if (!showExport && !showGarmin && !showDevices && !featureFlags) return children;
   return (
     <>
       {children}
       <div className={`${styles.settingsPage} ${exportStyles.wrap}`}>
         <div className={styles.settingsSurface}>
           {featureFlags && <FeatureFlagsCard initialFlags={featureFlags} />}
+          {showDevices && <DevicesCard garminEnabled={showGarmin} />}
           {showGarmin && <GarminConnectorCard />}
           {showExport && <ExportDataCard />}
         </div>

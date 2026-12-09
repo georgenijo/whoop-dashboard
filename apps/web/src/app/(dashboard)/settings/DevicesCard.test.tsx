@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ConnectedDevices } from "@/lib/db/connected-devices";
+
+import DevicesCard from "./DevicesCard";
+
+function devices(over: Partial<Record<string, Partial<ConnectedDevices["devices"][number]>>> = {}, main: ConnectedDevices["main_device"] = "whoop"): ConnectedDevices {
+  const base: ConnectedDevices["devices"] = [
+    { id: "whoop", label: "Whoop", connected: true, can_be_main: true, is_main: main === "whoop", last_data_date: "2026-12-08" },
+    { id: "garmin", label: "Garmin", connected: false, can_be_main: false, is_main: false, last_data_date: null },
+    { id: "apple_health", label: "Apple Health", connected: true, can_be_main: true, is_main: main === "apple_health", last_data_date: "2026-12-07" },
+    { id: "oura", label: "Oura", connected: false, can_be_main: true, is_main: false, last_data_date: null },
+  ];
+  return { main_device: main, devices: base.map((d) => ({ ...d, ...(over[d.id] ?? {}) })) };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("DevicesCard", () => {
+  it("lists Whoop, Apple Health and Garmin with status, and never Oura", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices())));
+    render(<DevicesCard garminEnabled />);
+    await screen.findByTestId("device-whoop");
+    expect(screen.queryByText("Oura")).toBeNull();
+    expect(within(screen.getByTestId("device-whoop")).getByText("Connected")).toBeTruthy();
+    expect(within(screen.getByTestId("device-whoop")).getByText("Last data Dec 8, 2026")).toBeTruthy();
+    expect(within(screen.getByTestId("device-garmin")).getByText("Not connected")).toBeTruthy();
+    expect(within(screen.getByTestId("device-garmin")).getByText("Enter API key")).toBeTruthy();
+  });
+
+  it("offers only connected main-capable devices as radios and PUTs the choice", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "PUT" ? Response.json(devices({}, "apple_health")) : Response.json(devices()),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DevicesCard garminEnabled={false} />);
+    await screen.findByTestId("device-whoop");
+    const radios = screen.getAllByRole("radio");
+    expect(radios.map((r) => r.textContent)).toEqual(["Whoop", "Apple Health"]);
+    expect(radios[0].getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(radios[1]);
+    await waitFor(() =>
+      expect(screen.getAllByRole("radio")[1].getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/me/devices",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ main_device: "apple_health" }) }),
+    );
+    expect(screen.queryByText("Enter API key")).toBeNull();
+  });
+
+  it("shows the API error and keeps the old main device when PUT is rejected", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "PUT"
+          ? Response.json({ error: "not_connected" }, { status: 409 })
+          : Response.json(devices()),
+      ),
+    );
+    render(<DevicesCard garminEnabled={false} />);
+    await screen.findByTestId("device-whoop");
+    fireEvent.click(screen.getAllByRole("radio")[1]);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Connect that device");
+    expect(screen.getAllByRole("radio")[0].getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows a retry when the list cannot load", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+    render(<DevicesCard garminEnabled={false} />);
+    expect(await screen.findByText("Couldn't load your devices.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+});

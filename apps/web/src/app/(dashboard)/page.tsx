@@ -20,6 +20,8 @@ import {
   type RecoveryRow,
 } from "@/lib/db";
 import { getIntegrationStatus } from "@/lib/db/integrations";
+import { getConnectedDevices } from "@/lib/db/connected-devices";
+import { isFeatureEnabled } from "@/lib/feature-flags";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { scheduleInsightRegeneration } from "@/lib/insights";
 import { resolveRangeWindow } from "@/lib/range";
@@ -58,6 +60,21 @@ export default async function OverviewPage({
   //   - otherwise → no banner
   // Resolved once here; rendered at one site below.
   const whoopStatus = getIntegrationStatus(user.id, "whoop");
+
+  // MULTI_DEVICE: one main device supplies the daily metrics. With none yet
+  // (no Whoop connection, nothing chosen) the daily readers are empty, so show
+  // a setup card instead of empty recovery charts.
+  const mainDevice = isFeatureEnabled("MULTI_DEVICE")
+    ? getConnectedDevices(user.id).main_device
+    : undefined;
+  if (mainDevice === null) {
+    return (
+      <>
+        <TzBackfill userId={user.id} />
+        <SetupCard mode="choose-device" />
+      </>
+    );
+  }
 
   const { range } = await searchParams;
   const window = resolveRangeWindow(range, localToday());
@@ -145,6 +162,7 @@ export default async function OverviewPage({
           hrv={latestRecovery?.hrv ?? null}
           rhr={latestRecovery?.rhr ?? null}
           updatedAt={latestRecovery?.date ?? null}
+          vitalsOnly={mainDevice === "apple_health"}
         />
         <Suspense key={`insight:${window.start}:${window.end}`} fallback={<InsightSkeleton />}>
           <InsightSection userId={user.id} hasInsightData={hasInsightData} />

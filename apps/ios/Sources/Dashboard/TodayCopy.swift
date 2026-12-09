@@ -37,6 +37,10 @@ struct TodayFacts: Equatable {
     var stepsToday: Double?
     var stepsYesterday: Double?
 
+    /// Multiple devices is on: with no recovery score (Apple Health has none)
+    /// the hero leads with HRV or resting heart rate instead of an empty dash.
+    var vitalsHero = false
+
     /// Yesterday's workouts; nil when unknown (an older server).
     var yesterdayWorkouts: [Workout]?
     var yesterday: Date?
@@ -97,6 +101,12 @@ enum TodayCopy {
         var quiet: String?
         /// Whether a reading is on show (the "%" sign and landform need one).
         var hasReading: Bool
+        /// The unit set after the figure: "%" for a recovery score, "ms" or "bpm" for a vital.
+        var unit = "%"
+        /// Overrides the default accessibility label ("Recovery, 71 percent").
+        var accessibilityLabel: String?
+        /// The figure is a vital (HRV or resting heart rate), not a recovery score.
+        var isVitals = false
     }
 
     /// A figure row.
@@ -111,6 +121,7 @@ enum TodayCopy {
 
     static func hero(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Hero {
         guard let score = facts.score else {
+            if facts.vitalsHero, let vitals = vitalsHero(facts, context: context) { return vitals }
             return Hero(figure: "—", lead: "No reading yet.",
                         rest: "Recovery appears once Whoop has scored a night of sleep.",
                         quiet: nil, hasReading: false)
@@ -126,6 +137,26 @@ enum TodayCopy {
         }
         return Hero(figure: figure, lead: "\(band) recovery.", rest: drivers(facts, context: context),
                     quiet: quiet, hasReading: true)
+    }
+
+    /// No recovery score, but HRV or resting heart rate exist (Apple Health as
+    /// the main device): show the vital as the figure.
+    static func vitalsHero(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Hero? {
+        let hrv = facts.hrv.map { context.number($0.rounded()) }
+        let rhr = facts.rhr.map { context.number($0.rounded()) }
+        let note = "Apple Health doesn’t score recovery."
+        if let hrv {
+            return Hero(figure: hrv, lead: "HRV \(hrv) ms.",
+                        rest: rhr.map { "Resting heart rate \($0) bpm. \(note)" } ?? note,
+                        quiet: nil, hasReading: true, unit: "ms",
+                        accessibilityLabel: "Heart rate variability, \(hrv) milliseconds", isVitals: true)
+        }
+        if let rhr {
+            return Hero(figure: rhr, lead: "Resting heart rate \(rhr) bpm.", rest: note,
+                        quiet: nil, hasReading: true, unit: "bpm",
+                        accessibilityLabel: "Resting heart rate, \(rhr) beats per minute", isVitals: true)
+        }
+        return nil
     }
 
     /// "9 below your 30-day average." Nil without a baseline to compare with.

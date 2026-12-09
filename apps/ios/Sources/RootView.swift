@@ -19,6 +19,9 @@ struct RootView: View {
     @State private var tab: Tab = .home
     @State private var showsSettings = false
     @State private var navigation = AppNavigation()
+    @Environment(\.api) private var api
+    /// "What do you wear?" for a new person (Multiple devices on, no main device).
+    @State private var showsDeviceOnboarding = false
 
     var body: some View {
         TabView(selection: $tab) {
@@ -51,6 +54,14 @@ struct RootView: View {
         }
         #endif
         .environment(\.appNavigation, navigation)
+        .fullScreenCover(isPresented: $showsDeviceOnboarding) {
+            DeviceOnboardingView {
+                showsDeviceOnboarding = false
+                NotificationCenter.default.post(name: .coachDevicesDidChange, object: nil)
+            }
+            .environment(\.api, api)
+        }
+        .task { await checkDeviceOnboarding() }
         .tint(Theme.Palette.accent)
         .background(Theme.Palette.bg0)
         .onAppear {
@@ -64,6 +75,17 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachComposeRequested)) { note in
             navigation.composeRequest = CoachComposeRequest(draft: note.object as? String)
             tab = .coach
+        }
+    }
+
+    /// A 404 means Multiple devices is off, so nothing changes. Otherwise a
+    /// person with no main device is asked what they wear, once, unless they
+    /// chose "I’ll do this later".
+    @MainActor
+    private func checkDeviceOnboarding() async {
+        guard let devices = try? await DevicesService(api: api).load() else { return }
+        if DevicesPresentation.needsOnboarding(devices, skipped: DeviceOnboardingState.skipped) {
+            showsDeviceOnboarding = true
         }
     }
 
