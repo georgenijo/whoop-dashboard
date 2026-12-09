@@ -383,14 +383,65 @@ struct CoachModelSelection: Equatable {
 enum CoachModelSelectionCache {
     /// Only server-confirmed values: set after a load or a successful save,
     /// never from an optimistic edit.
-    static var latest: CoachModelSelection?
+    static var latest: CoachModelSelection? {
+        didSet { loadedAt = latest == nil ? nil : Date() }
+    }
+    /// When `latest` was last confirmed by the server.
+    private(set) static var loadedAt: Date?
     /// Bumped when any save starts and again when it settles, so a load that
     /// began before or during a save discards its result instead of
     /// overwriting the newer choice.
     private(set) static var revision = 0
 
+    /// The request every picker shares. Each conversation creates its own
+    /// picker, and the catalogs behind it are slow (Cursor's starts an agent
+    /// process), so pickers must not each start one.
+    private static var inFlight: (generation: Int, task: Task<CoachModelSelection?, Error>)?
+    /// Bumped by `reset` and by forced refreshes so a request that started
+    /// earlier can't store over a newer answer or another account's.
+    private static var generation = 0
+
     static func beginSave() { revision += 1 }
     static func endSave() { revision += 1 }
+
+    /// Sign-out: the next account must not see this one's choice.
+    static func reset() {
+        generation += 1
+        inFlight = nil
+        latest = nil
+    }
+
+    /// The server's current selection, or `latest` if it was confirmed less
+    /// than `maxAge` seconds ago. Joins a request already running unless
+    /// `force` asks for one that starts now (after a key change). Returns nil
+    /// when a save or sign-out happened while it ran: the result is stale and
+    /// the caller should keep what it shows.
+    static func refresh(
+        api: APIClient,
+        ifOlderThan maxAge: TimeInterval = 0,
+        force: Bool = false
+    ) async throws -> CoachModelSelection? {
+        if !force, let latest, let loadedAt, Date().timeIntervalSince(loadedAt) < maxAge {
+            return latest
+        }
+        if !force, let inFlight, inFlight.generation == generation {
+            return try await inFlight.task.value
+        }
+        if force { generation += 1 }
+        let startGeneration = generation
+        let startRevision = revision
+        let task = Task { @MainActor () throws -> CoachModelSelection? in
+            defer {
+                if inFlight?.generation == startGeneration { inFlight = nil }
+            }
+            let loaded = try await CoachModelSelectionService(api: api).load()
+            guard startGeneration == generation, startRevision == revision else { return nil }
+            latest = loaded
+            return loaded
+        }
+        inFlight = (startGeneration, task)
+        return try await task.value
+    }
 }
 
 struct CoachModelSelectionService {
