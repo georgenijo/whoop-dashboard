@@ -1,4 +1,5 @@
 import { requireAuth } from "@/lib/auth";
+import { latestProviderTurnFailure } from "@/lib/db";
 import { MissingApiKeyError, resolveApiKeyForUser } from "@/lib/coach/api-key";
 import {
   AnthropicModelCatalogError,
@@ -10,10 +11,13 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const { user } = await requireAuth(req);
+    // Read-only: why the latest Anthropic turn failed, when the user must act
+    // (credits exhausted, key rejected mid-conversation).
+    const recent_failure = latestProviderTurnFailure(user.id, "anthropic");
     try {
       const { key } = resolveApiKeyForUser(user.id);
       const models = await listAnthropicModelsForKey(key);
-      return Response.json({ status: "ready", models }, {
+      return Response.json({ status: "ready", models, recent_failure }, {
         headers: { "Cache-Control": "private, no-store" },
       });
     } catch (error) {
@@ -21,6 +25,7 @@ export async function GET(req: Request) {
         return Response.json({
           status: error instanceof MissingApiKeyError ? "not_configured" : error.reason,
           models: [],
+          recent_failure,
         }, { headers: { "Cache-Control": "private, no-store" } });
       }
       throw error;

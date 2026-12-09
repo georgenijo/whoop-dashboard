@@ -142,7 +142,7 @@ struct ProviderKeysView: View {
     }
 }
 
-private struct ProviderKeySettings: View {
+struct ProviderKeySettings: View {
     let provider: CoachModelProvider
     @Environment(\.api) private var api
     @State private var state: ProviderKeyState?

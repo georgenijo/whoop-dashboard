@@ -39,9 +39,14 @@ enum UIFixtures {
         case "/api/threads": return threads
         case "/api/plans": return #"{"plans":[],"recovery":null}"#
         case "/api/feature-flags": return #"{"flags":[]}"#
-        case "/api/settings":
-            return #"{"system_prompt":"","distance_unit":"mi","distance_unit_set":true,"model_pref":"\#(CoachModelOption.claude.id)","coach_effort":"high","cursor_available":false}"#
+        case "/api/settings": return settings
+        case "/api/me/anthropic-models": return #"{"status":"invalid_key","models":[],"recent_failure":null}"#
+        case "/api/me/cursor-models": return cursorModels
+        case "/api/me/chatgpt-models": return #"{"status":"not_configured","models":[]}"#
+        case "/api/me/anthropic-key": return #"{"present":true,"masked":"sk-ant-…a1b2","fallback_available":false}"#
+        case "/api/me/cursor-key": return #"{"present":true,"masked":"key_…9f3c","fallback_available":false}"#
         default:
+            if path == "/api/threads/3" { return failedTurnsThread }
             if path.hasPrefix("/api/threads/") { return threadDetail }
             return nil
         }
@@ -131,12 +136,56 @@ enum UIFixtures {
     }
     """
 
+    /// The model choice and provider states the owner had when this was
+    /// written: Cursor's Gemini 4 Neon on high reasoning, the Cursor plan out of
+    /// usage, and the Anthropic key rejected.
+    private static let settings = """
+    {"system_prompt":"","distance_unit":"mi","distance_unit_set":true,
+     "model_pref":"cursor:gemini-4-neon","coach_effort":"high","cursor_model_params":{},"cursor_available":true}
+    """
+
+    private static let cursorModels = """
+    {"status":"ready","recent_failure":{"reason":"quota","at":"2026-12-09T15:40:00.000Z"},
+     "models":[
+      {"id":"gemini-4-neon","display_name":"Gemini 4 Neon","description":"Fast and thorough",
+       "parameters":[{"id":"reasoning","display_name":"Reasoning","values":[
+         {"value":"low","display_name":"Low"},{"value":"medium","display_name":"Medium"},{"value":"high","display_name":"High"}]}],
+       "variants":[{"params":[{"id":"reasoning","value":"high"}],"display_name":"Gemini 4 Neon","description":null,"is_default":true}]},
+      {"id":"composer-2.5","display_name":"Composer 2.5","description":"Cursor's own model"},
+      {"id":"gpt-5.5","display_name":"GPT-5.5","description":null,
+       "parameters":[{"id":"thinking","display_name":"Thinking","values":[{"value":"true"},{"value":"false"}]}],
+       "variants":[{"params":[{"id":"thinking","value":"true"}],"display_name":"GPT-5.5","description":null,"is_default":true}]}
+     ]}
+    """
+
     private static let threads = """
     [
       {"id": 1, "title": "Easy week plan", "updated_at": "2026-12-07T08:00:00Z", "message_count": 4, "last_preview": "Keep the long run easy."},
-      {"id": 2, "title": "Sleep and recovery", "updated_at": "2026-12-05T20:10:00Z", "message_count": 2, "last_preview": "Aim for a steady bedtime."}
+      {"id": 2, "title": "Sleep and recovery", "updated_at": "2026-12-05T20:10:00Z", "message_count": 2, "last_preview": "Aim for a steady bedtime."},
+      {"id": 3, "title": "Long run pacing", "updated_at": "2026-12-04T18:00:00Z", "message_count": 10, "last_preview": "This reply didn't finish."}
     ]
     """
+
+    /// Five turns whose last two answers failed, the shape of a conversation
+    /// that opened blank on the folded display.
+    private static let failedTurnsThread: String = {
+        let answer = "Keep the first half **easy** and let the second half come to you. "
+        let failed = "This reply didn't finish. The Coach took too long to answer. Send your message again to retry."
+        let turns: [(String, String, String)] = [
+            ("How should I pace a long run?", String(repeating: answer, count: 8), "complete"),
+            ("What heart rate is easy for me?", String(repeating: answer, count: 4), "complete"),
+            ("And on a hot day?", String(repeating: answer, count: 11), "complete"),
+            ("Should I eat during it?", failed, "error"),
+            ("Try again: should I eat during a 90 minute run?", failed, "error"),
+        ]
+        var messages: [String] = []
+        for (index, turn) in turns.enumerated() {
+            let minute = String(format: "%02d", index * 5)
+            messages.append(#"{"id": \#(300 + index * 2), "role": "user", "content": "\#(turn.0)", "created_at": "2026-12-04T17:\#(minute):00Z"}"#)
+            messages.append(#"{"id": \#(301 + index * 2), "role": "assistant", "status": "\#(turn.2)", "content": "\#(turn.1)", "created_at": "2026-12-04T17:\#(minute):30Z"}"#)
+        }
+        return #"{"thread": {"id": 3, "title": "Long run pacing"}, "messages": [\#(messages.joined(separator: ","))]}"#
+    }()
 
     private static let threadDetail = """
     {

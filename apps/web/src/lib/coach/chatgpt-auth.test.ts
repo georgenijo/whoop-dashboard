@@ -135,6 +135,27 @@ it("renews a rejected unexpired bearer only once across concurrent requests", as
   expect(network).toHaveBeenCalledOnce();
 });
 
+it("preserves a freshly rejected replacement and backs off across calls", async () => {
+  save();
+  const network = vi.fn(async () => Response.json({
+    access_token: "replacement-access", refresh_token: "replacement-refresh", token_type: "bearer", expires_in: 3600,
+  }));
+  vi.stubGlobal("fetch", network);
+  await expect(getChatGptAccessToken(1, "fixture-access")).resolves.toBe("replacement-access");
+  await expect(Promise.allSettled([
+    getChatGptAccessToken(1, "replacement-access"),
+    getChatGptAccessToken(1, "replacement-access"),
+  ])).resolves.toMatchObject([
+    { status: "rejected", reason: { reason: "unavailable" } },
+    { status: "rejected", reason: { reason: "unavailable" } },
+  ]);
+  await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "unavailable" });
+  expect(readProtectedJson(file, serverCredentialsSchema)).toMatchObject({
+    grantRejected: true, grant: { refreshToken: "replacement-refresh" },
+  });
+  expect(network).toHaveBeenCalledOnce();
+});
+
 it("uses the grant imported while a rejected bearer was waiting for its lock", async () => {
   save();
   const network = vi.fn();

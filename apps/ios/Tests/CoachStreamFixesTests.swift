@@ -253,8 +253,8 @@ final class CoachStreamFixesTests: XCTestCase {
 
     @MainActor
     func testDisabledModelLineStaysLegibleInBothAppearances() throws {
-        let picker = CoachModelPicker(disabled: true, model: .constant(.init(confirmed: .fallback)),
-                                      isPresented: .constant(false))
+        let picker = CoachModelPicker(disabled: true, store: CoachModelStore(cache: .fallback),
+                                      presenting: .constant(false))
         for dark in [false, true] {
             let disabled = try renderedContrast(picker, dark: dark)
             XCTAssertGreaterThanOrEqual(disabled, 4.5, "disabled model line, \(dark ? "dark" : "light"): \(disabled):1")

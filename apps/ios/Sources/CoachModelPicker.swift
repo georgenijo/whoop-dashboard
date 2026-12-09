@@ -1,24 +1,27 @@
 import SwiftUI
 
+/// The chat's model line ("Gemini 4 Neon, high reasoning ›"): opens the model
+/// sheet.
 struct CoachModelPicker: View {
     @Environment(\.api) private var api
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let disabled: Bool
-
-    @Binding var model: CoachChatModel
-    @Binding var isPresented: Bool
-    @State private var isLoading = true
-    @State private var loadGeneration = 0
-    @State private var errorMessage: String?
-
-    private var selection: CoachModelSelection { model.selection }
+    let store: CoachModelStore
+    @Binding var presenting: Bool
+    @State private var didStartLoad = false
 
     var body: some View {
         Button {
-            isPresented = true
+            presenting = true
         } label: {
             HStack(spacing: 6) {
+                if let problem {
+                    Image(systemName: problem.symbol)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.danger)
+                        .accessibilityHidden(true)
+                }
                 Text(label)
                     .typeRole(.link)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -31,7 +34,7 @@ struct CoachModelPicker: View {
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.Palette.ink2)
-            .redacted(reason: showsPlaceholder ? .placeholder : [])
+            .redacted(reason: store.showsPlaceholder ? .placeholder : [])
             // One 18 pt line on the text edge, as the design has it; the tap
             // target is the full 44, padded out and handed back.
             .frame(minHeight: 18, alignment: .leading)
@@ -42,107 +45,39 @@ struct CoachModelPicker: View {
         // Not `.plain`: a disabled plain button is drawn at about half
         // strength, which put the line near 1.5:1 on black while a reply ran.
         .buttonStyle(ModelLineButtonStyle())
-        .disabled(disabled || model.isSaving)
+        .disabled(disabled || store.isSaving)
         .accessibilityIdentifier("coach-model-picker-trigger")
         .accessibilityLabel("Coach model")
-        .accessibilityValue(accessibilityValue)
+        .accessibilityValue(store.showsPlaceholder ? "Loading" : label)
         .accessibilityHint("Opens model and reasoning choices")
-        .sheet(isPresented: $isPresented) {
-            CoachModelPickerSheet(
-                selection: $model.selection,
-                isLoading: isLoading,
-                hasLoadedSettings: model.hasLoadedSettings && !model.needsRefresh,
-                isSaving: $model.isSaving,
-                errorMessage: $errorMessage,
-                onRetryLoad: {
-                    Task { await load() }
-                }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .task(id: model.needsRefresh) {
-                if model.needsRefresh {
-                    await load()
-                    return
-                }
-                // The plan may have been connected or reauthorized on the Mac.
-                guard !isLoading,
-                      let catalog = await CoachModelSelectionService(api: api).loadChatGPTCatalog(),
-                      !Task.isCancelled, !isLoading
-                else { return }
-                model.selection.chatGPTCatalog = catalog
-            }
+        .sheet(isPresented: $presenting) {
+            CoachModelSheet(store: store)
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
-            Task { await load() }
+            Task { await store.load(api: api) }
         }
         .task {
-            guard isLoading else { return }
-            await load()
+            guard !didStartLoad else { return }
+            await store.load(api: api)
+            if !Task.isCancelled { didStartLoad = true }
         }
     }
 
-    /// Nothing loaded yet in this app session: show a placeholder rather
-    /// than a model name that may not be the saved one.
-    private var showsPlaceholder: Bool {
-        !model.hasLoadedSettings && isLoading
-    }
-
-    private var accessibilityValue: String {
-        if showsPlaceholder {
-            return "Loading"
-        }
-        let model = selection.selectedOption
-        if model.provider == .anthropic {
-            return "\(model.label), \(selection.effectiveEffort.label) reasoning"
-        }
-        if let reasoning = selection.selectedCursorReasoningLabel {
-            return "\(model.label), \(reasoning) reasoning"
-        }
-        return model.label
-    }
-
-    /// "Gemini 4 Neon, high reasoning".
     private var label: String {
-        if showsPlaceholder { return "Loading model" }
-        guard let reasoning = triggerReasoningLabel else { return selection.triggerLabel }
-        return "\(selection.triggerLabel), \(reasoning.lowercased()) reasoning"
+        if store.showsPlaceholder { return "Loading model" }
+        let line = CoachModelWording.line(store.selection)
+        guard let problem else { return line }
+        return "\(line), \(problem.title.lowercased())"
     }
 
-    private var triggerReasoningLabel: String? {
-        if showsPlaceholder { return nil }
-        return selection.selectedOption.provider == .anthropic
-            ? (selection.supportedEfforts.isEmpty ? nil : selection.effectiveEffort.label)
-            : selection.selectedCursorReasoningLabel
-    }
-
-    @MainActor
-    private func load() async {
-        guard !model.isSaving else { return }
-        loadGeneration &+= 1
-        let generation = loadGeneration
-        isLoading = true
-        errorMessage = nil
-        defer { if generation == loadGeneration { isLoading = false } }
-        let revision = CoachModelSelectionCache.revision
-        let refreshing = model.needsRefresh
-        do {
-            let loaded = try await CoachModelSelectionService(api: api).load()
-            // A save that started after this load began is newer; keep it.
-            guard generation == loadGeneration, revision == CoachModelSelectionCache.revision,
-                  refreshing == model.needsRefresh, !model.isSaving else { return }
-            model.applyLoadedSettings(loaded)
-            CoachModelSelectionCache.latest = loaded
-            errorMessage = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            // Settings already loaded in this session stay usable; only a
-            // picker with nothing loaded is blocked until a retry succeeds.
-            guard generation == loadGeneration else { return }
-            errorMessage = model.hasLoadedSettings && !model.needsRefresh
-                ? "Couldn’t refresh your Coach settings. Showing the last saved choice."
-                : "Couldn’t load your saved Coach settings."
+    /// The chosen model's provider can't answer (out of usage, key rejected,
+    /// no key): said on the line itself, so a send isn't the first sign.
+    private var problem: CoachProviderHealth? {
+        guard !store.showsPlaceholder, store.hasLoadedSettings else { return nil }
+        let health = store.selection.health(store.selection.selectedOption.provider)
+        switch health {
+        case .outOfUsage, .keyRejected, .notConfigured, .reauthorizationRequired: return health
+        default: return nil
         }
     }
 }
@@ -155,686 +90,460 @@ private struct ModelLineButtonStyle: ButtonStyle {
     }
 }
 
-private struct CoachModelPickerSheet: View {
+/// Choosing Coach's model, from the chat's model line or Settings.
+///
+/// At a glance: what Coach uses now and how hard it reasons; each provider's
+/// state and, when it is broken, why and the one tap that fixes it; and the
+/// models, where the chosen one shows its reasoning choices in place.
+struct CoachModelSheet: View {
+    let store: CoachModelStore
+
     @Environment(\.api) private var api
     @Environment(\.dismiss) private var dismiss
-
-    @Binding var selection: CoachModelSelection
-    let isLoading: Bool
-    let hasLoadedSettings: Bool
-    @Binding var isSaving: Bool
-    @Binding var errorMessage: String?
-    let onRetryLoad: () -> Void
     @State private var search = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    if let errorMessage {
-                        errorBanner(errorMessage)
-                    }
-
-                    modelGroup(
-                        provider: .anthropic,
-                        options: filteredOptions(.anthropic)
-                    )
-
-                    modelGroup(
-                        provider: .cursor,
-                        options: filteredOptions(.cursor)
-                    )
-
-                    modelGroup(
-                        provider: .chatGPT,
-                        options: filteredOptions(.chatGPT)
-                    )
-
-                    if let notice = selection.chatGPTCatalog?.status.notice {
-                        Text(notice)
-                            .font(.callout)
-                            .foregroundStyle(Theme.Palette.fg2)
-                    }
-
-                    if selection.anthropicStatus != .ready {
-                        Text("Anthropic models are unavailable. Check your provider key in Settings or retry later. Your saved selection is preserved.")
-                            .font(.callout)
-                            .foregroundStyle(Theme.Palette.fg2)
-                    }
-                    if selection.cursorStatus != .ready {
-                        catalogState
-                    }
-                    if !hasLoadedSettings && errorMessage == nil && !isLoading {
-                        Button("Retry Coach settings", action: onRetryLoad)
+                VStack(alignment: .leading, spacing: InsetGroupMetrics.groupGap) {
+                    if let message = store.errorMessage { errorBanner(message) }
+                    current
+                    statusRow
+                    providerSection(.anthropic)
+                    providerSection(.cursor)
+                    if selection.showsChatGPTSection { providerSection(.chatGPT) }
+                    if needsRecheck {
+                        Button("Check providers again") { Task { await store.load(api: api) } }
+                            .typeRole(.link)
+                            .foregroundStyle(Theme.Palette.ink)
                             .frame(minHeight: 44)
-                    } else if hasLoadedSettings && (selection.anthropicStatus != .ready || selection.cursorStatus != .ready
-                        || selection.chatGPTCatalog?.status.notice != nil) {
-                        Button("Retry model catalogs", action: onRetryLoad)
-                            .frame(minHeight: 44)
-                            .disabled(isLoading || isSaving)
+                            .disabled(store.isLoading || store.isSaving)
+                            .accessibilityIdentifier("coach-model-recheck")
                     }
                 }
-                .padding(Theme.Spacing.md)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
-            .background(Theme.Palette.bg1)
-            .searchable(text: $search, prompt: "Find a model")
-            .navigationTitle("Choose a model")
+            .background(Theme.Palette.canvas)
+            .modifier(SearchWhenLong(enabled: store.selection.options.count > Self.searchThreshold, text: $search))
+            .navigationTitle("Model")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: CoachModelProvider.self) { provider in
+                ProviderKeySettings(provider: provider)
+            }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                        .disabled(isSaving)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .disabled(store.isSaving)
                         .accessibilityIdentifier("coach-model-picker-close")
                 }
             }
-            .overlay {
-                if isLoading {
-                    ProgressView("Loading models…")
-                        .font(Theme.FontStyle.sans(12))
-                        .tint(Theme.Palette.accent)
-                        .padding(16)
-                        .background(
-                            Theme.Palette.bg3,
-                            in: RoundedRectangle(cornerRadius: 12)
-                        )
-                }
-            }
         }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .tint(Theme.Palette.ink)
+        .task { await store.refreshForPresentation(api: api) }
     }
 
-    private func filteredOptions(_ provider: CoachModelProvider) -> [CoachModelOption] {
+    /// What the sheet is doing, in a row of its own: always the same height,
+    /// so progress never covers a warning or shifts the rows under it.
+    private var statusRow: some View {
+        HStack(spacing: 8) {
+            if let status = Self.status(isSaving: store.isSaving, isLoading: store.isLoading,
+                                        hasLoaded: store.hasLoadedSettings) {
+                ProgressView().controlSize(.small)
+                Text(status)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+        .padding(.top, -InsetGroupMetrics.groupGap / 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("coach-model-status")
+    }
+
+    /// "Saving…", "Loading models…" or "Checking providers…"; nil when idle.
+    static func status(isSaving: Bool, isLoading: Bool, hasLoaded: Bool) -> String? {
+        if isSaving { return "Saving…" }
+        if isLoading { return hasLoaded ? "Checking providers…" : "Loading models…" }
+        return nil
+    }
+
+    /// A catalog this long gets a search field.
+    static let searchThreshold = 12
+
+    private var selection: CoachModelSelection { store.selection }
+
+    private var needsRecheck: Bool {
+        store.needsRefresh || !store.hasLoadedSettings || !selection.health(.anthropic).isWorking
+            || !selection.health(.cursor).isWorking
+            || (selection.showsChatGPTSection && !selection.health(.chatGPT).isWorking)
+    }
+
+    // MARK: Now using
+
+    private var current: some View {
+        let provider = selection.selectedOption.provider
+        let health = selection.health(provider)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Now using")
+                .typeRole(.sectionLabel)
+                .foregroundStyle(Theme.Palette.ink2)
+            Text(store.showsPlaceholder ? "Loading…" : selection.selectedOption.label)
+                .typeRole(.weekHeading)
+                .foregroundStyle(Theme.Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(CoachModelWording.detail(selection))
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+            if !store.showsPlaceholder, !health.isWorking {
+                Label(health.detail(provider), systemImage: health.symbol)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(ProviderHealthLabel.color(health))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+        }
+        .redacted(reason: store.showsPlaceholder ? .placeholder : [])
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, InsetGroupMetrics.rowInset)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("coach-model-current")
+    }
+
+    // MARK: Providers
+
+    private func options(_ provider: CoachModelProvider) -> [CoachModelOption] {
         selection.options.filter {
-            $0.provider == provider && (search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) || $0.id.localizedCaseInsensitiveContains(search))
+            $0.provider == provider && (search.isEmpty
+                || $0.label.localizedCaseInsensitiveContains(search)
+                || $0.id.localizedCaseInsensitiveContains(search))
         }
     }
 
-    @ViewBuilder
-    private func modelGroup(
-        provider: CoachModelProvider,
-        options: [CoachModelOption]
-    ) -> some View {
-        if !options.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(provider.rawValue)
-                    .font(Theme.FontStyle.sans(10, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.fg3)
-                    .padding(.horizontal, 4)
-                    .accessibilityAddTraits(.isHeader)
-
-                if provider == .chatGPT, selection.chatGPTCatalog?.status == .ready {
-                    Text("Uses your ChatGPT plan")
-                        .font(.callout)
-                        .foregroundStyle(Theme.Palette.fg2)
-                        .padding(.horizontal, 4)
-                }
-
-                VStack(spacing: 0) {
-                    ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-                        if index > 0 {
-                            Divider()
-                                .overlay(Theme.Palette.borderSubtle)
-                                .padding(.leading, 54)
-                        }
-                        modelRow(option)
-                    }
-                }
-                .background(Theme.Palette.bg3, in: RoundedRectangle(cornerRadius: 16))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .strokeBorder(Theme.Palette.borderDefault, lineWidth: 1)
-                )
+    private func providerSection(_ provider: CoachModelProvider) -> some View {
+        let health = selection.health(provider)
+        let models = options(provider)
+        return InsetGroup(title: provider.rawValue) {
+            ProviderHealthLabel(health: health, role: .sectionLabel)
+                .redacted(reason: store.hasLoadedSettings ? [] : .placeholder)
+        } content: {
+            if !health.isWorking {
+                providerNotice(provider, health: health)
+                if !models.isEmpty { InsetGroupDivider() }
+            } else if provider == .chatGPT {
+                Text(health.detail(provider))
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(InsetGroupMetrics.rowInset)
+                if !models.isEmpty { InsetGroupDivider() }
+            }
+            ForEach(Array(models.enumerated()), id: \.element.id) { index, option in
+                if index > 0 { InsetGroupDivider() }
+                modelRow(option)
+            }
+            if models.isEmpty, health.isWorking {
+                Text(search.isEmpty ? "No models listed." : "No models match “\(search)”.")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(InsetGroupMetrics.rowInset)
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("coach-provider-\(provider.rawValue.lowercased())")
+    }
+
+    /// What is wrong with a provider and, when a key fixes it, the way there.
+    private func providerNotice(_ provider: CoachModelProvider, health: CoachProviderHealth) -> some View {
+        let keyAction = provider == .chatGPT ? nil : health.keyActionLabel
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(health.detail(provider))
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if let action = keyAction {
+                NavigationLink(value: provider) {
+                    HStack(spacing: 4) {
+                        Text(action).typeRole(.link)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Theme.Palette.ink)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityIdentifier("coach-provider-fix-\(provider.rawValue.lowercased())")
+            }
+        }
+        .padding(.horizontal, InsetGroupMetrics.rowInset)
+        .padding(.top, 12)
+        .padding(.bottom, keyAction == nil ? 12 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func modelRow(_ option: CoachModelOption) -> some View {
-        HStack(spacing: 0) {
+        let selected = selection.modelPref == option.id
+        return VStack(alignment: .leading, spacing: 0) {
             Button {
-                Task { await selectModel(option) }
+                Task { await store.selectModel(option, api: api) }
             } label: {
-                HStack(spacing: 12) {
-                    providerBadge(option.provider)
-
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(option.label)
-                            .font(Theme.FontStyle.sans(14, weight: .semibold))
-                            .foregroundStyle(Theme.Palette.fg0)
-                            .lineLimit(2)
+                            .typeRole(.rowLabel)
+                            .foregroundStyle(Theme.Palette.ink)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         if let detail = option.detail, !detail.isEmpty {
                             Text(detail)
-                                .font(Theme.FontStyle.sans(11.5))
-                                .foregroundStyle(Theme.Palette.fg2)
+                                .typeRole(.rowNote)
+                                .foregroundStyle(Theme.Palette.ink2)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
                     }
-
                     Spacer(minLength: 8)
-
-                    if selection.modelPref == option.id {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Theme.Palette.ai)
-                            .accessibilityHidden(true)
-                    }
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.ink)
+                        .opacity(selected ? 1 : 0)
+                        .accessibilityHidden(true)
                 }
-                .contentShape(Rectangle())
-                .padding(.leading, 12)
+                .padding(.horizontal, InsetGroupMetrics.rowInset)
                 .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(isLoading || isSaving || !hasLoadedSettings)
+            .buttonStyle(MarginRowButtonStyle())
+            .disabled(!store.canChoose)
             .accessibilityIdentifier("coach-model-\(option.id)")
             .accessibilityLabel(option.label)
-            .accessibilityValue(
-                selection.modelPref == option.id ? "Selected" : "Not selected"
-            )
-            .accessibilityHint("Selects this model for your next Coach reply")
+            .accessibilityValue(selected ? "Selected" : "Not selected")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityHint(selected ? "" : "Uses this model for your next Coach reply")
             .contextMenu {
                 Text(option.id)
                 ShareLink(item: option.id) { Label("Share model identifier", systemImage: "square.and.arrow.up") }
             }
-
-            if option.provider == .anthropic,
-               option.id == selection.modelPref,
-               !selection.supportedEfforts.isEmpty {
-                NavigationLink {
-                    CoachEffortPicker(
-                        selection: $selection,
-                        isSaving: $isSaving,
-                        errorMessage: $errorMessage
-                    )
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.ai)
-                        .frame(width: 48, height: 62)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(isLoading || isSaving || !hasLoadedSettings)
-                .accessibilityIdentifier("coach-model-customize")
-                .accessibilityLabel("Customize \(option.label)")
-                .accessibilityValue("\(selection.effectiveEffort.label) reasoning")
-                .accessibilityHint("Shows reasoning choices")
-            } else if
-                let model = selection.cursorModel(for: option),
-                let reasoning = model.reasoningParameter,
-                reasoning.values.count > 1
-            {
-                NavigationLink {
-                    CursorReasoningPicker(
-                        selection: $selection,
-                        model: model,
-                        parameter: reasoning,
-                        isSaving: $isSaving,
-                        errorMessage: $errorMessage
-                    )
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.ai)
-                        .frame(width: 48, height: 62)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(isLoading || isSaving || !hasLoadedSettings)
-                .accessibilityIdentifier("coach-model-customize-\(model.id)")
-                .accessibilityLabel("Customize \(option.label)")
-                .accessibilityValue(
-                    selection.cursorParameters(for: model).first(where: {
-                        $0.id == reasoning.id
-                    })?.value ?? "Default"
-                )
-                .accessibilityHint("Shows reasoning choices")
+            if selected {
+                reasoning(for: option)
             }
         }
     }
 
-    private func providerBadge(_ provider: CoachModelProvider) -> some View {
-        let badge: (label: String, foreground: Color, tint: Color)
-        switch provider {
-        case .anthropic: badge = ("A", Color(hex: "#b7a8ff"), Theme.Palette.ai)
-        case .cursor: badge = ("C", Color(hex: "#ff7abf"), Color(hex: "#c2185b"))
-        case .chatGPT: badge = ("GPT", Theme.Palette.success, Theme.Palette.success)
-        }
-        return Text(badge.label)
-            .font(Theme.FontStyle.sans(13, weight: .bold))
-            .foregroundStyle(badge.foreground)
-            .frame(width: 36, height: 36)
-            .background(
-                badge.tint.opacity(0.18),
-                in: RoundedRectangle(cornerRadius: 11)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(badge.tint.opacity(0.45), lineWidth: 1)
-            )
-            .accessibilityHidden(true)
-    }
+    // MARK: Reasoning, in place under the chosen model
 
-    private var catalogState: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(
-                systemName: selection.cursorStatus == .unavailable
-                    ? "wifi.exclamationmark"
-                    : "key"
-            )
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(Theme.Palette.fg2)
-            .frame(width: 22)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(selection.cursorStatus.title)
-                    .font(Theme.FontStyle.sans(12.5, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.fg1)
-                Text(selection.cursorStatus.detail)
-                    .font(Theme.FontStyle.sans(11.5))
-                    .foregroundStyle(Theme.Palette.fg2)
-                    .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder
+    private func reasoning(for option: CoachModelOption) -> some View {
+        if option.provider == .anthropic {
+            let efforts = selection.supportedEfforts
+            if !efforts.isEmpty {
+                reasoningBlock(note: selection.effectiveEffort.detail) {
+                    ForEach(efforts) { effort in
+                        ReasoningChip(title: effort.label, selected: selection.effectiveEffort == effort,
+                                      enabled: store.canChoose) {
+                            Task { await store.selectEffort(effort, api: api) }
+                        }
+                        .accessibilityIdentifier("coach-effort-\(effort.rawValue)")
+                    }
+                }
+            }
+        } else if let model = selection.cursorModel(for: option),
+                  let parameter = model.reasoningParameter, parameter.values.count > 1 {
+            let chosen = selection.cursorParameters(for: model).first { $0.id == parameter.id }?.value
+            if let boolean = parameter.booleanValues {
+                Toggle(isOn: Binding(
+                    get: { chosen == boolean.on.value },
+                    set: { on in
+                        Task {
+                            await store.selectCursorValue(on ? boolean.on.value : boolean.off.value,
+                                                          model: model, parameter: parameter, api: api)
+                        }
+                    })
+                ) {
+                    Text("Reasoning")
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink)
+                }
+                .tint(Theme.Palette.run)
+                .disabled(!store.canChoose)
+                .padding(.horizontal, InsetGroupMetrics.rowInset)
+                .padding(.bottom, 12)
+                .accessibilityIdentifier("coach-cursor-reasoning-\(model.id)")
+            } else {
+                reasoningBlock(note: chosen.map(CursorReasoningWording.detail) ?? "Model default") {
+                    ForEach(parameter.values) { value in
+                        ReasoningChip(title: parameter.displayLabel(for: value.value), selected: chosen == value.value,
+                                      enabled: store.canChoose) {
+                            Task {
+                                await store.selectCursorValue(value.value, model: model, parameter: parameter, api: api)
+                            }
+                        }
+                        .accessibilityIdentifier("coach-cursor-effort-\(model.id)-\(value.value)")
+                    }
+                }
             }
         }
-        .padding(14)
+    }
+
+    private func reasoningBlock<Chips: View>(note: String, @ViewBuilder chips: () -> Chips) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Reasoning")
+                .typeRole(.sectionLabel)
+                .foregroundStyle(Theme.Palette.ink2)
+                .accessibilityAddTraits(.isHeader)
+            ChipFlow(spacing: 8) { chips() }
+            Text(note)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+        }
+        .padding(.horizontal, InsetGroupMetrics.rowInset)
+        .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Palette.bg2, in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
     }
 
     private func errorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(Theme.Palette.danger)
                 .accessibilityHidden(true)
             Text(message)
-                .font(Theme.FontStyle.sans(11.5))
-                .foregroundStyle(Theme.Palette.fg1)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if !hasLoadedSettings {
-                Button("Retry", action: onRetryLoad)
-                    .font(Theme.FontStyle.sans(11.5, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.ai)
-                    .disabled(isLoading)
+                .fixedSize(horizontal: false, vertical: true)
+            if !store.hasLoadedSettings {
+                Button("Retry") { Task { await store.load(api: api) } }
+                    .typeRole(.link)
+                    .disabled(store.isLoading)
             }
-            Button {
-                errorMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .accessibilityLabel("Dismiss error")
         }
-        .padding(12)
-        .background(
-            Theme.Palette.danger.opacity(0.12),
-            in: RoundedRectangle(cornerRadius: 12)
-        )
-    }
-
-    @MainActor
-    private func selectModel(_ option: CoachModelOption) async {
-        guard !isSaving else { return }
-        guard option.id != selection.modelPref else {
-            dismiss()
-            return
-        }
-        let previous = selection.modelPref
-        selection.modelPref = option.id
-        isSaving = true
-        let session = CoachModelSelectionCache.beginSave()
-        var confirmedSelection: CoachModelSelection?
-        errorMessage = nil
-        defer {
-            isSaving = false
-            CoachModelSelectionCache.endSave(session: session, selection: confirmedSelection)
-        }
-
-        do {
-            let saved = try await CoachModelSelectionService(api: api)
-                .selectModel(option.id)
-            selection.modelPref = saved.modelPref
-            selection.effort = saved.coachEffort
-            selection.cursorModelParams = saved.cursorModelParams
-            confirmedSelection = selection
-            dismiss()
-        } catch is CancellationError {
-            selection.modelPref = previous
-        } catch {
-            selection.modelPref = previous
-            errorMessage = "Couldn’t switch models. Please try again."
-        }
+        .padding(InsetGroupMetrics.rowInset)
+        .background(Theme.Palette.ground, in: RoundedRectangle(cornerRadius: InsetGroup<EmptyView, EmptyView>.cornerRadius))
     }
 }
 
-private struct CoachEffortPicker: View {
-    @Environment(\.api) private var api
-
-    @Binding var selection: CoachModelSelection
-    @Binding var isSaving: Bool
-    @Binding var errorMessage: String?
+/// One reasoning level: ink when chosen, outlined otherwise.
+private struct ReasoningChip: View {
+    let title: String
+    let selected: Bool
+    let enabled: Bool
+    let action: () -> Void
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let errorMessage {
-                    effortErrorBanner(errorMessage)
-                        .padding(.bottom, 12)
+        Button(action: action) {
+            Text(title)
+                .typeRole(.chartLabel)
+                .foregroundStyle(selected ? Theme.Palette.buttonInk : Theme.Palette.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 36)
+                .background {
+                    Capsule().fill(selected ? Theme.Palette.button : Theme.Palette.canvas)
                 }
-
-                ForEach(selection.supportedEfforts) { effort in
-                    Button {
-                        Task { await selectEffort(effort) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(effort.label)
-                                    .font(Theme.FontStyle.sans(14, weight: .semibold))
-                                    .foregroundStyle(Theme.Palette.fg0)
-                                Text(effort.detail)
-                                    .font(Theme.FontStyle.sans(11.5))
-                                    .foregroundStyle(Theme.Palette.fg2)
-                            }
-                            Spacer()
-                            if selection.effectiveEffort == effort {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Theme.Palette.ai)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 62)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSaving)
-                    .accessibilityIdentifier("coach-effort-\(effort.rawValue)")
-                    .accessibilityLabel(effort.label)
-                    .accessibilityValue(
-                        selection.effectiveEffort == effort ? "Selected" : effort.detail
-                    )
-
-                    if effort != selection.supportedEfforts.last {
-                        Divider()
-                            .overlay(Theme.Palette.borderSubtle)
-                            .padding(.leading, 16)
-                    }
+                .overlay {
+                    if !selected { Capsule().strokeBorder(Theme.Palette.ink3, lineWidth: 1) }
                 }
-            }
-            .background(Theme.Palette.bg3, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(Theme.Palette.borderDefault, lineWidth: 1)
-            )
-            .padding(Theme.Spacing.md)
+                // A 44 pt target around the 36 pt chip.
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .padding(.vertical, -4)
         }
-        .background(Theme.Palette.bg1)
-        .navigationTitle("Reasoning")
-        .navigationBarTitleDisplayMode(.inline)
-        .overlay(alignment: .bottom) {
-            if isSaving {
-                ProgressView("Saving…")
-                    .font(Theme.FontStyle.sans(11.5))
-                    .tint(Theme.Palette.accent)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Theme.Palette.bg3, in: Capsule())
-                    .padding(.bottom, 16)
-            }
-        }
-    }
-
-    private func effortErrorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Theme.Palette.danger)
-                .accessibilityHidden(true)
-            Text(message)
-                .font(Theme.FontStyle.sans(11.5))
-                .foregroundStyle(Theme.Palette.fg1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                errorMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .accessibilityLabel("Dismiss error")
-        }
-        .padding(12)
-        .background(
-            Theme.Palette.danger.opacity(0.12),
-            in: RoundedRectangle(cornerRadius: 12)
-        )
-    }
-
-    @MainActor
-    private func selectEffort(_ effort: CoachEffort) async {
-        guard selection.supportedEfforts.contains(effort), effort != selection.effort, !isSaving else { return }
-        let previous = selection.effort
-        selection.effort = effort
-        isSaving = true
-        let session = CoachModelSelectionCache.beginSave()
-        var confirmedSelection: CoachModelSelection?
-        errorMessage = nil
-        defer {
-            isSaving = false
-            CoachModelSelectionCache.endSave(session: session, selection: confirmedSelection)
-        }
-
-        do {
-            let saved = try await CoachModelSelectionService(api: api)
-                .selectEffort(effort)
-            selection.modelPref = saved.modelPref
-            selection.effort = saved.coachEffort
-            selection.cursorModelParams = saved.cursorModelParams
-            confirmedSelection = selection
-        } catch is CancellationError {
-            selection.effort = previous
-        } catch {
-            selection.effort = previous
-            errorMessage = "Couldn’t change reasoning. Please try again."
-        }
+        .buttonStyle(MarginRowButtonStyle())
+        .disabled(!enabled)
+        .accessibilityLabel(title)
+        .accessibilityValue(selected ? "Selected" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-private struct CursorReasoningPicker: View {
-    @Environment(\.api) private var api
+/// Lays chips in rows, wrapping to the next row when the width runs out.
+struct ChipFlow: Layout {
+    var spacing: CGFloat = 8
 
-    @Binding var selection: CoachModelSelection
-    let model: CursorCoachModel
-    let parameter: CursorModelParameterDefinition
-    @Binding var isSaving: Bool
-    @Binding var errorMessage: String?
-
-    private var selectedValue: String? {
-        selection.cursorParameters(for: model).first(where: {
-            $0.id == parameter.id
-        })?.value
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = Self.rows(sizes: subviews.map { $0.sizeThatFits(.unspecified) },
+                             width: proposal.width ?? .infinity, spacing: spacing)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
     }
 
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let errorMessage {
-                    cursorErrorBanner(errorMessage)
-                        .padding(.bottom, 12)
-                }
-
-                if let booleanValues = parameter.booleanValues {
-                    let isOn = selectedValue == booleanValues.on.value
-                    Toggle(
-                        isOn: Binding(
-                            get: { isOn },
-                            set: { enabled in
-                                Task {
-                                    await selectValue(
-                                        enabled
-                                            ? booleanValues.on.value
-                                            : booleanValues.off.value
-                                    )
-                                }
-                            }
-                        )
-                    ) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Reasoning")
-                                .font(Theme.FontStyle.sans(14, weight: .semibold))
-                                .foregroundStyle(Theme.Palette.fg0)
-                            Text(isOn ? "Enabled for the next reply" : "No extended reasoning")
-                                .font(Theme.FontStyle.sans(11.5))
-                                .foregroundStyle(Theme.Palette.fg2)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .tint(Theme.Palette.accent)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 62)
-                    .disabled(isSaving)
-                    .accessibilityIdentifier("coach-cursor-reasoning-\(model.id)")
-                    .accessibilityValue(isOn ? "On" : "Off")
-                } else {
-                    ForEach(parameter.values) { value in
-                        Button {
-                            Task { await selectValue(value.value) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(parameter.displayLabel(for: value.value))
-                                        .font(Theme.FontStyle.sans(14, weight: .semibold))
-                                        .foregroundStyle(Theme.Palette.fg0)
-                                    Text(detail(for: value.value))
-                                        .font(Theme.FontStyle.sans(11.5))
-                                        .foregroundStyle(Theme.Palette.fg2)
-                                }
-                                Spacer()
-                                if selectedValue == value.value {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Theme.Palette.ai)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 62)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isSaving)
-                        .accessibilityIdentifier(
-                            "coach-cursor-effort-\(model.id)-\(value.value)"
-                        )
-                        .accessibilityLabel(parameter.displayLabel(for: value.value))
-                        .accessibilityValue(
-                            selectedValue == value.value
-                                ? "Selected"
-                                : detail(for: value.value)
-                        )
-
-                        if value.id != parameter.values.last?.id {
-                            Divider()
-                                .overlay(Theme.Palette.borderSubtle)
-                                .padding(.leading, 16)
-                        }
-                    }
-                }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var y = bounds.minY
+        for row in Self.rows(sizes: sizes, width: bounds.width, spacing: spacing) {
+            var x = bounds.minX
+            for index in row.indices {
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sizes[index]))
+                x += sizes[index].width + spacing
             }
-            .background(Theme.Palette.bg3, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(Theme.Palette.borderDefault, lineWidth: 1)
-            )
-            .padding(Theme.Spacing.md)
-        }
-        .background(Theme.Palette.bg1)
-        .navigationTitle("Reasoning")
-        .navigationBarTitleDisplayMode(.inline)
-        .overlay(alignment: .bottom) {
-            if isSaving {
-                ProgressView("Saving…")
-                    .font(Theme.FontStyle.sans(11.5))
-                    .tint(Theme.Palette.accent)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Theme.Palette.bg3, in: Capsule())
-                    .padding(.bottom, 16)
-            }
+            y += row.height + spacing
         }
     }
 
-    private func detail(for value: String) -> String {
-        switch value {
-        case "none", "false": return "No extended reasoning"
+    struct Row: Equatable {
+        var indices: [Int]
+        var width: CGFloat
+        var height: CGFloat
+    }
+
+    /// Greedy rows: each item goes on the current row unless it would pass `width`.
+    static func rows(sizes: [CGSize], width: CGFloat, spacing: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row(indices: [], width: 0, height: 0)
+        for (index, size) in sizes.enumerated() {
+            let next = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            if !current.indices.isEmpty, next > width {
+                rows.append(current)
+                current = Row(indices: [index], width: size.width, height: size.height)
+            } else {
+                current.indices.append(index)
+                current.width = next
+                current.height = max(current.height, size.height)
+            }
+        }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
+    }
+}
+
+/// What a Cursor reasoning value means, in a few words.
+enum CursorReasoningWording {
+    static func detail(_ value: String) -> String {
+        switch value.lowercased() {
+        case "none", "false", "off": return "No extended reasoning"
         case "low": return "Fastest"
         case "medium": return "Balanced"
         case "high": return "Thorough"
+        case "true", "on": return "Reasons before answering"
         default: return "Deepest"
         }
     }
+}
 
-    private func cursorErrorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Theme.Palette.danger)
-                .accessibilityHidden(true)
-            Text(message)
-                .font(Theme.FontStyle.sans(11.5))
-                .foregroundStyle(Theme.Palette.fg1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                errorMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .accessibilityLabel("Dismiss error")
-        }
-        .padding(12)
-        .background(
-            Theme.Palette.danger.opacity(0.12),
-            in: RoundedRectangle(cornerRadius: 12)
-        )
-    }
+private struct SearchWhenLong: ViewModifier {
+    let enabled: Bool
+    @Binding var text: String
 
-    @MainActor
-    private func selectValue(_ value: String) async {
-        guard value != selectedValue, !isSaving else { return }
-        let previous = selection.cursorModelParams
-        let next = selection.cursorParameters(for: model)
-            .filter { $0.id != parameter.id }
-            + [CursorModelParameterSelection(id: parameter.id, value: value)]
-        selection.cursorModelParams[model.id] = next
-        isSaving = true
-        let session = CoachModelSelectionCache.beginSave()
-        var confirmedSelection: CoachModelSelection?
-        errorMessage = nil
-        defer {
-            isSaving = false
-            CoachModelSelectionCache.endSave(session: session, selection: confirmedSelection)
-        }
-
-        do {
-            let saved = try await CoachModelSelectionService(api: api)
-                .selectCursorParameters(modelID: model.id, params: next)
-            selection.modelPref = saved.modelPref
-            selection.effort = saved.coachEffort
-            selection.cursorModelParams = saved.cursorModelParams
-            confirmedSelection = selection
-        } catch is CancellationError {
-            selection.cursorModelParams = previous
-        } catch {
-            selection.cursorModelParams = previous
-            errorMessage = "Couldn’t change reasoning. Please try again."
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $text, prompt: "Find a model")
+        } else {
+            content
         }
     }
 }
 
 #Preview {
-    @Previewable @State var model = CoachChatModel(confirmed: .fallback)
-    @Previewable @State var isPresented = false
+    @Previewable @State var store = CoachModelStore()
+    @Previewable @State var presenting = false
     ZStack {
-        Theme.Palette.bg0.ignoresSafeArea()
-        CoachModelPicker(disabled: false, model: $model, isPresented: $isPresented)
+        Theme.Palette.canvas.ignoresSafeArea()
+        CoachModelPicker(disabled: false, store: store, presenting: $presenting)
     }
-    .preferredColorScheme(.dark)
 }

@@ -37,35 +37,55 @@ function needsRefresh(grant: ChatGptGrant): boolean {
   return grant.expiresAt <= Date.now() + 60_000;
 }
 
+const RECOVERY_BACKOFF_MS = 60_000;
+
 export async function getChatGptAccessToken(userId: number, rejectedAccessToken?: string): Promise<string> {
   try {
     const path = configuredPath();
     const owner = path && ownerForUser(userId);
     if (!path || !owner) throw new ChatGptAuthError("not_configured");
-    const { grant } = account(path, owner);
+    const { grant, grantRejected } = account(path, owner);
     if (!grant || !hasPlanScope(grant.scopes)) throw new ChatGptAuthError("reauthorization_required");
-    if (!needsRefresh(grant) && grant.accessToken !== rejectedAccessToken) return grant.accessToken;
+    if (!grantRejected && !needsRefresh(grant) && grant.accessToken !== rejectedAccessToken) return grant.accessToken;
 
     const accessToken = await withCredentialLock(path, async (target) => {
       if (ownerForUser(userId) !== owner) throw new ChatGptAuthError("not_configured");
-      const credentials = account(target, owner);
+      let credentials = account(target, owner);
       if (!credentials.grant || !hasPlanScope(credentials.grant.scopes)) {
         throw new ChatGptAuthError("reauthorization_required");
       }
       // A concurrent refresh or Mac import may already have replaced the
       // bearer which got the 401. Refresh only the grant still on disk.
-      if (!needsRefresh(credentials.grant) && credentials.grant.accessToken !== rejectedAccessToken) {
+      const currentGrant = credentials.grant;
+      const recovering = credentials.grantRejected || currentGrant.accessToken === rejectedAccessToken;
+      if (!recovering && !needsRefresh(currentGrant)) {
         return credentials.grant.accessToken;
+      }
+      if (recovering) {
+        const now = Date.now();
+        const retryAllowed = credentials.recoveryAttemptedAt === undefined ||
+          now - credentials.recoveryAttemptedAt >= RECOVERY_BACKOFF_MS;
+        if (retryAllowed || !credentials.grantRejected) {
+          credentials = {
+            ...credentials,
+            grantRejected: true,
+            recoveryAttemptedAt: retryAllowed ? now : credentials.recoveryAttemptedAt,
+          };
+          writeProtectedJson(target, credentials);
+        }
+        // A fresh replacement can also get a 401 during an OpenAI outage.
+        // Keep the grant and back off across requests and server processes.
+        if (!retryAllowed) throw new ChatGptAuthError("unavailable");
       }
       let replacement: ChatGptGrant;
       try {
-        replacement = await refreshChatGptGrant(credentials.registration, credentials.grant);
+        replacement = await refreshChatGptGrant(credentials.registration, currentGrant);
       } catch (error) {
         if (!(error instanceof ChatGptOAuthError) || error.reason !== "invalid_grant") throw error;
         writeProtectedJson(target, { ...credentials, grant: null });
         throw new ChatGptAuthError("reauthorization_required");
       }
-      writeProtectedJson(target, { ...credentials, grant: replacement });
+      writeProtectedJson(target, { ...credentials, grant: replacement, grantRejected: undefined });
       if (!hasPlanScope(replacement.scopes)) throw new ChatGptAuthError("reauthorization_required");
       return replacement.accessToken;
     });

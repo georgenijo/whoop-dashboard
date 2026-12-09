@@ -19,7 +19,11 @@ const authorizationSchema = z.strictObject({
   authorizedAt: z.number().int().positive(),
 });
 export const localAuthorizationSchema = authorizationSchema.extend({ hostId });
-export const serverCredentialsSchema = authorizationSchema.extend({ ownerAppleSub: z.string().min(1) });
+export const serverCredentialsSchema = authorizationSchema.extend({
+  ownerAppleSub: z.string().min(1),
+  grantRejected: z.literal(true).optional(),
+  recoveryAttemptedAt: z.number().int().positive().optional(),
+});
 
 export class ProtectedFileError extends Error {
   constructor() {

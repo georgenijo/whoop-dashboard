@@ -68,26 +68,24 @@ final class ChatSendContractTests: XCTestCase {
     }
 
     @MainActor
-    func testConfirmationBelongsToTheVisiblePickerAndRequiresRefreshAfterConflict() {
+    func testConfirmationBelongsToTheVisiblePickerAndRequiresRefreshAfterConflict() async {
         let previousCache = CoachModelSelectionCache.latest
         defer { CoachModelSelectionCache.latest = previousCache }
-        var firstChat = CoachChatModel(confirmed: .fallback)
-        var secondChat = CoachChatModel(confirmed: nil)
+        let api = makeAPI("settings")
+        let firstChat = CoachModelStore(cache: .fallback)
+        let secondChat = CoachModelStore(cache: nil)
         XCTAssertNil(secondChat.confirmedOption)
 
-        var chatGPT = CoachModelSelection.fallback
-        chatGPT.modelPref = Self.chatGPT
-        secondChat.applyLoadedSettings(chatGPT)
-        CoachModelSelectionCache.latest = chatGPT
+        await secondChat.load(api: api)
+        XCTAssertEqual(CoachModelSelectionCache.latest?.modelPref, Self.chatGPT)
         XCTAssertEqual(firstChat.confirmedOption?.id, Self.claude)
+        XCTAssertEqual(secondChat.confirmedOption, secondChat.selection.selectedOption)
         XCTAssertEqual(secondChat.confirmedOption?.id, Self.chatGPT)
 
-        firstChat.isSaving = true
+        firstChat.requireRefresh()
         XCTAssertNil(firstChat.confirmedOption)
-        firstChat.isSaving = false
-        firstChat.needsRefresh = true
-        XCTAssertNil(firstChat.confirmedOption)
-        firstChat.applyLoadedSettings(chatGPT)
+        XCTAssertFalse(firstChat.canChoose)
+        await firstChat.refreshForPresentation(api: api)
         XCTAssertEqual(firstChat.confirmedOption?.id, Self.chatGPT)
     }
 
@@ -115,10 +113,14 @@ final class ChatSendContractTests: XCTestCase {
     }
 
     private func makeService(_ mode: String) -> ChatService {
+        ChatService(api: makeAPI(mode))
+    }
+
+    private func makeAPI(_ mode: String) -> APIClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ChatSendContractProtocol.self]
-        return ChatService(api: APIClient(baseURL: URL(string: "https://\(mode).coach.test")!,
-                                          session: URLSession(configuration: configuration)))
+        return APIClient(baseURL: URL(string: "https://\(mode).coach.test")!,
+                         session: URLSession(configuration: configuration))
     }
 }
 
@@ -127,6 +129,17 @@ private final class ChatSendContractProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        if request.url?.host == "settings.coach.test", request.httpMethod == "GET" {
+            switch request.url?.path {
+            case "/api/settings":
+                return respond(status: 200, body: #"{"model_pref":"chatgpt:chosen-model","coach_effort":"high","cursor_available":false}"#)
+            case "/api/me/chatgpt-models":
+                return respond(status: 200, body: #"{"status":"ready","models":[{"id":"chosen-model","display_name":"Chosen Model"}]}"#)
+            case "/api/me/anthropic-models", "/api/me/cursor-models":
+                return respond(status: 200, body: #"{"status":"not_configured","models":[]}"#)
+            default: return rejectRequest()
+            }
+        }
         guard let url = request.url, url.path == "/api/chat", url.query == "stream=true", request.httpMethod == "POST",
               let mode = url.host?.split(separator: ".").first, let body = requestBody
         else { return rejectRequest() }
@@ -193,7 +206,7 @@ private final class ChatSendContractProtocol: URLProtocol {
     }
 
     private func respond(status: Int, body: String) {
-        let contentType = status == 200 ? "text/event-stream" : "application/json"
+        let contentType = status == 200 && request.httpMethod == "POST" ? "text/event-stream" : "application/json"
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": contentType])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

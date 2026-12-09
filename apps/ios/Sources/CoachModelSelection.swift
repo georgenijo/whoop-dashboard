@@ -113,6 +113,27 @@ enum CursorModelCatalogStatus: String, Decodable {
 struct CursorModelCatalogPayload: Decodable {
     let status: CursorModelCatalogStatus
     let models: [CursorCoachModel]
+    /// Why the latest Cursor turn failed, when the user has to act on it.
+    var recentFailure: ProviderTurnFailure? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case status, models
+        case recentFailure = "recent_failure"
+    }
+}
+
+/// `recent_failure` on the model catalogs: the latest turn on a provider
+/// failed for a reason the user must fix. The next successful turn clears it.
+struct ProviderTurnFailure: Decodable, Equatable {
+    enum Reason: String, Decodable {
+        /// Plan or credits out of usage.
+        case quota
+        /// The provider rejected the key mid-conversation.
+        case invalidKey = "invalid_key"
+    }
+
+    let reason: Reason
+    let at: String
 }
 
 enum ChatGPTModelCatalogStatus: String, Decodable {
@@ -124,8 +145,8 @@ enum ChatGPTModelCatalogStatus: String, Decodable {
     var notice: String? {
         switch self {
         case .ready, .notConfigured: return nil
-        case .reauthorizationRequired: return "Reconnect ChatGPT on your Mac to use your plan in Coach."
-        case .unavailable: return "ChatGPT models are temporarily unavailable."
+        case .reauthorizationRequired: return CoachProviderHealth.reauthorizationRequired.detail(.chatGPT)
+        case .unavailable: return CoachProviderHealth.unavailable.detail(.chatGPT)
         }
     }
 }
@@ -277,7 +298,38 @@ struct CoachModelSelection: Equatable {
     var cursorModelParams: [String: [CursorModelParameterSelection]] = [:]
     var anthropicStatus: CursorModelCatalogStatus = .unavailable
     var anthropicModels: [AnthropicCoachModel] = []
+    var anthropicFailure: ProviderTurnFailure? = nil
+    var cursorFailure: ProviderTurnFailure? = nil
     var chatGPTCatalog: ChatGPTModelCatalogPayload?
+
+    var showsChatGPTSection: Bool {
+        if modelPref.hasPrefix(CoachModelProvider.chatGPT.preferencePrefix) { return true }
+        guard let status = chatGPTCatalog?.status else { return false }
+        return status != .notConfigured
+    }
+
+    /// Whether `provider` can answer right now, and if not, why.
+    func health(_ provider: CoachModelProvider) -> CoachProviderHealth {
+        switch provider {
+        case .anthropic: return CoachProviderHealth(catalog: anthropicStatus, failure: anthropicFailure)
+        case .cursor: return CoachProviderHealth(catalog: cursorStatus, failure: cursorFailure)
+        case .chatGPT:
+            switch chatGPTCatalog?.status {
+            case .ready: return .ready
+            case .notConfigured: return .notConfigured
+            case .reauthorizationRequired: return .reauthorizationRequired
+            case .unavailable, nil: return .unavailable
+            }
+        }
+    }
+
+    /// The selected model's reasoning, as the picker and Settings say it
+    /// ("High"), or nil when the model has no choice.
+    var reasoningLabel: String? {
+        selectedOption.provider == .anthropic
+            ? (supportedEfforts.isEmpty ? nil : effectiveEffort.label)
+            : selectedCursorReasoningLabel
+    }
 
     static let fallback = CoachModelSelection(
         modelPref: CoachModelOption.claude.id,
@@ -416,31 +468,6 @@ enum CoachModelSelectionCache {
     }
 }
 
-/// The selection displayed by one conversation and used when it captures a send.
-struct CoachChatModel {
-    var selection: CoachModelSelection
-    var isSaving = false
-    private(set) var hasLoadedSettings: Bool
-    var needsRefresh = false
-
-    init(confirmed: CoachModelSelection?) {
-        selection = confirmed ?? .fallback
-        hasLoadedSettings = confirmed != nil
-    }
-
-    var confirmedOption: CoachModelOption? {
-        guard hasLoadedSettings, !isSaving, !needsRefresh else { return nil }
-        let option = selection.selectedOption
-        return option.id == selection.modelPref ? option : nil
-    }
-
-    mutating func applyLoadedSettings(_ loaded: CoachModelSelection) {
-        selection = loaded
-        hasLoadedSettings = true
-        needsRefresh = false
-    }
-}
-
 struct CoachModelSelectionService {
     let api: APIClient
 
@@ -459,6 +486,8 @@ struct CoachModelSelectionService {
             cursorModelParams: loadedSettings.cursorModelParams,
             anthropicStatus: loadedAnthropic.status,
             anthropicModels: loadedAnthropic.models,
+            anthropicFailure: loadedAnthropic.recentFailure,
+            cursorFailure: loadedCatalog.recentFailure,
             chatGPTCatalog: loadedChatGPT
         )
     }
@@ -552,6 +581,12 @@ private struct CursorModelParamsUpdate: Encodable {
 struct AnthropicModelCatalogPayload: Decodable {
     let status: CursorModelCatalogStatus
     let models: [AnthropicCoachModel]
+    var recentFailure: ProviderTurnFailure? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case status, models
+        case recentFailure = "recent_failure"
+    }
 }
 
 struct AnthropicCoachModel: Decodable, Identifiable, Equatable {
@@ -563,5 +598,89 @@ struct AnthropicCoachModel: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, thinking, efforts
         case displayName = "display_name"
+    }
+}
+
+/// Whether a provider can answer right now, from its model catalog and the
+/// latest turn that used it. Settings and the model picker both say it.
+enum CoachProviderHealth: Equatable {
+    case ready
+    /// The plan or credits ran out on the latest turn.
+    case outOfUsage
+    /// The provider rejected the key (catalog check or the latest turn).
+    case keyRejected
+    case reauthorizationRequired
+    case notConfigured
+    /// The catalog couldn't be reached; the key may still be fine.
+    case unavailable
+
+    init(catalog: CursorModelCatalogStatus, failure: ProviderTurnFailure?) {
+        switch (catalog, failure?.reason) {
+        case (.invalidKey, _), (.ready, .invalidKey?): self = .keyRejected
+        case (.notConfigured, _): self = .notConfigured
+        // Usage is known only from a turn; the catalog still lists models.
+        case (_, .quota?): self = .outOfUsage
+        case (.unavailable, _): self = .unavailable
+        case (.ready, _): self = .ready
+        }
+    }
+
+    var isWorking: Bool { self == .ready }
+
+    /// Two or three words for a trailing value: "Working", "Key rejected".
+    var title: String {
+        switch self {
+        case .ready: return "Working"
+        case .outOfUsage: return "Out of usage"
+        case .keyRejected: return "Key rejected"
+        case .reauthorizationRequired: return "Reconnect"
+        case .notConfigured: return "Not set up"
+        case .unavailable: return "Can’t reach"
+        }
+    }
+
+    /// One sentence on what it means and what fixes it.
+    func detail(_ provider: CoachModelProvider) -> String {
+        let name = provider.rawValue
+        switch self {
+        case .ready:
+            return provider == .chatGPT ? "Uses your ChatGPT plan" : "\(name) models are available."
+        case .outOfUsage:
+            return provider == .cursor
+                ? "Your Cursor plan is out of usage. Pick another model, or add a key with usage left."
+                : "Anthropic credits ran out. Top up the account, or add another key."
+        case .keyRejected:
+            return "\(name) rejected the key. Update it to use \(name) models."
+        case .reauthorizationRequired:
+            return "Reconnect \(name) on your Mac to use your plan in Coach."
+        case .notConfigured:
+            return provider == .chatGPT
+                ? "Connect ChatGPT on your Mac to use your plan in Coach."
+                : "Add a \(name) API key to use its models."
+        case .unavailable:
+            return provider == .chatGPT
+                ? "ChatGPT models are temporarily unavailable."
+                : "Couldn’t reach \(name) to list models. Your key may still work."
+        }
+    }
+
+    /// Whether the fix is in the provider's key page.
+    var keyActionLabel: String? {
+        switch self {
+        case .keyRejected: return "Update key"
+        case .notConfigured: return "Add key"
+        case .outOfUsage: return "Change key"
+        case .ready, .unavailable, .reauthorizationRequired: return nil
+        }
+    }
+
+    /// SF Symbol for the state.
+    var symbol: String {
+        switch self {
+        case .ready: return "checkmark.circle.fill"
+        case .outOfUsage, .keyRejected, .reauthorizationRequired: return "exclamationmark.triangle.fill"
+        case .notConfigured: return "key"
+        case .unavailable: return "wifi.exclamationmark"
+        }
     }
 }

@@ -384,3 +384,59 @@ describe("route_logs — tenant scoping (issue #499)", () => {
     chatDb?.close();
   });
 });
+
+describe("latestProviderTurnFailure", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  function turn(
+    logs: LogsModule,
+    userId: number,
+    startedAt: string,
+    provider: "anthropic" | "cursor",
+    status: "ok" | "error",
+    errorClass?: string,
+  ) {
+    logs.addChatLog({
+      user_id: userId,
+      started_at: startedAt,
+      prompt_preview: "prompt",
+      duration_ms: 10,
+      status,
+      response_length: 0,
+      error_message: status === "error" ? "failed" : null,
+      days_context: null,
+      type: "api",
+      source: "ios",
+      details: JSON.stringify({ provider, ...(errorClass ? { error_class: errorClass } : {}) }),
+      thread_id: null,
+    });
+  }
+
+  it("reports the latest turn's actionable failure per provider and user", async () => {
+    const logs = await bootstrap();
+    turn(logs, 1, "2026-12-09T10:00:00Z", "cursor", "error", "quota");
+    turn(logs, 1, "2026-12-09T10:01:00Z", "anthropic", "error", "invalid_key");
+    turn(logs, 2, "2026-12-09T10:02:00Z", "cursor", "ok");
+
+    expect(logs.latestProviderTurnFailure(1, "cursor")).toEqual({ reason: "quota", at: "2026-12-09T10:00:00Z" });
+    expect(logs.latestProviderTurnFailure(1, "anthropic")).toEqual({
+      reason: "invalid_key",
+      at: "2026-12-09T10:01:00Z",
+    });
+    // Another account's turns never leak in either direction.
+    expect(logs.latestProviderTurnFailure(2, "cursor")).toBeNull();
+    expect(logs.latestProviderTurnFailure(2, "anthropic")).toBeNull();
+  });
+
+  it("clears once a later turn succeeds and ignores transient failures", async () => {
+    const logs = await bootstrap();
+    turn(logs, 1, "2026-12-09T10:00:00Z", "cursor", "error", "quota");
+    turn(logs, 1, "2026-12-09T10:05:00Z", "cursor", "ok");
+    expect(logs.latestProviderTurnFailure(1, "cursor")).toBeNull();
+
+    turn(logs, 1, "2026-12-09T10:06:00Z", "anthropic", "error", "timeout");
+    expect(logs.latestProviderTurnFailure(1, "anthropic")).toBeNull();
+  });
+});

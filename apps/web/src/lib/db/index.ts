@@ -148,11 +148,12 @@ export {
   getChatAttachmentForUser,
 } from "./coach";
 
-export type { ChatLog, ChatThreadInfo, SyncLog, RouteLog } from "./logs";
+export type { ChatLog, ChatThreadInfo, ProviderTurnFailure, SyncLog, RouteLog } from "./logs";
 export {
   addChatLog,
   getChatLogs,
   getChatThreadInfo,
+  latestProviderTurnFailure,
   clearChatLogs,
   addSyncLog,
   getSyncLogs,

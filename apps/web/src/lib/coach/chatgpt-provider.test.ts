@@ -133,7 +133,7 @@ describe("Coach using a ChatGPT plan", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("only returns visible models and checks authorization before using a cached catalog", async () => {
+  it("only returns visible models after checking account authorization", async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ models: [
       { slug: "example", display_name: "Example", visibility: "list" },
       { slug: "hidden", display_name: "Hidden", visibility: "hide" },
@@ -145,7 +145,7 @@ describe("Coach using a ChatGPT plan", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("renews a rejected bearer, uses the replacement, and invalidates its old catalog", async () => {
+  it("renews a rejected bearer, uses the replacement, and reads that grant's catalog", async () => {
     let accessToken = "initial-grant";
     fakes.credential.mockImplementation(async (_userId, rejected) => {
       if (rejected === accessToken) accessToken = "replacement-grant";
@@ -163,5 +163,25 @@ describe("Coach using a ChatGPT plan", () => {
     expect(fetch.mock.calls[2][1].headers.Authorization).toBe("Bearer replacement-grant");
     expect(await listChatGptModels(14)).toEqual([{ id: "second", display_name: "Second" }]);
     expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("never caches a catalog response that raced a rejected bearer", async () => {
+    let finishCatalog!: (response: Response) => void;
+    const fetch = vi.fn()
+      .mockReturnValueOnce(new Promise((resolve) => { finishCatalog = resolve; }))
+      .mockResolvedValueOnce(Response.json({ detail: "Rejected bearer" }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ models: [] }));
+    vi.stubGlobal("fetch", fetch);
+    fakes.credential.mockImplementation(async (_userId, rejected) => {
+      if (rejected) throw new Error("Temporary refresh failure");
+      return "racing-grant";
+    });
+    const catalog = listChatGptModels(14);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await expect(streamChatGptResponse(14, {}, vi.fn())).rejects.toMatchObject({ reason: "unavailable" });
+    finishCatalog(Response.json({ models: [{ slug: "old-model", display_name: "Old", visibility: "list" }] }));
+    await expect(catalog).resolves.toHaveLength(1);
+    expect(await listChatGptModels(14)).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 });

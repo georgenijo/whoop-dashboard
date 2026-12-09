@@ -201,6 +201,12 @@ enum ScaleFixtures {
             records["longest_run"] = ["workout_id": longest.id, "date": longest.date, "distance_m": distance,
                                       "previous_best_m": distance * 0.93]
         }
+        // The biggest week of the window, as a real account has one: it puts
+        // the "Best week" label over the ground, at the ridge's highest point.
+        if let best = distances.max(by: { ($0["distance_m"] as? Double ?? 0) < ($1["distance_m"] as? Double ?? 0) }),
+           let meters = best["distance_m"] as? Double, meters > 0 {
+            records["biggest_run_week"] = ["start": best["start"] ?? "", "distance_m": meters]
+        }
         let body: [String: Any] = [
             "today": today, "weeks": weeks, "run_distance_by_week": distances, "records": records,
             "year": [

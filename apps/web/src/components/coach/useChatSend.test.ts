@@ -592,6 +592,39 @@ describe("useChatSend image attachments", () => {
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:preview-1");
   });
 
+  it("keeps a rejected photo with its original prompt when a second draft already exists", async () => {
+    const first = deferred<Response>();
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(streamResponse([sse("done", { reply: "Second reply" })]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example");
+    const photo = new File(["jpeg"], "meal.jpg", { type: "image/jpeg" });
+    act(() => result.current.addImages([photo]));
+    await waitFor(() => expect(result.current.pendingImages).toHaveLength(1));
+
+    let sending = Promise.resolve();
+    act(() => { sending = result.current.send("What is in this photo?"); });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    act(() => result.current.setInput("My next question"));
+    await act(async () => {
+      first.resolve(Response.json({ error: "Coach model changed", reason: "model_changed" }, { status: 409 }));
+      await sending;
+    });
+
+    expect((fetchMock.mock.calls[0]?.[1]?.body as FormData).getAll("images")).toEqual([photo]);
+    expect(result.current.input).toBe("My next question");
+    expect(result.current.pendingImages).toEqual([]);
+    expect(result.current.savedDraftCount).toBe(1);
+    await act(async () => { await result.current.send(result.current.input); });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).messages)
+      .toEqual([{ role: "user", content: "My next question" }]);
+    act(() => result.current.restoreSavedDraft());
+    expect(result.current.input).toBe("What is in this photo?");
+    expect(result.current.pendingImages.map((image) => image.file)).toEqual([photo]);
+    expect(result.current.savedDraftCount).toBe(0);
+  });
+
   it("restores the exact text and selected files after a provider stream failure", async () => {
     vi.stubGlobal(
       "fetch",
@@ -786,7 +819,8 @@ describe("useChatSend stop and retry", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example", modelChanged);
     await act(async () => { await result.current.send("How did I sleep?"); });
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({ model_pref: "chatgpt:gpt-example" });
+    const payload = fetchMock.mock.calls[0]?.[1]?.body;
+    expect(JSON.parse(String(payload))).toMatchObject({ model_pref: "chatgpt:gpt-example" });
     expect(modelChanged).toHaveBeenCalledExactlyOnceWith("anthropic:claude-example");
     expect(result.current.input).toBe("How did I sleep?");
     expect(result.current.messages.at(-1)?.error).toMatchObject({ errorClass: "model_changed", retryable: false });

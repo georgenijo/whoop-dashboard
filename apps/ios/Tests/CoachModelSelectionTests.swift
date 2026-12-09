@@ -94,24 +94,31 @@ final class CoachModelSelectionTests: XCTestCase {
         XCTAssertEqual(selection.selectedOption.provider, .cursor)
     }
 
+    @MainActor
     func testChatGPTCatalogUsesServerModelNamesAndSavesNamespacedPreference() async throws {
+        let previousCache = CoachModelSelectionCache.latest
+        defer { CoachModelSelectionCache.latest = previousCache }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [CoachCatalogURLProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        let service = CoachModelSelectionService(api: APIClient(
-            baseURL: URL(string: "https://coach-test.invalid")!, session: session
-        ))
+        let api = APIClient(baseURL: URL(string: "https://coach-test.invalid")!, session: session)
 
-        let selection = try await service.load()
-        XCTAssertEqual(selection.modelPref, CoachModelOption.claude.id)
-        let option = try XCTUnwrap(selection.options.first(where: { $0.provider == .chatGPT }))
+        let store = CoachModelStore(cache: nil)
+        await store.load(api: api)
+        XCTAssertEqual(store.confirmedOption?.id, CoachModelOption.claude.id)
+        XCTAssertTrue(store.selection.showsChatGPTSection)
+        XCTAssertEqual(store.selection.health(.chatGPT), .ready)
+        let option = try XCTUnwrap(store.selection.options.first(where: { $0.provider == .chatGPT }))
         XCTAssertEqual(option.id, "chatgpt:server-preview")
         XCTAssertEqual(option.label, "Server Preview")
 
-        let saved = try await service.selectModel(option.id)
-        XCTAssertEqual(saved.modelPref, option.id)
-        XCTAssertEqual(saved.coachEffort, .high)
+        await store.selectModel(option, api: api)
+        XCTAssertEqual(store.confirmedOption, option)
+        XCTAssertEqual(store.selection.effort, .high)
+        XCTAssertEqual(CoachModelWording.line(store.selection), "Server Preview")
+        XCTAssertEqual(CoachModelWording.detail(store.selection), "Uses your ChatGPT plan")
+        XCTAssertNil(store.selection.reasoningLabel)
     }
 
     func testMissingChatGPTRouteKeepsSavedPreferenceAndOtherCatalogs() async throws {
@@ -129,18 +136,25 @@ final class CoachModelSelectionTests: XCTestCase {
         XCTAssertEqual(selection.triggerLabel, "saved-model")
         XCTAssertTrue(selection.supportedEfforts.isEmpty)
         XCTAssertEqual(selection.options.map(\.provider), [.anthropic, .cursor, .chatGPT])
+        XCTAssertTrue(selection.showsChatGPTSection)
+        XCTAssertEqual(selection.health(.chatGPT), .unavailable)
     }
 
     func testOnlyEligibleChatGPTStatusesShowNotices() throws {
-        for (status, showsNotice) in [
-            ("not_configured", false), ("reauthorization_required", true), ("unavailable", true)
-        ] {
+        let statuses: [(String, CoachProviderHealth, Bool)] = [
+            ("not_configured", .notConfigured, false),
+            ("reauthorization_required", .reauthorizationRequired, true),
+            ("unavailable", .unavailable, true)
+        ]
+        for (status, health, showsNotice) in statuses {
             let catalog = try JSONDecoder().decode(ChatGPTModelCatalogPayload.self, from: Data("""
             {"status":"\(status)","models":[]}
             """.utf8))
             var selection = CoachModelSelection.fallback
             selection.chatGPTCatalog = catalog
             XCTAssertEqual(catalog.status.notice != nil, showsNotice, status)
+            XCTAssertEqual(selection.showsChatGPTSection, showsNotice, status)
+            XCTAssertEqual(selection.health(.chatGPT), health, status)
             XCTAssertFalse(selection.options.contains(where: { $0.provider == .chatGPT }), status)
         }
     }

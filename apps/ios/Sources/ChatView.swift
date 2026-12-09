@@ -46,13 +46,21 @@ struct ChatView: View {
     /// thread gets its own view, so leaving the thread discards the queue.
     @State private var queue = ChatSendQueue<ChatSubmission>()
     /// Seed the visible picker once. Sending reads this conversation's selection.
-    @State private var chatModel = CoachChatModel(confirmed: CoachModelSelectionCache.latest)
+    @State private var chatModel = CoachModelStore()
     @State private var showModelPicker = false
     @State private var queuedModelConfirmation: QueuedModelConfirmation?
     @State private var showQueuedModelConfirmation = false
     @State private var loadError: String?
     @State private var sendError: ChatSendFailure?
     @State private var didLoadInitial = false
+    /// The first history load. Not tied to the view's `.task`: the split view
+    /// can re-host this view as it collapses, cancelling that task mid-request,
+    /// and a cancelled first load used to leave the conversation blank (canvas
+    /// and composer only) until it was reopened.
+    @State private var initialLoad: Task<Void, Never>?
+    /// Shown when the first load is slow, so an empty canvas is never mistaken
+    /// for an empty conversation.
+    @State private var showsLoadingCue = false
     @State private var streamingAssistant: StreamingAssistant?
     /// The live reply's answer text and the narration folded out of it.
     @State private var streamText = CoachStreamText()
@@ -246,14 +254,14 @@ struct ChatView: View {
                 isPad: UIDevice.current.userInterfaceIdiom == .pad
             )
         } action: { hasSideRail = $0 }
-        .navigationTitle(currentTitle ?? initialTitle ?? "New chat")
-        .navigationBarTitleDisplayMode(.inline)
+        // The conversation opens on its first question, which is its title;
+        // the bar keeps the name for the system (Back, accessibility) but draws none.
+        .modifier(PageDrawnTitle(title: currentTitle ?? initialTitle ?? "New chat"))
         .toolbarBackground(Theme.Palette.canvas, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
+        // Beside the side rail the bar holds nothing (Back and New chat are on
+        // the rail), so an opaque bar was only a blank band over the first lines.
+        .toolbarBackground(hasSideRail ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            // The conversation opens on its first question, which is its title;
-            // the bar keeps the name for the system (Back, accessibility) but draws none.
-            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
             // A navigation-bar item (not `.keyboard`, which floats over the composer),
             // so iPhone Duo's cover display puts it on the side rail with Back/New chat.
             if isComposerFocused {
@@ -268,20 +276,24 @@ struct ChatView: View {
             }
         }
         .task {
-            if !didLoadInitial {
-                await loadHistory()
-                // The split view can re-host this view as it collapses or
-                // expands, cancelling the first appearance's task while the
-                // next appearance's task is already running. Only a load that
-                // ran to completion counts, so the surviving task still loads.
-                if Task.isCancelled { return }
-                didLoadInitial = true
-                // recoveryStatus is view-local @State, so it doesn't survive leaving and
-                // reopening this thread; re-arm the bar/send-block from the shared store.
-                if let threadId, chatInFlight.inFlight[threadId] != nil {
-                    await reconcileDroppedTurn(baselineMessageId: recoveryBaselineMessageId)
+            guard !didLoadInitial else { return }
+            if initialLoad == nil {
+                // Unstructured, so the load always finishes: with the
+                // transcript, or with the load error and its Retry.
+                initialLoad = Task { @MainActor in
+                    await loadHistory()
+                    didLoadInitial = true
+                    showsLoadingCue = false
+                    // recoveryStatus is view-local @State, so it doesn't survive leaving and
+                    // reopening this thread; re-arm the bar/send-block from the shared store.
+                    if let threadId, chatInFlight.inFlight[threadId] != nil {
+                        await reconcileDroppedTurn(baselineMessageId: recoveryBaselineMessageId)
+                    }
                 }
             }
+            // A quick load never flashes the cue.
+            try? await Task.sleep(for: .milliseconds(ChatLoadingCue.delayMilliseconds))
+            if !Task.isCancelled, !didLoadInitial { showsLoadingCue = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .chatThreadNeedsRefresh)) { note in
             guard let id = note.object as? Int, id == threadId, !isSending else { return }
@@ -437,11 +449,24 @@ struct ChatView: View {
             loadErrorCard(loadError)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else if rows.isEmpty && queue.isEmpty && threadId != nil && !didLoadInitial {
-            // History is on its way: the canvas and the composer, nothing
-            // shaped like text and nothing that pulses.
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel("Loading conversation")
+            // History is on its way: the canvas and the composer, and after a
+            // moment one quiet line saying so, nothing shaped like text.
+            ZStack {
+                if showsLoadingCue {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Loading conversation")
+                            .typeRole(.rowNote)
+                            .foregroundStyle(Theme.Palette.ink2)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsLoadingCue)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading conversation")
+            .accessibilityIdentifier("chat-loading")
         } else if rows.isEmpty && queue.isEmpty {
             ScrollView {
                 emptyAsk
@@ -500,15 +525,12 @@ struct ChatView: View {
                         Color.clear
                             .frame(height: 1)
                             .id(Self.bottomAnchorId)
-                            .background {
-                                GeometryReader { geometry in
-                                    Color.clear.onChange(
-                                        of: geometry.frame(in: .named(Self.scrollSpace)).minY,
-                                        initial: true
-                                    ) { _, minY in
-                                        scrollState.update(bottomEdge: minY)
-                                    }
-                                }
+                            // Any frame change, including a split-view
+                            // relayout, reports where the end now is.
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.frame(in: .named(Self.scrollSpace)).minY
+                            } action: { minY in
+                                scrollState.update(bottomEdge: minY)
                             }
                     }
                     .padding(.leading, insets.leading)
@@ -531,9 +553,19 @@ struct ChatView: View {
                         }
                     }
                 }
+                .modifier(InitialBottomAnchor())
                 .onAppear {
-                    guard scrollState.takeInitialPosition() else { return }
-                    proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                    // Lazy rows are estimated until drawn; if the transcript
+                    // ever ends above the viewport, go back to its end.
+                    scrollState.onPastEnd = { proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom) }
+                    scrollState.onHoldBottom = { proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom) }
+                    if scrollState.takeInitialPosition() {
+                        proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+                    } else if scrollState.holdBottomIfPinned() {
+                        // A split-view reappearance (unfolding moves the
+                        // conversation into another column).
+                        settleAtEnd(proxy)
+                    }
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: rows.last?.id) { _, newLastId in
@@ -549,6 +581,27 @@ struct ChatView: View {
                 .onChange(of: jumpRequest) { _, _ in
                     withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom) }
                 }
+                // Folding or unfolding rewraps every row. Someone reading the
+                // latest reply stays on it; someone reading older messages is
+                // left where they are.
+                .onChange(of: pane) { _, _ in
+                    guard scrollState.holdBottomIfPinned() else { return }
+                    settleAtEnd(proxy)
+                }
+            }
+        }
+    }
+
+    /// Goes to the end now and again as rewrapped rows settle: a split view
+    /// resizes its columns over an animation, and lazy rows are measured only
+    /// as they draw, so one jump lands short.
+    private func settleAtEnd(_ proxy: ScrollViewProxy) {
+        proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
+        Task { @MainActor in
+            for delay in ChatScrollState.settleDelaysMilliseconds {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard scrollState.isHoldingBottom else { return }
+                proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
             }
         }
     }
@@ -788,7 +841,7 @@ struct ChatView: View {
                 if hadFocus { Task { @MainActor in isComposerFocused = true } }
             }
 
-            CoachModelPicker(disabled: isSending, model: $chatModel, isPresented: $showModelPicker)
+            CoachModelPicker(disabled: isSending, store: chatModel, presenting: $showModelPicker)
                 .padding(.top, 14)
         }
         .padding(.leading, insets.leading)
@@ -1559,7 +1612,7 @@ struct ChatView: View {
 
     private func showSendFailure(_ failure: ChatSendFailure) {
         sendError = failure
-        if failure.action == .refreshModel { chatModel.needsRefresh = true }
+        if failure.action == .refreshModel { chatModel.requireRefresh() }
     }
 
     private func rollbackOptimistic(optimisticId: UUID, restore submission: ChatSubmission, fromQueue: Bool) {
@@ -1971,9 +2024,39 @@ final class ChatScrollState {
     private(set) var isAtBottom = true
     @ObservationIgnored private var positionedHistory = false
     @ObservationIgnored private var lastBottomEdge: CGFloat?
+    /// Called when the transcript's end has moved above the viewport, which
+    /// leaves nothing but canvas on screen.
+    @ObservationIgnored var onPastEnd: (() -> Void)?
+    @ObservationIgnored private var correctingPastEnd = false
+    /// Scrolls to the transcript's end; set by the view that owns the proxy.
+    @ObservationIgnored var onHoldBottom: (() -> Void)?
+    @ObservationIgnored private var holdBottomUntil: Date?
+    @ObservationIgnored var now: () -> Date = Date.init
     @ObservationIgnored var viewportHeight: CGFloat = 0 {
-        didSet { refreshPosition() }
+        didSet {
+            // The keyboard, or a draft growing to more lines, shortens the
+            // viewport from the bottom; a reader at the end stays on it.
+            if oldValue > 0, viewportHeight < oldValue { holdBottomIfPinned(for: 0.6) }
+            refreshPosition()
+        }
     }
+
+    /// Folding or unfolding rewraps every row, and lazy rows settle over
+    /// several layouts. A reader at the end stays there for `interval`
+    /// instead of being left wherever the first relayout put them; a reader
+    /// of older messages is left alone. Returns whether it holds.
+    @discardableResult
+    func holdBottomIfPinned(for interval: TimeInterval = 1.2) -> Bool {
+        guard isAtBottom else { return false }
+        holdBottomUntil = now().addingTimeInterval(interval)
+        return true
+    }
+
+    /// Within the window `holdBottomIfPinned` opened.
+    var isHoldingBottom: Bool { holdBottomUntil.map { now() < $0 } ?? false }
+
+    /// Gaps between the re-jumps after a fold, about one split-view animation.
+    static let settleDelaysMilliseconds = [120, 250, 400]
 
     /// A split-view reappearance during folding must not repeat the initial jump.
     func takeInitialPosition() -> Bool {
@@ -1991,8 +2074,28 @@ final class ChatScrollState {
     private func refreshPosition() {
         guard viewportHeight > 0, let bottomEdge = lastBottomEdge else { return }
         let atBottom = bottomEdge <= viewportHeight + 120
+        if !atBottom, let until = holdBottomUntil, now() < until {
+            // Rows are still rewrapping after a fold; stay on the end rather
+            // than reporting a scroll the reader never made.
+            onHoldBottom?()
+            return
+        }
         if atBottom != isAtBottom { isAtBottom = atBottom }
+        if Self.isPastEnd(bottomEdge: bottomEdge) {
+            // Once per excursion: the correction moves the marker back on screen.
+            if !correctingPastEnd {
+                correctingPastEnd = true
+                onPastEnd?()
+            }
+        } else {
+            correctingPastEnd = false
+        }
     }
+
+    /// The end-of-transcript marker is above the viewport's top: the viewport
+    /// shows only space past the end. A scroll view can't get there by
+    /// scrolling; it happens when estimated lazy rows shrink after a jump.
+    static func isPastEnd(bottomEdge: CGFloat) -> Bool { bottomEdge < -1 }
 }
 
 private struct JumpToLatestButton: View {
@@ -2029,6 +2132,25 @@ private struct JumpToLatestButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Latest reply")
         .accessibilityHint("Scrolls to the newest message")
+    }
+}
+
+/// How long the first load runs before the conversation says it is loading.
+enum ChatLoadingCue {
+    static let delayMilliseconds = 450
+}
+
+/// Opens a conversation at its end before the first frame (iOS 18), as well
+/// as the explicit jump on appear, so lazily estimated rows can't put the
+/// first frame anywhere else. Only the initial offset: later growth must not
+/// move someone reading older messages.
+private struct InitialBottomAnchor: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            content
+        }
     }
 }
 

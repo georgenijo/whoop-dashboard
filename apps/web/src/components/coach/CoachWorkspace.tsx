@@ -56,6 +56,8 @@ export default function CoachWorkspace({
     finishing,
     preparingImages,
     pendingImages,
+    savedDraftCount,
+    restoreSavedDraft,
     attachmentError,
     addImages,
     removeImage,
@@ -186,6 +188,8 @@ export default function CoachWorkspace({
             }
             preparingImages={preparingImages}
             pendingImages={pendingImages}
+            savedDraftCount={savedDraftCount}
+            onRestoreSavedDraft={restoreSavedDraft}
             attachmentError={attachmentError}
             progressLabel={progressLabel}
             inputRef={inputRef}

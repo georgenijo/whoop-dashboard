@@ -82,49 +82,30 @@ async function chatGptFetch(path: string, token: string, init: RequestInit): Pro
   return response;
 }
 
-type CachedCatalog = { token: string; expiresAt: number; models: ChatGptModel[] };
-let cachedCatalog: CachedCatalog | undefined;
-let blockedBearer: { token: string; retryAfter: number } | undefined;
-
-function invalidateCatalog(token: string) {
-  if (cachedCatalog?.token === token) cachedCatalog = undefined;
-}
-
-async function recoverRejectedBearer(userId: number, token: string): Promise<string> {
-  invalidateCatalog(token);
-  return getChatGptAccessToken(userId, token);
-}
-
 async function fetchWithRenewal(userId: number, path: string, token: string, init: RequestInit) {
-  if (blockedBearer?.token === token && blockedBearer.retryAfter > Date.now()) {
-    throw new ChatGptRequestError("unavailable");
-  }
   try {
     return { response: await chatGptFetch(path, token, init), token };
   } catch (error) {
     if (!(error instanceof ChatGptRequestError) || error.status !== 401) throw error;
     init.signal?.throwIfAborted();
-    const replacement = await recoverRejectedBearer(userId, token);
+    const replacement = await getChatGptAccessToken(userId, token);
     try {
       if (replacement === token) throw error;
       return { response: await chatGptFetch(path, replacement, init), token: replacement };
     } catch (retryError) {
       if (!(retryError instanceof ChatGptRequestError) || retryError.status !== 401) throw retryError;
-      invalidateCatalog(replacement);
       // OAuth accepted the grant but the fresh access token still failed API
-      // admission. Keep the grant and avoid repeatedly rotating it on errors.
-      blockedBearer = { token: replacement, retryAfter: Date.now() + 60_000 };
+      // admission. Record the rejection under the same lock as renewal so
+      // concurrent calls stop using that bearer and respect the backoff.
+      await getChatGptAccessToken(userId, replacement);
       throw new ChatGptRequestError("unavailable", retryError.status, retryError.code, retryError.requestId);
     }
   }
 }
 
 export async function listChatGptModels(userId: number): Promise<ChatGptModel[]> {
-  // Check the account binding before reading the cache. A replacement login
-  // also changes the bearer, so it immediately gets its own model list.
   const token = await getChatGptAccessToken(userId);
-  if (cachedCatalog?.token === token && cachedCatalog.expiresAt > Date.now()) return cachedCatalog.models;
-  const { response, token: catalogToken } = await fetchWithRenewal(userId, "/models", token, { signal: AbortSignal.timeout(30_000) });
+  const { response } = await fetchWithRenewal(userId, "/models", token, { signal: AbortSignal.timeout(30_000) });
   const { models } = apiObject(await response.json().catch(() => null));
   if (!Array.isArray(models)) throw new ChatGptRequestError("unavailable");
 
@@ -140,9 +121,9 @@ export async function listChatGptModels(userId: number): Promise<ChatGptModel[]>
       visible.set(model.slug, { id: model.slug, display_name: model.display_name });
     }
   }
-  const catalog = [...visible.values()];
-  cachedCatalog = { token: catalogToken, models: catalog, expiresAt: Date.now() + 60_000 };
-  return catalog;
+  // Always fetch for the current grant. An in-flight response belonging to a
+  // rejected bearer cannot seed a cache used by later requests.
+  return [...visible.values()];
 }
 
 function parseEvent(frame: string): ApiObject {
@@ -199,7 +180,7 @@ export async function streamChatGptResponse(
               // An accepted stream may already have emitted visible text.
               // Renew for the next turn without replaying this request.
               requestSignal.throwIfAborted();
-              await recoverRejectedBearer(userId, responseToken);
+              await getChatGptAccessToken(userId, responseToken);
               throw new ChatGptRequestError("unavailable");
             }
             throw error;

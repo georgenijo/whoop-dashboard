@@ -92,7 +92,14 @@ struct SettingsSummary: Equatable {
     var garmin: WhoopConnectorStatus?
     var lastSync = "No sync yet"
     var instructions: String?
+    /// The chosen model's name ("Gemini 4 Neon").
     var model: String?
+    /// "High reasoning, Cursor".
+    var modelDetail: String?
+    /// The chosen model's provider when it can't answer right now.
+    var modelProblem: String?
+    /// Anthropic and Cursor, in that order, once their state is known.
+    var providers: [ProviderSummary] = []
     var notifications = SettingsFormat.NotificationState.unknown
     var unit = DistanceUnitPreference.localeDefault()
     /// Nil hides the Data health row (feature off or not loaded).
@@ -100,6 +107,32 @@ struct SettingsSummary: Equatable {
     /// Nil unless the server confirmed an admin.
     var features: String?
     var version = "—"
+}
+
+/// A provider's row under Provider keys: its state and one sentence.
+struct ProviderSummary: Equatable, Identifiable {
+    let provider: CoachModelProvider
+    let health: CoachProviderHealth
+    /// "Your key sk-ant-…abcd", "Using the shared key", or why it is broken.
+    let detail: String
+
+    var id: String { provider.rawValue }
+
+    init(provider: CoachModelProvider, health: CoachProviderHealth, key: ProviderKeyState?) {
+        self.provider = provider
+        self.health = health
+        guard health.isWorking else {
+            detail = health.detail(provider)
+            return
+        }
+        if let key, key.present {
+            detail = key.masked.map { "Your key \($0)" } ?? "Your own key"
+        } else if key?.fallbackAvailable == true {
+            detail = "Using the shared key"
+        } else {
+            detail = health.detail(provider)
+        }
+    }
 }
 
 /// Settings, a page pushed from Today with the system's Back, on the text
@@ -117,6 +150,9 @@ struct SettingsView: View {
     @State private var syncStatus: SyncStatus?
     @State private var summary = SettingsSummary(version: SettingsView.versionString)
     @State private var unitMessage: String?
+    @State private var modelStore = CoachModelStore()
+    @State private var showingModels = false
+    @State private var keys: [CoachModelProvider: ProviderKeyState] = [:]
 
     enum SyncStatus: Equatable {
         case ok(records: Int, at: Date)
@@ -129,22 +165,19 @@ struct SettingsView: View {
             let fold = FoldGeometry.measure(viewport)
             let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
             SettingsContent(
-                summary: summary, syncDetail: syncDetail, isSyncing: isSyncing, unitMessage: unitMessage,
+                summary: displayedSummary, syncDetail: syncDetail, isSyncing: isSyncing, unitMessage: unitMessage,
                 pane: pane,
                 unit: Binding(get: { summary.unit }, set: { next in Task { await saveUnit(next) } }),
                 onSync: triggerSync,
                 onOpenHealth: { open("x-apple-health://") },
                 onOpenNotifications: { open(UIApplication.openSettingsURLString) },
+                onOpenModel: { showingModels = true },
                 onSignOut: { confirmingSignOut = true })
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .background(Theme.Palette.canvas)
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            // The page draws its own title; the bar keeps the system's Back.
-            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-        }
+        .modifier(PageDrawnTitle(title: "Settings"))
+        .sheet(isPresented: $showingModels) { CoachModelSheet(store: modelStore) }
         .trackScreen("settings", tab: "today")
         .task { await loadSummaries() }
         .onChange(of: scenePhase) { _, phase in
@@ -167,6 +200,25 @@ struct SettingsView: View {
             Text("You’ll need to sign in with Apple again to use Coach.")
         }
         .tint(Theme.Palette.ink)
+    }
+
+    /// The loaded rows plus the live model choice, so a change in the model
+    /// sheet shows here as soon as it is saved.
+    private var displayedSummary: SettingsSummary {
+        var result = summary
+        guard modelStore.hasLoadedSettings else {
+            result.modelDetail = modelStore.isLoading ? "Loading…" : "Couldn’t load your model. Tap to try again."
+            return result
+        }
+        let selection = modelStore.selection
+        result.model = selection.selectedOption.label
+        result.modelDetail = CoachModelWording.detail(selection)
+        let health = selection.health(selection.selectedOption.provider)
+        result.modelProblem = health.isWorking ? nil : health.detail(selection.selectedOption.provider)
+        result.providers = [CoachModelProvider.anthropic, .cursor].map {
+            ProviderSummary(provider: $0, health: selection.health($0), key: keys[$0])
+        }
+        return result
     }
 
     private func open(_ string: String) {
@@ -229,7 +281,9 @@ struct SettingsView: View {
         async let connector: WhoopConnector? = try? WhoopConnectorService(api: api).fetch()
         async let garmin: GarminStatus? = try? api.get("/api/connectors/garmin", quietStatuses: [404])
         async let settings: InstructionSettings? = try? api.get("/api/settings")
-        async let selection: CoachModelSelection? = try? CoachModelSelectionService(api: api).load()
+        async let modelTask: Void = modelStore.load(api: api)
+        async let anthropicKey: ProviderKeyState? = try? api.get("/api/me/anthropic-key")
+        async let cursorKey: ProviderKeyState? = try? api.get("/api/me/cursor-key")
         async let health: DataHealthPayload? = try? DataHealthService(api: api).load(window: DataHealthLogic.defaultWindow)
         async let flagsTask: Void = loadFeatureFlags()
 
@@ -249,10 +303,9 @@ struct SettingsView: View {
                 await saveUnit(unit, quiet: true)
             }
         }
-        if let selection = await selection {
-            let effort = selection.supportedEfforts.isEmpty ? nil : selection.effectiveEffort.label
-            summary.model = SettingsFormat.modelLabel(model: selection.triggerLabel, effort: effort)
-        }
+        await modelTask
+        if let key = await anthropicKey { keys[.anthropic] = key }
+        if let key = await cursorKey { keys[.cursor] = key }
         summary.dataHealth = await health.map(SettingsFormat.dataHealthSentence)
         await notificationsTask
         await flagsTask
@@ -312,16 +365,17 @@ private struct GarminStatus: Decodable {
 }
 
 /// The Settings page, drawn from plain values so every pose can be rendered:
-/// a title, then groups of rows on the pose's text edges. A row is its name in
-/// semibold ink, the value and a chevron on the trailing edge in `ink2` and
-/// `ink3`, and one sentence under it in `ink2` across the full row, with 16 pt
-/// under it. No rules, boxes, icons or section cards.
+/// a title, then the groups. Each group is a section label over its rows on
+/// one rounded surface, like iOS Settings, so the groups read apart. A row is
+/// its name in semibold ink with an `ink2` sentence under it, and its value
+/// on the trailing edge, in one column whether or not the row has a chevron.
 ///
 /// - landscape: what is connected, the data and the units on the left page
-///   (32…431), how Coach behaves and About on the right (519…855), both ending
-///   at about the same height;
-/// - portrait: Connections and Coach in the upper page, Data and Units, and
-///   About, in the lower, so no text touches the fold band;
+///   (32…431), how Coach behaves, its provider keys and About on the right
+///   (519…855);
+/// - portrait: Connections and Coach in the upper page; Data and Units, and
+///   the provider keys, About and Sign out in the lower, so no row touches
+///   the fold band;
 /// - folded: one column.
 struct SettingsContent: View {
     let summary: SettingsSummary
@@ -333,10 +387,11 @@ struct SettingsContent: View {
     var onSync: () -> Void = {}
     var onOpenHealth: () -> Void = {}
     var onOpenNotifications: () -> Void = {}
+    var onOpenModel: () -> Void = {}
     var onSignOut: () -> Void = {}
 
     /// Where the groups start: 110 under the top in the inner poses.
-    private var groupsTop: CGFloat { pane.pose == .folded ? 26 : 110 - pane.titleTop - 41 }
+    private var groupsTop: CGFloat { pane.pose == .folded ? 24 : 110 - pane.titleTop - 41 }
 
     var body: some View {
         ScrollView {
@@ -368,13 +423,14 @@ struct SettingsContent: View {
 
     @ViewBuilder
     private var groups: some View {
+        let gap = InsetGroupMetrics.groupGap
         switch pane.pose {
         case .landscape:
             HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) { connectionsGroup; dataGroup; unitsGroup }
+                VStack(alignment: .leading, spacing: gap) { connectionsGroup; dataGroup; unitsGroup }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.leading, pane.leftPage.lowerBound)
-                VStack(alignment: .leading, spacing: 0) { coachGroup; aboutGroup; signOutGroup }
+                VStack(alignment: .leading, spacing: gap) { coachGroup; providersGroup; aboutGroup; signOutGroup }
                     .frame(width: pane.rightWidth, alignment: .topLeading)
                     .padding(.leading, (pane.rightPage?.lowerBound ?? 0) - pane.leftPage.upperBound)
             }
@@ -386,14 +442,14 @@ struct SettingsContent: View {
                     trailing: { coachGroup })
                 columns(
                     leading: { dataGroup; unitsGroup },
-                    trailing: { aboutGroup; signOutGroup })
+                    trailing: { providersGroup; aboutGroup; signOutGroup })
                     .padding(.top, max(0, Self.lowerPageTop(pane) - groupsOrigin))
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
         case .folded:
-            VStack(alignment: .leading, spacing: 0) {
-                connectionsGroup; dataGroup; coachGroup; unitsGroup; aboutGroup; signOutGroup
+            VStack(alignment: .leading, spacing: gap) {
+                connectionsGroup; dataGroup; coachGroup; providersGroup; unitsGroup; aboutGroup; signOutGroup
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
@@ -405,25 +461,26 @@ struct SettingsContent: View {
         @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing
     ) -> some View {
         HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
-            VStack(alignment: .leading, spacing: 0) { leading() }
+            VStack(alignment: .leading, spacing: InsetGroupMetrics.groupGap) { leading() }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-            VStack(alignment: .leading, spacing: 0) { trailing() }
+            VStack(alignment: .leading, spacing: InsetGroupMetrics.groupGap) { trailing() }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
 
-    private var connectionsGroup: some View { group("Connections") { connections } }
-    private var dataGroup: some View { group("Data") { data } }
-    private var unitsGroup: some View { group("Units") { unitRow } }
-    private var coachGroup: some View { group("Coach") { coach } }
+    private var connectionsGroup: some View { InsetGroup(title: "Connections") { connections } }
+    private var dataGroup: some View { InsetGroup(title: "Data") { data } }
+    private var unitsGroup: some View { InsetGroup(title: "Units") { unitRow } }
+    private var coachGroup: some View { InsetGroup(title: "Coach") { coach } }
 
     private var aboutGroup: some View {
-        group("About") {
+        InsetGroup(title: "About") {
             if let features = summary.features {
                 NavigationLink { FeatureFlagsLoader() } label: {
                     SettingsRow(title: "Feature flags", detail: features, chevron: true)
                 }
                 .buttonStyle(MarginRowButtonStyle())
+                InsetGroupDivider()
             }
             SettingsRow(title: "Version", value: summary.version)
             if let lab = BuildVariant.label(build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String) {
@@ -433,30 +490,13 @@ struct SettingsContent: View {
     }
 
     private var signOutGroup: some View {
-        group(nil) {
+        InsetGroup(title: nil) {
             Button(role: .destructive, action: onSignOut) {
-                SettingsRow(title: "Sign out")
+                SettingsRow(title: "Sign out", titleColor: Theme.Palette.danger)
             }
             .buttonStyle(MarginRowButtonStyle())
             .accessibilityIdentifier("settings-sign-out")
         }
-    }
-
-    /// A group's name in `ink2`, then its rows; 14 pt more between groups than
-    /// the 16 under the last row.
-    private func group<Rows: View>(_ title: String?, @ViewBuilder _ rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let title {
-                Text(title)
-                    .typeRole(.sectionLabel)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .padding(.bottom, 8)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            rows()
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(.bottom, 14)
     }
 
     @ViewBuilder
@@ -467,9 +507,11 @@ struct SettingsContent: View {
         }
         .buttonStyle(MarginRowButtonStyle())
         if let garmin = summary.garmin {
+            InsetGroupDivider()
             SettingsRow(title: "Garmin", detail: "Route, pace and laps for your runs",
                         value: SettingsFormat.connectionLabel(garmin))
         }
+        InsetGroupDivider()
         Button(action: onOpenHealth) {
             SettingsRow(title: "Apple Health", detail: "Steps and workouts, read only",
                         value: "Manage", chevron: true)
@@ -486,6 +528,7 @@ struct SettingsContent: View {
         .buttonStyle(MarginRowButtonStyle())
         .disabled(isSyncing)
         if let health = summary.dataHealth {
+            InsetGroupDivider()
             NavigationLink { DataHealthView() } label: {
                 SettingsRow(title: "Data health", detail: health, chevron: true)
             }
@@ -497,20 +540,49 @@ struct SettingsContent: View {
     private var coach: some View {
         NavigationLink { CoachAccountSettings() } label: {
             SettingsRow(title: "Instructions",
-                        detail: summary.instructions ?? "Tell Coach about your goals and constraints", chevron: true)
+                        detail: summary.instructions ?? "Tell Coach about your goals and constraints",
+                        chevron: true, detailLines: 2)
         }
         .buttonStyle(MarginRowButtonStyle())
-        SettingsRow(title: "Model", detail: "Change it from the message box in any chat", value: summary.model)
-        NavigationLink { ProviderKeysView() } label: {
-            SettingsRow(title: "Provider keys", chevron: true)
+        InsetGroupDivider()
+        Button(action: onOpenModel) {
+            SettingsRow(title: "Model", detail: summary.modelDetail,
+                        value: summary.model, chevron: true, problem: summary.modelProblem)
         }
         .buttonStyle(MarginRowButtonStyle())
+        .accessibilityIdentifier("settings-model")
+        .accessibilityHint("Opens model and reasoning choices")
+        InsetGroupDivider()
         Button(action: onOpenNotifications) {
             SettingsRow(title: "Notifications", detail: summary.notifications.detail,
                         value: summary.notifications.label, chevron: true)
         }
         .buttonStyle(MarginRowButtonStyle())
         .accessibilityHint("Opens iOS Settings")
+    }
+
+    /// Provider keys, with each provider's state on its row: a rejected key
+    /// or a plan out of usage is visible here, and the row opens the key.
+    private var providersGroup: some View {
+        InsetGroup(title: "Provider keys") {
+            if summary.providers.isEmpty {
+                NavigationLink { ProviderKeysView() } label: {
+                    SettingsRow(title: "Anthropic and Cursor", detail: "Checking your keys…", chevron: true)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+            }
+            ForEach(Array(summary.providers.enumerated()), id: \.element.id) { index, row in
+                if index > 0 { InsetGroupDivider() }
+                NavigationLink { ProviderKeySettings(provider: row.provider) } label: {
+                    SettingsRow(title: row.provider.rawValue, detail: row.detail, value: row.health.title,
+                                chevron: true, valueColor: ProviderHealthLabel.color(row.health),
+                                valueSymbol: row.health.symbol,
+                                detailColor: row.health.isWorking ? Theme.Palette.ink2 : Theme.Palette.ink)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityIdentifier("settings-provider-\(row.provider.rawValue.lowercased())")
+            }
+        }
     }
 
     /// The row is the menu: tapping it offers the two units.
@@ -521,7 +593,7 @@ struct SettingsContent: View {
             }
         } label: {
             SettingsRow(title: "Distance", detail: unitMessage ?? "Used everywhere, including by Coach",
-                        value: unit.label)
+                        value: unit.label, chevron: true, accessory: .menu)
         }
         .buttonStyle(MarginRowButtonStyle())
         .accessibilityLabel("Distance")
@@ -530,48 +602,131 @@ struct SettingsContent: View {
     }
 }
 
-/// One row: the name in semibold ink, a value and chevron on the trailing
-/// edge, one `ink2` sentence under it, 16 pt below. The chevron is drawn only
-/// where the row goes somewhere.
+/// Where a row's trailing value and accessory go. Every row reserves the
+/// accessory's width, chevron or not, so values line up in one column.
+enum SettingsRowLayout {
+    enum Accessory: Equatable {
+        /// Opens a page.
+        case chevron
+        /// Opens a menu in place.
+        case menu
+        /// Nothing to open: the slot is left empty.
+        case none
+
+        var symbol: String? {
+            switch self {
+            case .chevron: return "chevron.right"
+            case .menu: return "chevron.up.chevron.down"
+            case .none: return nil
+            }
+        }
+    }
+
+    /// The accessory slot's width, the same for every row.
+    static let accessoryWidth: CGFloat = 14
+    /// Between the value and the slot.
+    static let accessorySpacing: CGFloat = 8
+
+    /// Distance from the row's trailing text edge to where its value ends.
+    static func valueTrailingInset(_ accessory: Accessory) -> CGFloat {
+        accessoryWidth + accessorySpacing
+    }
+}
+
+/// One row on a group's surface: the name in semibold ink with the value and
+/// an accessory slot on its line, then one sentence under it.
 struct SettingsRow: View {
     let title: String
     var detail: String?
     var value: String?
     var chevron = false
+    var titleColor: Color = Theme.Palette.ink
+    var valueColor: Color = Theme.Palette.ink2
+    var valueSymbol: String?
+    var detailColor: Color = Theme.Palette.ink2
+    var detailLines: Int?
+    /// A red line under the detail: something is wrong and this row fixes it.
+    var problem: String?
+    /// Overrides what `chevron` implies.
+    var accessory: SettingsRowLayout.Accessory?
+
+    private var resolvedAccessory: SettingsRowLayout.Accessory { accessory ?? (chevron ? .chevron : .none) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: SettingsRowLayout.accessorySpacing) {
                 Text(title)
                     .typeRole(.rowLabel)
-                    .foregroundStyle(Theme.Palette.ink)
+                    .foregroundStyle(titleColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let value, !value.isEmpty {
-                    Text(value)
-                        .typeRole(.value)
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .lineLimit(1)
-                        .layoutPriority(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if let valueSymbol {
+                            Image(systemName: valueSymbol)
+                                .font(.system(size: 13, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(value)
+                            .typeRole(.value)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(valueColor)
+                    .layoutPriority(1)
                 }
-                if chevron {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.ink3)
-                        .accessibilityHidden(true)
+                Group {
+                    if let symbol = resolvedAccessory.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.Palette.ink3)
+                    } else {
+                        Color.clear.frame(height: 1)
+                    }
                 }
+                .frame(width: SettingsRowLayout.accessoryWidth, alignment: .trailing)
+                .accessibilityHidden(true)
             }
             if let detail {
                 Text(detail)
                     .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
+                    .foregroundStyle(detailColor)
+                    .lineLimit(detailLines)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: detailLines == nil)
+            }
+            if let problem {
+                Text(problem)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.bottom, 16)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.horizontal, InsetGroupMetrics.rowInset)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A pushed page that draws its own title: the bar keeps the system's Back
+/// (on iPhone Duo, on the side rail) but draws no title of its own, so the
+/// bar holds nothing and takes no room above the page's title.
+struct PageDrawnTitle: ViewModifier {
+    let title: String
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(removing: .title)
+        } else {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
+        }
     }
 }
 
