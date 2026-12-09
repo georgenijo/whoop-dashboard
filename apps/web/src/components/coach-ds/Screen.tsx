@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import styles from "./screen.module.css";
 
 /**
@@ -93,14 +93,16 @@ export function Hero({
       ) : null}
     </>
   );
+  // Width in digits, so a long figure can step down on a phone; the unit is 42% of the figure.
+  const fit = { "--hero-chars": figure.length + (unit ? unit.length * 0.42 : 0) } as CSSProperties;
   return (
     <div className={styles.hero}>
       {href ? (
-        <Link href={href} className={styles.heroFigure} aria-label={ariaLabel}>
+        <Link href={href} className={styles.heroFigure} style={fit} aria-label={ariaLabel}>
           {body}
         </Link>
       ) : (
-        <p className={styles.heroFigure} aria-label={ariaLabel ?? `${figure}${unit ? ` ${unit}` : ""}`}>
+        <p className={styles.heroFigure} style={fit} aria-label={ariaLabel ?? `${figure}${unit ? ` ${unit}` : ""}`}>
           {body}
         </p>
       )}

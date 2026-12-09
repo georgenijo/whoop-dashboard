@@ -77,14 +77,16 @@
 }
 
 .heroFigure {
+  /* The figure's size. On a phone a long figure ("12,549") steps down to fit the pane (see the media query below). */
+  --hero-fit: var(--hero-figure-size);
   display: flex;
   align-items: baseline;
-  height: var(--hero-figure-size);
+  height: var(--hero-fit);
   margin: 0 0 0 -0.05em;
   color: var(--ink);
   text-decoration: none;
   font-family: var(--font-rounded);
-  font-size: var(--hero-figure-size);
+  font-size: var(--hero-fit);
   font-weight: var(--hero-figure-weight);
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -107,8 +109,15 @@ a.heroFigure:focus-visible {
 .heroUnit {
   margin-left: 0.04em;
   color: var(--ink-2);
-  font-size: calc(var(--hero-figure-size) * var(--hero-unit-scale));
+  font-size: calc(var(--hero-fit) * var(--hero-unit-scale));
   letter-spacing: 0;
+}
+
+/* --hero-chars is the figure's width in digits (set by Hero); a digit is about 0.54em, so the figure never runs past the pane. */
+@media (max-width: 760px) {
+  .heroFigure {
+    --hero-fit: min(var(--hero-figure-size), calc((100vw - 2 * var(--pane-inset)) / (var(--hero-chars, 1) * 0.54)));
+  }
 }
 
 .caption {
