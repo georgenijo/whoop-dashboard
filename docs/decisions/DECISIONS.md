@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-09: Auto-deploy green `main` from a pull-based deployer on opti (#763)
+
+**Decision:** `main` deploys itself. A systemd timer on opti (`whoop-auto-deploy.timer`, every ~2 min) runs `scripts/auto-deploy`, which deploys main's HEAD with `scripts/deploy --ref <sha>` once that sha's newest **Web CI** run concluded `success`. It never deploys a pending, failed or cancelled run; it backs off a sha that failed to deploy (no retry loop) and opens a GitHub issue; it does not redeploy a sha prod was rolled back from; `~/.local/state/whoop-auto-deploy/paused` pauses it; it skips while the on-box deploy lock is held. History lands in `deploys.jsonl` on opti, shown by `scripts/coach deploys`. `scripts/deploy` itself is unchanged and stays the manual path.
+
+**Rationale:** Prod sat four commits behind `main` on 2026-12-09 (#743, #759, #757, #761), the same invisible-drift failure the 2026-07-28 "Deploys must be verified" entry was about. Of the options in #763, pull-based wins because the repo is public: a self-hosted runner would let a workflow change in a PR run code on the box, and a GitHub Action pushing over Tailscale needs a tailnet credential stored on GitHub plus a fleet-free deploy rewrite. Pulling needs no inbound access and no new secrets (opti's existing `gh` login and `fleet`), and only code that is on `main` and green can reach prod. Only HEAD is considered: Web CI's `cancel-in-progress` on `main` means two quick merges leave one green run, the newest (confirmed on 2026-12-09: the main runs for #759, #761 and #741 were cancelled by the next push; #762 went green).
+
+**Status:** active
+
+**References:** #763, `scripts/auto-deploy`, `systemd/whoop-auto-deploy.{service,timer}`, `tests/test_auto_deploy.py`, `scripts/coach deploys`, `docs/operations/environment-and-deploy.md`; builds on the 2026-07-28 verified-deploys entry.
+
+---
+
 ## 2026-12-09: Each Coach account brings its own inference
 
 **Decision:** Every account other than the operator uses its own credentials for Coach: a personal Anthropic or Cursor key, or its own ChatGPT plan connected from Settings on the web or iPhone. The shared `ANTHROPIC_API_KEY` and `CURSOR_API_KEY` serve only the `ADMIN_APPLE_SUB` account by default (`COACH_SHARED_KEYS=all` restores the old shared behavior for single-user installs and local dev). In-app ChatGPT grants are stored encrypted per user in `user_settings.chatgpt_connection`. The server starts the OAuth attempt and keeps the PKCE verifier. OpenAI's sign-in only redirects to `127.0.0.1`, so the iPhone app listens on loopback during the sign-in sheet and the web asks the person to paste the unreachable callback address. Sign-up stays open. Without the server keys, a new account can't spend the operator's money.

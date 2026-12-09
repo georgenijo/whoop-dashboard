@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# Pull-based auto-deployer for Whoop Dashboard (issue #763). Runs ON opti from
+# whoop-auto-deploy.timer, every ~2 minutes. It only decides WHEN to deploy;
+# HOW is still scripts/deploy, unchanged, with all of its guarantees (DB
+# snapshot, detached build, on-box lock, .nvmrc from the deployed ref,
+# /api/health sha check, rollback recipe).
+#
+# One tick:
+#   1. Kill switch: if $STATE_DIR/paused exists, do nothing.
+#   2. Fetch main's HEAD sha from GitHub (into refs/remotes/origin/main only;
+#      the working tree is not touched).
+#   3. Read the sha /api/health is serving. Equal -> nothing to do.
+#   4. Ask GitHub for the newest "Web CI" run of that sha on main. Anything
+#      other than completed+success -> do nothing. A pending run is picked up
+#      by a later tick; a failed or cancelled one is never deployed, and the
+#      older green build stays live.
+#      If main's HEAD already reached prod once and prod now serves something
+#      else, that is a deliberate rollback or stop: leave it alone until a
+#      new sha lands (so a rollback is never silently undone).
+#   5. If that sha already failed to deploy ($STATE_DIR/failed-sha), do
+#      nothing until a new sha lands on main or someone deletes that file. No
+#      retry loop every 2 minutes.
+#   6. If a deploy (manual or ours) holds the on-box lock, skip this tick.
+#   7. Run scripts/deploy --ref <sha>, using the copy of scripts/deploy AT
+#      THAT SHA (what an operator with an up-to-date main would run).
+#   8. Record the outcome in $STATE_DIR/deploys.jsonl (`scripts/coach
+#      deploys` reads it) and keep the full output in $STATE_DIR/runs/. On
+#      failure, open a GitHub issue so George is notified.
+#
+# Only HEAD of main is ever considered. Web CI cancels in-progress runs on
+# main when a newer push lands (concurrency cancel-in-progress), so with two
+# quick merges the first run is cancelled and the second, newest sha is the
+# one that goes green and deploys.
+#
+# Nothing in a pull request can make this run code on opti: it only ever
+# deploys a commit that is on main AND passed Web CI, and it is triggered by
+# a local timer, not by GitHub.
+#
+# Usage:
+#   scripts/auto-deploy            # one tick (what the timer runs)
+#   scripts/auto-deploy --status   # print state, change nothing
+#
+# Operator controls (on opti):
+#   pause:   touch ~/.local/state/whoop-auto-deploy/paused
+#   resume:  rm    ~/.local/state/whoop-auto-deploy/paused
+#   retry a failed sha:  rm ~/.local/state/whoop-auto-deploy/failed-sha
+#   roll back:  scripts/deploy's printed recipe, as before. The deployer will
+#               not redeploy the sha you rolled back from; the next merge to
+#               main deploys normally. Pause first if main must stay off prod.
+#
+# Env overrides (mostly for tests): AUTO_DEPLOY_STATE_DIR, AUTO_DEPLOY_APP_ROOT,
+# AUTO_DEPLOY_REPO (owner/name), AUTO_DEPLOY_REPO_URL, AUTO_DEPLOY_HEALTH_URL,
+# AUTO_DEPLOY_WORKFLOW (workflow name), AUTO_DEPLOY_LOCK_DIR,
+# AUTO_DEPLOY_DEPLOY_SCRIPT (use this deploy script instead of the one at the
+# target sha), AUTO_DEPLOY_NOTIFY (0 disables the GitHub issue).
+set -euo pipefail
+
+# The whole body is a function called on the last line, so bash has parsed all
+# of it before running any of it. This file lives in the checkout that
+# scripts/deploy `reset --hard`s; a script read incrementally while its file
+# changes underneath it can run a mix of two versions.
+main() {
+  local STATE_DIR=${AUTO_DEPLOY_STATE_DIR:-$HOME/.local/state/whoop-auto-deploy}
+  local APP_ROOT=${AUTO_DEPLOY_APP_ROOT:-/home/george/Documents/whoop-dashboard}
+  local REPO=${AUTO_DEPLOY_REPO:-georgenijo/whoop-dashboard}
+  local REPO_URL=${AUTO_DEPLOY_REPO_URL:-https://github.com/$REPO.git}
+  local HEALTH_URL=${AUTO_DEPLOY_HEALTH_URL:-http://127.0.0.1:8501/api/health}
+  local WORKFLOW=${AUTO_DEPLOY_WORKFLOW:-Web CI}
+  local LOCK_DIR=${AUTO_DEPLOY_LOCK_DIR:-/tmp/whoop-deploy.lock}
+  local DEPLOY_SCRIPT_OVERRIDE=${AUTO_DEPLOY_DEPLOY_SCRIPT:-}
+  local NOTIFY=${AUTO_DEPLOY_NOTIFY:-1}
+  local STATUS_ONLY=0
+
+  case "${1:-}" in
+    "") ;;
+    --status) STATUS_ONLY=1 ;;
+    -h|--help) awk 'NR > 1 { if (!/^#/) exit; print }' "$0"; return 0 ;;
+    *) echo "unknown arg: $1" >&2; return 2 ;;
+  esac
+
+  mkdir -p "$STATE_DIR/runs"
+  local PAUSED_FILE="$STATE_DIR/paused"
+  local FAILED_FILE="$STATE_DIR/failed-sha"
+  local LOG_JSONL="$STATE_DIR/deploys.jsonl"
+  local LAST_FILE="$STATE_DIR/last-sha"   # newest main sha known to have reached prod
+
+  log() { printf 'auto-deploy: %s\n' "$*"; }
+
+  # --- 1. kill switch -------------------------------------------------------
+  if [ -e "$PAUSED_FILE" ] && [ "$STATUS_ONLY" = 0 ]; then
+    log "paused ($PAUSED_FILE exists) — not checking"
+    return 0
+  fi
+
+  # --- 2. main's HEAD -------------------------------------------------------
+  git -C "$APP_ROOT" fetch -q "$REPO_URL" '+refs/heads/main:refs/remotes/origin/main' \
+    || { log "git fetch failed — will retry next tick"; return 1; }
+  local HEAD_SHA
+  HEAD_SHA=$(git -C "$APP_ROOT" rev-parse --verify -q 'refs/remotes/origin/main^{commit}') \
+    || { log "could not resolve origin/main"; return 1; }
+
+  # --- 3. what is serving ---------------------------------------------------
+  # /api/health returns the short sha only to on-box callers. Empty when the
+  # service is down; that reads as "differs", so a green HEAD still deploys.
+  local SERVING
+  SERVING=$(curl -sS --max-time 10 "$HEALTH_URL" 2>/dev/null \
+    | sed -n 's/.*"sha":"\([0-9a-f]*\)".*/\1/p' || true)
+
+  local FAILED_SHA=""
+  [ -f "$FAILED_FILE" ] && FAILED_SHA=$(tr -d '[:space:]' < "$FAILED_FILE")
+
+  if [ "$STATUS_ONLY" = 1 ]; then
+    printf '%-12s %s\n' "main:" "$HEAD_SHA"
+    printf '%-12s %s\n' "serving:" "${SERVING:-<none>}"
+    printf '%-12s %s\n' "paused:" "$([ -e "$PAUSED_FILE" ] && echo yes || echo no)"
+    printf '%-12s %s\n' "failed-sha:" "${FAILED_SHA:-<none>}"
+    printf '%-12s %s\n' "last-sha:" "$(cat "$LAST_FILE" 2>/dev/null || echo '<none>')"
+    printf '%-12s %s\n' "ci:" "$(ci_state "$HEAD_SHA")"
+    return 0
+  fi
+
+  if [ -n "$SERVING" ] && [ "${#SERVING}" -ge 7 ] && [[ "$HEAD_SHA" == "$SERVING"* ]]; then
+    log "up to date (serving ${SERVING}, main ${HEAD_SHA:0:7})"
+    # Prod is on main's HEAD however it got there (us, or a manual deploy):
+    # any failure marker is moot, and HEAD counts as handled (see step 3b).
+    rm -f "$FAILED_FILE"
+    printf '%s\n' "$HEAD_SHA" > "$LAST_FILE"
+    return 0
+  fi
+
+  # --- 3b. one attempt per new sha ----------------------------------------
+  # HEAD was already deployed (by us or by hand) and prod now serves
+  # something else: someone rolled back or stopped the service on purpose.
+  # Re-deploying HEAD every 2 minutes would undo that. Act again only when a
+  # new sha lands on main.
+  local LAST_SHA=""
+  [ -f "$LAST_FILE" ] && LAST_SHA=$(tr -d '[:space:]' < "$LAST_FILE")
+  if [ "$LAST_SHA" = "$HEAD_SHA" ]; then
+    log "main ${HEAD_SHA:0:7} was already deployed and prod now serves ${SERVING:-<nothing>} — assuming a deliberate rollback/stop; waiting for a new sha"
+    return 0
+  fi
+
+  # --- 4. CI gate -----------------------------------------------------------
+  local CI
+  CI=$(ci_state "$HEAD_SHA")
+  if [ "$CI" != "completed/success" ]; then
+    log "main ${HEAD_SHA:0:7} not deployable: $WORKFLOW is ${CI} (serving ${SERVING:-<none>})"
+    return 0
+  fi
+
+  # --- 5. back-off on a sha that already failed -----------------------------
+  if [ "$FAILED_SHA" = "$HEAD_SHA" ]; then
+    log "main ${HEAD_SHA:0:7} already failed to deploy — waiting for a new sha (or rm $FAILED_FILE to retry)"
+    return 0
+  fi
+
+  # --- 6. someone else is deploying -----------------------------------------
+  if lock_is_held; then
+    log "a deploy holds $LOCK_DIR — skipping this tick"
+    return 0
+  fi
+
+  # --- 7. deploy ------------------------------------------------------------
+  local DEPLOY_SCRIPT TMP_SCRIPT=""
+  if [ -n "$DEPLOY_SCRIPT_OVERRIDE" ]; then
+    DEPLOY_SCRIPT=$DEPLOY_SCRIPT_OVERRIDE
+  else
+    # The deploy script as of the commit being deployed, not whatever the
+    # checkout holds (that is the OLD commit until deploy resets it).
+    TMP_SCRIPT=$(mktemp "${TMPDIR:-/tmp}/whoop-auto-deploy.XXXXXX")
+    git -C "$APP_ROOT" show "$HEAD_SHA:scripts/deploy" > "$TMP_SCRIPT" \
+      || { rm -f "$TMP_SCRIPT"; log "scripts/deploy missing at $HEAD_SHA"; return 1; }
+    DEPLOY_SCRIPT=$TMP_SCRIPT
+  fi
+
+  local STARTED_AT STARTED_S RUN_LOG RC
+  STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  STARTED_S=$(date +%s)
+  RUN_LOG="$STATE_DIR/runs/$(date -u +%Y%m%dT%H%M%SZ)-${HEAD_SHA:0:7}.log"
+  log "deploying ${HEAD_SHA:0:7} (serving ${SERVING:-<none>}); log: $RUN_LOG"
+
+  set +e
+  bash "$DEPLOY_SCRIPT" --ref "$HEAD_SHA" 2>&1 | tee "$RUN_LOG"
+  RC=${PIPESTATUS[0]}
+  set -e
+  [ -n "$TMP_SCRIPT" ] && rm -f "$TMP_SCRIPT"
+  local DURATION=$(( $(date +%s) - STARTED_S ))
+
+  # Lost a race to a manual deploy that took the lock after step 6. Not a
+  # failure of this sha; the next tick sees whatever that deploy left.
+  if [ "$RC" -ne 0 ] && grep -q 'another deploy is already running' "$RUN_LOG"; then
+    log "lost the lock to another deploy — will re-check next tick"
+    record "$STARTED_AT" "$HEAD_SHA" "$SERVING" "skipped_locked" "$RC" "$DURATION" "$RUN_LOG"
+    return 0
+  fi
+
+  if [ "$RC" -eq 0 ]; then
+    rm -f "$FAILED_FILE"
+    printf '%s\n' "$HEAD_SHA" > "$LAST_FILE"
+    record "$STARTED_AT" "$HEAD_SHA" "$SERVING" "ok" 0 "$DURATION" "$RUN_LOG"
+    log "deployed ${HEAD_SHA:0:7} in ${DURATION}s"
+    prune_runs
+    return 0
+  fi
+
+  printf '%s\n' "$HEAD_SHA" > "$FAILED_FILE"
+  local REASON
+  REASON=$(grep -m1 'FAILED:' "$RUN_LOG" | sed 's/^.*FAILED: //' | cut -c1-300 || true)
+  record "$STARTED_AT" "$HEAD_SHA" "$SERVING" "error" "$RC" "$DURATION" "$RUN_LOG" "$REASON"
+  log "DEPLOY FAILED for ${HEAD_SHA:0:7} (exit $RC): ${REASON:-see $RUN_LOG}"
+  notify_failure "$HEAD_SHA" "$SERVING" "$RC" "$RUN_LOG" "$REASON"
+  prune_runs
+  return 1
+}
+
+# Newest run of $WORKFLOW for this sha on main, as "status/conclusion".
+# `gh api --jq` so opti needs no jq binary.
+ci_state() {
+  local sha=$1 out
+  out=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&branch=main&per_page=50" \
+    --jq "[.workflow_runs[] | select(.name == \"$WORKFLOW\")] | sort_by(.created_at) | last | if . == null then \"none\" else \"\(.status)/\(.conclusion // \"none\")\" end" \
+    2>/dev/null) || { echo "unknown(gh api failed)"; return 0; }
+  echo "${out:-none}"
+}
+
+# Same identity check scripts/deploy uses: a lock dir whose pid is a live
+# `whoop-deploy-lock-holder` sentinel. A stale lock does not block us;
+# scripts/deploy reaps those itself.
+lock_is_held() {
+  [ -d "$LOCK_DIR" ] || return 1
+  local pid
+  pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+  [ -n "$pid" ] || return 0   # a lock dir we can't read: treat as held, deploy decides
+  grep -q whoop-deploy-lock-holder "/proc/$pid/cmdline" 2>/dev/null
+}
+
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/ }; s=${s//$'\t'/ }; s=${s//$'\r'/}
+  printf '"%s"' "$s"
+}
+
+record() {
+  local at=$1 sha=$2 from=$3 status=$4 rc=$5 dur=$6 runlog=$7 reason=${8:-}
+  printf '{"at":%s,"sha":%s,"from":%s,"status":%s,"exit":%s,"duration_s":%s,"log":%s,"reason":%s}\n' \
+    "$(json_str "$at")" "$(json_str "$sha")" "$(json_str "$from")" "$(json_str "$status")" \
+    "$rc" "$dur" "$(json_str "$runlog")" "$(json_str "$reason")" >> "$LOG_JSONL"
+}
+
+prune_runs() {
+  # Keep the newest 50 run logs.
+  ls -1t "$STATE_DIR/runs"/*.log 2>/dev/null | tail -n +51 | xargs -r rm -f || true
+}
+
+# Opens a GitHub issue: George owns the repo, so he is notified, and the issue
+# is a durable record next to the code. One per failed sha (step 5's back-off
+# stops repeats). The repo is public, so the body carries only the failure
+# line and the tail of scripts/deploy's own output (shas, paths, step names),
+# which never prints secrets.
+notify_failure() {
+  local sha=$1 from=$2 rc=$3 runlog=$4 reason=$5
+  [ "$NOTIFY" = 1 ] || return 0
+  local body
+  body=$(cat <<EOF
+The auto-deployer on opti tried to deploy \`$sha\` (Web CI green) and \`scripts/deploy\` exited $rc.
+
+**Failure:** ${reason:-see log}
+
+Prod is still serving \`${from:-<nothing — service down?>}\` unless the log below says otherwise. The rollback recipe is in the log.
+
+The deployer will not retry this sha. It deploys again when a new commit lands on main. To retry this one: \`fleet exec opti 'rm $FAILED_FILE'\`. Full log on opti: \`$runlog\`.
+
+<details><summary>Last 40 lines</summary>
+
+\`\`\`
+$(tail -n 40 "$runlog" | sed 's/\x1b\[[0-9;]*m//g')
+\`\`\`
+</details>
+EOF
+)
+  gh issue create --repo "$REPO" --label bug \
+    --title "Auto-deploy failed: ${sha:0:7}" --body "$body" >/dev/null 2>&1 \
+    || log "could not open the failure issue on GitHub (the failure is still in $LOG_JSONL)"
+}
+
+main "$@"; exit $?

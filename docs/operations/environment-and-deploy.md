@@ -459,6 +459,56 @@ exists specifically to catch both classes before walking away.
    still works via the existing on-demand refresh path, then re-enable it
    (`sudo systemctl start whoop-web-refresh.timer`).
 
+## Auto-deploy (#763)
+
+Every commit on `main` whose **Web CI** run concludes `success` is deployed by
+`scripts/auto-deploy`, a pull-based deployer on opti driven by
+`whoop-auto-deploy.timer` (a check every ~2 minutes). It only decides *when*;
+the deploy itself is `scripts/deploy --ref <sha>`, using the copy of
+`scripts/deploy` at that sha, so the snapshot, detached build, on-box lock,
+`.nvmrc` and `/api/health` checks all still apply. Nothing on GitHub can
+trigger it, and it holds no new credentials: it uses opti's existing `gh`
+login (read CI status, open an issue) and `fleet`.
+
+Rules, in order, each tick:
+
+- `~/.local/state/whoop-auto-deploy/paused` exists: do nothing (kill switch).
+- Prod already serves main's HEAD: do nothing.
+- HEAD's newest Web CI run is not `completed/success` (queued, running,
+  failed, cancelled): do nothing. The older green build stays live. Web CI
+  cancels a superseded run on `main`, so two quick merges deploy only the
+  newer one.
+- HEAD already reached prod once and prod now serves something else: a
+  rollback or a stop was deliberate, so leave it until a new sha lands.
+- HEAD already failed to deploy (`failed-sha`): do nothing until a new sha
+  lands or someone deletes that file. No retry loop.
+- Another deploy holds `/tmp/whoop-deploy.lock`: skip this tick.
+
+Every attempt is appended to `~/.local/state/whoop-auto-deploy/deploys.jsonl`
+with its full log in `runs/`; `scripts/coach deploys` prints them. A failed
+deploy also opens a GitHub issue titled `Auto-deploy failed: <sha>`.
+
+```bash
+scripts/coach deploys                                   # history, pause/back-off state
+fleet exec opti '~/Documents/whoop-dashboard/scripts/auto-deploy --status'
+fleet exec opti 'sudo journalctl -u whoop-auto-deploy -n 50 --no-pager'
+
+fleet exec opti 'touch ~/.local/state/whoop-auto-deploy/paused'   # pause
+fleet exec opti 'rm ~/.local/state/whoop-auto-deploy/paused'      # resume
+fleet exec opti 'rm ~/.local/state/whoop-auto-deploy/failed-sha'  # retry a failed sha
+```
+
+`scripts/deploy` and `scripts/deploy --check` are unchanged and still work by
+hand; the shared on-box lock keeps a manual and an automatic deploy from
+overlapping. To roll back, use the recipe `scripts/deploy` prints; the
+deployer will not redeploy the sha you rolled back from.
+
+Install (once; the units live in `systemd/`):
+
+```bash
+fleet exec opti 'cd ~/Documents/whoop-dashboard && sudo install -m 644 systemd/whoop-auto-deploy.service systemd/whoop-auto-deploy.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now whoop-auto-deploy.timer'
+```
+
 ## Operations
 
 ```bash
@@ -490,7 +540,9 @@ restore a database file while `whoop-web` is running.
 
 `.github/workflows/ci.yml` runs `npm ci`, tests, and the production build for
 pull requests and pushes to `main`. CI does not possess Fleet, Cloudflare,
-application-secret, or database credentials and does not deploy production.
+application-secret, or database credentials and does not deploy production;
+the opti-side auto-deployer (above) reads its result and deploys green `main`
+commits.
 
 ## Legacy: the Oracle VM (`whoop-vm`, now Fleet node `oracle`)
 

@@ -68,6 +68,7 @@ jobs:
       - name: Validate deployment script
         run: |
           bash -n ../../scripts/deploy
+          bash -n ../../scripts/auto-deploy
           node --check ../../scripts/check-cursor-agent.mjs
 
       - name: Test Coach inspector CLI

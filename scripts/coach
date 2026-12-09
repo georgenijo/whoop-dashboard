@@ -903,6 +903,60 @@ def cmd_users(args: argparse.Namespace) -> int:
     return 0
 
 
+AUTO_DEPLOY_LOG = os.environ.get(
+    "COACH_AUTO_DEPLOY_LOG", "/home/george/.local/state/whoop-auto-deploy/deploys.jsonl"
+)
+
+
+def cmd_deploys(args: argparse.Namespace) -> int:
+    """Auto-deploy history (scripts/auto-deploy, #763) from opti's JSONL log."""
+    if args.local:
+        print(YELLOW("! auto-deploy runs on opti only; --local ignored for `deploys`"), file=sys.stderr)
+    rc, out, err = run_remote_shell(
+        f"tail -n {int(args.limit)} {shlex.quote(AUTO_DEPLOY_LOG)} 2>/dev/null; "
+        f"d=$(dirname {shlex.quote(AUTO_DEPLOY_LOG)}); "
+        "[ -e \"$d/paused\" ] && echo '##PAUSED'; "
+        "[ -f \"$d/failed-sha\" ] && echo \"##FAILED_SHA=$(cat \"$d/failed-sha\")\"; true"
+    )
+    if rc != 0:
+        print(RED(f"✗ could not read {AUTO_DEPLOY_LOG}: {err.strip()}"), file=sys.stderr)
+        return rc
+    rows, paused, failed_sha = [], False, None
+    for line in out.splitlines():
+        if line == "##PAUSED":
+            paused = True
+        elif line.startswith("##FAILED_SHA="):
+            failed_sha = line.split("=", 1)[1].strip()
+        elif line.strip():
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    if args.json:
+        print(json.dumps({"paused": paused, "failed_sha": failed_sha, "deploys": rows[::-1]}, indent=2))
+        return 0
+    if paused:
+        print(YELLOW("! auto-deploy is PAUSED (rm ~/.local/state/whoop-auto-deploy/paused on opti to resume)"))
+    if failed_sha:
+        print(RED(f"! backing off failed sha {failed_sha[:7]} until a new commit lands on main"))
+    if not rows:
+        print(DIM("(no auto-deploys recorded yet)"))
+        return 0
+    for r in reversed(rows):
+        status = r.get("status", "?")
+        color = GREEN if status == "ok" else (RED if status == "error" else YELLOW)
+        print(
+            f"{r.get('at', '?')}  {color(status.ljust(14))} "
+            f"{(r.get('from') or '-')[:7]:>7} -> {str(r.get('sha', ''))[:7]}  "
+            f"{r.get('duration_s', '?')}s"
+        )
+        if r.get("reason"):
+            print(RED(f"       {r['reason']}"))
+        if status == "error":
+            print(DIM(f"       log: {r.get('log')}"))
+    return 0
+
+
 # ---------- CLI ----------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -984,6 +1038,11 @@ def build_parser() -> argparse.ArgumentParser:
     wh = sub.add_parser("why", help="Forensic: chat_logs + journalctl + user_settings delta for a thread")
     wh.add_argument("thread_id", type=int)
     wh.set_defaults(func=cmd_why)
+
+    dp = sub.add_parser("deploys", help="Auto-deploy history on opti (#763)")
+    dp.add_argument("--limit", type=int, default=20)
+    dp.add_argument("--json", action="store_true")
+    dp.set_defaults(func=cmd_deploys)
 
     return p
 
