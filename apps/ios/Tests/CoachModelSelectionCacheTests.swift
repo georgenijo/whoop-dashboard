@@ -75,6 +75,24 @@ final class CoachModelSelectionCacheTests: XCTestCase {
         await store.refreshForPresentation(api: api)
         XCTAssertEqual(CatalogStubProtocol.chatGPTRequests, 2)
         XCTAssertEqual(store.selection.health(.chatGPT), .reauthorizationRequired)
+        XCTAssertNil(CoachModelSelectionCache.loadedAt)
+        await store.refreshForPresentation(api: api)
+        XCTAssertEqual(CatalogStubProtocol.chatGPTRequests, 3)
+    }
+
+    func testReconnectFromAnOldPresenterCannotChangeTheNextAccount() async {
+        let old = CoachModelStore(cache: nil)
+        await old.load(api: api)
+        CoachModelSelectionCache.clearSession()
+        let current = CoachModelStore(cache: nil)
+        await current.load(api: api)
+        let confirmedAt = CoachModelSelectionCache.loadedAt
+
+        old.markChatGPTReconnect()
+
+        XCTAssertEqual(CoachModelSelectionCache.latest?.health(.chatGPT), .ready)
+        XCTAssertEqual(CoachModelSelectionCache.loadedAt, confirmedAt)
+        XCTAssertNil(old.confirmedOption)
     }
 
     func testClosingPickerDuringInitialLoadStillHydratesThePresenter() async throws {

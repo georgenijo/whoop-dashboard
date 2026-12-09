@@ -450,7 +450,7 @@ enum CoachModelSelectionCache {
     /// began before or during a save discards its result instead of
     /// overwriting the newer choice.
     private(set) static var revision = 0
-    private static var session = 0
+    private(set) static var session = 0
     /// Every presenter shares the same catalog request.
     private static var inFlight: Task<CoachModelSelection?, Error>?
     /// A forced refresh or sign-out supersedes an earlier request.
@@ -476,12 +476,14 @@ enum CoachModelSelectionCache {
 
     static let chatGPTReconnect = ChatGPTModelCatalogPayload(status: .reauthorizationRequired, models: [])
 
-    static func markChatGPTReconnect() {
+    static func markChatGPTReconnect(session: Int) -> Bool {
+        guard session == self.session else { return false }
         generation += 1
         inFlight?.cancel()
         inFlight = nil
         latest?.chatGPTCatalog = chatGPTReconnect
         loadedAt = nil
+        return true
     }
 
     /// Sign-out: the next account must not see this one's choice.
@@ -519,11 +521,12 @@ enum CoachModelSelectionCache {
                 guard generation == startGeneration, revision == startRevision else { return nil }
                 var loaded = try await CoachModelSelectionService(api: api).load()
                 guard generation == startGeneration, revision == startRevision else { return nil }
-                if loaded.chatGPTCatalog == nil {
+                let reusedChatGPTCatalog = loaded.chatGPTCatalog == nil && latest?.chatGPTCatalog != nil
+                if reusedChatGPTCatalog {
                     loaded.chatGPTCatalog = latest?.chatGPTCatalog
                 }
                 latest = loaded
-                loadedAt = Date()
+                loadedAt = reusedChatGPTCatalog ? nil : Date()
                 return loaded
             }
             inFlight = task

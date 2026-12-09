@@ -17,6 +17,7 @@ final class CoachModelStore {
     private(set) var needsRefresh = false
     private(set) var errorMessage: String?
     @ObservationIgnored private var loadGeneration = 0
+    private let session = CoachModelSelectionCache.session
 
     convenience init() {
         self.init(cache: CoachModelSelectionCache.latest)
@@ -33,11 +34,13 @@ final class CoachModelStore {
     var showsPlaceholder: Bool { !hasLoadedSettings && isLoading }
 
     /// Whether a choice can be made now.
-    var canChoose: Bool { hasLoadedSettings && !isLoading && !isSaving && !needsRefresh }
+    var canChoose: Bool { isCurrentSession && hasLoadedSettings && !isLoading && !isSaving && !needsRefresh }
+
+    private var isCurrentSession: Bool { session == CoachModelSelectionCache.session }
 
     /// The server-confirmed model this presenter is showing to the user.
     var confirmedOption: CoachModelOption? {
-        guard hasLoadedSettings, !isSaving, !needsRefresh else { return nil }
+        guard isCurrentSession, hasLoadedSettings, !isSaving, !needsRefresh else { return nil }
         let option = selection.selectedOption
         return option.id == selection.modelPref ? option : nil
     }
@@ -45,14 +48,14 @@ final class CoachModelStore {
     func requireRefresh() { needsRefresh = true }
 
     func markChatGPTReconnect() {
-        CoachModelSelectionCache.markChatGPTReconnect()
+        guard CoachModelSelectionCache.markChatGPTReconnect(session: session) else { return }
         selection.chatGPTCatalog = CoachModelSelectionCache.chatGPTReconnect
     }
 
     /// Reuses a recently confirmed selection and quietly refreshes a loaded
     /// list. A retry, provider key change, or model conflict goes to the server.
     func load(api: APIClient, maxAge: TimeInterval = 0, force: Bool = false) async {
-        guard !isSaving else { return }
+        guard isCurrentSession, !isSaving else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
         let refreshing = needsRefresh
