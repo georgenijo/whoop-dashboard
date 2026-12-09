@@ -34,7 +34,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
       <div className={`${styles.settingsPage} ${exportStyles.wrap}`}>
         <div className={styles.settingsSurface}>
           {featureFlags && <FeatureFlagsCard initialFlags={featureFlags} />}
-          {showDevices && <DevicesCard garminEnabled={showGarmin} />}
+          {showDevices && <DevicesCard garminEnabled={showGarmin} isAdmin={isAdminUser(user)} />}
           {showGarmin && <GarminConnectorCard />}
           {showExport && <ExportDataCard />}
         </div>

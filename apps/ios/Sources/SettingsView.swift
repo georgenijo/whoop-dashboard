@@ -548,7 +548,7 @@ struct SettingsContent: View {
     @ViewBuilder
     private var connections: some View {
         if let devices = summary.devices {
-            NavigationLink { DevicesView() } label: {
+            NavigationLink { DevicesView(isAdmin: summary.features != nil) } label: {
                 SettingsRow(title: "Devices", detail: "Choose which device supplies your sleep and recovery",
                             value: devices, chevron: true)
             }
