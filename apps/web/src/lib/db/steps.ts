@@ -124,3 +124,35 @@ export function getStepsTrend(
 ): StepsRow[] {
   return getStepsRange(userId, startDate, endDate, source);
 }
+
+/** One local day of walking: steps from the resolved source, distance from Apple Health. */
+export type DailyMovement = { date: string; steps: number; distance_m: number | null };
+
+/**
+ * Steps per local day over a range, summed across WHOOP cycles that share a
+ * display date, with Apple Health's walking + running distance where present.
+ */
+export function getDailyMovementRange(userId: number, startDate: string, endDate: string): DailyMovement[] {
+  const byDate = new Map<string, DailyMovement>();
+  for (const row of getStepsRange(userId, startDate, endDate, "auto")) {
+    const day = byDate.get(row.date);
+    if (day) day.steps += row.steps;
+    else byDate.set(row.date, { date: row.date, steps: row.steps, distance_m: null });
+  }
+  const hasDistance = forUser(userId).read((db) =>
+    (db.prepare("PRAGMA table_info(daily_steps)").all() as { name: string }[]).some((c) => c.name === "distance_m"),
+  );
+  if (hasDistance) {
+    const range = dateRangeClause(startDate, endDate);
+    const rows = forUser(userId).all<{ date: string; distance_m: number }>(
+      `SELECT date, distance_m FROM daily_steps
+       WHERE ${range.clause} AND source = 'apple_health' AND distance_m IS NOT NULL AND user_id = ?`,
+      ...range.params,
+    );
+    for (const r of rows) {
+      const day = byDate.get(r.date);
+      if (day) day.distance_m = r.distance_m;
+    }
+  }
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}

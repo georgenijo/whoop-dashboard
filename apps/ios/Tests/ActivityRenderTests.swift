@@ -56,16 +56,16 @@ final class ActivityRenderTests: XCTestCase {
 
     private func log(_ pose: Pose, lens: ActivityLens = .all, payload: ActivityPayload = ActivityFixtures.payload()) -> some View {
         let model = ActivityLogBuilder.build(
-            weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, records: payload.records, year: payload.year,
-            today: payload.today, lens: lens, context: .init(units: ActivityFixtures.units, locale: en))
+            weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, stepsByWeek: payload.stepsByWeek,
+            records: payload.records, year: payload.year, today: payload.today, lens: lens, context: .init(units: ActivityFixtures.units, locale: en))
         let locale = en
         return GeometryReader { viewport in
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             LensHost(lens: lens) { selection in
                 ActivityScreen(model: model, lens: selection, pane: pane, interactive: false, modelFor: { other in
                     ActivityLogBuilder.build(
-                        weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, records: payload.records,
-                        year: payload.year, today: payload.today, lens: other,
+                        weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek, stepsByWeek: payload.stepsByWeek,
+                        records: payload.records, year: payload.year, today: payload.today, lens: other,
                         context: .init(units: ActivityFixtures.units, locale: locale))
                 })
             }
@@ -269,7 +269,7 @@ final class ActivityRenderTests: XCTestCase {
         try render(log(land, lens: .runs), pose: land, dark: true, name: "log-runs-land-dark")
         try render(log(outer, lens: .runs), pose: outer, dark: false, name: "log-runs-outer")
         try render(log(port, lens: .runs), pose: port, dark: false, name: "log-runs-port")
-        try render(log(land, lens: .walks), pose: land, dark: false, name: "log-walks-land")
+        try render(log(land, lens: .steps), pose: land, dark: false, name: "log-steps-land")
     }
 
     /// The folded log's lens pages: All and Runs in both appearances, a page
@@ -281,7 +281,7 @@ final class ActivityRenderTests: XCTestCase {
             try render(log(outer), pose: outer, dark: dark, name: "log-folded-all\(d)")
             try render(log(outer, lens: .runs), pose: outer, dark: dark, name: "log-folded-runs\(d)")
         }
-        try render(log(outer, lens: .walks), pose: outer, dark: false, name: "log-folded-walks")
+        try render(log(outer, lens: .steps), pose: outer, dark: false, name: "log-folded-steps")
         try render(log(outer, lens: .other), pose: outer, dark: false, name: "log-folded-other")
         try render(log(outer), pose: outer, dark: false, scrollTo: 260, name: "log-folded-all-scrolled")
         try render(log(outer), pose: outer, dark: true, scrollTo: 260, name: "log-folded-all-scrolled-dark")

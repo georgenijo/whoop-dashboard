@@ -10,6 +10,9 @@ struct ActivityPayload: Decodable, Equatable {
     let weeks: [Week]
     /// The 12 weeks ending with the newest returned week, oldest first.
     let runDistanceByWeek: [WeekDistance]
+    /// Mean daily steps for the same 12 weeks, oldest first. Empty from a
+    /// server that predates steps.
+    let stepsByWeek: [WeekSteps]
     let records: Records
     let year: Year
     /// Pass as `before` for the next page back; nil when history is exhausted.
@@ -96,18 +99,33 @@ struct ActivityPayload: Decodable, Equatable {
         let totals: Totals
         let recoveryAvg: Double?
         let sleepAvgHours: Double?
+        /// Days with a step count, oldest first.
+        let steps: [DaySteps]
 
         var id: String { start }
 
         enum CodingKeys: String, CodingKey {
-            case start, end, sessions, totals
+            case start, end, sessions, totals, steps
             case isCurrent = "is_current"
             case recoveryAvg = "recovery_avg"
             case sleepAvgHours = "sleep_avg_hours"
         }
 
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            start = try c.decode(String.self, forKey: .start)
+            end = try c.decode(String.self, forKey: .end)
+            isCurrent = try c.decode(Bool.self, forKey: .isCurrent)
+            sessions = try c.decode([Session].self, forKey: .sessions)
+            totals = try c.decode(Totals.self, forKey: .totals)
+            recoveryAvg = try c.decodeIfPresent(Double.self, forKey: .recoveryAvg)
+            sleepAvgHours = try c.decodeIfPresent(Double.self, forKey: .sleepAvgHours)
+            steps = (try? c.decodeIfPresent([DaySteps].self, forKey: .steps)) ?? []
+        }
+
         init(start: String, end: String, isCurrent: Bool = false, sessions: [Session], totals: Totals? = nil,
-             recoveryAvg: Double? = nil, sleepAvgHours: Double? = nil) {
+             recoveryAvg: Double? = nil, sleepAvgHours: Double? = nil, steps: [DaySteps] = []) {
+            self.steps = steps
             self.start = start
             self.end = end
             self.isCurrent = isCurrent
@@ -117,6 +135,41 @@ struct ActivityPayload: Decodable, Equatable {
                 runDistanceM: 0)
             self.recoveryAvg = recoveryAvg
             self.sleepAvgHours = sleepAvgHours
+        }
+    }
+
+    /// One day of everyday walking.
+    struct DaySteps: Decodable, Equatable {
+        let date: String
+        let steps: Int
+        /// Walking + running distance from Apple Health; nil without it.
+        let distanceM: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case date, steps
+            case distanceM = "distance_m"
+        }
+
+        init(date: String, steps: Int, distanceM: Double? = nil) {
+            self.date = date
+            self.steps = steps
+            self.distanceM = distanceM
+        }
+    }
+
+    struct WeekSteps: Decodable, Equatable {
+        let start: String
+        /// Mean daily steps over the days with data; nil for a week with none.
+        let avgSteps: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case start
+            case avgSteps = "avg_steps"
+        }
+
+        init(start: String, avgSteps: Double?) {
+            self.start = start
+            self.avgSteps = avgSteps
         }
     }
 
@@ -232,11 +285,24 @@ struct ActivityPayload: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case today, weeks, records, year
         case runDistanceByWeek = "run_distance_by_week"
+        case stepsByWeek = "steps_by_week"
         case nextBefore = "next_before"
     }
 
-    init(today: String, weeks: [Week], runDistanceByWeek: [WeekDistance], records: Records, year: Year,
-         nextBefore: String?) {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        today = try c.decode(String.self, forKey: .today)
+        weeks = try c.decode([Week].self, forKey: .weeks)
+        runDistanceByWeek = try c.decode([WeekDistance].self, forKey: .runDistanceByWeek)
+        stepsByWeek = (try? c.decodeIfPresent([WeekSteps].self, forKey: .stepsByWeek)) ?? []
+        records = try c.decode(Records.self, forKey: .records)
+        year = try c.decode(Year.self, forKey: .year)
+        nextBefore = try c.decodeIfPresent(String.self, forKey: .nextBefore)
+    }
+
+    init(today: String, weeks: [Week], runDistanceByWeek: [WeekDistance], stepsByWeek: [WeekSteps] = [],
+         records: Records, year: Year, nextBefore: String?) {
+        self.stepsByWeek = stepsByWeek
         self.today = today
         self.weeks = weeks
         self.runDistanceByWeek = runDistanceByWeek

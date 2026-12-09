@@ -66,6 +66,8 @@ export type ActivityInput = {
   recovery: { date: string; recovery_score: number | null }[];
   /** Non-nap asleep hours by local date (one row per sleep). */
   sleep: { date: string; hours: number | null }[];
+  /** Steps per local day (and walking distance where known), any order. */
+  steps?: { date: string; steps: number; distance_m: number | null }[];
 };
 
 const dayFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -228,6 +230,17 @@ export function buildActivity(input: ActivityInput): ActivityResponse {
     else sleepByWeek.set(w, [s.hours]);
   }
 
+  const stepsByWeek = new Map<string, ActivityWeek["steps"]>();
+  for (const d of input.steps ?? []) {
+    if (d.date > today || !(d.steps > 0)) continue;
+    const w = weekStart(d.date);
+    const entry = { date: d.date, steps: d.steps, distance_m: d.distance_m };
+    const list = stepsByWeek.get(w);
+    if (list) list.push(entry);
+    else stepsByWeek.set(w, [entry]);
+  }
+  for (const list of stepsByWeek.values()) list.sort((a, b) => (a.date < b.date ? -1 : 1));
+
   const weeks: ActivityWeek[] = weekStarts.map((start) => {
     const inWeek = bySession.get(start) ?? [];
     return {
@@ -246,13 +259,20 @@ export function buildActivity(input: ActivityInput): ActivityResponse {
       },
       recovery_avg: round(mean(recoveryByWeek.get(start) ?? []), 1),
       sleep_avg_hours: round(mean(sleepByWeek.get(start) ?? []), 2),
+      steps: stepsByWeek.get(start) ?? [],
     };
   });
 
   const run_distance_by_week: { start: string; distance_m: number }[] = [];
+  const steps_by_week: ActivityResponse["steps_by_week"] = [];
   for (let i = RUN_SERIES_WEEKS - 1; i >= 0; i--) {
     const start = shiftDate(newest, -7 * i);
     run_distance_by_week.push({ start, distance_m: runMetersByWeek.get(start) ?? 0 });
+    const days = stepsByWeek.get(start) ?? [];
+    steps_by_week.push({
+      start,
+      avg_steps: days.length > 0 ? Math.round(days.reduce((sum, d) => sum + d.steps, 0) / days.length) : null,
+    });
   }
 
   // Oldest session still unseen, so paging stops when history runs out.
@@ -264,6 +284,7 @@ export function buildActivity(input: ActivityInput): ActivityResponse {
     week_start_day: "monday",
     weeks,
     run_distance_by_week,
+    steps_by_week,
     records: buildRecords(sessions, today),
     year: buildYear(sessions, today),
     next_before,

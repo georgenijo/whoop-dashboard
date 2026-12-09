@@ -1068,6 +1068,14 @@ function migrateSchema(db: DB): void {
     db.exec(
       "CREATE INDEX IF NOT EXISTS idx_daily_steps_date ON daily_steps(date DESC)"
     );
+    // Apple Health walking + running distance for the day, in meters. Null
+    // on rows sent by builds that predate it.
+    {
+      const stepCols = db.prepare("PRAGMA table_info(daily_steps)").all() as { name: string }[];
+      if (!stepCols.some((c) => c.name === "distance_m")) {
+        db.exec("ALTER TABLE daily_steps ADD COLUMN distance_m REAL");
+      }
+    }
 
     // WHOOP steps are totals for physiological cycles, not calendar days.
     // A user may have multiple cycles with the same local display date, so
