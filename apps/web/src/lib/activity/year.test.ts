@@ -4,6 +4,10 @@ import { addDaysKey } from "./format";
 import { buildYear, consistencyRows, sportsSentence } from "./year";
 
 const MILE = 1609.344;
+
+function session(id: string, date: string, strain: number, sport: string): ActivityWeek["sessions"][number] {
+  return { id, date, start: null, sport, duration_sec: 3600, distance_m: null, strain, avg_hr: null, sources: [], has_route: false };
+}
 const FIRST_MONDAY = "2025-12-29"; // the Monday holding 2026-01-01
 
 function week(start: string, sessions: number, over: Partial<ActivityWeek> = {}): ActivityWeek {
@@ -48,8 +52,15 @@ describe("buildYear", () => {
   const model = buildYear({
     year,
     records,
-    weeks: weeks(50, (i) => (i % 7 === 3 ? 0 : 4)),
-    strainRecord: { value: 19.4, meta: "Sunday, March 1" },
+    weeks: [
+      ...weeks(50, (i) => (i % 7 === 3 ? 0 : 4)).map((w) =>
+        w.start === "2026-02-23"
+          ? { ...w, sessions: [session("hard", "2026-03-01", 19.4, "Soccer"), session("easy", "2026-02-24", 6.1, "Walking")] }
+          : w,
+      ),
+      // A harder session last year is not this year's record.
+      week("2025-12-22", 1, { sessions: [session("old", "2025-12-23", 20.9, "Running")] }),
+    ],
     unit: "mi",
     today: "2026-12-09",
   });
@@ -64,7 +75,7 @@ describe("buildYear", () => {
     expect(model.records[0]).toMatchObject({ figure: "8.20", unit: "mi", note: "Sunday, October 4", href: "/workouts/w9" });
     expect(model.records[1]).toMatchObject({ figure: "21.0", note: "Sep 28 to Oct 4" });
     expect(model.records[1].href).toBeUndefined();
-    expect(model.records[2]).toMatchObject({ figure: "19.4", label: "Hardest session, by strain", note: "Sunday, March 1" });
+    expect(model.records[2]).toMatchObject({ figure: "19.4", label: "Hardest session, by strain", note: "Soccer, Sunday, March 1", href: "/workouts/hard" });
   });
 
   it("makes weekly sessions the ground from the week holding January 1, with the in-progress week excluded from the average", () => {
@@ -82,7 +93,7 @@ describe("buildYear", () => {
     expect(model.months.map((m) => m.letter).join("")).toBe("JFMAMJJASOND");
     expect(model.months[0].weekPosition).toBeCloseTo(3 / 7, 5); // Jan 1 is 3 days after the first Monday
     expect(model.months[1].weekPosition).toBeCloseTo(34 / 7, 5);
-    const early = buildYear({ year, records, weeks: weeks(10, () => 2), strainRecord: null, unit: "mi", today: "2026-03-05" });
+    const early = buildYear({ year, records, weeks: weeks(10, () => 2), unit: "mi", today: "2026-03-05" });
     expect(early.months.map((m) => m.letter).join("")).toBe("JFM");
   });
 
@@ -96,8 +107,7 @@ describe("buildYear", () => {
       year: { ...year, sessions: 0, duration_sec: 0, run_distance_m: 0, sports: [] },
       records: { longest_run: null, biggest_run_week: null },
       weeks: [],
-      strainRecord: null,
-      unit: "km",
+            unit: "km",
       today: "2026-01-02",
     });
     expect(empty.hero).toMatchObject({ figure: "0", rest: "0 hours.", quiet: null });

@@ -2,7 +2,6 @@ import "server-only";
 import { todayInTz } from "@/lib/analytics/dayDetail";
 import { resolveDistanceUnit, type DistanceUnit } from "@/lib/coach/distance-unit";
 import {
-  getPersonalRecords,
   getRecoveryRange,
   getSleepRange,
   getStepsTrend,
@@ -192,12 +191,10 @@ export function loadYearPage(viewer: Viewer): YearPageData {
   const first = mondayOf(`${today.slice(0, 4)}-01-01`);
   const weeks = Math.max(1, round(daysBetween(first, mondayOf(today)) / 7) + 1);
   const activity: ActivityResponse = loadActivity(viewer.id, tz, { weeks });
-  const records = getPersonalRecords(viewer.id);
   const model = buildYear({
     year: activity.year,
     records: activity.records,
     weeks: activity.weeks,
-    strainRecord: records.highestStrain,
     unit,
     today: activity.today,
   });

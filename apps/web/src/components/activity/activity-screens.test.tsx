@@ -181,7 +181,6 @@ describe("YearScreen", () => {
           biggest_run_week: { start: "2026-09-28", distance_m: 21 * MILE, previous_best_m: null },
         },
         weeks,
-        strainRecord: { value: 19.4, meta: "Sunday, March 1" },
         unit: "mi",
         today: TODAY,
       }),

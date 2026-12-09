@@ -57,8 +57,6 @@ export type YearModel = {
 };
 
 /** The personal record `GET /api/ios/stats` calls `highest_strain`. */
-export type StrainRecord = { value: number | null; meta: string | null };
-
 const MONTH_LETTERS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
 export function buildYear(input: {
@@ -66,7 +64,6 @@ export function buildYear(input: {
   records: ActivityResponse["records"];
   /** Every week since the one holding January 1, newest first. */
   weeks: ActivityWeek[];
-  strainRecord: StrainRecord | null;
   unit: DistanceUnit;
   today: string;
 }): YearModel {
@@ -108,13 +105,23 @@ export function buildYear(input: {
       note: weekRange(week.start, addDaysKey(week.start, 6), true),
     });
   }
-  if (input.strainRecord && input.strainRecord.value != null) {
+  // Hardest session this year, from the year's own sessions: an all-time
+  // record would be a different question on a page about one year.
+  let hardest: ActivityWeek["sessions"][number] | null = null;
+  for (const week of input.weeks) {
+    for (const session of week.sessions) {
+      if (session.strain == null || !session.date.startsWith(`${year.year}-`)) continue;
+      if (hardest == null || session.strain > (hardest.strain ?? -1)) hardest = session;
+    }
+  }
+  if (hardest && hardest.strain != null) {
     rows.push({
       id: "hardest",
-      figure: input.strainRecord.value.toFixed(1),
+      figure: hardest.strain.toFixed(1),
       unit: null,
       label: "Hardest session, by strain",
-      note: input.strainRecord.meta,
+      note: `${sportName(hardest.sport)}, ${weekdayMonthDay(hardest.date)}`,
+      href: `/workouts/${encodeURIComponent(hardest.id)}`,
     });
   }
 
