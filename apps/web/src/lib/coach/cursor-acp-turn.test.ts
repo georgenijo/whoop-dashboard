@@ -10,6 +10,7 @@ vi.mock("@/lib/db", () => ({
     system_prompt: null,
   })),
 }));
+vi.mock("@/lib/db/daily-source", () => ({ getDailySource: () => "whoop" }));
 vi.mock("@/lib/db/connection", () => ({
   dbPath: vi.fn(() => "/tmp/test-whoop.db"),
 }));

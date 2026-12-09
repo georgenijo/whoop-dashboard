@@ -126,6 +126,12 @@ export const USER_FK_CONFLICT_TABLES = [
   "daily_summary",
   "daily_steps",
   "whoop_cycle_steps",
+  // Apple Health daily tables, PK (user_id, date) / (user_id, sleep_id); the
+  // same phone signed in under two accounts holds the same days. Survivor wins.
+  "apple_recovery",
+  "apple_cycles",
+  "apple_sleep",
+  "apple_daily_summary",
   "failure_incidents",
   // Garmin Personal API activities, PK (user_id, activity_id). Both accounts
   // can hold the same Garmin activity (same watch, two sign-ins); survivor wins.

@@ -3,15 +3,19 @@ import "server-only";
 // and the readers that need them.
 //
 // One MAIN device supplies sleep, recovery/readiness, HRV, resting HR and
-// strain. Today only Whoop has daily tables (`recovery`, `sleep`, `cycles`,
-// `daily_summary`), and they stay exactly as they are. Every daily reader gets
-// its scoped handle from `forDaily(userId)` instead of `forUser(userId)`:
+// strain. Whoop's daily tables (`recovery`, `sleep`, `cycles`,
+// `daily_summary`) stay exactly as they are; Apple Health has its own
+// `apple_*` copies. Every daily reader gets its scoped handle from
+// `forDaily(userId)` instead of `forUser(userId)`:
 //
 //   - main device is Whoop (or MULTI_DEVICE is off): `forDaily` IS `forUser`
 //     with the same SQL and bindings, so results are byte-identical.
-//   - the main device is anything else, or the user has none: the handle
-//     returns no rows, so a user who switched to Oura never sees stale Whoop
-//     numbers presented as their daily data.
+//   - the main device is Apple Health: the same SQL runs against the `apple_*`
+//     tables (same columns as the Whoop ones, see toAppleDailySql), so the
+//     readers return Apple rows and never a Whoop row.
+//   - the main device is anything else (Oura, no tables yet), or the user has
+//     none: the handle returns no rows, so a user who switched away from Whoop
+//     never sees stale Whoop numbers presented as their daily data.
 //
 // A later source adds a branch to `forDaily` (and its own tables) once; the
 // readers do not change. Workouts, steps and every non-daily table keep using
@@ -100,15 +104,56 @@ const NO_DAILY_DATA: ScopedDb = {
   get: () => undefined,
 };
 
+/** Whoop daily table name -> the Apple Health table with the same columns. */
+export const APPLE_DAILY_TABLES = {
+  recovery: "apple_recovery",
+  cycles: "apple_cycles",
+  sleep: "apple_sleep",
+  daily_summary: "apple_daily_summary",
+} as const;
+
+// Only a table that follows FROM or JOIN is renamed, so a column that shares a
+// table's name (`sleep.cycles`) and names like `recovery_score` are untouched.
+const DAILY_TABLE_REF_RE = /\b(FROM|JOIN)(\s+)(recovery|cycles|sleep|daily_summary)\b/gi;
+
+/**
+ * Rewrite a reader's Whoop-table SQL to read the Apple Health daily tables.
+ * The Apple tables mirror the Whoop column shapes, so the rest of the
+ * statement (columns, `user_id = ?`, dedup subselects) is valid as written.
+ */
+export function toAppleDailySql(sql: string): string {
+  return sql.replace(
+    DAILY_TABLE_REF_RE,
+    (_m, kw: string, ws: string, table: string) =>
+      `${kw}${ws}${APPLE_DAILY_TABLES[table.toLowerCase() as keyof typeof APPLE_DAILY_TABLES]}`,
+  );
+}
+
+/**
+ * The Apple Health view of the daily tables. Each statement is rewritten onto
+ * the `apple_*` tables, then bound to the tenant exactly like `forUser`. No
+ * statement here can reach a Whoop daily table. `read()` (a raw handle for
+ * multi-table walks, used so far only to probe Whoop-only tables) returns null
+ * so nothing can use it to bypass the rewrite.
+ */
+function appleDaily(base: ScopedDb): ScopedDb {
+  return {
+    read: () => null,
+    all: <T>(sql: string, ...params: unknown[]) => base.all<T>(toAppleDailySql(sql), ...params),
+    get: <T>(sql: string, ...params: unknown[]) => base.get<T>(toAppleDailySql(sql), ...params),
+  };
+}
+
 /**
  * Scoped handle for the daily tables (recovery, sleep, cycles, daily_summary).
  * Same contract as `forUser`: the trailing `?` is the tenant's user_id.
  */
 export function forDaily(userId: number): ScopedDb {
   // forUser validates userId and enforces the user_id placeholder rule.
-  const whoop = forUser(userId);
+  const base = forUser(userId);
   const source = getDailySource(userId);
-  // Only Whoop has daily tables so far. Oura and Apple Health get a branch
-  // here when their tables land.
-  return source === "whoop" ? whoop : NO_DAILY_DATA;
+  if (source === "whoop") return base;
+  if (source === "apple_health") return appleDaily(base);
+  // Oura gets a branch here when its tables land.
+  return NO_DAILY_DATA;
 }

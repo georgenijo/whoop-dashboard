@@ -6,6 +6,8 @@ import {
   DEVICE_IDS,
   DEVICE_LABELS,
   canBeMainDevice,
+  hrvMetricFor,
+  type HrvMetric,
   type DeviceId,
   type PrimaryDevice,
 } from "@/lib/devices";
@@ -27,6 +29,12 @@ export type ConnectedDevice = {
 export type ConnectedDevices = {
   /** The effective main device; null when the user has none yet. */
   main_device: PrimaryDevice | null;
+  /**
+   * Which HRV statistic the main device's `hrv` values are ("rmssd" for Whoop,
+   * "sdnn" for Apple Health), or null with no main device. The two are not
+   * comparable. See `hrvMetricFor`.
+   */
+  hrv_metric: HrvMetric | null;
   devices: ConnectedDevice[];
 };
 
@@ -80,8 +88,12 @@ function probeGarmin(db: DB, userId: number): Probe {
   return { connected, last_data_date: last };
 }
 
+// The Apple Health daily tables (see APPLE_DAILY_TABLES in daily-source.ts).
+const APPLE_DAILY_PROBE_TABLES = ["apple_recovery", "apple_cycles", "apple_sleep"] as const;
+
 // Apple Health has no integrations row: it is "connected" once the phone has
-// pushed any HealthKit-sourced row (a HealthKit workout or a daily step count).
+// pushed any HealthKit-sourced row (a HealthKit workout, a daily step count or
+// a daily recovery/sleep/activity row).
 function probeAppleHealth(db: DB, userId: number): Probe {
   const workoutDate = scalar<string>(
     db,
@@ -93,6 +105,9 @@ function probeAppleHealth(db: DB, userId: number): Probe {
     "SELECT MAX(date) AS v FROM daily_steps WHERE source = 'apple_health' AND user_id = ?",
     userId,
   );
+  const dailyDates = APPLE_DAILY_PROBE_TABLES.map((table) =>
+    scalar<string>(db, `SELECT MAX(date) AS v FROM ${table} WHERE user_id = ?`, userId),
+  );
   const hasAny =
     scalar<number>(
       db,
@@ -103,8 +118,9 @@ function probeAppleHealth(db: DB, userId: number): Probe {
       db,
       "SELECT 1 AS v FROM daily_steps WHERE source = 'apple_health' AND user_id = ? LIMIT 1",
       userId,
-    ) !== null;
-  return { connected: hasAny, last_data_date: maxDate(workoutDate, stepsDate) };
+    ) !== null ||
+    dailyDates.some((d) => d !== null);
+  return { connected: hasAny, last_data_date: maxDate(workoutDate, stepsDate, ...dailyDates) };
 }
 
 // No Oura client yet: it never reports connected.
@@ -114,6 +130,7 @@ const probeOura = (): Probe => ({ connected: false, last_data_date: null });
 export function getConnectedDevices(userId: number): ConnectedDevices {
   const empty = (): ConnectedDevices => ({
     main_device: null,
+    hrv_metric: null,
     devices: DEVICE_IDS.map((id) => ({
       id,
       label: DEVICE_LABELS[id],
@@ -134,6 +151,7 @@ export function getConnectedDevices(userId: number): ConnectedDevices {
       };
       return {
         main_device: main,
+        hrv_metric: hrvMetricFor(main),
         devices: DEVICE_IDS.map((id) => ({
           id,
           label: DEVICE_LABELS[id],

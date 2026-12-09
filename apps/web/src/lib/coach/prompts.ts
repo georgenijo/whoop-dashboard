@@ -1,5 +1,6 @@
 import "server-only";
 import type { TextBlockParam } from "@anthropic-ai/sdk/resources/messages";
+import type { PrimaryDevice } from "@/lib/devices";
 import { COACH_GOAL_LABELS, type CoachGoalId } from "./goals";
 import {
   DEFAULT_DISTANCE_UNIT,
@@ -250,12 +251,30 @@ function goalSentenceLabel(id: string): string | undefined {
  * breakpoint would invalidate the cached prefix every minute. `timeZone` is
  * the user's `user_settings.tz` (falls back to America/New_York).
  */
+/**
+ * Per-user note for a user whose main device is Apple Health. Empty for Whoop
+ * (the prompts above already describe Whoop data) and for no main device.
+ */
+export function mainDeviceDirective(dailySource: PrimaryDevice | null): string {
+  if (dailySource !== "apple_health") return "";
+  return (
+    "This user's main device is an Apple Watch (Apple Health), not a Whoop strap. " +
+    "Their daily recovery, sleep, HRV, resting heart rate and strain tools return Apple Health data. " +
+    "Apple has no recovery score or strain score: recovery_score and strain are always null, so never quote, " +
+    "estimate or invent them and do not describe their day as a Whoop recovery or strain. " +
+    "Sleep performance, consistency and sleep need are null too; sleep duration and stages are real. " +
+    "HRV is SDNN, not Whoop's RMSSD: do not compare it with RMSSD figures or Whoop norms, only with this user's own trend. " +
+    "Apple Health is read from the phone, so there is no Whoop sync to trigger for it."
+  );
+}
+
 export function buildSystemPrompt(
   now: Date = new Date(),
   goals: readonly string[] | null = null,
   customInstructions: string | null = null,
   distanceUnit: DistanceUnit = DEFAULT_DISTANCE_UNIT,
   timeZone: string | null = null,
+  dailySource: PrimaryDevice | null = "whoop",
 ): TextBlockParam[] {
   const tz = resolveCoachTimeZone(timeZone);
   const today = coachToday(now, tz);
@@ -289,6 +308,8 @@ export function buildSystemPrompt(
   // instructions so their positions are unchanged) and before the unit
   // directive, which stays the final word.
   blocks.push({ type: "text", text: `${formatNowLine(now, tz)}.` });
+  const deviceNote = mainDeviceDirective(dailySource);
+  if (deviceNote) blocks.push({ type: "text", text: deviceNote });
   // Per-user and uncached, always last.
   blocks.push({ type: "text", text: distanceUnitDirective(distanceUnit) });
   return blocks;
@@ -308,6 +329,7 @@ export function buildCursorSystemPrompt(
   customInstructions: string | null = null,
   distanceUnit: DistanceUnit = DEFAULT_DISTANCE_UNIT,
   timeZone: string | null = null,
+  dailySource: PrimaryDevice | null = "whoop",
 ): string {
   // The minute-level "Now:" line is deliberately NOT in this string: ACP keys
   // persistent sessions on a fingerprint of it, so a ticking clock would
@@ -321,10 +343,12 @@ export function buildCursorSystemPrompt(
     labels.length > 0
       ? `\nThe user's stated goals are ${labels.join(", ")}. Use them when relevant without forcing them into every answer.`
       : "";
+  const deviceNote = mainDeviceDirective(dailySource);
+  const deviceText = deviceNote ? `\n\n${deviceNote}` : "";
   const unitText = `\n\n${distanceUnitDirective(distanceUnit)}`;
   const instructions = normalizeCustomInstructions(customInstructions);
   const instructionsText = instructions
     ? `\n\n${customInstructionsText(instructions)}`
     : "";
-  return `Today's date is ${today}. The user's timezone is ${tz}.\n${CURSOR_SYSTEM_PROMPT}${goalText}${instructionsText}${unitText}`;
+  return `Today's date is ${today}. The user's timezone is ${tz}.\n${CURSOR_SYSTEM_PROMPT}${goalText}${instructionsText}${deviceText}${unitText}`;
 }

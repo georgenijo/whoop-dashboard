@@ -18,6 +18,7 @@ vi.mock("node:child_process", () => ({ spawn: spawnMock }));
 vi.mock("@/lib/db", () => ({
   getUserSettings: getUserSettingsMock,
 }));
+vi.mock("@/lib/db/daily-source", () => ({ getDailySource: () => "whoop" }));
 vi.mock("@/lib/db/connection", () => ({
   dbPath: vi.fn(() => "/tmp/test-whoop.db"),
 }));
@@ -531,6 +532,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       "Always mention my HRV trend.",
       "km",
       null,
+      "whoop",
     );
 
     child.stdout.end();
@@ -553,6 +555,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       null,
       "km",
       null,
+      "whoop",
     );
 
     child.stdout.end();
@@ -575,6 +578,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       null,
       "mi",
       null,
+      "whoop",
     );
 
     child.stdout.end();

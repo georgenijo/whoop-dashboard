@@ -4,8 +4,8 @@ import HealthKit
 actor HealthKitService {
     static let shared = HealthKitService()
 
-    private let store = HKHealthStore()
-    private let api: APIClient
+    let store = HKHealthStore()
+    let api: APIClient
     private var isSyncing = false
     private var observerRegistered = false
 
@@ -58,6 +58,7 @@ actor HealthKitService {
         guard !workouts.isEmpty else {
             if let newAnchor { HealthKitAnchorStore.save(newAnchor) }
             await syncSteps()
+            await syncDailyMetrics()
             return
         }
 
@@ -99,6 +100,7 @@ actor HealthKitService {
             details: ["uploaded": payloads.count]
         )
         await syncSteps()
+        await syncDailyMetrics()
     }
 
     private func syncSteps() async {
@@ -146,6 +148,13 @@ actor HealthKitService {
             HKObjectType.workoutType(),
             HKQuantityType(.heartRate),
             HKQuantityType(.stepCount),
+            // Apple Watch as a main device: nightly sleep and recovery signals.
+            HKCategoryType(.sleepAnalysis),
+            HKQuantityType(.heartRateVariabilitySDNN),
+            HKQuantityType(.restingHeartRate),
+            HKQuantityType(.respiratoryRate),
+            HKQuantityType(.oxygenSaturation),
+            HKQuantityType(.activeEnergyBurned),
         ]
         do {
             try await store.requestAuthorization(toShare: [], read: read)
