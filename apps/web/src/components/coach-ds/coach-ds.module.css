@@ -5,7 +5,10 @@
 
 .row {
   display: grid;
-  grid-template-columns: var(--figure-column) minmax(0, 1fr) auto;
+  /* The figure column is at least --figure-column and grows to fit a long
+     figure ("6h 29m", "8 of 31 days"), pushing the label over instead of
+     running under it. */
+  grid-template-columns: minmax(var(--figure-column), max-content) minmax(0, 1fr) auto;
   align-items: baseline;
   box-sizing: border-box;
   width: 100%;
@@ -40,6 +43,7 @@
   align-items: baseline;
   gap: 3px;
   min-width: 0;
+  padding-right: 12px;
   color: var(--ink);
   font: var(--type-row-figure);
   font-variant-numeric: tabular-nums;
