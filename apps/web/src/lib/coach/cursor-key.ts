@@ -6,6 +6,7 @@ import {
   listCursorModelsForKey,
 } from "./cursor-models";
 import { MissingCursorKeyError, type CursorKeyOrigin } from "./cursor-errors";
+import { sharedCursorKey } from "./shared-keys";
 export {
   CursorAgentError,
   isCursorPlanLimitReply,
@@ -20,13 +21,14 @@ export type ResolvedCursorKey = {
 };
 export type CursorKeyProbeResult = "ok" | "invalid_key" | "probe_failed";
 
-/** Resolve a user's Cursor key. Personal BYOK wins; the server key is fallback. */
+/** Resolve a user's Cursor key. Personal BYOK wins; the server key is the
+ * fallback for users COACH_SHARED_KEYS allows (see shared-keys.ts). */
 export function resolveCursorKey(userId: number): ResolvedCursorKey {
   const settings = getUserSettings(userId);
   if (settings?.cursor_key) {
     return { key: settings.cursor_key, origin: "user" };
   }
-  const env = process.env.CURSOR_API_KEY;
+  const env = sharedCursorKey(userId);
   if (env) return { key: env, origin: "env" };
   throw new MissingCursorKeyError();
 }

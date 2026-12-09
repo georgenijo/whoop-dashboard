@@ -177,7 +177,7 @@ enum ChatSendErrors {
                                   provider: String?, kind: String?, message: String?) -> ChatSendFailure? {
         switch reason {
         case "provider_reauthorization_required":
-            return ChatSendFailure(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.",
+            return ChatSendFailure(message: "Reconnect ChatGPT in Settings to use your plan in Coach.",
                                    actions: [.reconnectChatGPT])
         case "chatgpt_usage_limit":
             return ChatSendFailure(message: message ?? "You’ve reached your ChatGPT plan usage limit.",

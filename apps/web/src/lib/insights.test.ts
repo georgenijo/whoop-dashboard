@@ -391,6 +391,8 @@ describe("insight reliability", () => {
 describe("insight pregeneration after new Whoop data", () => {
   beforeEach(() => {
     vi.stubEnv("ANTHROPIC_API_KEY", "env-fixture-key");
+    // Single-user install: the server key serves every account.
+    vi.stubEnv("COACH_SHARED_KEYS", "all");
     nextServer.after.mockReset();
   });
 

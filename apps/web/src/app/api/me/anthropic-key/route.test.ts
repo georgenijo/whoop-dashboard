@@ -172,6 +172,7 @@ describe("GET /api/me/anthropic-key", () => {
 describe("DELETE /api/me/anthropic-key", () => {
   it("reports the shared fallback after removing a personal key", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "shared-secret");
+    vi.stubEnv("COACH_SHARED_KEYS", "all");
     const body = await (await DELETE(makeRequest("DELETE"))).json();
     expect(body).toMatchObject({ present: false, fallback_available: true, source: "env" });
     expect(JSON.stringify(body)).not.toContain("shared-secret");

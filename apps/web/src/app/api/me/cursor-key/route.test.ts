@@ -54,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (originalCursorApiKey === undefined) delete process.env.CURSOR_API_KEY;
   else process.env.CURSOR_API_KEY = originalCursorApiKey;
 });
@@ -155,6 +156,7 @@ describe("DELETE /api/me/cursor-key", () => {
 
   it("preserves the chosen model when a shared Cursor fallback remains", async () => {
     process.env.CURSOR_API_KEY = "key_shared";
+    vi.stubEnv("COACH_SHARED_KEYS", "all");
     getUserSettingsMock.mockReturnValue({ model_pref: "cursor:gpt-5.5" });
     const response = await DELETE(makeRequest("DELETE"));
     expect(await response.json()).toMatchObject({

@@ -76,9 +76,10 @@ kept out of this repository.
 | `WHOOP_REDIRECT_URI` | Callback differs from the public default | Whoop OAuth |
 | `VAULT_KEY` | Encrypted integrations or BYOK keys are used | Token/key vault |
 | `JWT_SIGNING_KEY` | Authenticated web or iOS sessions are used | Session JWTs |
-| `ANTHROPIC_API_KEY` | Shared Anthropic fallback is wanted | Coach |
-| `CURSOR_API_KEY` | Shared Cursor fallback is wanted | Coach |
-| `COACH_CHATGPT_CREDENTIALS_FILE` | Personal ChatGPT plan usage is enabled | Absolute path to the operator's protected credential file |
+| `ANTHROPIC_API_KEY` | Shared Anthropic fallback is wanted | Coach (only for accounts `COACH_SHARED_KEYS` allows) |
+| `CURSOR_API_KEY` | Shared Cursor fallback is wanted | Coach (only for accounts `COACH_SHARED_KEYS` allows) |
+| `COACH_SHARED_KEYS` | Someone other than the operator should use the shared keys | Unset/`admin` = only the `ADMIN_APPLE_SUB` account (fails closed when that is unset); `all` = every signed-in account (single-user installs, local dev); anything else = nobody. Everyone else brings their own Anthropic/Cursor key or connects their own ChatGPT plan |
+| `COACH_CHATGPT_CREDENTIALS_FILE` | The operator's server-file ChatGPT grant is used | Absolute path to the operator's protected credential file. Not needed for in-app ChatGPT connections |
 | `COACH_CURSOR_AGENT_BIN` | Cursor models are enabled | Absolute Cursor Agent launcher path |
 | `COACH_CURSOR_TRANSPORT` | Cursor ACP rollout is enabled | `legacy` (default) or `acp`; controls both model discovery and turns |
 | `COACH_CURSOR_MIN_AVAILABLE_MB` | Fail fast instead of spawning into a memory-pinned cgroup | Unset = off. Legacy transport only; compares against min(host `MemAvailable`, cgroup `memory.max` minus working set) and fails open when unreadable (#475-A) |
@@ -110,6 +111,27 @@ kept out of this repository.
 `ENABLE_PUSH_DEBUG` must remain unset or `0` during normal production.
 
 ## Connect a personal ChatGPT plan
+
+Anyone signed in to Coach can connect their own ChatGPT plan from **Settings →
+ChatGPT access** (web) or **Settings → Provider keys → ChatGPT** (iPhone). Each
+person's grant is encrypted in their own `user_settings` row
+(`chatgpt_connection`) and only ever serves their own replies; nothing on the
+server needs configuring beyond `VAULT_KEY`. OpenAI's sign-in only returns to a
+`127.0.0.1` address on the signing-in device, so:
+
+- **iPhone**: the app listens on `127.0.0.1` while the sign-in sheet is open and
+  finishes automatically.
+- **Web**: after approving, the browser lands on a `127.0.0.1` page that does
+  not load; paste that page's address into Settings and press **Finish**.
+
+The server keeps the PKCE verifier and exchanges the code
+(`lib/coach/chatgpt-connections.ts`), reusing this server's OpenAI host ID (the
+`.host-id` file below when configured, otherwise `app_settings.chatgpt_host_id`).
+Connecting ChatGPT selects the plan's first model when the person has no other
+working provider. An in-app connection takes precedence over the operator's
+server-file grant below for the same account.
+
+### Operator server-file grant (original setup)
 
 This uses OpenAI's plan-usage flow for eligible self-hosted apps. The server
 sends Coach prompts and relevant tool results to OpenAI when the operator
