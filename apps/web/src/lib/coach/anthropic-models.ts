@@ -4,6 +4,7 @@ import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import type { CapabilitySupport, ModelInfo, ThinkingTypes } from "@anthropic-ai/sdk/resources/models";
 import type { AnthropicModelOption } from "./anthropic-model-options";
 import type { CoachEffort } from "./provider";
+import { recordKeyAccepted } from "./key-acceptance";
 
 export class AnthropicModelCatalogError extends Error {
   constructor(public readonly reason: "invalid_key" | "unavailable") {
@@ -83,12 +84,14 @@ export function anthropicModelOption(model: ModelInfo): AnthropicModelOption {
 
 function probeCatalog(apiKey: string): Promise<AnthropicModelOption[]> {
   return (async () => {
+    const startedAt = Date.now();
     try {
       const client = new Anthropic({ apiKey, timeout: 15_000, maxRetries: 0 });
       const result: AnthropicModelOption[] = [];
       for await (const model of client.models.list({ limit: 100 })) {
         result.push(anthropicModelOption(model));
       }
+      recordKeyAccepted("anthropic", apiKey, startedAt);
       return result;
     } catch (error) {
       // Do not retain failed probes or expose upstream messages/credentials.

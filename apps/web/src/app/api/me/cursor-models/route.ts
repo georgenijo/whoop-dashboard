@@ -1,5 +1,6 @@
 import { requireAuth } from "@/lib/auth";
 import { latestProviderTurnFailure } from "@/lib/db";
+import { currentTurnFailure } from "@/lib/coach/key-acceptance";
 import {
   CursorModelCatalogError,
   listCursorModelsForKey,
@@ -30,7 +31,11 @@ export async function GET(req: Request) {
 
     try {
       const models = await listCursorModelsForKey(key, user.id);
-      return Response.json({ status: "ready", models, recent_failure });
+      return Response.json({
+        status: "ready",
+        models,
+        recent_failure: currentTurnFailure(recent_failure, "cursor", key),
+      });
     } catch (error) {
       if (error instanceof CursorModelCatalogError) {
         return Response.json({ status: error.reason, models: [], recent_failure });
