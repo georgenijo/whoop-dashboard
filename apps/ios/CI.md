@@ -41,6 +41,7 @@ Offline checks:
 ```sh
 python3 -m unittest discover -s tests -p 'test_ios_cloud*.py' -v
 sh -n apps/ios/ci_scripts/ci_post_clone.sh
+python3 -m py_compile apps/ios/ci_scripts/build_notes.py
 ```
 
 GitHub runs these checks on PRs and main without Apple credentials. They test reconciliation and failure behavior, not live Apple catalog availability.
@@ -48,6 +49,22 @@ GitHub runs these checks on PRs and main without Apple credentials. They test re
 ## Project generation
 
 `Coach.xcodeproj` is ignored and generated from `project.yml`. Xcode Cloud runs `ci_scripts/ci_post_clone.sh`, which checks the actual Xcode build against the manifest, installs XcodeGen if absent, and generates the project and shared scheme. The hook fails before compilation on a mismatched Xcode build. A dangling toolchain reference can prevent the hook itself from starting; use `doctor` and daily Verify to catch that case.
+
+## "What's new" notes
+
+When a new TestFlight build opens for the first time, the app shows a sheet listing the changes since the build the person last opened (Settings → About → What's new reopens the full list). The list is generated at archive time, not written by hand:
+
+- `ci_post_clone.sh` runs `ci_scripts/build_notes.py` only when `CI_WORKFLOW` is `Beta` (and `CI_XCODEBUILD_ACTION`, when set, is `archive`). It writes `Resources/BuildNotes.json` before `xcodegen generate`, so the file is bundled. Verify never gets the file, so its tests never meet the sheet.
+- The generator reads `git log --first-parent -- apps/ios` on the built commit (deepening a shallow clone once), drops `chore`/`docs`/`test(s)`/`ci`/`build`/`style`/`refactor` commits, merges and reverts (a reverted change disappears too), strips the conventional prefix and the trailing `(#123)`, and keeps the newest 30.
+- It is best effort: any failure logs one `Build notes skipped: …` line, writes no file, and the build continues. A build without the file shows no sheet and no Settings row.
+- The app remembers the newest change it has shown (`whatsNew.lastSeenChange` in UserDefaults). An unknown or missing value shows the newest six as "Recent changes". UI-test runs (`-COACH_UI_FIXTURES`) never show the sheet; a DEBUG run can preview it on fixture data with `-COACH_WHATS_NEW 1` after generating the file locally:
+
+```sh
+python3 apps/ios/ci_scripts/build_notes.py --repo . --out apps/ios/Resources/BuildNotes.json --build 999
+(cd apps/ios && xcodegen generate)   # delete the file and regenerate when done
+```
+
+Commit subjects are the release notes, so write them for the person using the app.
 
 ## Delivery acceptance
 
