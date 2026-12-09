@@ -45,12 +45,14 @@
   line-height: inherit;
 }
 
-/* Today fills the frame edge to edge, scrolls inside itself, and has no title bar. */
-.main:has(.ds-today) {
+/* Today and the screens after it fill the frame edge to edge, scroll inside themselves, and have no title bar. */
+.main:has(.ds-today),
+.main:has(.ds-screen) {
   overflow: hidden;
 }
 
-.main:has(.ds-today) .content {
+.main:has(.ds-today) .content,
+.main:has(.ds-screen) .content {
   width: 100%;
   max-width: none;
   gap: 0;
@@ -67,7 +69,8 @@
     line-height: 34px;
   }
 
-  .main:has(.ds-today) .content {
+  .main:has(.ds-today) .content,
+  .main:has(.ds-screen) .content {
     padding: 0;
   }
 }

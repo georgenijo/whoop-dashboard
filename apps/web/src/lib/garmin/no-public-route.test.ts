@@ -31,11 +31,16 @@ describe("Garmin streams stay off public and share surfaces", () => {
     expect(offenders.map((f) => path.relative(SRC, f))).toEqual([]);
   });
 
-  it("only the workout detail page (authenticated) renders the route map", () => {
-    const users = walk(SRC).filter((f) => /GarminRouteMap/.test(readFileSync(f, "utf8")));
-    expect(users.map((f) => path.relative(SRC, f)).sort()).toEqual([
+  it("only the workout detail page (authenticated) renders the route plate", () => {
+    const plate = walk(SRC).filter((f) => /import\s+RoutePlate\b|function\s+RoutePlate\b|export default function RoutePlate/.test(readFileSync(f, "utf8")));
+    expect(plate.map((f) => path.relative(SRC, f)).sort()).toEqual([
+      "components/activity/RoutePlate.tsx",
+      "components/activity/RunScreen.tsx",
+    ]);
+    const screen = walk(SRC).filter((f) => /\bRunScreen\b/.test(readFileSync(f, "utf8")));
+    expect(screen.map((f) => path.relative(SRC, f)).sort()).toEqual([
       "app/(dashboard)/workouts/[id]/page.tsx",
-      "components/workouts/GarminRouteMap.tsx",
+      "components/activity/RunScreen.tsx",
     ]);
   });
 

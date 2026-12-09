@@ -24,7 +24,8 @@ describe("Share today nav entry (SHARE_CARD)", () => {
     expect(screen.getByRole("link", { name: /Share today/ }).getAttribute("href")).toBe("/share/today");
     const after = hrefs();
     expect(after.filter((h) => h !== "/share/today")).toEqual(before);
-    expect(after.indexOf("/share/today")).toBe(after.indexOf("/stats") + 1);
+    // It sits in the main group just ahead of Logs, the first entry that is always there.
+    expect(after.indexOf("/share/today")).toBe(after.indexOf("/logs") - 1);
   });
 
   it("TabBar More sheet omits it by default and shows it when enabled", () => {

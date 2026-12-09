@@ -13,14 +13,13 @@ import WebVitalsReporter from "@/components/WebVitalsReporter";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { addRouteLog } from "@/lib/db";
 import { requireAuthOrSignin } from "@/lib/auth";
-import { isWeeklyReviewEnabled } from "@/lib/weekly-flag";
 import { isPeriodCompareEnabled } from "@/lib/period-compare-flag";
-import { isRecordsPageEnabled } from "@/lib/records-flag";
 import { isHealthAlertsEnabled } from "@/lib/health-alerts-flag";
 import { loadHealthAlerts } from "@/lib/health-alerts";
 import { alertBadgeCount } from "@/lib/analytics/healthAlerts";
 import { isHealthReportEnabled } from "@/lib/health-report-flag";
-import { isTrainingLoadEnabled } from "@/lib/training-load-flag";
+import { isRecoveryDriversPageEnabled } from "@/lib/recovery-drivers-page-flag";
+import { isSleepRegularityEnabled } from "@/lib/sleep-regularity-flag";
 import { isDataHealthEnabled } from "@/lib/data-health-flag";
 import { isShareCardEnabled } from "@/lib/share-card-flag";
 import { isBaselinesPageEnabled } from "@/lib/baselines-flag";
@@ -95,11 +94,10 @@ export default async function RootLayout({
     new Request("http://localhost", { headers: requestHeaders }),
   );
 
-  const showWeekly = isWeeklyReviewEnabled();
   const compareEnabled = isPeriodCompareEnabled();
-  const showRecords = isRecordsPageEnabled();
   const showReport = isHealthReportEnabled();
-  const showTrainingLoad = isTrainingLoadEnabled();
+  const showRecoveryDrivers = isRecoveryDriversPageEnabled();
+  const showSleepRegularity = isSleepRegularityEnabled();
   const showDataHealth = isDataHealthEnabled();
   const showShareCard = isShareCardEnabled();
   const showBaselines = isBaselinesPageEnabled();
@@ -136,12 +134,11 @@ export default async function RootLayout({
   }
 
   const navFlags: NavFlags = {
-    showWeekly,
     compareEnabled,
-    showRecords,
     alerts: alertsNav,
     showReport,
-    showTrainingLoad,
+    showRecoveryDrivers,
+    showSleepRegularity,
     showDataHealth,
     showShareCard,
     showBaselines,

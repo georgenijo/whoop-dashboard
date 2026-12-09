@@ -94,7 +94,7 @@ export default async function PrimitivesPage() {
           <Disclosure id="gallery-sleep-detail" title="Last night’s sleep" summary="7h 24m · 88% performance" meta="detail">
             <p>Deep 1h 22m · REM 1h 48m · Light 3h 51m · Awake 23m</p>
           </Disclosure>
-          <Tappable id="gallery-tappable" href="/recovery">Open recovery detail</Tappable>
+          <Tappable id="gallery-tappable" href="/history/recovery">Open recovery detail</Tappable>
           <EmptyState id="gallery-empty" title="No naps recorded" description="Naps appear here once Whoop logs a sleep under 90 minutes." action={<Button id="gallery-empty-action" variant="text">How naps are detected</Button>} />
         </Zone>
       </div>

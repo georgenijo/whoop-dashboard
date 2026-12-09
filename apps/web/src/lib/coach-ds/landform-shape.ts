@@ -63,6 +63,8 @@ export const Sigma = {
   metricMonth: 0.8,
   /** 90 days. */
   quarter: 2.0,
+  /** A year of days on the web's metric history: about a week, so the trend reads as seasons, not days. */
+  year: 5.0,
   /** A weekly series (Year). */
   weekly: 1.3,
   /** Through every reading, as a short window should read (too narrow for a neighbour to count). */

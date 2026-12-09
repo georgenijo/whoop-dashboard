@@ -1,0 +1,308 @@
+/* The two-page screen of the Coach design system, for every page after Today:
+   two pages when the pane is wide (hero on the left, rows on the right, the
+   ground under the left page), one column when it is not (the rows scroll
+   above a fixed ground). Container queries, so the rail and tab bar do not
+   skew the breakpoint. Nothing here is a card, border, chip or gradient. */
+
+.screen {
+  --screen-inset: 24px;
+  container-type: inline-size;
+  container-name: screen;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+@media (max-width: 768px) {
+  /* The tab bar is fixed to the viewport's bottom: the page ends above it. */
+  .screen {
+    height: calc(100dvh - 53px - env(safe-area-inset-bottom));
+  }
+}
+
+@container screen (min-width: 600px) {
+  .screen {
+    --screen-inset: 32px;
+  }
+}
+
+/* ---------- One page ---------- */
+
+.pages {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px var(--screen-inset) 24px;
+}
+
+.title {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-page-title);
+}
+
+.date {
+  margin: 1px 0 0;
+  color: var(--ink-2);
+  font: var(--type-date);
+}
+
+.lens {
+  margin-top: 0;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 0 4px -2px;
+  color: var(--ink-2);
+  font: var(--type-link);
+  text-decoration: none;
+}
+
+.back:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
+}
+
+.hero {
+  margin-top: 20px;
+}
+
+.heroFigure {
+  /* The figure's size. On a phone a long figure ("12,549") steps down to fit the pane (see the media query below). */
+  --hero-fit: var(--hero-figure-size);
+  display: flex;
+  align-items: baseline;
+  height: var(--hero-fit);
+  margin: 0 0 0 -0.05em;
+  color: var(--ink);
+  text-decoration: none;
+  font-family: var(--font-rounded);
+  font-size: var(--hero-fit);
+  font-weight: var(--hero-figure-weight);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+a.heroFigure:active {
+  opacity: 0.55;
+}
+
+a.heroFigure:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 4px;
+}
+
+.heroNumber {
+  letter-spacing: var(--hero-figure-tracking);
+}
+
+.heroUnit {
+  margin-left: 0.04em;
+  color: var(--ink-2);
+  font-size: calc(var(--hero-fit) * var(--hero-unit-scale));
+  letter-spacing: 0;
+}
+
+/* --hero-chars is the figure's width in digits (set by Hero); a digit is about 0.54em, so the figure never runs past the pane. */
+@media (max-width: 760px) {
+  .heroFigure {
+    --hero-fit: min(var(--hero-figure-size), calc((100vw - 2 * var(--pane-inset)) / (var(--hero-chars, 1) * 0.54)));
+  }
+}
+
+.caption {
+  max-width: 420px;
+  margin-top: 10px;
+  color: var(--ink);
+  font: var(--type-hero-caption);
+}
+
+.caption p {
+  margin: 0;
+}
+
+.caption strong {
+  font-weight: 600;
+}
+
+.caption .quiet {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font: var(--type-link);
+  text-decoration: none;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
+}
+
+.rows {
+  margin-top: 20px;
+}
+
+.rows > :first-child {
+  margin-top: 0;
+}
+
+/* A group of rows after the first (a week of history, the related vitals). */
+.group {
+  margin-top: 28px;
+}
+
+.note {
+  margin: 20px 0 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.actions {
+  margin-top: 24px;
+}
+
+.sentinel {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  margin-top: 12px;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.sentinelButton {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: var(--type-link);
+  cursor: pointer;
+}
+
+.sentinelButton:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
+}
+
+/* The ground is fixed under the scrolling page: rows scroll above it and never
+   cross it. One page: a block of its own height at the bottom. */
+.ground {
+  position: relative;
+  z-index: 0;
+  flex: none;
+  height: 211px;
+  margin-top: 0;
+}
+
+/* The month ruler under a weekly ground: letters set on the fill. */
+.ruler {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  height: 16px;
+  pointer-events: none;
+  color: var(--ink-2);
+  font: var(--type-chart-label);
+}
+
+.ruler span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+
+/* ---------- Two pages ---------- */
+
+@container screen (min-width: 900px) {
+  .screen {
+    --screen-inset: 48px;
+  }
+
+  .pages {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 96px;
+    overflow: hidden;
+    padding: 28px var(--screen-inset) 0;
+  }
+
+  /* The ground is under the pages: only the text columns take the pointer,
+     so a finger or mouse on the ground reaches the landform. */
+  .pages {
+    pointer-events: none;
+  }
+
+  .left {
+    align-self: start;
+    min-width: 0;
+    pointer-events: auto;
+  }
+
+  .hero {
+    margin-top: 28px;
+  }
+
+  .caption {
+    max-width: 356px;
+  }
+
+  /* The right page's rows start at the hero figure's cap height and scroll in a
+     window that ends above the pinned actions. */
+  .right {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    padding-top: 112px;
+    pointer-events: auto;
+  }
+
+  .rowsScroll {
+    flex: 1;
+    min-height: 0;
+    margin-top: 0;
+    padding-bottom: 16px;
+    overflow-y: auto;
+    /* A row cut by the window fades out instead of being sliced mid-letter. */
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  }
+
+  .rowsScroll > :first-child {
+    margin-top: 0;
+  }
+
+  .actions {
+    flex: none;
+    margin-top: 0;
+    padding: 12px 0 32px;
+  }
+
+  /* Under the left page, stopping at the fold (the page's middle). */
+  .ground {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 50%;
+    height: 274px;
+  }
+}
