@@ -14,6 +14,13 @@ final class CoachModelStore {
     private(set) var hasLoadedSettings: Bool
     private(set) var isSaving = false
     var errorMessage: String?
+    /// Bumped by every load, so only the newest load's answer is applied.
+    private var loadGeneration = 0
+
+    /// Every store alive now: a save in one (Settings) must reach the others
+    /// (an open chat's model line), or a chat keeps showing, and sending
+    /// with, a choice that was replaced.
+    private static let live = NSHashTable<CoachModelStore>.weakObjects()
 
     convenience init() {
         self.init(cache: CoachModelSelectionCache.latest)
@@ -22,6 +29,17 @@ final class CoachModelStore {
     init(cache: CoachModelSelection?) {
         selection = cache ?? .fallback
         hasLoadedSettings = cache != nil
+        Self.live.add(self)
+    }
+
+    /// A save elsewhere settled with `saved`, the server's answer. A store in
+    /// the middle of its own save keeps it: that save settles later and
+    /// reaches everyone in turn.
+    private func adopt(_ saved: CoachModelSelection) {
+        guard !isSaving else { return }
+        selection = saved
+        hasLoadedSettings = true
+        errorMessage = nil
     }
 
     /// Nothing loaded yet in this app session: show a placeholder rather than
@@ -29,17 +47,23 @@ final class CoachModelStore {
     var showsPlaceholder: Bool { !hasLoadedSettings && isLoading }
 
     /// Whether a choice can be made now.
-    var canChoose: Bool { hasLoadedSettings && !isLoading && !isSaving }
+    /// A refresh never blocks a choice: a save bumps the cache revision, so
+    /// the refresh's older answer is dropped.
+    var canChoose: Bool { hasLoadedSettings && !isSaving }
 
     func load(api: APIClient) async {
+        loadGeneration += 1
+        let generation = loadGeneration
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if generation == loadGeneration { isLoading = false } }
         let revision = CoachModelSelectionCache.revision
         do {
             let loaded = try await CoachModelSelectionService(api: api).load()
-            // A save that started after this load began is newer; keep it.
-            guard revision == CoachModelSelectionCache.revision, !isSaving else { return }
+            // A newer load, or a save that started after this load began, is
+            // newer; keep it.
+            guard generation == loadGeneration, revision == CoachModelSelectionCache.revision, !isSaving
+            else { return }
             selection = loaded
             CoachModelSelectionCache.latest = loaded
             hasLoadedSettings = true
@@ -47,7 +71,7 @@ final class CoachModelStore {
         } catch is CancellationError {
             return
         } catch {
-            if APIError.isCancellation(error) { return }
+            if APIError.isCancellation(error) || generation != loadGeneration { return }
             // Settings already loaded in this session stay usable; only a
             // picker with nothing loaded is blocked until a retry succeeds.
             errorMessage = hasLoadedSettings
@@ -96,9 +120,15 @@ final class CoachModelStore {
         isSaving = true
         CoachModelSelectionCache.beginSave()
         errorMessage = nil
+        var settled: CoachModelSelection?
         defer {
             isSaving = false
             CoachModelSelectionCache.endSave()
+            // After the revision settles, so a load that began before or
+            // during the save is already dropped by its revision check.
+            if let settled {
+                for store in Self.live.allObjects where store !== self { store.adopt(settled) }
+            }
         }
         do {
             let saved = try await request()
@@ -106,6 +136,7 @@ final class CoachModelStore {
             selection.effort = saved.coachEffort
             selection.cursorModelParams = saved.cursorModelParams
             CoachModelSelectionCache.latest = selection
+            settled = selection
         } catch is CancellationError {
             revert(&selection)
         } catch {

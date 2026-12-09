@@ -453,7 +453,11 @@ function migrateSchema(db: DB): void {
         tz TEXT,
         system_prompt TEXT,
         distance_unit TEXT,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        -- When each provider key was last saved or removed. A Coach turn that
+        -- failed on an earlier key no longer describes the current one.
+        anthropic_key_set_at TEXT,
+        cursor_key_set_at TEXT
       );
       -- APNs device tokens for push notifications. Composite PK on
       -- (user_id, token); UNIQUE INDEX on token alone so a token reappearing
@@ -854,6 +858,14 @@ function migrateSchema(db: DB): void {
     // Coach distance unit ("km" | "mi"); NULL = default (km).
     if (!userSettingsCols.some((c) => c.name === "distance_unit")) {
       db.exec("ALTER TABLE user_settings ADD COLUMN distance_unit TEXT");
+    }
+    // When each provider key was last saved or removed; NULL on rows from
+    // before this column (every logged failure then still counts).
+    if (!userSettingsCols.some((c) => c.name === "anthropic_key_set_at")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN anthropic_key_set_at TEXT");
+    }
+    if (!userSettingsCols.some((c) => c.name === "cursor_key_set_at")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN cursor_key_set_at TEXT");
     }
     // Issue #493 — system_prompt moves from a single app-global app_settings
     // row (writable by ANY authenticated user, for every user) to a per-user

@@ -59,12 +59,22 @@ struct CoachModelPicker: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
             Task { await store.load(api: api) }
         }
+        // A reply that just ended may have run out the plan, or shown that a
+        // rejected key works again: check the providers once it settles.
+        .onChange(of: disabled) { wasSending, isSending in
+            if Self.turnEnded(wasSending: wasSending, isSending: isSending) {
+                Task { await store.load(api: api) }
+            }
+        }
         .task {
             guard !didStartLoad else { return }
             didStartLoad = true
             await store.load(api: api)
         }
     }
+
+    /// The line was disabled for a reply and is enabled again.
+    static func turnEnded(wasSending: Bool, isSending: Bool) -> Bool { wasSending && !isSending }
 
     private var label: String {
         if store.showsPlaceholder { return "Loading model" }
@@ -142,6 +152,9 @@ struct CoachModelSheet: View {
                 }
             }
         }
+        // Opening the sheet checks the providers again, so a state from an
+        // earlier turn is never the only answer shown.
+        .task { await store.load(api: api) }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)
