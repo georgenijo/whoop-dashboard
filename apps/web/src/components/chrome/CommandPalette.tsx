@@ -11,7 +11,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
-import { localIsoDate, paletteResults, type PaletteItem } from "@/lib/ui/palette";
+import { localIsoDate, paletteResults, type PaletteContext, type PaletteItem } from "@/lib/ui/palette";
 import styles from "./CommandPalette.module.css";
 
 export function isPaletteShortcut(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): boolean {
@@ -21,13 +21,15 @@ export function isPaletteShortcut(e: Pick<KeyboardEvent, "key" | "metaKey" | "ct
 type Props = {
   /** Injectable for tests; defaults to the viewer's local calendar date. */
   today?: () => string;
+  /** Flag-gated pages that are on for this user. */
+  extra?: PaletteContext["extra"];
 };
 
 // Module-level so its identity is stable and the key listener isn't re-bound
 // on every render.
 const viewerToday = () => localIsoDate(new Date());
 
-export default function CommandPalette({ today = viewerToday }: Props) {
+export default function CommandPalette({ today = viewerToday, extra }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -45,8 +47,8 @@ export default function CommandPalette({ today = viewerToday }: Props) {
   const optionId = (i: number) => `${baseId}-opt-${i}`;
 
   const results: PaletteItem[] = useMemo(
-    () => (open ? paletteResults(query, { pathname, range }, todayIso) : []),
-    [open, query, pathname, range, todayIso],
+    () => (open ? paletteResults(query, { pathname, range, extra }, todayIso) : []),
+    [open, query, pathname, range, todayIso, extra],
   );
   const activeIndex = results.length ? Math.min(active, results.length - 1) : -1;
 
