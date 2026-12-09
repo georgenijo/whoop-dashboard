@@ -126,8 +126,18 @@ enum DevicesPresentation {
 enum DeviceOnboardingState {
     private static let key = "com.georgenijo.coach.deviceOnboardingSkipped"
     static var skipped: Bool {
-        get { UserDefaults.standard.bool(forKey: key) }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
+        get {
+            #if DEBUG || COACH_LAB
+            if DemoSession.isActive { return DemoSession.devices.skipped }  // never stored
+            #endif
+            return UserDefaults.standard.bool(forKey: key)
+        }
+        set {
+            #if DEBUG || COACH_LAB
+            if DemoSession.isActive { DemoSession.update { $0.skipped = newValue }; return }
+            #endif
+            UserDefaults.standard.set(newValue, forKey: key)
+        }
     }
 }
 
@@ -162,12 +172,24 @@ struct DevicesService {
         return false
     }
 
+    /// The real Health prompt and first sync. In Coach Lab's demo nothing is
+    /// asked: Apple Health simply becomes connected.
+    static func requestHealthAccess() async {
+        #if DEBUG || COACH_LAB
+        if DemoSession.isActive {
+            DemoSession.update { $0.connect(ConnectedDevice.appleHealthID) }
+            return
+        }
+        #endif
+        await HealthKitService.shared.bootstrap()
+    }
+
     /// Asks for Health access through the existing HealthKit service (which
     /// also starts the first sync), then waits for the server to see Apple
     /// Health data, because it counts Apple Health as connected only once a
     /// HealthKit row has arrived. Returns the devices as they stand.
     func connectAppleHealth(
-        requestAccess: () async -> Void = { await HealthKitService.shared.bootstrap() },
+        requestAccess: () async -> Void = DevicesService.requestHealthAccess,
         attempts: Int = 6,
         pause: Duration = .seconds(2)
     ) async throws -> ConnectedDevices? {

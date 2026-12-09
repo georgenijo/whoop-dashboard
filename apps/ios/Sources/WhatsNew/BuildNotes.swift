@@ -149,6 +149,9 @@ struct WhatsNewMemory {
     /// fixtures, whose tests would meet it, unless a DEBUG run asks for it
     /// with `-COACH_WHATS_NEW 1` (to preview the sheet on fixture data).
     static var launchSheetAllowed: Bool {
+        #if DEBUG || COACH_LAB
+        if DemoSession.isActive { return false }  // the walk-through starts at onboarding
+        #endif
         #if DEBUG
         if UIFixtures.isOn {
             let override = ProcessInfo.processInfo.environment["COACH_WHATS_NEW"]

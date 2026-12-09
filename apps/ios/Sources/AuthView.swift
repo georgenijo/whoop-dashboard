@@ -3,6 +3,10 @@ import SwiftUI
 
 struct AuthView: View {
     var onSignedIn: () -> Void
+    #if COACH_LAB
+    /// Coach Lab only: start the demo without signing in.
+    var onDemo: () -> Void = {}
+    #endif
 
     @Environment(\.api) private var api
 
@@ -42,6 +46,17 @@ struct AuthView: View {
             if isExchanging {
                 ProgressView()
             }
+
+            #if COACH_LAB
+            Button("Try the demo", action: onDemo)
+                .font(.headline)
+                .padding(.top, 4)
+                .disabled(isExchanging)
+                .accessibilityIdentifier("try-the-demo")
+            Text("Walk through setup with fake data. No account needed.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            #endif
         }
         .padding(.bottom, 40)
     }

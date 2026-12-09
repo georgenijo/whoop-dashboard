@@ -27,6 +27,9 @@ actor HealthKitService {
     // MARK: - Public entry points
 
     func bootstrap() async {
+        #if DEBUG || COACH_LAB
+        if DemoSession.isActive { return }  // the demo never asks for Health
+        #endif
         guard HKHealthStore.isHealthDataAvailable() else { return }
         guard await requestAuthorization() else { return }
         registerObserver()
@@ -34,6 +37,9 @@ actor HealthKitService {
     }
 
     func sync() async {
+        #if DEBUG || COACH_LAB
+        if DemoSession.isActive { return }
+        #endif
         guard HKHealthStore.isHealthDataAvailable() else { return }
         if isSyncing { return }
         isSyncing = true
