@@ -140,8 +140,9 @@ struct CoachModelSheet: View {
     /// The provider word last tapped; nil follows the chosen model's provider.
     @State private var chosenLens: CoachModelProvider?
 
-    /// The one horizontal inset of everything in the sheet.
-    private static let inset: CGFloat = 24
+    /// The one horizontal inset of everything in the sheet: the inline
+    /// title's edge, which on the folded Duo is the 24 pt text edge.
+    private static let inset: CGFloat = 16
     /// The mark column every model label starts after.
     private static let logoSize: CGFloat = 20
     private static let logoGap: CGFloat = 12
@@ -240,9 +241,12 @@ struct CoachModelSheet: View {
                           showsChatGPT: selection.showsChatGPTSection)
     }
 
+    /// Offered under a provider that isn't working (any provider while
+    /// searching), or while the sheet has nothing current to show.
     private var needsRecheck: Bool {
-        store.needsRefresh || !store.hasLoadedSettings || !selection.health(.anthropic).isWorking
-            || !selection.health(.cursor).isWorking
+        if store.needsRefresh || !store.hasLoadedSettings { return true }
+        guard isSearching else { return !selection.health(lensProvider).isWorking }
+        return !selection.health(.anthropic).isWorking || !selection.health(.cursor).isWorking
             || (selection.showsChatGPTSection && !selection.health(.chatGPT).isWorking)
     }
 

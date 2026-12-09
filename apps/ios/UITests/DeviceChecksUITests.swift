@@ -417,8 +417,6 @@ final class DeviceChecksUITests: XCTestCase {
         }
     }
 
-    // MARK: 5. Portrait Plans
-
     // MARK: Model sheet
 
     /// The model sheet on the folded display: the provider lens over one
@@ -438,6 +436,7 @@ final class DeviceChecksUITests: XCTestCase {
                 XCTAssertTrue(element("coach-provider-\(provider)", in: app).exists, "no \(provider) word on the lens")
             }
             XCTAssertFalse(app.staticTexts["Now using"].exists)
+            XCTAssertFalse(element("coach-model-recheck", in: app).exists, "a working provider offers a recheck")
             let fable = element("coach-model-anthropic:claude-fable-5-2", in: app)
             let opus = element("coach-model-anthropic:claude-opus-5-5", in: app)
             XCTAssertTrue(fable.exists, "no Claude Fable 5.2 row")
@@ -461,10 +460,13 @@ final class DeviceChecksUITests: XCTestCase {
             element("coach-provider-cursor", in: app).tap()
             XCTAssertTrue(element("coach-provider-fix-cursor", in: app).waitForExistence(timeout: 5), "no fix link for Cursor's usage")
             XCTAssertTrue(app.staticTexts["For Claude Fable 5.2"].waitForExistence(timeout: 3), "the track does not name its model")
+            XCTAssertTrue(element("coach-model-recheck", in: app).exists, "a broken provider offers no recheck")
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, "model-sheet-cursor", pose)
         }
     }
+
+    // MARK: 5. Portrait Plans
 
     func testPortraitPlansDayLabelsClearTheTabBarAtTheEndOfTheScroll() throws {
         try eachPose([.portrait, .folded]) { first, pose in
