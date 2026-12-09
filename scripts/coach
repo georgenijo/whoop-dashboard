@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -357,28 +358,59 @@ def cmd_search(args: argparse.Namespace) -> int:
 
 
 def cmd_logs(args: argparse.Namespace) -> int:
+    where: list[str] = []
+    params: tuple = ()
+    if args.thread_id is not None:
+        where.append("thread_id = ?")
+        params = params + (args.thread_id,)
+    if args.user is not None:
+        where.append("user_id = ?")
+        params = params + (args.user,)
+    if args.status:
+        where.append("status = ?")
+        params = params + (args.status,)
     sql = (
-        "SELECT id, started_at, duration_ms, status, response_length, "
-        "error_message, type, source, days_context, substr(prompt_preview, 1, 120) AS preview "
-        "FROM chat_logs WHERE thread_id = ? ORDER BY id ASC"
+        "SELECT id, user_id, thread_id, started_at, duration_ms, status, response_length, "
+        "error_message, type, source, days_context, substr(prompt_preview, 1, 120) AS preview, "
+        "CASE WHEN json_valid(details) THEN json_extract(details, '$.provider') END AS provider, "
+        "CASE WHEN json_valid(details) THEN json_extract(details, '$.model') END AS model "
+        "FROM chat_logs"
     )
-    rows = q(args, sql, (args.thread_id,))
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    if args.thread_id is not None:
+        # One thread reads as a conversation: oldest first, every row.
+        sql += " ORDER BY id ASC"
+    else:
+        sql += " ORDER BY id DESC LIMIT ?"
+        params = params + (args.limit,)
+    rows = q(args, sql, params)
 
     if args.json:
         print(json.dumps(rows, indent=2, default=str))
         return 0
 
     if not rows:
-        print(DIM("(no chat_logs rows for that thread)"))
+        print(DIM("(no chat_logs rows)"))
         return 0
 
-    print(BOLD(f"chat_logs for thread #{args.thread_id}  ({len(rows)} rows)"))
+    scope = []
+    if args.thread_id is not None:
+        scope.append(f"thread #{args.thread_id}")
+    if args.user is not None:
+        scope.append(f"user #{args.user}")
+    label = " · ".join(scope) if scope else "all users, newest first"
+    print(BOLD(f"chat_logs for {label}  ({len(rows)} rows)"))
     print()
     for r in rows:
         status = r.get("status") or ""
         status_str = GREEN(status) if status in ("ok", "success") else RED(status) if status else ""
+        where_str = "" if args.thread_id is not None else f"  thread={r.get('thread_id') or '-'}"
+        who_str = "" if args.user is not None else f"  user={r.get('user_id') if r.get('user_id') is not None else '-'}"
+        model = f"  {r['provider']}:{r.get('model') or '-'}" if r.get("provider") else ""
         print(f"  #{r['id']}  {DIM(r['started_at'] or '')}  {status_str}  {r['duration_ms']}ms  "
-              f"resp={r['response_length']}  type={r.get('type') or '-'}  src={r.get('source') or '-'}")
+              f"resp={r['response_length']}  type={r.get('type') or '-'}  src={r.get('source') or '-'}"
+              f"{who_str}{where_str}{model}")
         if r.get("preview"):
             print(DIM(f"    » {r['preview']}"))
         if r.get("error_message"):
@@ -599,12 +631,15 @@ def cmd_why(args: argparse.Namespace) -> int:
 
 def cmd_syncs(args: argparse.Namespace) -> int:
     sql = (
-        "SELECT id, started_at, duration_ms, status, source, recovery_count, "
+        "SELECT id, user_id, started_at, duration_ms, status, source, recovery_count, "
         "sleep_count, workouts_count, partial, error_message, details "
         "FROM sync_logs"
     )
     where: list[str] = []
     params: tuple = ()
+    if args.user is not None:
+        where.append("user_id = ?")
+        params = params + (args.user,)
     if args.source:
         where.append("source = ?")
         params = params + (args.source,)
@@ -625,8 +660,9 @@ def cmd_syncs(args: argparse.Namespace) -> int:
         print(DIM("(no sync_logs rows)"))
         return 0
 
-    print(BOLD(f"{'ID':>5}  {'STARTED (UTC)':<24}  {'SOURCE':<8}  {'STATUS':<8}  {'MS':>6}  REC/SLP/WKT"))
+    print(BOLD(f"{'ID':>5}  {'USER':>4}  {'STARTED (UTC)':<24}  {'SOURCE':<8}  {'STATUS':<8}  {'MS':>6}  REC/SLP/WKT"))
     for r in rows:
+        user = r.get("user_id") if r.get("user_id") is not None else "-"
         status = r.get("status") or ""
         status_str = GREEN(status) if status == "ok" else RED(status) if status == "error" else YELLOW(status)
         counts = (
@@ -636,9 +672,234 @@ def cmd_syncs(args: argparse.Namespace) -> int:
         )
         partial = YELLOW("  partial") if r.get("partial") else ""
         src = (r.get("source") or "-")[:8]
-        print(f"{r['id']:>5}  {(r['started_at'] or '')[:23]:<24}  {src:<8}  {status_str:<17}  {r['duration_ms']:>6}  {counts}{partial}")
+        print(f"{r['id']:>5}  {user:>4}  {(r['started_at'] or '')[:23]:<24}  {src:<8}  {status_str:<17}  {r['duration_ms']:>6}  {counts}{partial}")
         if r.get("error_message"):
             print(RED(f"       error: {r['error_message']}"))
+    return 0
+
+
+# ---------- Accounts ----------
+
+# Per-account data tables: (table, label, date column or None). Only tables
+# that exist and carry user_id are counted, so the overview works against
+# any schema generation (prod before or after a lazy migration, old --local
+# snapshots).
+DATA_TABLES = (
+    ("recovery", "recovery", "date"),
+    ("sleep", "sleep", "date"),
+    ("workouts", "workouts", "date"),
+    ("apple_recovery", "apple days", "date"),
+    ("daily_steps", "step days", "date"),
+    ("garmin_activities", "garmin", "start_utc"),
+)
+
+
+def table_columns(args: argparse.Namespace) -> dict[str, set[str]]:
+    rows = q(args,
+        "SELECT m.name AS tbl, p.name AS col FROM sqlite_master m "
+        "JOIN pragma_table_info(m.name) p WHERE m.type = 'table'",
+    )
+    out: dict[str, set[str]] = {}
+    for r in rows:
+        out.setdefault(r["tbl"], set()).add(r["col"])
+    return out
+
+
+def users_sql(schema: dict[str, set[str]], since: str, user: int | None) -> tuple[str, tuple]:
+    """One row per account. Secrets are reduced to presence flags."""
+    def has(table: str, *cols: str) -> bool:
+        return table in schema and all(col in schema[table] for col in cols)
+
+    fields = ["u.id", "u.email", "u.name", "u.created_at"]
+    params: list[Any] = []
+
+    def add(expr: str, alias: str, *p: Any) -> None:
+        fields.append(f"{expr} AS {alias}")
+        params.extend(p)
+
+    def absent(*aliases: str) -> None:
+        fields.extend(f"NULL AS {alias}" for alias in aliases)
+
+    if has("user_settings", "user_id"):
+        settings = schema["user_settings"]
+        for col, alias in (
+            ("model_pref", "model_pref"),
+            ("primary_device", "primary_device"),
+            ("anthropic_key", "anthropic_key_set"),
+            ("cursor_key", "cursor_key_set"),
+            ("chatgpt_connection", "chatgpt_connected"),
+        ):
+            if col not in settings:
+                absent(alias)
+            elif alias.endswith(("_set", "_connected")):
+                add(f"(SELECT s.{col} IS NOT NULL FROM user_settings s WHERE s.user_id = u.id)", alias)
+            else:
+                add(f"(SELECT s.{col} FROM user_settings s WHERE s.user_id = u.id)", alias)
+    else:
+        absent("model_pref", "primary_device", "anthropic_key_set", "cursor_key_set", "chatgpt_connected")
+
+    if has("device_tokens", "user_id"):
+        add("(SELECT COUNT(*) FROM device_tokens d WHERE d.user_id = u.id)", "ios_devices")
+    else:
+        absent("ios_devices")
+
+    if has("integrations", "user_id", "provider"):
+        whoop = "FROM integrations i WHERE i.user_id = u.id AND i.provider = 'whoop'"
+        add(f"EXISTS (SELECT 1 {whoop})", "whoop_connected")
+        if has("integrations", "needs_reauth"):
+            add(f"(SELECT i.needs_reauth {whoop})", "whoop_needs_reauth")
+        else:
+            absent("whoop_needs_reauth")
+    else:
+        absent("whoop_connected", "whoop_needs_reauth")
+
+    if has("sync_logs", "user_id"):
+        latest = "FROM sync_logs s WHERE s.user_id = u.id ORDER BY s.id DESC LIMIT 1"
+        add(f"(SELECT s.started_at {latest})", "last_sync_at")
+        add(f"(SELECT s.status {latest})", "last_sync_status")
+        add("(SELECT MAX(s.started_at) FROM sync_logs s WHERE s.user_id = u.id AND s.status = 'ok')", "last_ok_sync_at")
+        add("(SELECT COUNT(*) FROM sync_logs s WHERE s.user_id = u.id AND s.started_at >= ?)", "syncs_window", since)
+        add("(SELECT COUNT(*) FROM sync_logs s WHERE s.user_id = u.id AND s.started_at >= ? AND s.status = 'error')",
+            "sync_errors_window", since)
+    else:
+        absent("last_sync_at", "last_sync_status", "last_ok_sync_at", "syncs_window", "sync_errors_window")
+
+    for table, _label, date_col in DATA_TABLES:
+        if not has(table, "user_id"):
+            absent(f"{table}_rows", f"{table}_last")
+            continue
+        # Naps share a date with the main sleep; count nights, as the app does.
+        nap = " AND x.nap = 0" if table == "sleep" and has("sleep", "nap") else ""
+        add(f"(SELECT COUNT(*) FROM {table} x WHERE x.user_id = u.id{nap})", f"{table}_rows")
+        if date_col and has(table, date_col):
+            add(f"(SELECT MAX(x.{date_col}) FROM {table} x WHERE x.user_id = u.id{nap})", f"{table}_last")
+        else:
+            absent(f"{table}_last")
+
+    if has("chat_threads", "user_id"):
+        add("(SELECT COUNT(*) FROM chat_threads t WHERE t.user_id = u.id)", "threads")
+    else:
+        absent("threads")
+
+    if has("chat_logs", "user_id"):
+        turns = "FROM chat_logs l WHERE l.user_id = u.id AND l.started_at >= ?"
+        detail = "CASE WHEN json_valid(l.details) THEN json_extract(l.details, '$.{}') END"
+        add("(SELECT MAX(l.started_at) FROM chat_logs l WHERE l.user_id = u.id)", "last_turn_at")
+        add(f"(SELECT COUNT(*) {turns})", "turns_window", since)
+        add(f"(SELECT COUNT(*) {turns} AND l.status = 'error')", "turn_errors_window", since)
+        # Anthropic's input_tokens excludes the cached prefix, which is most
+        # of a Coach prompt; the input a turn actually sent is all three.
+        input_parts = " + ".join(
+            f"COALESCE({detail.format(f'usage.{key}')}, 0)"
+            for key in ("input_tokens_total", "cache_creation_input_tokens_total", "cache_read_input_tokens_total")
+        )
+        add(f"(SELECT COALESCE(SUM({input_parts}), 0) {turns})", "input_tokens_window", since)
+        add(f"(SELECT COALESCE(SUM({detail.format('usage.cache_read_input_tokens_total')}), 0) {turns})",
+            "cached_input_tokens_window", since)
+        add(f"(SELECT COALESCE(SUM({detail.format('usage.output_tokens_total')}), 0) {turns})",
+            "output_tokens_window", since)
+        add(f"(SELECT GROUP_CONCAT(DISTINCT {detail.format('provider')}) {turns})", "providers_window", since)
+    else:
+        absent("last_turn_at", "turns_window", "turn_errors_window", "input_tokens_window",
+               "cached_input_tokens_window", "output_tokens_window", "providers_window")
+
+    sql = f"SELECT {', '.join(fields)} FROM users u"
+    if user is not None:
+        sql += " WHERE u.id = ?"
+        params.append(user)
+    sql += " ORDER BY u.id ASC"
+    return sql, tuple(params)
+
+
+def tokens(n: Any) -> str:
+    n = int(n or 0)
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}k"
+    return str(n)
+
+
+def yes(v: Any) -> bool:
+    return bool(v) and v != "0"
+
+
+def cmd_users(args: argparse.Namespace) -> int:
+    since = (datetime.now(timezone.utc) - timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%S")
+    sql, params = users_sql(table_columns(args), since, args.user)
+    rows = q(args, sql, params)
+
+    if args.json:
+        print(json.dumps(rows, indent=2, default=str))
+        return 0
+
+    if not rows:
+        print(DIM("(no users)"))
+        return 0
+
+    window = f"{args.days}d"
+    for r in rows:
+        who = r.get("email") or r.get("name") or DIM("(no email)")
+        joined = (r.get("created_at") or "")[:10] or "-"
+        print(BOLD(f"user #{r['id']}") + f"  {who}  " + DIM(f"joined {joined}"))
+
+        if r.get("whoop_connected") is None:
+            sync = DIM("whoop -")
+        elif not yes(r.get("whoop_connected")):
+            sync = DIM("whoop not connected")
+        elif yes(r.get("whoop_needs_reauth")):
+            sync = RED("whoop needs re-auth")
+        else:
+            sync = GREEN("whoop connected")
+        # sync_logs covers every source (Whoop, Garmin, keepalive, iOS).
+        last = r.get("last_sync_at")
+        if last:
+            status = r.get("last_sync_status") or "-"
+            status_str = GREEN(status) if status == "ok" else RED(status) if status == "error" else YELLOW(status)
+            sync += f" · last sync {last[:16]} {status_str}"
+            if r.get("last_ok_sync_at") and r.get("last_ok_sync_at") != last:
+                sync += f" (last ok {r['last_ok_sync_at'][:16]})"
+        sync += f" · {r.get('syncs_window') or 0} syncs / {window}"
+        if r.get("sync_errors_window"):
+            sync += RED(f", {r['sync_errors_window']} errors")
+        print(f"  sync       {sync}")
+
+        data = []
+        for table, label, _ in DATA_TABLES:
+            count = r.get(f"{table}_rows")
+            if not count:
+                continue
+            last_date = r.get(f"{table}_last")
+            data.append(f"{label} {count}" + (DIM(f" (to {str(last_date)[:10]})") if last_date else ""))
+        print(f"  data       {' · '.join(data) if data else DIM('none')}")
+
+        coach = f"{r.get('threads') or 0} threads · {r.get('turns_window') or 0} turns / {window}"
+        if r.get("turn_errors_window"):
+            coach += RED(f" ({r['turn_errors_window']} errors)")
+        if r.get("last_turn_at"):
+            coach += f" · last {r['last_turn_at'][:16]}"
+        if r.get("turns_window"):
+            coach += f" · tokens in {tokens(r.get('input_tokens_window'))}"
+            if r.get("cached_input_tokens_window"):
+                coach += DIM(f" ({tokens(r['cached_input_tokens_window'])} cached)")
+            coach += f" / out {tokens(r.get('output_tokens_window'))}"
+            if r.get("providers_window"):
+                coach += f" · via {r['providers_window'].replace(',', ', ')}"
+        print(f"  coach      {coach}")
+
+        own = [name for name, key in (
+            ("chatgpt", "chatgpt_connected"),
+            ("anthropic key", "anthropic_key_set"),
+            ("cursor key", "cursor_key_set"),
+        ) if yes(r.get(key))]
+        inference = f"model {r.get('model_pref') or DIM('default')} · own "
+        inference += ", ".join(own) if own else DIM("none (server keys only if COACH_SHARED_KEYS allows)")
+        print(f"  inference  {inference}")
+
+        device = r.get("primary_device") or DIM("default")
+        ios = r.get("ios_devices") or 0
+        print(f"  device     {device} · {ios} iOS device{'s' if ios != 1 else ''} registered")
+        print()
     return 0
 
 
@@ -681,12 +942,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_search)
 
-    lg = sub.add_parser("logs", help="chat_logs rows (timing/status) for a thread")
-    lg.add_argument("thread_id", type=int)
+    lg = sub.add_parser("logs", help="chat_logs rows (timing/status) for a thread, a user, or everyone")
+    lg.add_argument("thread_id", type=int, nargs="?", help="thread_id (omit for newest rows across threads)")
+    lg.add_argument("--user", type=int, help="filter by user_id")
+    lg.add_argument("--status", choices=["ok", "error"], help="filter by status")
+    lg.add_argument("--limit", type=int, default=20, help="row cap when no thread_id is given")
     lg.add_argument("--json", action="store_true")
     lg.set_defaults(func=cmd_logs)
 
+    us = sub.add_parser("users", help="Per-account overview: Whoop sync, data, Coach use, own credentials")
+    us.add_argument("--user", type=int, help="only this user_id")
+    us.add_argument("--days", type=int, default=30, help="window for sync/turn/token counts (default 30)")
+    us.add_argument("--json", action="store_true")
+    us.set_defaults(func=cmd_users)
+
     sy = sub.add_parser("syncs", help="Recent sync_logs rows (Whoop syncs)")
+    sy.add_argument("--user", type=int, help="filter by user_id")
     sy.add_argument("--source", help="filter by source (manual|webhook|cron|ios|...)")
     sy.add_argument("--status", choices=["ok", "error", "skipped", "partial"],
                     help="filter by status")

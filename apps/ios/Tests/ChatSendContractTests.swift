@@ -29,7 +29,7 @@ final class ChatSendContractTests: XCTestCase {
 
     func testHTTPAndSSEExposeTheSameChatGPTProviderFailures() async throws {
         let expectations: [(Int, String, ChatSendFailure)] = [
-            (422, "provider_reauthorization_required", .init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.", actions: [.reconnectChatGPT])),
+            (422, "provider_reauthorization_required", .init(message: "Reconnect ChatGPT in Settings to use your plan in Coach.", actions: [.reconnectChatGPT])),
             (429, "chatgpt_usage_limit", .init(message: "Usage limit", actions: [.viewUsage(URL(string: "https://chatgpt.com/settings/usage")!)])),
         ]
         for (status, reason, expected) in expectations {

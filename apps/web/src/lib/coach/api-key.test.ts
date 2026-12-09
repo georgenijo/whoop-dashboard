@@ -4,8 +4,13 @@ vi.mock("server-only", () => ({}));
 
 const getUserSettingsMock = vi.fn();
 
+const getUserByIdMock = vi.fn();
+
 vi.mock("@/lib/db", () => ({
   getUserSettings: (...args: unknown[]) => getUserSettingsMock(...args),
+}));
+vi.mock("@/lib/db/auth", () => ({
+  getUserById: (...args: unknown[]) => getUserByIdMock(...args),
 }));
 
 import {
@@ -19,9 +24,13 @@ describe("resolveApiKeyForUser", () => {
   beforeEach(() => {
     originalEnv = process.env.ANTHROPIC_API_KEY;
     getUserSettingsMock.mockReset();
+    // User 1 is the operator (ADMIN_APPLE_SUB); user 2 is someone else.
+    getUserByIdMock.mockImplementation((id: number) => ({ id, apple_sub: id === 1 ? "admin-sub" : "other-sub" }));
+    vi.stubEnv("ADMIN_APPLE_SUB", "admin-sub");
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     if (originalEnv === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = originalEnv;
   });
@@ -68,5 +77,31 @@ describe("resolveApiKeyForUser", () => {
     });
     process.env.ANTHROPIC_API_KEY = "sk-ant-env-GHI";
     expect(resolveApiKeyForUser(1).origin).toBe("env");
+  });
+
+  it("withholds the server key from anyone but the operator by default", () => {
+    getUserSettingsMock.mockReturnValue(null);
+    process.env.ANTHROPIC_API_KEY = "sk-ant-env-JKL";
+    expect(() => resolveApiKeyForUser(2)).toThrow(MissingApiKeyError);
+  });
+
+  it("still uses another user's own key", () => {
+    getUserSettingsMock.mockReturnValue({ anthropic_key: "sk-ant-byok-MNO" });
+    process.env.ANTHROPIC_API_KEY = "sk-ant-env-JKL";
+    expect(resolveApiKeyForUser(2)).toEqual({ key: "sk-ant-byok-MNO", origin: "user" });
+  });
+
+  it("serves every user with COACH_SHARED_KEYS=all", () => {
+    getUserSettingsMock.mockReturnValue(null);
+    process.env.ANTHROPIC_API_KEY = "sk-ant-env-JKL";
+    vi.stubEnv("COACH_SHARED_KEYS", "all");
+    expect(resolveApiKeyForUser(2).origin).toBe("env");
+  });
+
+  it("serves nobody when ADMIN_APPLE_SUB is unset", () => {
+    getUserSettingsMock.mockReturnValue(null);
+    process.env.ANTHROPIC_API_KEY = "sk-ant-env-JKL";
+    vi.stubEnv("ADMIN_APPLE_SUB", "");
+    expect(() => resolveApiKeyForUser(1)).toThrow(MissingApiKeyError);
   });
 });

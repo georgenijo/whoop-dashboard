@@ -160,6 +160,7 @@ describe("cursorProviderEnabled", () => {
   const orig = process.env.CURSOR_API_KEY;
   afterEach(() => {
     getUserSettingsMock.mockReset();
+    vi.unstubAllEnvs();
     if (orig === undefined) delete process.env.CURSOR_API_KEY;
     else process.env.CURSOR_API_KEY = orig;
   });
@@ -174,6 +175,7 @@ describe("cursorProviderEnabled", () => {
   it("falls back to CURSOR_API_KEY", () => {
     getUserSettingsMock.mockReturnValue({ cursor_key: null });
     process.env.CURSOR_API_KEY = "crsr_test";
+    vi.stubEnv("COACH_SHARED_KEYS", "all");
     expect(cursorProviderEnabled(1)).toBe(true);
     delete process.env.CURSOR_API_KEY;
     expect(cursorProviderEnabled(1)).toBe(false);

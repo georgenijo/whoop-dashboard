@@ -76,8 +76,13 @@ describe("source invariants", () => {
   });
 
   it("Python never writes the Whoop domain tables (Next.js owns them)", () => {
-    // One-shot historical backfills that ran once against production.
-    const allow = ["scripts/backfill_sleep_local_times.py"];
+    const allow = [
+      // One-shot historical backfills that ran once against production.
+      "scripts/backfill_sleep_local_times.py",
+      // Seeds a throwaway tempfile DB to test the read-only scripts/coach CLI;
+      // never opens the app's database.
+      "tests/test_coach_cli.py",
+    ];
     const write =
       /\b(INSERT|UPDATE|DELETE|REPLACE)\b[^;]{0,120}\b(recovery|cycles|sleep|workouts|daily_summary|body_measurements)\b/i;
     const bad = ["streamlit", "scripts", "tests"]

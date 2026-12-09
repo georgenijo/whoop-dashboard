@@ -163,7 +163,11 @@ struct CoachModelSheet: View {
             .navigationTitle("Model")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: CoachModelProvider.self) { provider in
-                ProviderKeySettings(provider: provider)
+                if provider == .chatGPT {
+                    ChatGPTConnectionSettings()
+                } else {
+                    ProviderKeySettings(provider: provider)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -323,7 +327,7 @@ struct CoachModelSheet: View {
 
     /// What is wrong with a provider and, when a key fixes it, the way there.
     private func providerNotice(_ provider: CoachModelProvider, health: CoachProviderHealth) -> some View {
-        let keyAction = provider == .chatGPT ? nil : health.keyActionLabel
+        let keyAction = provider == .chatGPT ? health.chatGPTActionLabel : health.keyActionLabel
         return VStack(alignment: .leading, spacing: 8) {
             Text(health.detail(provider))
                 .typeRole(.rowNote)

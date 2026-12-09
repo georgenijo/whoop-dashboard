@@ -11,6 +11,7 @@ import {
 } from "@/lib/coach/cursor-models";
 import { resolveCursorKey } from "@/lib/coach/cursor-key";
 import { resolveApiKeyForUser } from "@/lib/coach/api-key";
+import { sharedAnthropicKey, sharedCursorKey } from "@/lib/coach/shared-keys";
 import { AnthropicModelCatalogError, listAnthropicModelsForKey } from "@/lib/coach/anthropic-models";
 import { ChatGptAuthError } from "@/lib/coach/chatgpt-auth";
 import { ChatGptRequestError, listChatGptModels } from "@/lib/coach/chatgpt-client";
@@ -35,7 +36,7 @@ function settingsPayload(userId: number) {
   const settings = getUserSettings(userId);
   const selection = parseModelPref(settings?.model_pref);
   const cursorAvailable = Boolean(
-    settings?.cursor_key || process.env.CURSOR_API_KEY,
+    settings?.cursor_key || sharedCursorKey(userId),
   );
   return {
     system_prompt: normalizeCustomInstructions(settings?.system_prompt) ?? "",
@@ -47,7 +48,7 @@ function settingsPayload(userId: number) {
     coach_effort: parseCoachEffort(settings?.coach_effort),
     cursor_model_params: settings?.cursor_model_params ?? {},
     cursor_available: cursorAvailable,
-    anthropic_available: Boolean(settings?.anthropic_key || process.env.ANTHROPIC_API_KEY),
+    anthropic_available: Boolean(settings?.anthropic_key || sharedAnthropicKey(userId)),
   };
 }
 

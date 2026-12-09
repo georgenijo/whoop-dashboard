@@ -9,6 +9,10 @@ const listCursorModelsForKeyMock = vi.fn();
 vi.mock("@/lib/db", () => ({
   getUserSettings: (...args: unknown[]) => getUserSettingsMock(...args),
 }));
+// User 7 is the operator (ADMIN_APPLE_SUB); user 8 is someone else.
+vi.mock("@/lib/db/auth", () => ({
+  getUserById: (id: number) => ({ id, apple_sub: id === 7 ? "admin-sub" : "other-sub" }),
+}));
 vi.mock("./cursor-models", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./cursor-models")>();
   return {
@@ -30,9 +34,11 @@ beforeEach(() => {
   getUserSettingsMock.mockReset();
   listCursorModelsForKeyMock.mockReset();
   delete process.env.CURSOR_API_KEY;
+  vi.stubEnv("ADMIN_APPLE_SUB", "admin-sub");
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (originalEnvKey === undefined) delete process.env.CURSOR_API_KEY;
   else process.env.CURSOR_API_KEY = originalEnvKey;
 });
@@ -55,6 +61,12 @@ describe("resolveCursorKey", () => {
       key: "crsr_shared",
       origin: "env",
     });
+  });
+
+  it("withholds the shared key from anyone but the operator by default", () => {
+    getUserSettingsMock.mockReturnValue({ cursor_key: null });
+    process.env.CURSOR_API_KEY = "crsr_shared";
+    expect(() => resolveCursorKey(8)).toThrow(MissingCursorKeyError);
   });
 
   it("throws when neither key exists", () => {

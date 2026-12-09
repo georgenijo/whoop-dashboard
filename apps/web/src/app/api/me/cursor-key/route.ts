@@ -2,6 +2,7 @@ import { requireAuth } from "@/lib/auth";
 import { getUserSettings, upsertUserSettings } from "@/lib/db";
 import { maskCursorKey } from "@/lib/coach/key-mask";
 import { probeCursorKey } from "@/lib/coach/cursor-key";
+import { sharedCursorKey } from "@/lib/coach/shared-keys";
 import { modelPrefForSelection, parseModelPref } from "@/lib/coach/provider";
 
 export const dynamic = "force-dynamic";
@@ -18,13 +19,13 @@ function maskedFor(userId: number): CursorKeyState {
     return {
       present: true,
       masked: maskCursorKey(settings.cursor_key),
-      fallback_available: Boolean(process.env.CURSOR_API_KEY),
+      fallback_available: Boolean(sharedCursorKey(userId)),
     };
   }
   return {
     present: false,
     masked: null,
-    fallback_available: Boolean(process.env.CURSOR_API_KEY),
+    fallback_available: Boolean(sharedCursorKey(userId)),
   };
 }
 
@@ -87,7 +88,7 @@ export async function POST(req: Request) {
       ok: true,
       present: true,
       masked: maskCursorKey(trimmed),
-      fallback_available: Boolean(process.env.CURSOR_API_KEY),
+      fallback_available: Boolean(sharedCursorKey(user.id)),
     });
   } catch (error) {
     if (error instanceof Response) return error;

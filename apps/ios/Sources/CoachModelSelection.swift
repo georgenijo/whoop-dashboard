@@ -302,10 +302,11 @@ struct CoachModelSelection: Equatable {
     var cursorFailure: ProviderTurnFailure? = nil
     var chatGPTCatalog: ChatGPTModelCatalogPayload?
 
+    /// Shown once the server reported ChatGPT's state, including "not
+    /// connected", so anyone can connect their own plan from the picker.
     var showsChatGPTSection: Bool {
         if modelPref.hasPrefix(CoachModelProvider.chatGPT.preferencePrefix) { return true }
-        guard let status = chatGPTCatalog?.status else { return false }
-        return status != .notConfigured
+        return chatGPTCatalog != nil
     }
 
     /// Whether `provider` can answer right now, and if not, why.
@@ -745,10 +746,10 @@ enum CoachProviderHealth: Equatable {
         case .keyRejected:
             return "\(name) rejected the key. Update it to use \(name) models."
         case .reauthorizationRequired:
-            return "Reconnect \(name) on your Mac to use your plan in Coach."
+            return "Reconnect \(name) in Settings to use your plan in Coach."
         case .notConfigured:
             return provider == .chatGPT
-                ? "Connect ChatGPT on your Mac to use your plan in Coach."
+                ? "Connect ChatGPT in Settings to use your plan in Coach."
                 : "Add a \(name) API key to use its models."
         case .unavailable:
             return provider == .chatGPT
@@ -758,6 +759,15 @@ enum CoachProviderHealth: Equatable {
     }
 
     /// Whether the fix is in the provider's key page.
+    /// The fix for ChatGPT, which uses a sign-in rather than a key.
+    var chatGPTActionLabel: String? {
+        switch self {
+        case .notConfigured: return "Connect ChatGPT"
+        case .reauthorizationRequired, .keyRejected: return "Reconnect ChatGPT"
+        case .ready, .unavailable, .outOfUsage: return nil
+        }
+    }
+
     var keyActionLabel: String? {
         switch self {
         case .keyRejected: return "Update key"

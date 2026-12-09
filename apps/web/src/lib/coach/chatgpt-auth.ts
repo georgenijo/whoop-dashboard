@@ -2,6 +2,7 @@ import "server-only";
 import { isAbsolute } from "node:path";
 import { isAdminUser } from "../admin";
 import { getUserById } from "../db/auth";
+import { appChatGptAccessToken, ChatGptConnectionError } from "./chatgpt-connections";
 import { readProtectedJson, serverCredentialsSchema, withCredentialLock, writeProtectedJson } from "./chatgpt-credentials";
 import { ChatGptOAuthError, hasPlanScope, refreshChatGptGrant, type ChatGptGrant } from "./chatgpt-oauth";
 
@@ -39,7 +40,41 @@ function needsRefresh(grant: ChatGptGrant): boolean {
 
 const RECOVERY_BACKOFF_MS = 60_000;
 
+/**
+ * Whether the operator's server-file grant (set up with chatgpt-setup.ts)
+ * belongs to this user, and its state. Null for everyone else.
+ */
+export function serverFileConnectionStatus(userId: number): "connected" | "reauthorization_required" | null {
+  try {
+    const path = configuredPath();
+    const owner = path && ownerForUser(userId);
+    if (!path || !owner) return null;
+    const { grant, grantRejected } = account(path, owner);
+    if (!grant || !hasPlanScope(grant.scopes) || grantRejected) return "reauthorization_required";
+    return "connected";
+  } catch {
+    return null;
+  }
+}
+
 export async function getChatGptAccessToken(userId: number, rejectedAccessToken?: string): Promise<string> {
+  // A connection made from inside Coach belongs to exactly this user and
+  // takes precedence over the operator's server-file grant.
+  try {
+    const appToken = await appChatGptAccessToken(userId, rejectedAccessToken);
+    if (appToken !== null) return appToken;
+  } catch (error) {
+    if (error instanceof ChatGptConnectionError) {
+      throw new ChatGptAuthError(
+        error.reason === "not_configured" || error.reason === "reauthorization_required" ? error.reason : "unavailable",
+      );
+    }
+    throw new ChatGptAuthError("unavailable");
+  }
+  return serverFileAccessToken(userId, rejectedAccessToken);
+}
+
+async function serverFileAccessToken(userId: number, rejectedAccessToken?: string): Promise<string> {
   try {
     const path = configuredPath();
     const owner = path && ownerForUser(userId);

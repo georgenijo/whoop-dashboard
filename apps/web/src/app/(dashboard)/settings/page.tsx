@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import styles from "./settings.module.css";
 import { SelectValue, SettingRow, Toggle } from "./controls";
+import { ChatGPTAccess } from "./ChatGPTAccess";
 import type { AnthropicModelOption } from "@/lib/coach/anthropic-model-options";
 import {
   CHATGPT_MODEL_STATUS_COPY,
@@ -362,13 +363,27 @@ export default function SettingsPage() {
     });
   }, [refreshCursorModels, refreshAnthropicModels, loadSettings]);
 
-  useEffect(() => {
+  const chatGPTCatalogController = useRef<AbortController | null>(null);
+  const refreshChatGPTCatalog = useCallback(() => {
+    chatGPTCatalogController.current?.abort();
     const controller = new AbortController();
+    chatGPTCatalogController.current = controller;
     void fetchChatGPTModelCatalog(controller.signal).then((catalog) => {
       if (!controller.signal.aborted) setChatGPTCatalog(catalog);
     });
-    return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    refreshChatGPTCatalog();
+    return () => chatGPTCatalogController.current?.abort();
+  }, [refreshChatGPTCatalog]);
+
+  // Connecting ChatGPT can select a ChatGPT model for someone with no other
+  // working provider, so reload both the catalog and the saved model.
+  const handleChatGPTChange = useCallback(() => {
+    refreshChatGPTCatalog();
+    void loadSettings();
+  }, [refreshChatGPTCatalog, loadSettings]);
 
   function toggleLocal(key: string, value: boolean) {
     localStorage.setItem(key, value ? "1" : "0");
@@ -1131,6 +1146,10 @@ export default function SettingsPage() {
                 </div>
               </div>
             </div>
+
+            <div className={styles.divider} />
+
+            <ChatGPTAccess onChange={handleChatGPTChange} />
 
             <div className={styles.divider} />
 

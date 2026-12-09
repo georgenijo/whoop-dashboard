@@ -70,7 +70,7 @@ export const COACH_ERROR_COPY: Record<
   },
   provider_reauthorization_required: {
     title: "ChatGPT needs to be connected.",
-    hint: "Connect ChatGPT on your Mac, or select another model.",
+    hint: "Connect ChatGPT in Settings, or select another model.",
   },
   chatgpt_usage_limit: {
     title: "ChatGPT usage limit reached.",

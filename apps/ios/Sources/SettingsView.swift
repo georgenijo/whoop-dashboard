@@ -3,6 +3,18 @@ import UserNotifications
 
 /// Pure text for the Settings rows, kept out of the view for tests.
 enum SettingsFormat {
+    /// The ChatGPT row's sentence for this account's own plan connection.
+    static func chatGPTDetail(_ health: CoachProviderHealth) -> String {
+        switch health {
+        case .ready: return "Uses your ChatGPT plan"
+        case .notConfigured: return "Sign in with your ChatGPT account to use your plan"
+        case .reauthorizationRequired: return "Reconnect to keep using your plan"
+        case .outOfUsage: return "Your ChatGPT plan is out of usage"
+        case .keyRejected: return "Reconnect to keep using your plan"
+        case .unavailable: return "ChatGPT models are temporarily unavailable"
+        }
+    }
+
     /// One quoted line of the saved instructions, or nil when there are none.
     static func instructionsPreview(_ text: String, limit: Int = 90) -> String? {
         let collapsed = text
@@ -102,6 +114,8 @@ struct SettingsSummary: Equatable {
     var modelProblem: String?
     /// Anthropic and Cursor, in that order, once their state is known.
     var providers: [ProviderSummary] = []
+    /// This account's own ChatGPT plan connection, once known.
+    var chatGPT: CoachProviderHealth?
     var notifications = SettingsFormat.NotificationState.unknown
     var unit = DistanceUnitPreference.localeDefault()
     /// Nil hides the Data health row (feature off or not loaded).
@@ -229,6 +243,7 @@ struct SettingsView: View {
         result.providers = [CoachModelProvider.anthropic, .cursor].map {
             ProviderSummary(provider: $0, health: selection.health($0), key: keys[$0])
         }
+        result.chatGPT = selection.health(.chatGPT)
         return result
     }
 
@@ -638,6 +653,18 @@ struct SettingsContent: View {
                 }
                 .buttonStyle(MarginRowButtonStyle())
                 .accessibilityIdentifier("settings-provider-\(row.provider.rawValue.lowercased())")
+            }
+            if let health = summary.chatGPT {
+                InsetGroupDivider()
+                NavigationLink { ChatGPTConnectionSettings() } label: {
+                    SettingsRow(title: "ChatGPT", detail: SettingsFormat.chatGPTDetail(health),
+                                value: health == .notConfigured ? "Connect" : health.title,
+                                chevron: true, valueColor: ProviderHealthLabel.color(health),
+                                valueSymbol: health == .notConfigured ? nil : health.symbol,
+                                detailColor: health.isWorking || health == .notConfigured ? Theme.Palette.ink2 : Theme.Palette.ink)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityIdentifier("settings-provider-chatgpt")
             }
         }
     }

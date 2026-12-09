@@ -201,9 +201,9 @@ describe("CoachModelPicker", () => {
   });
 
   it.each([
-    { status: "reauthorization_required", message: "Reconnect ChatGPT on your Mac to use your plan in Coach." },
+    { status: "reauthorization_required", message: "Reconnect ChatGPT in Settings to use your plan in Coach." },
     { status: "unavailable", message: "ChatGPT models are temporarily unavailable." },
-    { status: "not_configured", message: "ChatGPT plan access hasn’t been set up on your Mac." },
+    { status: "not_configured", message: "Connect ChatGPT in Settings to use your plan’s models." },
   ])("keeps the saved ChatGPT choice selected when access is $status", async ({ status, message }) => {
     chatGPTCatalogMock.mockImplementation(() => Response.json({ status, models: [] }));
     renderPicker({ initialModelPref: "chatgpt:gpt-plan-saved" });
