@@ -417,6 +417,37 @@ final class CoachStreamFixesTests: XCTestCase {
                                                 sawDone: false, sawError: false), .serverError(409))
     }
 
+    func testAStopAsTheServerRefusesTheTurnIsNotAStoppedTurn() {
+        // Stop pressed in a known thread, then the 409 comes back: the server
+        // ran and kept nothing, so there is nothing to re-read.
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let turn = UUID()
+        state.turnStarted(turn, threadId: 5, baselineMessageId: 10)
+        XCTAssertEqual(state.stop(queue: &queue), .reread(threadId: 5))
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: state.plan(for: turn),
+                                                thrown: APIError.conflict(code: "model_changed"),
+                                                sawDone: false, sawError: false), .refusedAfterStop)
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: .restoreDraft,
+                                                thrown: APIError.conflict(code: "model_changed"),
+                                                sawDone: false, sawError: false), .refusedAfterStop)
+        XCTAssertTrue(queue.isHalted, "the queue stays paused")
+        // Retiring its marker leaves no placeholder for a question never stored.
+        state.rereadsFinished(turn: turn)
+        XCTAssertTrue(state.markers.isEmpty)
+    }
+
+    func testAStopAfterTheServerAcceptedTheTurnStillRereads() {
+        // #737: a stop of a turn the server took re-reads, whatever the
+        // cancelled request threw, and another 409 doesn't change that.
+        let plan = ChatStopState.Plan.reread(threadId: 5)
+        for thrown: Error? in [CancellationError(), APIError.network(URLError(.cancelled)),
+                               APIError.conflict(code: nil), nil] {
+            XCTAssertEqual(ChatTurnOutcome.classify(stopped: plan, thrown: thrown, sawDone: thrown == nil,
+                                                    sawError: false), .stopped(plan))
+        }
+    }
+
     func testAStopBeforeTheThreadIdPutsTheDraftBack() {
         // Nothing queued: the draft returns to the composer, and a direct send works.
         var state = ChatStopState()

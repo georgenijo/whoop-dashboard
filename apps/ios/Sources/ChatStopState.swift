@@ -132,6 +132,10 @@ enum ChatTurnOutcome: Equatable {
     /// The server ran nothing: its saved model wasn't the one sent with the
     /// message (409 `model_changed`).
     case modelChanged
+    /// The server refused the turn (409 `model_changed`) and Stop was pressed
+    /// too. Nothing ran or was saved, so this is not a stopped turn: there is
+    /// nothing to re-read, and the message goes back quietly, unsent.
+    case refusedAfterStop
     /// The task was cancelled (the view went away); the turn stays in flight.
     case cancelled
     /// The stream ended or broke without a terminal event: recover the reply.
@@ -142,6 +146,11 @@ enum ChatTurnOutcome: Equatable {
     case settled
 
     static func classify(stopped: ChatStopState.Plan?, thrown: Error?, sawDone: Bool, sawError: Bool) -> ChatTurnOutcome {
+        // A refusal is the server's word that nothing ran, whatever Stop did;
+        // a stopped turn that the server accepted is still re-read (#737).
+        if case APIError.conflict(let code)? = thrown, code == "model_changed" {
+            return stopped == nil ? .modelChanged : .refusedAfterStop
+        }
         if let stopped { return .stopped(stopped) }
         guard let thrown else {
             if sawDone { return .done }

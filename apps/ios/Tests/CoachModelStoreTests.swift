@@ -137,6 +137,68 @@ final class CoachModelStoreTests: XCTestCase {
         }
     }
 
+    /// Stop for `sendWithStop`, as ChatView has it: during the wait it ends
+    /// only the wait and pauses the queue; during a request it fixes the plan
+    /// and cancels. Either way it cancels the task that runs the whole send.
+    @MainActor private final class StopButton {
+        var stopState = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        var task: Task<ChatSendFlow.Result, Never>?
+        var waiting = false
+        var outcomes: [ChatTurnOutcome] = []
+        /// Pressed as the server's answer arrives, before it is classified.
+        var pressAsTheAnswerArrives = false
+
+        func press() {
+            if waiting {
+                queue.pause()
+                task?.cancel()
+                return
+            }
+            guard stopState.stop(queue: &queue) != nil else { return }
+            task?.cancel()
+        }
+    }
+
+    /// ChatView's send with its Stop: `ChatSendFlow` with each try classified
+    /// as `sendAttempt` does, in thread 5, and one task over the whole send.
+    private func sendWithStop(
+        _ store: CoachModelStore,
+        _ stop: StopButton,
+        beforeFirstRequest: (() async throws -> Void)? = nil
+    ) -> Task<ChatSendFlow.Result, Never> {
+        let api = self.api!
+        let task = Task { @MainActor () -> ChatSendFlow.Result in
+            var tries = 0
+            return await ChatSendFlow.run(store: store, waiting: { stop.waiting = $0 }) { expected in
+                tries += 1
+                if tries == 1, let beforeFirstRequest { try? await beforeFirstRequest() }
+                let turn = UUID()
+                stop.stopState.turnStarted(turn, threadId: 5, baselineMessageId: nil)
+                defer { stop.stopState.turnEnded(turn) }
+                var thrown: Error?
+                do {
+                    let stream = ChatService(api: api).send(threadId: 5, content: "How was my week?",
+                                                            images: [], expectedModel: expected)
+                    for try await _ in stream {}
+                } catch {
+                    thrown = error
+                }
+                if stop.pressAsTheAnswerArrives { stop.press() }
+                let outcome = ChatTurnOutcome.classify(stopped: stop.stopState.plan(for: turn), thrown: thrown,
+                                                       sawDone: false, sawError: false)
+                stop.outcomes.append(outcome)
+                switch outcome {
+                case .modelChanged: return .modelChanged
+                case .refusedAfterStop: return .stopped
+                default: return .sent
+                }
+            }
+        }
+        stop.task = task
+        return task
+    }
+
     func testASendRightAfterAModelChangeGoesOnTheNewModel() async throws {
         let store = await loadedStore()
         let cursorOption = try option(cursor, in: store)
@@ -244,6 +306,90 @@ final class CoachModelStoreTests: XCTestCase {
     }
 
     // MARK: The wait can be stopped
+
+    func testStopAsTheServerRefusesHandsTheMessageBackAndSendsNothingMore() async throws {
+        let store = await loadedStore()
+        // Another device saved Cursor, so the request is refused; Stop lands
+        // as the refusal comes back.
+        ModelServer.state.modelPref = cursor
+        let stop = StopButton()
+        stop.pressAsTheAnswerArrives = true
+        let result = await sendWithStop(store, stop).value
+
+        XCTAssertEqual(result, .cancelled, "the draft goes back quietly, not as a sent message")
+        XCTAssertEqual(stop.outcomes, [.refusedAfterStop], "not a stopped turn to re-read")
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 1, "no automatic resend after Stop")
+        XCTAssertEqual(ModelServer.chatSentWithModels, [], "nothing ran")
+        XCTAssertTrue(stop.queue.isHalted, "the queue is paused")
+    }
+
+    /// The model changes after the gate (a save held), so the first try is
+    /// refused and the send waits for that save before resending.
+    private func refusedThenWaiting(_ store: CoachModelStore, _ stop: StopButton) async throws
+        -> (Task<ChatSendFlow.Result, Never>, Task<Void, Never>) {
+        let cursorOption = try option(cursor, in: store)
+        ModelServer.hold("POST /api/settings")
+        var switching: Task<Void, Never>?
+        let sending = sendWithStop(store, stop) { [self] in
+            switching = Task { await store.selectModel(cursorOption, api: self.api) }
+            try await waitForRequests("POST /api/settings", count: 1)
+            // Another device had already saved Cursor: refused at once.
+            ModelServer.state.modelPref = cursor
+        }
+        try await waitForRequests("POST /api/chat", count: 1)
+        for _ in 0..<200 where !stop.waiting { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(stop.waiting, "waiting for the save before the resend")
+        return (sending, try XCTUnwrap(switching))
+    }
+
+    func testStopDuringTheResendWaitHandsTheMessageBackAndSendsNothingMore() async throws {
+        let store = await loadedStore()
+        let stop = StopButton()
+        let (sending, switching) = try await refusedThenWaiting(store, stop)
+
+        stop.press()
+        let result = await sending.value
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertTrue(stop.queue.isHalted || stop.queue.isEmpty)
+        ModelServer.releaseAll()
+        await switching.value
+        XCTAssertEqual(ModelServer.state.modelPref, cursor, "the save itself carried on")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 1, "no second request after Stop")
+    }
+
+    func testLeavingDuringTheResendWaitSendsNothingMore() async throws {
+        let store = await loadedStore()
+        let stop = StopButton()
+        let (sending, switching) = try await refusedThenWaiting(store, stop)
+
+        // Leaving the conversation cancels the send without pressing Stop.
+        sending.cancel()
+        let result = await sending.value
+        XCTAssertEqual(result, .cancelled)
+        ModelServer.releaseAll()
+        await switching.value
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 1)
+    }
+
+    func testStopDuringTheResendIsAnOrdinaryStop() async throws {
+        let store = await loadedStore()
+        let stop = StopButton()
+        let (sending, switching) = try await refusedThenWaiting(store, stop)
+        // The save lands and the resend goes out, and is held there.
+        ModelServer.hold("POST /api/chat")
+        ModelServer.releaseAll()
+        await switching.value
+        try await waitForRequests("POST /api/chat", count: 2)
+
+        stop.press()
+        let result = await sending.value
+        XCTAssertEqual(result, .sent, "the turn was accepted, so it is handled as a stopped turn")
+        XCTAssertEqual(stop.outcomes, [.modelChanged, .stopped(.reread(threadId: 5))])
+        XCTAssertEqual(ModelServer.chatExpectedModels, [claude, cursor])
+        ModelServer.releaseAll()
+    }
 
     func testStoppingTheWaitEndsItAtOnceAndTheSaveCarriesOn() async throws {
         let store = await loadedStore()

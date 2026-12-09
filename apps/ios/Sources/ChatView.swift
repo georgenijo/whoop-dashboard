@@ -879,6 +879,7 @@ struct ChatView: View {
         // Stop ends only the wait (the save carries on) and the message comes
         // back to the composer with the queue paused.
         if savingModelBeforeSend {
+            queue.pause()
             sendTask?.cancel()
             return
         }
@@ -1078,6 +1079,9 @@ struct ChatView: View {
         // turn so dropped-stream recovery cannot mistake that older reply for
         // the new turn's response.
         isSending = true
+        // The handle Stop and leaving cancel covers the whole send: the wait
+        // for a save, and a resend after a refusal, not only the first try.
+        defer { sendTask = nil }
         if rows.contains(where: { if case .completed = $0 { return true }; return false }) {
             await loadHistory()
             guard !rows.contains(where: { if case .completed = $0 { return true }; return false }) else {
@@ -1158,7 +1162,6 @@ struct ChatView: View {
             streamText = CoachStreamText()
             stoppableTurn = nil
             stopState.turnEnded(optimisticId)
-            sendTask = nil
         }
 
         // Strong local handle to the app-scoped store (a class held by the
@@ -1282,6 +1285,18 @@ struct ChatView: View {
             }
             clearInFlight()
             attemptResult = .modelChanged
+        case .refusedAfterStop:
+            // Stop was pressed as the server refused the turn: nothing ran or
+            // was kept, so there is nothing to re-read. The message goes back
+            // quietly (the caller restores it) and the queue stays paused.
+            rows.removeAll { row in
+                if case .typing = row { return true }
+                if case .optimistic(let id, _, _) = row, id == optimisticId { return true }
+                return false
+            }
+            clearInFlight()
+            stopState.rereadsFinished(turn: optimisticId)
+            attemptResult = .stopped
         case .cancelled:
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
             rows.removeAll { if case .typing = $0 { return true }; return false }

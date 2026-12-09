@@ -371,11 +371,15 @@ enum ChatSendFlow {
         case sent
         /// The server ran nothing: 409 `model_changed`.
         case modelChanged
+        /// The server ran nothing (409 `model_changed`) and Stop was pressed:
+        /// the message goes back quietly, with no resend.
+        case stopped
     }
 
     enum Result: Equatable {
         case sent
-        /// Stopped, or the view went away, while waiting for a save.
+        /// Stopped, or the view went away, before anything ran: while waiting
+        /// for a save, or as the server refused the request.
         case cancelled
         /// A model change failed to save, or took longer than the limit.
         case modelNotSaved
@@ -399,7 +403,13 @@ enum ChatSendFlow {
             case .cancelled: return .cancelled
             case .failed, .timedOut: return .modelNotSaved
             case .ready(let expected):
-                if await attempt(expected) == .sent { return .sent }
+                // Stopped or gone before this try went out.
+                if Task.isCancelled { return .cancelled }
+                switch await attempt(expected) {
+                case .sent: return .sent
+                case .stopped: return .cancelled
+                case .modelChanged: continue
+                }
             }
         }
         return .modelChanged

@@ -158,6 +158,15 @@ enum UIFixtures {
         return raw.flatMap(TimeInterval.init)
     }
 
+    /// `-COACH_UI_CHAT_REFUSE <seconds>`: every chat request is refused as
+    /// the server refuses one naming a model it hasn't saved (409
+    /// `model_changed`), that many seconds after it is sent.
+    static var refuseChat: TimeInterval? {
+        let raw = ProcessInfo.processInfo.environment["COACH_UI_CHAT_REFUSE"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_CHAT_REFUSE")
+        return raw.flatMap(TimeInterval.init)
+    }
+
     /// POST /api/settings: remember a new model or reasoning for this run, so
     /// a choice made in one screen is what the server answers everywhere.
     static func save(settings body: Data?) {
@@ -339,7 +348,18 @@ final class FixtureProtocol: URLProtocol {
             self.client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
             self.client?.urlProtocolDidFinishLoading(self)
         }
-        if request.httpMethod == "POST", path == "/api/settings", let delay = UIFixtures.slowSettingsSave {
+        if request.httpMethod == "POST", path == "/api/chat", let delay = UIFixtures.refuseChat {
+            let refuse = { [weak self] in
+                guard let self else { return }
+                let response = HTTPURLResponse(
+                    url: url, statusCode: 409, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"])!
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: Data(#"{"error":"Your model changed while sending; check it and send again.","code":"model_changed"}"#.utf8))
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: refuse)
+        } else if request.httpMethod == "POST", path == "/api/settings", let delay = UIFixtures.slowSettingsSave {
             // `-COACH_UI_SLOW_SETTINGS_SAVE <seconds>`: a model change that
             // takes a while to save, to see a message wait for it.
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
