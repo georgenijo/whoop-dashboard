@@ -62,6 +62,14 @@ struct CoachModelPicker: View {
             // A provider key changed: the catalogs must be fetched again.
             Task { await store.load(api: api, force: true) }
         }
+        // A reply that just ended may have run out the plan, or shown that a
+        // rejected key works again: check the providers once it settles.
+        // Quiet (the line stays usable) and never served from the cache.
+        .onChange(of: disabled) { wasSending, isSending in
+            if Self.turnEnded(wasSending: wasSending, isSending: isSending) {
+                Task { await store.load(api: api, maxAge: 0) }
+            }
+        }
         .task {
             guard !didStartLoad else { return }
             didStartLoad = true
@@ -70,6 +78,9 @@ struct CoachModelPicker: View {
             await store.load(api: api, maxAge: 60)
         }
     }
+
+    /// The line was disabled for a reply and is enabled again.
+    static func turnEnded(wasSending: Bool, isSending: Bool) -> Bool { wasSending && !isSending }
 
     private var label: String {
         if store.showsPlaceholder { return "Loading model" }
@@ -147,6 +158,10 @@ struct CoachModelSheet: View {
                 }
             }
         }
+        // Opening the sheet, from the chat or from Settings, checks the
+        // providers again quietly; an answer from the last 30 seconds (the
+        // chat line's own refresh on tap) is reused, not asked twice.
+        .task { await store.load(api: api, maxAge: 30) }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)

@@ -512,6 +512,7 @@ struct ChatView: View {
                     }
                 }
                 .modifier(InitialBottomAnchor())
+                .modifier(UserScrollSignal { scrollState.userBeganScrolling() })
                 .onAppear {
                     // Lazy rows are estimated until drawn; if the transcript
                     // ever ends above the viewport, go back to its end.
@@ -2019,6 +2020,15 @@ final class ChatScrollState {
     /// Within the window `holdBottomIfPinned` opened.
     var isHoldingBottom: Bool { holdBottomUntil.map { now() < $0 } ?? false }
 
+    /// The reader took hold of the transcript: whatever it does next is
+    /// theirs. Ends a hold (and the settle jumps waiting on it) and reports
+    /// the real position.
+    func userBeganScrolling() {
+        guard holdBottomUntil != nil else { return }
+        holdBottomUntil = nil
+        refreshPosition()
+    }
+
     /// Gaps between the re-jumps after a fold, about one split-view animation.
     static let settleDelaysMilliseconds = [120, 250, 400]
 
@@ -2102,6 +2112,22 @@ private struct JumpToLatestButton: View {
 /// How long the first load runs before the conversation says it is loading.
 enum ChatLoadingCue {
     static let delayMilliseconds = 450
+}
+
+/// Calls `action` when the reader starts scrolling the transcript by hand
+/// (a drag, or a fling still under the finger), never for a programmatic jump.
+private struct UserScrollSignal: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .interacting || phase == .tracking { action() }
+            }
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in action() })
+        }
+    }
 }
 
 /// Opens a conversation at its end before the first frame (iOS 18), as well

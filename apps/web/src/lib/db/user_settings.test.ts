@@ -78,6 +78,33 @@ describe("user_settings + vault", () => {
     expect(typeof got!.updated_at).toBe("string");
   });
 
+  it("stamps when each provider key was last saved or removed, and nothing else does", async () => {
+    const { settings, conn } = await loadModules();
+    const stamps = () => {
+      const db = conn.openWrite();
+      const row = db!
+        .prepare("SELECT anthropic_key_set_at, cursor_key_set_at FROM user_settings WHERE user_id = 1")
+        .get() as { anthropic_key_set_at: string | null; cursor_key_set_at: string | null };
+      db!.close();
+      return row;
+    };
+    settings.upsertUserSettings({ user_id: 1, model_pref: "claude-sonnet-4-6" });
+    expect(stamps()).toEqual({ anthropic_key_set_at: null, cursor_key_set_at: null });
+
+    settings.upsertUserSettings({ user_id: 1, anthropic_key: "sk-ant-new" });
+    const afterSave = stamps();
+    expect(afterSave.anthropic_key_set_at).toEqual(expect.any(String));
+    expect(afterSave.cursor_key_set_at).toBeNull();
+
+    // Changing another setting leaves the stamp alone.
+    settings.upsertUserSettings({ user_id: 1, coach_effort: "high" });
+    expect(stamps()).toEqual(afterSave);
+
+    // Removing a key is a change of key too.
+    settings.upsertUserSettings({ user_id: 1, cursor_key: null });
+    expect(stamps().cursor_key_set_at).toEqual(expect.any(String));
+  });
+
   it("on-disk anthropic_key column is ciphertext, not plaintext", async () => {
     const { settings, conn } = await loadModules();
     settings.upsertUserSettings({
