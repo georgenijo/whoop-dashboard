@@ -674,7 +674,9 @@ extension PaneGeometry {
 /// nearest page (or the next one, for a flick). A drag that starts vertically
 /// is left to the page's own scroll view and never moves the row. At the first
 /// and last page the row gives a little and springs back, and it can never be
-/// left between pages.
+/// left between pages. The drag is read by `HorizontalPanSurface`, a UIKit pan
+/// that only begins sideways and then cancels the touch for the rows under it,
+/// so a swipe that ends on a row never opens it.
 struct HorizontalPager<Page: Hashable, Content: View>: View {
     let pages: [Page]
     @Binding var selection: Page
@@ -684,11 +686,6 @@ struct HorizontalPager<Page: Hashable, Content: View>: View {
 
     /// The finger's horizontal travel while a sideways drag is on.
     @State private var dragX: CGFloat = 0
-    /// Which way the current drag was read: decided once, at its start.
-    @State private var axis: Axis?
-
-    /// Travel before a drag is read as sideways or vertical.
-    static var decideAfter: CGFloat { 10 }
 
     private var index: Int { pages.firstIndex(of: selection) ?? 0 }
 
@@ -702,29 +699,22 @@ struct HorizontalPager<Page: Hashable, Content: View>: View {
         .offset(x: -CGFloat(index) * size.width + dragX)
         .animation(.snappy, value: index)
         .clipped()
-        .contentShape(Rectangle())
-        .simultaneousGesture(drag, including: isEnabled ? .all : .subviews)
-    }
-
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: Self.decideAfter, coordinateSpace: .global)
-            .onChanged { value in
-                let t = value.translation
-                if axis == nil { axis = abs(t.width) > abs(t.height) ? .horizontal : .vertical }
-                guard axis == .horizontal else { return }
-                dragX = Self.resisted(t.width, index: index, count: pages.count, width: size.width)
+        .background {
+            if isEnabled {
+                HorizontalPanSurface(
+                    onChange: { dx in
+                        dragX = Self.resisted(dx, index: index, count: pages.count, width: size.width)
+                    },
+                    onEnd: { dx, velocity in
+                        let target = Self.settle(index: index, count: pages.count, width: size.width,
+                                                 translation: dx, predicted: dx + velocity * 0.25)
+                        withAnimation(.snappy) {
+                            dragX = 0
+                            if target != index { selection = pages[target] }
+                        }
+                    })
             }
-            .onEnded { value in
-                defer { axis = nil }
-                guard axis == .horizontal else { return }
-                let target = Self.settle(index: index, count: pages.count, width: size.width,
-                                         translation: value.translation.width,
-                                         predicted: value.predictedEndTranslation.width)
-                withAnimation(.snappy) {
-                    dragX = 0
-                    if target != index { selection = pages[target] }
-                }
-            }
+        }
     }
 
     /// Past the first or last page the row moves a third as far as the finger.
@@ -739,5 +729,117 @@ struct HorizontalPager<Page: Hashable, Content: View>: View {
         let reach = abs(predicted) > abs(translation) ? predicted : translation
         guard abs(reach) > width / 2 else { return index }
         return min(max(index + (reach < 0 ? 1 : -1), 0), count - 1)
+    }
+}
+
+/// Hangs one sideways-only pan on the window for the pager it sits behind
+/// (the same arrangement as `LandformScrubSurface`: the pages' own views take
+/// the touches, so a gesture on the pager itself would never see them).
+struct HorizontalPanSurface: UIViewRepresentable {
+    /// Horizontal travel so far.
+    var onChange: (CGFloat) -> Void
+    /// Horizontal travel and velocity (points per second) when the finger lifts.
+    var onEnd: (CGFloat, CGFloat) -> Void
+
+    func makeUIView(context: Context) -> HorizontalPanAnchor {
+        let view = HorizontalPanAnchor()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onChange = onChange
+        view.onEnd = onEnd
+        return view
+    }
+
+    func updateUIView(_ view: HorizontalPanAnchor, context: Context) {
+        view.onChange = onChange
+        view.onEnd = onEnd
+    }
+
+    static func dismantleUIView(_ view: HorizontalPanAnchor, coordinator: ()) { view.detach() }
+}
+
+final class HorizontalPanAnchor: UIView, UIGestureRecognizerDelegate {
+    var onChange: (CGFloat) -> Void = { _ in }
+    var onEnd: (CGFloat, CGFloat) -> Void = { _, _ in }
+
+    private var recognizer: UIPanGestureRecognizer?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        detach()
+        guard let window else { return }
+        let recognizer = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        recognizer.delegate = self
+        recognizer.maximumNumberOfTouches = 1
+        // Once a sideways drag begins, the row under the finger loses the touch.
+        recognizer.cancelsTouchesInView = true
+        recognizer.delaysTouchesBegan = false
+        recognizer.delaysTouchesEnded = false
+        window.addGestureRecognizer(recognizer)
+        self.recognizer = recognizer
+    }
+
+    func detach() {
+        if let recognizer {
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            self.recognizer = nil
+        }
+    }
+
+    deinit { detach() }
+
+    @objc private func pan(_ recognizer: UIPanGestureRecognizer) {
+        let dx = recognizer.translation(in: self).x
+        switch recognizer.state {
+        case .began, .changed: onChange(dx)
+        case .ended: onEnd(dx, recognizer.velocity(in: self).x)
+        case .cancelled, .failed: onEnd(0, 0)
+        default: break
+        }
+    }
+
+    /// Only a drag that starts inside this pager, on screen, mostly sideways,
+    /// and not while the ground is being scrubbed.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, isShowing else { return false }
+        let start = pan.location(in: self)
+        guard bounds.contains(start) else { return false }
+        let v = pan.velocity(in: self)
+        let t = pan.translation(in: self)
+        let sideways = abs(v.x) > abs(v.y) * 1.2 || abs(t.x) > abs(t.y) * 1.2
+        guard sideways else { return false }
+        let scrubbing = window?.gestureRecognizers?.contains {
+            $0 is LandformScrubRecognizer && ($0.state == .began || $0.state == .changed)
+        } ?? false
+        return !scrubbing
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        guard let hit = touch.view, let root = pageRoot else { return false }
+        return hit.isDescendant(of: root)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // A vertical list keeps its own pan; a scrub never runs with a page turn.
+        !(other is LandformScrubRecognizer)
+    }
+
+    var isShowing: Bool {
+        guard window != nil else { return false }
+        var view: UIView? = self
+        while let current = view {
+            if current.isHidden || current.alpha < 0.01 { return false }
+            view = current.superview
+        }
+        return true
+    }
+
+    /// The outermost view under the window that holds this one.
+    var pageRoot: UIView? {
+        var view: UIView? = self
+        while let parent = view?.superview, !(parent is UIWindow) { view = parent }
+        return view
     }
 }
