@@ -209,6 +209,11 @@
   font: var(--type-week-heading);
 }
 
+.weekLink {
+  color: inherit;
+  text-decoration: none;
+}
+
 .weekSentence {
   margin: 4px 0 0;
   color: var(--ink);

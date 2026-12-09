@@ -19,6 +19,12 @@ describe("WeekHeading", () => {
     expect(screen.getByText("Recovery averaged 61, sleep 7.4 h.")).toBeTruthy();
   });
 
+  it("links the title to a history when it has one", () => {
+    render(<WeekHeading title="November 23 to 29" href="/history/steps" />);
+    expect(screen.getByRole("link", { name: "November 23 to 29" }).getAttribute("href")).toBe("/history/steps");
+    expect(screen.getByRole("heading", { level: 2 })).toBeTruthy();
+  });
+
   it("leaves out the lines it has nothing for", () => {
     const { container } = render(<WeekHeading title="November 23 to 29" level={3} />);
     expect(screen.getByRole("heading", { level: 3 })).toBeTruthy();

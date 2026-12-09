@@ -1,3 +1,4 @@
+import Link from "next/link";
 import styles from "./coach-ds.module.css";
 
 /**
@@ -9,6 +10,7 @@ export default function WeekHeading({
   lead,
   rest,
   quiet,
+  href,
   level = 2,
 }: {
   /** "November 23 to 29" (see `weekTitle`). */
@@ -19,12 +21,22 @@ export default function WeekHeading({
   rest?: string;
   /** The quiet line under it, in ink2. */
   quiet?: string;
+  /** Makes the title a link (a metric's history). */
+  href?: string;
   level?: 2 | 3;
 }) {
   const Heading = level === 2 ? "h2" : "h3";
   return (
     <header className={styles.weekHeading}>
-      <Heading className={styles.weekTitle}>{title}</Heading>
+      <Heading className={styles.weekTitle}>
+        {href ? (
+          <Link href={href} className={styles.weekLink}>
+            {title}
+          </Link>
+        ) : (
+          title
+        )}
+      </Heading>
       {lead || rest ? (
         <p className={styles.weekSentence}>
           {lead ? <strong>{lead}</strong> : null}

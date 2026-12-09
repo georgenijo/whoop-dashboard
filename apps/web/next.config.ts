@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { NextConfig } from "next";
+import { REMOVED_PAGE_REDIRECTS } from "./src/lib/redirects";
 import { staticSecurityHeaders } from "./src/lib/security-headers";
 
 // Stamp the build with the commit it came from so `/api/health` can report
@@ -58,6 +59,9 @@ const nextConfig: NextConfig = {
   // excludes `/_next/static` and `/_next/image`, and `nosniff` on the static
   // asset responses is exactly where it matters most. The per-request,
   // nonce-bearing Content-Security-Policy-Report-Only is set in the proxy.
+  async redirects() {
+    return [...REMOVED_PAGE_REDIRECTS];
+  },
   async headers() {
     return [
       {

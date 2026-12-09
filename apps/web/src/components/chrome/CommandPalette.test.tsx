@@ -91,7 +91,7 @@ describe("CommandPalette", () => {
     fireEvent.change(input, { target: { value: "sle" } });
     expect(screen.getAllByRole("option")[0]).toHaveTextContent("Sleep");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(push).toHaveBeenCalledWith("/sleep");
+    expect(push).toHaveBeenCalledWith("/history/sleep");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -104,17 +104,17 @@ describe("CommandPalette", () => {
     expect(first).toHaveTextContent("Recovery around Mon, Nov 2");
     expect(first).toHaveTextContent("last 30 days");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(push).toHaveBeenCalledWith("/recovery?range=30d");
+    expect(push).toHaveBeenCalledWith("/history/recovery?range=30d");
   });
 
   it("preserves the current range on dashboard jumps", () => {
-    pathname = "/sleep";
+    pathname = "/history/sleep";
     search = new URLSearchParams("range=90d");
     render(<CommandPalette today={today} />);
     pressCmdK();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "strain" } });
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
-    expect(push).toHaveBeenCalledWith("/strain?range=90d");
+    expect(push).toHaveBeenCalledWith("/history/strain?range=90d");
   });
 
   it("shows an empty state and Enter does nothing", () => {
@@ -196,11 +196,11 @@ describe("Rail palette slot (flag wiring)", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
   it("offers the flag-gated pages it is given", () => {
-    render(<CommandPalette today={today} extra={[{ href: "/weekly", label: "Weekly review" }]} />);
+    render(<CommandPalette today={today} extra={[{ href: "/compare", label: "Compare periods" }]} />);
     pressCmdK();
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "weekly" } });
-    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Weekly review");
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "compare" } });
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Compare periods");
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
-    expect(push).toHaveBeenCalledWith("/weekly");
+    expect(push).toHaveBeenCalledWith("/compare");
   });
 });

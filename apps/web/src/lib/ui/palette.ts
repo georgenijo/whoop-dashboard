@@ -23,13 +23,16 @@ export type PaletteItem = {
 export type Range = "7d" | "14d" | "30d" | "90d" | "all";
 const RANGES: readonly Range[] = ["7d", "14d", "30d", "90d", "all"];
 
-/** Pages whose server component honours `?range=` (mirrors TopBar's picker). Today is one day: no range. */
+/**
+ * Pages whose server component honours `?range=`: the metric histories, which
+ * read 30d, 90d and 1y (a shorter range shows 30 days, `all` shows the year).
+ * Today is one day: no range.
+ */
 export const RANGE_PAGES: ReadonlySet<string> = new Set([
-  "/recovery",
-  "/sleep",
-  "/strain",
-  "/steps",
-  "/workouts",
+  "/history/recovery",
+  "/history/sleep",
+  "/history/strain",
+  "/history/steps",
 ]);
 
 type Destination = {
@@ -43,11 +46,11 @@ type Destination = {
 // `PaletteContext.extra`, so the palette never advertises a page that would 404.
 export const DESTINATIONS: readonly Destination[] = [
   { href: "/", label: "Today", keywords: ["home", "overview", "dashboard", "summary"] },
-  { href: "/recovery", label: "Recovery", keywords: ["hrv", "rhr", "resting heart rate", "readiness"] },
-  { href: "/sleep", label: "Sleep", keywords: ["stages", "rem", "deep", "efficiency", "bed"] },
-  { href: "/strain", label: "Strain", keywords: ["load", "kj", "calories", "effort"] },
-  { href: "/workouts", label: "Workouts", keywords: ["exercise", "training", "sessions", "activity"] },
-  { href: "/stats", label: "Stats", keywords: ["statistics", "sports", "totals"] },
+  { href: "/activity", label: "Activity", keywords: ["workouts", "exercise", "training", "sessions", "runs", "stats", "records", "year", "weekly", "load"] },
+  { href: "/history/recovery", label: "Recovery", keywords: ["hrv", "rhr", "resting heart rate", "readiness", "history"] },
+  { href: "/history/sleep", label: "Sleep", keywords: ["stages", "rem", "deep", "efficiency", "bed", "history"] },
+  { href: "/history/strain", label: "Strain", keywords: ["load", "kj", "calories", "effort", "history"] },
+  { href: "/history/steps", label: "Steps", keywords: ["walking", "activity", "history"] },
   { href: "/coach", label: "Coach", keywords: ["chat", "ai", "ask", "assistant"] },
   { href: "/plans", label: "Plans", keywords: ["program", "schedule", "goals"] },
   { href: "/logs", label: "Logs", keywords: ["sync", "history", "errors"] },
@@ -55,7 +58,7 @@ export const DESTINATIONS: readonly Destination[] = [
   { href: "/settings", label: "Settings", keywords: ["preferences", "account", "whoop", "connect"] },
 ];
 
-/** Dashboard pages a typed date can open (all are range-aware). */
+/** Pages a typed date can open (the metric histories, all range-aware). */
 const DATE_TARGETS: readonly Destination[] = DESTINATIONS.filter(
   (d) => RANGE_PAGES.has(d.href),
 );
@@ -328,7 +331,7 @@ export function baseItems(ctx: PaletteContext): PaletteItem[] {
 
   // Range actions apply to the current page when it is range-aware, else to
   // Recovery, so they always do something visible.
-  const rangeTarget = RANGE_PAGES.has(ctx.pathname) ? ctx.pathname : "/recovery";
+  const rangeTarget = RANGE_PAGES.has(ctx.pathname) ? ctx.pathname : "/history/recovery";
   const targetLabel = DESTINATIONS.find((d) => d.href === rangeTarget)?.label ?? "Recovery";
   const actions: PaletteItem[] = [
     ...RANGES.map((r) => ({

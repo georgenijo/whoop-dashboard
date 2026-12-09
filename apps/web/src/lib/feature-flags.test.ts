@@ -17,17 +17,14 @@ import {
   type FeatureFlagKey,
 } from "./feature-flags";
 import { isBaselinesPageEnabled } from "./baselines-flag";
-import { isChartMarkersEnabled } from "./chart-markers-flag";
 import { isDataHealthEnabled } from "./data-health-flag";
 import { isDayDetailEnabled } from "./day-detail-flag";
 import { isEnvironmentPageEnabled } from "./environment-flag";
 import { isHealthAlertsEnabled } from "./health-alerts-flag";
 import { isHealthReportEnabled } from "./health-report-flag";
 import { isPeriodCompareEnabled } from "./period-compare-flag";
-import { isRecordsPageEnabled } from "./records-flag";
 import { isRecoveryDriversPageEnabled } from "./recovery-drivers-page-flag";
 import { isShareCardEnabled } from "./share-card-flag";
-import { isSimilarWorkoutsEnabled } from "./similar-workouts-flag";
 import { isSleepRegularityEnabled } from "./sleep-regularity-flag";
 import { isTrainingLoadEnabled } from "./training-load-flag";
 import { isWeeklyReviewEnabled } from "./weekly-flag";
@@ -36,26 +33,21 @@ import { isCommandPaletteEnabled } from "./ui/command-palette-flag";
 import { isDataExportEnabled } from "./export/flag";
 import { isGarminEnabled } from "./garmin-flag";
 import { isRecoveryOutlookEnabled } from "./analytics/recoveryOutlook";
-import { isRecoveryCalendarEnabled } from "./analytics/recoveryCalendar";
 import { isRecoveryDriversEnabled } from "./analytics/recoveryDrivers";
-import { isStrainTargetEnabled } from "./analytics/strainTarget";
 import { isSleepPlanEnabled } from "./analytics/sleepPlan";
 import { isMorningBriefEnabled } from "./analytics/morningBrief";
 import { setFeatureFlagOverrideReader } from "./feature-flag-override-hook";
 
 const GATES: [FeatureFlagKey, () => boolean][] = [
   ["BASELINES_PAGE", isBaselinesPageEnabled],
-  ["CHART_MARKERS", isChartMarkersEnabled],
   ["DATA_HEALTH", isDataHealthEnabled],
   ["DAY_DETAIL", isDayDetailEnabled],
   ["ENVIRONMENT_PAGE", isEnvironmentPageEnabled],
   ["HEALTH_ALERTS", isHealthAlertsEnabled],
   ["HEALTH_REPORT", isHealthReportEnabled],
   ["PERIOD_COMPARE", isPeriodCompareEnabled],
-  ["RECORDS_PAGE", isRecordsPageEnabled],
   ["RECOVERY_DRIVERS_PAGE", isRecoveryDriversPageEnabled],
   ["SHARE_CARD", isShareCardEnabled],
-  ["SIMILAR_WORKOUTS", isSimilarWorkoutsEnabled],
   ["SLEEP_REGULARITY", isSleepRegularityEnabled],
   ["TRAINING_LOAD", isTrainingLoadEnabled],
   ["WEEKLY_REVIEW", isWeeklyReviewEnabled],
@@ -66,9 +58,7 @@ const GATES: [FeatureFlagKey, () => boolean][] = [
   // Pure analytics gates: overrides arrive through the globalThis hook that
   // importing lib/feature-flags registers.
   ["RECOVERY_OUTLOOK", () => isRecoveryOutlookEnabled()],
-  ["RECOVERY_CALENDAR", () => isRecoveryCalendarEnabled()],
   ["RECOVERY_DRIVERS", () => isRecoveryDriversEnabled()],
-  ["STRAIN_TARGET", () => isStrainTargetEnabled()],
   ["SLEEP_PLAN", () => isSleepPlanEnabled()],
   ["MORNING_BRIEF", () => isMorningBriefEnabled()],
 ];

@@ -58,7 +58,7 @@ export default function TodayScreen({
           <div className={styles.hero}>
             {hero.hasReading ? (
               <Link
-                href="/recovery"
+                href="/history/recovery"
                 className={styles.heroFigure}
                 aria-label={`Recovery, ${hero.figure} percent. Opens recovery history`}
               >
@@ -86,11 +86,11 @@ export default function TodayScreen({
 
         <section className={styles.right} aria-label="Today in numbers">
           <div className={styles.rows}>
-            <Row row={sleepRow(facts)} href="/sleep" />
-            <Row row={hrvRow(facts)} href="/recovery" />
-            <Row row={rhrRow(facts)} href="/recovery" />
-            <Row row={strainRow(facts)} href="/strain" />
-            <Row row={stepsRow(facts)} href="/steps" />
+            <Row row={sleepRow(facts)} href="/history/sleep" />
+            <Row row={hrvRow(facts)} href="/history/hrv" />
+            <Row row={rhrRow(facts)} href="/history/rhr" />
+            <Row row={strainRow(facts)} href="/history/strain" />
+            <Row row={stepsRow(facts)} href="/history/steps" />
             {workouts.length === 0 ? (
               // Said once, on the text edge, after a gap: not a note in the label column.
               <p className={styles.noWorkouts}>No workouts yet today</p>

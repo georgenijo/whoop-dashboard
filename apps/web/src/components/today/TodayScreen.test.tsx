@@ -60,7 +60,7 @@ describe("TodayScreen", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Today");
     expect(screen.getByText("Wednesday, December 9")).toBeTruthy();
     const figure = screen.getByRole("link", { name: /Recovery, 52 percent/ });
-    expect(figure.getAttribute("href")).toBe("/recovery");
+    expect(figure.getAttribute("href")).toBe("/history/recovery");
     const caption = screen.getByTestId("hero-caption");
     expect(caption.textContent).toContain("Moderate recovery.");
     expect(caption.textContent).toContain("6.1 hours of sleep");
@@ -71,7 +71,7 @@ describe("TodayScreen", () => {
     render(<TodayScreen data={data()} dayDetailEnabled={false} />);
     const rows = within(screen.getByRole("region", { name: "Today in numbers" }));
     const hrefs = rows.getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(hrefs).toEqual(["/sleep", "/recovery", "/recovery", "/strain", "/steps", "/coach"]);
+    expect(hrefs).toEqual(["/history/sleep", "/history/hrv", "/history/rhr", "/history/strain", "/history/steps", "/coach"]);
     expect(rows.getByText("Heart rate variability")).toBeTruthy();
     expect(rows.getByText("Resting heart rate")).toBeTruthy();
     expect(rows.getByText("Strain on Tuesday")).toBeTruthy();
