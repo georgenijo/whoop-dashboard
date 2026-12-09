@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// The chat's model line ("Gemini 4 Neon, high reasoning ›"): opens the model
-/// sheet.
+/// The model button inside the chat's message box: the model's mark and a
+/// chevron (its name when the model has no known mark). Opens the model sheet.
 struct CoachModelPicker: View {
     @Environment(\.api) private var api
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let disabled: Bool
+    /// While a message is typed, a name with no mark shrinks to its first
+    /// word ("Muse") so the text keeps the width.
+    var compact = false
 
     // Seeded from the last selection this app saw so opening a conversation
     // shows the saved model immediately, not the fallback until settings load.
@@ -20,32 +22,32 @@ struct CoachModelPicker: View {
             // Opening shows the list at once; a quiet refresh catches changes.
             Task { await store.load(api: api, maxAge: 30) }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 if let problem {
                     Image(systemName: problem.symbol)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.Palette.danger)
                         .accessibilityHidden(true)
                 }
-                Text(label)
-                    .typeRole(.link)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    .multilineTextAlignment(.leading)
-                // Disabled while a reply runs: the chevron goes, the words stay
-                // legible (a 50% fade measured about 1.5:1 on black).
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                if !store.showsPlaceholder, let logo = ModelLogo(store.selection.selectedOption) {
+                    logo.image(size: 20)
+                } else {
+                    Text(store.showsPlaceholder ? "Model" : (compact ? shortName : store.selection.triggerLabel))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                }
+                // Disabled while a reply runs: the chevron goes, the mark stays.
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
                     .opacity(disabled ? 0 : 0.7)
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.Palette.ink2)
             .redacted(reason: store.showsPlaceholder ? .placeholder : [])
-            // One 18 pt line on the text edge, as the design has it; the tap
-            // target is the full 44, padded out and handed back.
-            .frame(minHeight: 18, alignment: .leading)
-            .padding(.vertical, 13)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
-            .padding(.vertical, -13)
         }
         // Not `.plain`: a disabled plain button is drawn at about half
         // strength, which put the line near 1.5:1 on black while a reply ran.
@@ -71,6 +73,11 @@ struct CoachModelPicker: View {
         }
     }
 
+    private var shortName: String {
+        String(store.selection.triggerLabel.split(separator: " ").first ?? "Model")
+    }
+
+    /// Read out in full: "Gemini 4 Neon, high reasoning", plus any problem.
     private var label: String {
         if store.showsPlaceholder { return "Loading model" }
         let line = CoachModelWording.line(store.selection)
@@ -90,8 +97,8 @@ struct CoachModelPicker: View {
     }
 }
 
-/// The model line keeps its ink when disabled (it must stay readable while a
-/// reply runs); only a press dims it.
+/// The model button keeps its ink when disabled (it must stay readable while
+/// a reply runs); only a press dims it.
 private struct ModelLineButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
@@ -109,6 +116,7 @@ struct CoachModelSheet: View {
     @Environment(\.api) private var api
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    @State private var showsOlder: Set<CoachModelProvider> = []
 
     var body: some View {
         NavigationStack {
@@ -195,10 +203,15 @@ struct CoachModelSheet: View {
             Text("Now using")
                 .typeRole(.sectionLabel)
                 .foregroundStyle(Theme.Palette.ink2)
-            Text(store.showsPlaceholder ? "Loading…" : selection.selectedOption.label)
-                .typeRole(.weekHeading)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                if !store.showsPlaceholder, let logo = ModelLogo(selection.selectedOption) {
+                    logo.image(size: 22)
+                }
+                Text(store.showsPlaceholder ? "Loading…" : selection.selectedOption.label)
+                    .typeRole(.weekHeading)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(CoachModelWording.detail(selection))
                 .typeRole(.rowNote)
                 .foregroundStyle(Theme.Palette.ink2)
@@ -229,7 +242,12 @@ struct CoachModelSheet: View {
 
     private func providerSection(_ provider: CoachModelProvider) -> some View {
         let health = selection.health(provider)
-        let models = options(provider)
+        let all = options(provider)
+        // Searching shows every match; otherwise older versions fold away.
+        let split = search.isEmpty && !showsOlder.contains(provider)
+            ? ModelFamilies.split(all, selected: selection.modelPref)
+            : (latest: all, older: [])
+        let models = split.latest
         return InsetGroup(title: provider.rawValue) {
             ProviderHealthLabel(health: health, role: .sectionLabel)
                 .redacted(reason: store.hasLoadedSettings ? [] : .placeholder)
@@ -241,6 +259,26 @@ struct CoachModelSheet: View {
             ForEach(Array(models.enumerated()), id: \.element.id) { index, option in
                 if index > 0 { InsetGroupDivider() }
                 modelRow(option)
+            }
+            if !split.older.isEmpty {
+                InsetGroupDivider()
+                Button {
+                    showsOlder.insert(provider)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("\(split.older.count) older").typeRole(.link)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.horizontal, InsetGroupMetrics.rowInset)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityLabel("Show \(split.older.count) older \(provider.rawValue) models")
+                .accessibilityIdentifier("coach-models-older-\(provider.rawValue.lowercased())")
             }
             if models.isEmpty, health.isWorking {
                 Text(search.isEmpty ? "No models listed." : "No models match “\(search)”.")
@@ -289,6 +327,7 @@ struct CoachModelSheet: View {
                 Task { await store.selectModel(option, api: api) }
             } label: {
                 HStack(alignment: .center, spacing: 12) {
+                    if let logo = ModelLogo(option) { logo.image(size: 20) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(option.label)
                             .typeRole(.rowLabel)

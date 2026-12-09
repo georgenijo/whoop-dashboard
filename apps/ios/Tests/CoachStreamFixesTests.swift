@@ -256,12 +256,22 @@ final class CoachStreamFixesTests: XCTestCase {
         let saved = CoachModelSelectionCache.latest
         CoachModelSelectionCache.latest = .fallback
         defer { CoachModelSelectionCache.latest = saved }
+        // The fallback (Claude) draws its maker's mark: a graphic, so WCAG's
+        // 3:1 for non-text contrast applies.
         for dark in [false, true] {
             let disabled = try renderedContrast(CoachModelPicker(disabled: true), dark: dark)
-            XCTAssertGreaterThanOrEqual(disabled, 4.5, "disabled model line, \(dark ? "dark" : "light"): \(disabled):1")
+            XCTAssertGreaterThanOrEqual(disabled, 3, "disabled model mark, \(dark ? "dark" : "light"): \(disabled):1")
             // The measurement is sensitive: the half fade this replaces fails it.
             let faded = try renderedContrast(CoachModelPicker(disabled: true).opacity(0.5), dark: dark)
-            XCTAssertLessThan(faded, 4.5, "faded control, \(dark ? "dark" : "light")")
+            XCTAssertLessThan(faded, 3, "faded control, \(dark ? "dark" : "light")")
+        }
+        // A model with no known mark shows its name: text, so 4.5:1.
+        var unmarked = CoachModelSelection.fallback
+        unmarked.modelPref = "cursor:muse-spark-1-2"
+        CoachModelSelectionCache.latest = unmarked
+        for dark in [false, true] {
+            let disabled = try renderedContrast(CoachModelPicker(disabled: true), dark: dark)
+            XCTAssertGreaterThanOrEqual(disabled, 4.5, "disabled model name, \(dark ? "dark" : "light"): \(disabled):1")
         }
     }
 
