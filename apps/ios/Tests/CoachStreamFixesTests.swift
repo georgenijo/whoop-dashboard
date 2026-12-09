@@ -319,60 +319,56 @@ final class CoachStreamFixesTests: XCTestCase {
         ChatMessage(id: id, role: role, content: content, createdAt: Date(timeIntervalSince1970: 0), status: status)
     }
 
-    func testHistoryKeepsAStoppedPlaceholderForAnUnansweredQuestion() {
-        // Stopped during a tool read: the aborted row is the hidden tool call,
-        // so history holds the question alone.
-        let rows = ChatView.historyRows([message(1, .user), message(2, .assistant), message(3, .user)])
-        XCTAssertEqual(rows.count, 4)
-        guard case .persisted(let placeholder) = rows[3] else { return XCTFail("placeholder") }
-        XCTAssertEqual(placeholder.role, .assistant)
-        XCTAssertEqual(placeholder.status, .aborted)
-        XCTAssertLessThan(placeholder.id, 0, "never mistaken for a server row")
-
-        // A stopped question followed by a later turn keeps its marker too.
-        let later = ChatView.historyRows([message(1, .user), message(3, .user), message(4, .assistant)])
-        XCTAssertEqual(later.count, 4)
-        XCTAssertEqual(later[1].id, "p--1")
+    func testHistoryNeverInfersAStopFromAnUnansweredQuestion() {
+        // A max_tokens reply whose row is a hidden tool call, or an old row with
+        // no blocks, leaves the question alone in history: not proof of a stop.
+        let hidden = [message(1, .user), message(2, .assistant), message(3, .user)]
+        XCTAssertEqual(ChatView.historyRows(hidden), hidden.map { .persisted($0) })
+        let twoQuestions = [message(1, .user), message(3, .user), message(4, .assistant)]
+        XCTAssertEqual(ChatView.historyRows(twoQuestions), twoQuestions.map { .persisted($0) })
     }
 
-    func testHistoryWithAnsweredOrStoredStoppedTurnsIsUnchanged() {
-        let messages = [message(1, .user), message(2, .assistant, "Partial", status: .aborted),
-                        message(3, .user), message(4, .assistant, "Sorry", status: .error)]
-        XCTAssertEqual(ChatView.historyRows(messages), messages.map { .persisted($0) })
-    }
-
-    func testStoppedNewChatLooksAtRecentThreadsNewestFirst() throws {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        func thread(_ id: Int, _ updated: TimeInterval) throws -> ChatThread {
-            try decoder.decode(ChatThread.self, from: Data(
-                #"{"id":\#(id),"title":null,"updated_at":\#(updated),"message_count":1,"last_preview":null}"#.utf8))
+    func testStoppedTurnsFromHistoryAreUnchangedWhenTheirAnswerIsVisible() {
+        let stopped = ChatView.StoppedTurn(threadId: 7, baselineMessageId: 2)
+        let messages = [message(1, .user), message(2, .assistant),
+                        message(3, .user), message(4, .assistant, "Partial", status: .aborted)]
+        XCTAssertEqual(ChatView.historyRows(messages, stopped: [stopped]), messages.map { .persisted($0) })
+        guard case .persisted(let partial) = ChatView.historyRows(messages, stopped: [stopped])[3] else {
+            return XCTFail("partial answer")
         }
-        let start = Date(timeIntervalSince1970: 10_000)
-        let threads = [try thread(1, 5_000), try thread(2, 9_950), try thread(3, 10_020),
-                       try thread(4, 10_010), try thread(5, 10_001)]
-        XCTAssertEqual(ChatView.stoppedThreadCandidates(threads, startedAt: start), [3, 4, 5])
-        XCTAssertEqual(ChatView.stoppedThreadCandidates([try thread(1, 5_000)], startedAt: start), [])
+        XCTAssertEqual(CoachWorkLogView.sentence(for: partial.workLog, stopped: partial.status == .aborted),
+                       "Stopped early.")
     }
 
-    func testStoppedNewChatAdoptsOnlyAThreadHoldingJustThisQuestion() {
-        XCTAssertTrue(ChatView.isStoppedTurnThread([message(1, .user, " Why? ")], question: "Why?"))
-        XCTAssertTrue(ChatView.isStoppedTurnThread(
-            [message(1, .user, "Why?"), message(2, .assistant, "Bec", status: .aborted)], question: "Why?"))
-        XCTAssertFalse(ChatView.isStoppedTurnThread([message(1, .user, "Other")], question: "Why?"))
-        XCTAssertFalse(ChatView.isStoppedTurnThread(
-            [message(1, .user, "Why?"), message(2, .assistant), message(3, .user, "Why?")], question: "Why?"))
-        XCTAssertFalse(ChatView.isStoppedTurnThread([], question: "Why?"))
+    func testALocallyStoppedTurnKeepsItsPlaceholderThroughEveryReread() {
+        // Stopped during a tool read: the server's aborted row is the hidden
+        // tool call, so history gains only the question.
+        let stopped = ChatView.StoppedTurn(threadId: 7, baselineMessageId: 2)
+        let before = [message(1, .user), message(2, .assistant)]
+        let stored = before + [message(3, .user, "Why?")]
+
+        // 0 s: the server has not stored it yet, so the local turn stays.
+        XCTAssertNil(ChatView.stopRereadRows(before, stopped: stopped, alsoStopped: [stopped]))
+        // 0.5 s and 1.5 s: history has the question; the placeholder follows it.
+        for _ in 0..<2 {
+            let rows = try? XCTUnwrap(ChatView.stopRereadRows(stored, stopped: stopped, alsoStopped: [stopped]))
+            XCTAssertEqual(rows?.count, 4)
+            guard case .persisted(let placeholder)? = rows?.last else { return XCTFail("placeholder") }
+            XCTAssertEqual(placeholder.status, .aborted)
+            XCTAssertLessThan(placeholder.id, 0, "never mistaken for a server row")
+            XCTAssertEqual(CoachWorkLogView.sentence(for: placeholder.workLog, stopped: true), "Stopped early.")
+        }
+        // A later history load in the same session keeps it; another turn's
+        // unanswered question does not get one.
+        let later = stored + [message(4, .user, "And now?"), message(5, .assistant)]
+        let rows = ChatView.historyRows([message(0, .user)] + later, stopped: [stopped])
+        XCTAssertEqual(rows.filter { if case .persisted(let m) = $0 { return m.id < 0 }; return false }.count, 1)
+        XCTAssertEqual(rows.map(\.id).firstIndex(of: "p--3"), rows.map(\.id).firstIndex(of: "p-3").map { $0 + 1 })
     }
 
-    func testStoppedTurnIsReconciledOnlyOnceHistoryHasTheQuestion() {
-        let old = ChatMessage(id: 10, role: .user, content: "Old", createdAt: .now)
-        let reply = ChatMessage(id: 11, role: .assistant, content: "Reply", createdAt: .now)
-        XCTAssertFalse(ChatRecovery.hasUserMessage([old, reply], afterMessageId: 11))
-        let stored = ChatMessage(id: 12, role: .user, content: "Why?", createdAt: .now)
-        XCTAssertTrue(ChatRecovery.hasUserMessage([old, reply, stored], afterMessageId: 11))
-        XCTAssertTrue(ChatRecovery.hasUserMessage([stored], afterMessageId: nil))
-        XCTAssertFalse(ChatRecovery.hasUserMessage([], afterMessageId: nil))
+    func testAStopBeforeTheThreadIdRestoresTheDraftWithoutLookingForAThread() {
+        XCTAssertEqual(ChatView.stopPlan(threadId: nil), .restoreDraft)
+        XCTAssertEqual(ChatView.stopPlan(threadId: 12), .reread(threadId: 12))
     }
 
     // MARK: The waiting question
