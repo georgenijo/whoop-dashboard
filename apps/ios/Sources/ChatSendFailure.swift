@@ -252,10 +252,12 @@ enum ChatSendErrors {
 
 /// The part of a failed turn's Retry that runs after its photos load, which
 /// can take seconds. Whatever happened to the queue meanwhile wins: a Stop
-/// (which pauses the queue) or a failed send (which halts it) bumps the
-/// queue's epoch, and then the question waits in a paused queue for Resume
-/// instead of sending by itself. Otherwise it sends now, or queues behind a
-/// reply that started meanwhile.
+/// (which pauses the queue) or a failed send (which halts it) that still
+/// stands leaves the question waiting in a paused queue for Resume, instead
+/// of sending by itself. A Resume pressed after that Stop or failure
+/// supersedes it, so the question then joins the running queue and the queue
+/// is not paused again. Otherwise it sends now, or queues behind a reply that
+/// started meanwhile.
 enum FailedTurnRetryRun {
     enum Outcome: Equatable {
         case sent
@@ -268,9 +270,9 @@ enum FailedTurnRetryRun {
     @MainActor
     static func run(
         question: ChatMessage,
-        queueEpochAtStart: Int,
         loadImages: () async throws -> [PendingChatImage],
-        queueEpoch: () -> Int,
+        /// True when a Stop or failed send since the Retry began still stands.
+        interrupted: () -> Bool,
         canSendNow: () -> Bool,
         send: (ChatDraft) -> Void,
         enqueue: (ChatDraft, _ paused: Bool) -> Void
@@ -282,7 +284,7 @@ enum FailedTurnRetryRun {
             return .photosFailed
         }
         let draft = ChatDraft(text: question.content, images: images)
-        if queueEpoch() != queueEpochAtStart {
+        if interrupted() {
             enqueue(draft, true)
             return .queuedPaused
         }

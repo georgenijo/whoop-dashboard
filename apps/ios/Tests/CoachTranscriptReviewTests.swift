@@ -44,9 +44,9 @@ final class CoachTranscriptReviewTests: XCTestCase {
         let epoch = screen.queue.epoch
         return Task { @MainActor in
             await FailedTurnRetryRun.run(
-                question: question, queueEpochAtStart: epoch,
+                question: question,
                 loadImages: { try await photos.load() },
-                queueEpoch: { screen.queue.epoch },
+                interrupted: { screen.queue.wasInterrupted(since: epoch) },
                 canSendNow: { screen.canSendNow },
                 send: { draft in
                     screen.isSending = true
@@ -93,6 +93,85 @@ final class CoachTranscriptReviewTests: XCTestCase {
         XCTAssertFalse(screen.isSending, "the Stop's re-read is not displaced by a new turn")
     }
 
+    /// Retry A loads slow photos; B is sent and C queued; B fails (halting the
+    /// queue with B back at the front); the banner's Retry resumes the queue
+    /// and B sends again. When A's photos finish, that Resume superseded the
+    /// failure, so A joins the running queue and nothing pauses it again.
+    func testPhotoLoadFinishingAfterAnExplicitResumeKeepsTheQueueRunning() async {
+        let screen = Screen()
+        let photos = SlowPhotos()
+        let retry = startRetry(screen, photos)
+        await waitUntil { photos.isWaiting }
+
+        let b = ChatDraft(text: "B", images: [])
+        screen.isSending = true
+        screen.queue.enqueue(ChatDraft(text: "C", images: []))
+        // B fails: back to the front of the queue, which halts.
+        screen.isSending = false
+        screen.queue.requeueFront(.init(id: UUID(), payload: b))
+        screen.queue.halt()
+        XCTAssertTrue(screen.queue.isHalted)
+        XCTAssertEqual(ChatSendErrors.retryTarget(isSending: false, isRecovering: false, hasUnresolvedTurn: false,
+                                                  queueIsEmpty: screen.queue.isEmpty, composerCanSubmit: false),
+                       .resumeQueue)
+        // The banner's Retry resumes the queue, which drains B.
+        screen.queue.resume()
+        XCTAssertTrue(screen.drains)
+        XCTAssertEqual(screen.queue.popNext()?.payload.text, "B")
+        screen.isSending = true
+
+        photos.finish()
+        let outcome = await retry.value
+
+        XCTAssertEqual(outcome, .queued, "the Resume superseded the failure")
+        XCTAssertFalse(screen.queue.isHalted, "A must not pause the resumed queue")
+        XCTAssertEqual(screen.queue.items.map(\.payload.text), ["C", "How was my run just now"])
+        XCTAssertTrue(screen.sent.isEmpty, "A waits behind B and C")
+        // B completes: the queue drains C, then A.
+        screen.isSending = false
+        XCTAssertTrue(screen.drains)
+    }
+
+    /// A Resume before the Stop does not excuse the Stop.
+    func testStopAfterAResumeStillPausesTheRetry() async {
+        let screen = Screen()
+        let photos = SlowPhotos()
+        let retry = startRetry(screen, photos)
+        await waitUntil { photos.isWaiting }
+
+        screen.queue.enqueue(ChatDraft(text: "C", images: []))
+        screen.queue.halt()
+        screen.queue.resume()
+        let other = UUID()
+        screen.isSending = true
+        screen.stop.turnStarted(other, threadId: 201, baselineMessageId: 1806)
+        _ = screen.stop.stop(queue: &screen.queue)
+        screen.stop.turnEnded(other)
+        screen.isSending = false
+
+        photos.finish()
+        let outcome = await retry.value
+        XCTAssertEqual(outcome, .queuedPaused)
+        XCTAssertTrue(screen.queue.isHalted)
+        XCTAssertFalse(screen.drains)
+    }
+
+    func testQueueInterruptionIsClearedOnlyByALaterResume() {
+        var queue = ChatSendQueue<String>()
+        let start = queue.epoch
+        XCTAssertFalse(queue.wasInterrupted(since: start))
+        queue.pause()
+        XCTAssertTrue(queue.wasInterrupted(since: start))
+        queue.resume()
+        XCTAssertFalse(queue.wasInterrupted(since: start))
+        queue.enqueue("x")
+        queue.halt()
+        XCTAssertTrue(queue.wasInterrupted(since: start))
+        queue.resume()
+        queue.clear()
+        XCTAssertTrue(queue.wasInterrupted(since: start), "a clear after the Resume still counts")
+    }
+
     func testRetryQueuesBehindAReplyThatStartedWhileLoading() async {
         let screen = Screen()
         let photos = SlowPhotos()
@@ -127,8 +206,8 @@ final class CoachTranscriptReviewTests: XCTestCase {
         let screen = Screen()
         struct Gone: Error {}
         let outcome = await FailedTurnRetryRun.run(
-            question: question, queueEpochAtStart: 0,
-            loadImages: { throw Gone() }, queueEpoch: { 0 }, canSendNow: { true },
+            question: question,
+            loadImages: { throw Gone() }, interrupted: { false }, canSendNow: { true },
             send: { screen.sent.append($0) }, enqueue: { draft, _ in screen.queue.enqueue(draft) })
         XCTAssertEqual(outcome, .photosFailed)
         XCTAssertTrue(screen.sent.isEmpty)
@@ -190,6 +269,15 @@ final class CoachTranscriptReviewTests: XCTestCase {
             "See the approx.Total for this week.",
             "We ran.Then rested.",
             "Ok now.Loading",
+            // Bare domains, any case, with enough words before to pass the count.
+            "Visit the github.Com for details.",
+            "Open the coach.App page here.",
+            "Check the latest whoop.Io status page.",
+            // Unlisted short abbreviations.
+            "See the attached chap.One for details.",
+            "Compare the latest sect.Two results today.",
+            // A lead-in still needs a sentence after it.
+            "Done with tools.Loading",
         ]
         for text in keep {
             XCTAssertEqual(CoachNarration.splitGlued(text), [text], text)
@@ -200,6 +288,18 @@ final class CoachTranscriptReviewTests: XCTestCase {
             "Loading Whoop tool schemas to check your data.",
             "Fetching your recent recovery, sleep, strain, and workout snapshot.",
         ])
+    }
+
+    func testShortNarrationSplitsBeforeAStatusLeadIn() {
+        XCTAssertEqual(CoachNarration.splitGlued("Loading tools.Pulling your recent workouts."),
+                       ["Loading tools.", "Pulling your recent workouts."])
+        XCTAssertEqual(CoachNarration.splitGlued("Reading data.Checking your sleep trend.Saving plan."),
+                       ["Reading data.", "Checking your sleep trend.", "Saving plan."])
+        // Long sentences still split before ordinary capitalised words.
+        XCTAssertEqual(CoachNarration.splitGlued("Your recovery looked steady overall.Tomorrow looks good too."),
+                       ["Your recovery looked steady overall.", "Tomorrow looks good too."])
+        // A lead-in after a domain-shaped or abbreviated word is still guarded.
+        XCTAssertEqual(CoachNarration.splitGlued("See the approx.Loading time here."), ["See the approx.Loading time here."])
     }
 
     // MARK: 5. Streamed catalog outage keeps Retry

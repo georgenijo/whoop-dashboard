@@ -1734,7 +1734,6 @@ struct ChatView: View {
         Task { @MainActor in
             let outcome = await FailedTurnRetryRun.run(
                 question: question,
-                queueEpochAtStart: epochAtStart,
                 loadImages: {
                     var images: [PendingChatImage] = []
                     for attachment in question.attachments {
@@ -1743,7 +1742,7 @@ struct ChatView: View {
                     }
                     return images
                 },
-                queueEpoch: { queue.epoch },
+                interrupted: { queue.wasInterrupted(since: epochAtStart) },
                 canSendNow: { !isBusy && !hasUnresolvedTurn },
                 send: { draft in
                     sendError = nil
