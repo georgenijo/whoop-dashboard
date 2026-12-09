@@ -405,9 +405,11 @@ describe("runCursorAcpTurn", () => {
       options: { onTextDelta },
     });
 
+    // The answer after the tool starts a new paragraph on the wire, so a
+    // client that does not fold narration never shows "now.Recovery".
     expect(onTextDelta.mock.calls.flat()).toEqual([
       "Pulling your recovery now.",
-      "Recovery is 81%.",
+      "\n\nRecovery is 81%.",
     ]);
     expect(result.messages.map(({ role, content }) => ({ role, content }))).toEqual([
       { role: "user", content: "How is my recovery?" },
@@ -589,7 +591,7 @@ describe("runCursorAcpTurn", () => {
       userId: 7,
       threadId: 150,
       model: "gpt-5.6-luna",
-      turn: { displayText: "Recovery?", modelText: "Recovery?", images: [] },
+      turn: { displayText: "Check it", modelText: "Check it", images: [] },
       conversation: [],
       toolDetails,
       usage: {

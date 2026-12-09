@@ -53,8 +53,7 @@ import { cursorWallMs } from "./cursor-wall";
 // `cursor-wall.ts`: nothing else reaps a wedged cursor-agent process tree.
 const MAX_CURSOR_TOOL_CALLS = 12;
 const MAX_TRANSCRIPT_CHARS = 8_000;
-const RECENT_REFERENCE_PATTERN =
-  /\b(today|tonight|right now|currently|current|this morning|last night|how am i(?: doing)?)\b/i;
+// Plan requests go through query_workout_plans / save_workout_plan instead.
 const PLAN_INTENT_PATTERN = /\b(plan|program|split|routine)\b/i;
 // A result event is Cursor's protocol-level terminal marker. Normally the CLI
 // exits within a few milliseconds after it; cap an abnormal post-result tail
@@ -245,9 +244,16 @@ export type RunCursorTurnResult = {
   messages: ChatMessageInsert[];
 };
 
+// A finished sentence (or closing emphasis/code/quote) on the wire, followed by
+// a new segment that starts with a word: the two were separate messages.
+const SEGMENT_END = /[.!?:)\]*_`"'”’]$/;
+const SEGMENT_START = /^[^\s.,;:!?)\]%]/;
+
 export class CursorVisibleTextAccumulator {
   private segment = "";
   private finalAnswer = "";
+  /** Last character the client was sent this turn, across tool boundaries. */
+  private lastSent = "";
 
   append(value: string): string {
     if (!value) return "";
@@ -255,11 +261,23 @@ export class CursorVisibleTextAccumulator {
       const suffix = value.slice(this.segment.length);
       this.segment = value;
       this.finalAnswer += suffix;
-      return suffix;
+      return this.sent(suffix);
     }
+    // Cursor streams each status sentence ("Checking…", "Loading…") as its
+    // own segment between thinking or tool calls, with no whitespace between
+    // them. Start a new paragraph there so clients never show "now.Loading".
+    // The persisted answer only gets the break when it already has text: a
+    // tool boundary clears it, and the reply must not start with a blank line.
+    const breaksParagraph =
+      this.segment === "" && SEGMENT_END.test(this.lastSent) && SEGMENT_START.test(value);
     this.segment += value;
-    this.finalAnswer += value;
-    return value;
+    this.finalAnswer += breaksParagraph && this.finalAnswer ? `\n\n${value}` : value;
+    return this.sent(breaksParagraph ? `\n\n${value}` : value);
+  }
+
+  private sent(delta: string): string {
+    if (delta) this.lastSent = delta.slice(-1);
+    return delta;
   }
 
   segmentBoundary(): void {
@@ -303,70 +321,122 @@ export type CursorPreloadedContext = {
   data: unknown;
 };
 
+// Read-ahead vocabulary, scored offline against real Coach history with
+// scripts/bench/prefetch-coverage.mts (recall/precision of the pick against the
+// tool the model actually called first). Words for how people talk about
+// their own data: "my run", "the walk", "slept", "good to run".
+const PREFETCH_DOMAINS = [
+  {
+    tool: "query_recovery" as const,
+    matches:
+      /\b(recovery|recovered|hrv|heart rate variability|rhr|resting (?:heart rate|hr)|readiness|spo2|skin temp(?:erature)?)\b/i,
+  },
+  {
+    tool: "query_sleep" as const,
+    matches:
+      /\b(sleep|slept|sleeping|asleep|bed ?time|woke|wake time|last ?night|insomnia)\b/i,
+  },
+  {
+    tool: "query_strain" as const,
+    matches: /\b(strain|exertion)\b/i,
+  },
+  {
+    tool: "query_workouts" as const,
+    matches:
+      /\b(workouts?|worked out|runs?|ran|running|jog(?:s|ged|ging)?|rides?|rode|cycling|bike|biked|biking|lift(?:s|ed|ing)?|gym|soccer|basketball|tennis|swim(?:s|ming)?|swam|walks?|walked|walking|hikes?|hiked|hiking|train|trained|training|exercise|exercised|activity|activities|pace|splits|marathon|[0-9]+k)\b/i,
+  },
+];
+
+// Broad "how am I / should I" questions read everything for the day.
+const PREFETCH_STATUS_PATTERN =
+  /\b(how am i(?: doing)?|how are we(?: doing| looking)?|how (?:was|is) (?:my |the )?(?:day|today)|what (?:happened|did i do) today|everything i(?:'|’)?ve done|overview|summary|status|metrics|check-?in|good to ?(?:day)? to|should i (?:run|train|work ?out|lift|rest|go)|am i (?:ready|good|improving|getting (?:faster|better|fitter))|making (?:any )?progress)\b/i;
+
+// "Good to run?", "should I lift today?": a readiness call reads recovery and
+// sleep as well as training, which the daily snapshot bundles.
+const PREFETCH_READINESS_PATTERN =
+  /\b(good to ?(?:day)? to|should i|can i|ready (?:to|for)|am i (?:going|ready)|what (?:should|can) i (?:do|hit|train)|when should (?:i|my))\b/i;
+
+// Questions about the Coach, its tools or devices, not about the user's data.
+const PREFETCH_META_PATTERN =
+  /\b(api|docs?|set ?up|how does .{0,40}\btool\b|data source|where (?:is|was|does) (?:that|this|the) data)\b/i;
+
 export function selectRecentPrefetchTool(
   newUserText: string,
 ): CursorPreloadedContext["toolName"] | null {
-  if (
-    !RECENT_REFERENCE_PATTERN.test(newUserText) ||
-    PLAN_INTENT_PATTERN.test(newUserText)
-  ) {
+  if (PLAN_INTENT_PATTERN.test(newUserText) || PREFETCH_META_PATTERN.test(newUserText)) {
     return null;
   }
-  const domains = [
-    {
-      tool: "query_recovery" as const,
-      matches: /\b(recovery|hrv|heart rate variability|rhr|resting heart rate|readiness)\b/i,
-    },
-    {
-      tool: "query_sleep" as const,
-      matches: /\b(sleep|slept|bedtime|wake time|last night)\b/i,
-    },
-    {
-      tool: "query_strain" as const,
-      matches: /\b(strain|exertion)\b/i,
-    },
-    {
-      tool: "query_workouts" as const,
-      matches: /\b(workout|workouts|train|trained|training|exercise|activity)\b/i,
-    },
-  ].filter(({ matches }) => matches.test(newUserText));
-
-  if (domains.length === 1) return domains[0].tool;
+  const domains = PREFETCH_DOMAINS.filter(({ matches }) =>
+    matches.test(newUserText),
+  );
   if (
-    domains.length > 1 ||
-    /\b(how am i(?: doing)?|how (?:was|is) today|overview|summary|status|metrics|daily check|check-?in)\b/i.test(
-      newUserText,
-    )
+    domains.length === 1 &&
+    domains[0].tool === "query_workouts" &&
+    PREFETCH_READINESS_PATTERN.test(newUserText)
   ) {
+    return "query_daily_snapshot";
+  }
+  if (domains.length === 1) return domains[0].tool;
+  if (domains.length > 1 || PREFETCH_STATUS_PATTERN.test(newUserText)) {
     return "query_daily_snapshot";
   }
   return null;
 }
 
-function previousIsoDate(isoDate: string): string {
+// How far back each read-ahead looks, ending today. Sized to cover what the
+// model asked for on ~3 of 4 real turns (production chat_logs, Dec 2026):
+// workouts p75 31 days, daily snapshot p75 14, recovery p75 8, sleep p75 7.
+const PREFETCH_DAYS: Record<CursorPreloadedContext["toolName"], number> = {
+  query_recovery: 14,
+  query_sleep: 7,
+  query_strain: 7,
+  query_workouts: 30,
+  query_daily_snapshot: 14,
+};
+
+function isoDateDaysBefore(isoDate: string, days: number): string {
   const [year, month, day] = isoDate.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - 1);
+  date.setUTCDate(date.getUTCDate() - days);
   return date.toISOString().slice(0, 10);
+}
+
+export function prefetchDateRange(
+  toolName: CursorPreloadedContext["toolName"],
+  newUserText: string,
+  today: string,
+): CursorPreloadedContext["dateRange"] {
+  const monthly = /\b(month|30 days|four weeks|4 weeks)\b/i.test(newUserText);
+  const days = monthly ? Math.max(PREFETCH_DAYS[toolName], 31) : PREFETCH_DAYS[toolName];
+  return { start_date: isoDateDaysBefore(today, days - 1), end_date: today };
+}
+
+/** The read-ahead for this turn, or null. */
+export function planRecentPrefetch(
+  newUserText: string,
+  today: string,
+): Pick<CursorPreloadedContext, "toolName" | "dateRange"> | null {
+  // Skipping data an earlier turn of the thread already read was tried and
+  // measured: it cut held-out recall from 83% to 52% because the model
+  // usually re-reads anyway (its transcript of earlier turns is truncated).
+  const toolName = selectRecentPrefetchTool(newUserText);
+  if (!toolName) return null;
+  return { toolName, dateRange: prefetchDateRange(toolName, newUserText, today) };
+}
+
+export function coachTodayForUser(userId: number, now: Date = new Date()): string {
+  return localDate(now, resolveCoachTimeZone(getUserSettings(userId)?.tz));
 }
 
 export async function preloadRecentContext(
   userId: number,
-  newUserText: string,
-): Promise<CursorPreloadedContext | null> {
-  const toolName = selectRecentPrefetchTool(newUserText);
-  if (!toolName) return null;
-  const today = localDate(new Date(), resolveCoachTimeZone(getUserSettings(userId)?.tz));
-  const needsPreviousDay = /\b(last night|this morning)\b/i.test(newUserText);
-  const dateRange = {
-    start_date: needsPreviousDay ? previousIsoDate(today) : today,
-    end_date: today,
-  };
-  const data = await executeTool(toolName, dateRange, {
+  plan: Pick<CursorPreloadedContext, "toolName" | "dateRange">,
+): Promise<CursorPreloadedContext> {
+  const data = await executeTool(plan.toolName, plan.dateRange, {
     userId,
     turnState: newToolTurnState(),
   });
-  return { toolName, dateRange, data };
+  return { ...plan, data };
 }
 
 export function buildCursorPrompt(
@@ -689,7 +759,8 @@ export async function runCursorTurn(
     attachments: turn.images,
   });
 
-  const selectedPrefetchTool = selectRecentPrefetchTool(turn.modelText);
+  const prefetchPlan = planRecentPrefetch(turn.modelText, coachTodayForUser(userId));
+  const selectedPrefetchTool = prefetchPlan?.toolName ?? null;
   const shouldPrefetch = selectedPrefetchTool != null;
   const prefetchInput = { intent: "recent_context" };
   const prefetchCallId = `prefetch:${selectedPrefetchTool ?? "none"}:${turnStartedMs}`;
@@ -704,7 +775,9 @@ export async function runCursorTurn(
   let preloadedContext: CursorPreloadedContext | null = null;
   let prefetchError: string | null = null;
   try {
-    preloadedContext = await preloadRecentContext(userId, turn.modelText);
+    preloadedContext = prefetchPlan
+      ? await preloadRecentContext(userId, prefetchPlan)
+      : null;
   } catch (error) {
     // Fail open: Cursor still has its normal MCP tools, so a transient preload
     // problem should not take down the turn.
@@ -759,7 +832,7 @@ export async function runCursorTurn(
       tool_name: preloadedContext?.toolName ?? selectedPrefetchTool,
       date_range: preloadedContext?.dateRange ?? null,
       payload_chars:
-        preloadedContext == null ? 0 : JSON.stringify(preloadedContext.data).length,
+        preloadedContext == null ? 0 : (JSON.stringify(preloadedContext.data) ?? "").length,
       error: prefetchError,
     },
     event_counts: {} as Record<string, number>,

@@ -17,8 +17,9 @@ import {
   countCursorRows,
   cursorSystemPromptForUser,
   CursorVisibleTextAccumulator,
+  coachTodayForUser,
+  planRecentPrefetch,
   preloadRecentContext,
-  selectRecentPrefetchTool,
   type RunCursorTurnArgs,
   type RunCursorTurnResult,
 } from "./cursor-loop";
@@ -33,6 +34,7 @@ import {
 import { canonicalCoachToolName } from "./cursor-acp-runtime";
 import { CursorAgentError } from "./cursor-errors";
 import { cursorWallMs } from "./cursor-wall";
+import { isCursorReasoningParameter } from "./cursor-model-params";
 
 const MAX_CURSOR_TOOL_CALLS = 12;
 const MAX_CURSOR_HISTORY_ROWS = 30;
@@ -221,7 +223,8 @@ export async function runCursorAcpTurn(
     attachments: turn.images,
   });
 
-  const selectedPrefetchTool = selectRecentPrefetchTool(turn.modelText);
+  const prefetchPlan = planRecentPrefetch(turn.modelText, coachTodayForUser(userId));
+  const selectedPrefetchTool = prefetchPlan?.toolName ?? null;
   const prefetchCallId = `prefetch:${selectedPrefetchTool ?? "none"}:${turnStartedAt}`;
   const prefetchInput = { intent: "recent_context" };
   if (selectedPrefetchTool) {
@@ -235,7 +238,9 @@ export async function runCursorAcpTurn(
   let preloadedContext = null;
   let prefetchError: string | null = null;
   try {
-    preloadedContext = await preloadRecentContext(userId, turn.modelText);
+    preloadedContext = prefetchPlan
+      ? await preloadRecentContext(userId, prefetchPlan)
+      : null;
   } catch (error) {
     prefetchError = error instanceof Error ? error.message : String(error);
   }
@@ -268,6 +273,11 @@ export async function runCursorAcpTurn(
     });
   }
 
+  // Recorded before the turn runs, so a timed-out or failed turn still logs
+  // the effort it was asked for (the wall depends on it).
+  detailState.effort = modelParameters.find((parameter) =>
+    isCursorReasoningParameter({ id: parameter.id, display_name: null }),
+  )?.value;
   const { key, origin: keyOrigin } = resolveCursorKey(userId);
   const systemPrompt = cursorSystemPromptForUser(userId);
   const credentialFingerprint = cursorCredentialFingerprint(key);
@@ -309,7 +319,7 @@ export async function runCursorAcpTurn(
         tool_name: preloadedContext?.toolName ?? selectedPrefetchTool,
         date_range: preloadedContext?.dateRange ?? null,
         payload_chars: preloadedContext
-          ? JSON.stringify(preloadedContext.data).length
+          ? (JSON.stringify(preloadedContext.data) ?? "").length
           : 0,
         error: prefetchError,
       },
@@ -811,9 +821,6 @@ export async function runCursorAcpTurn(
     throw new Error("Cursor refused the request");
   }
   const reply = result.reply;
-  detailState.effort = modelParameters.find((parameter) =>
-    /reason|effort|thinking|thought/i.test(parameter.id),
-  )?.value;
   detailState.iterations = completedToolCalls + 1;
   cursorDetail.terminal_subtype = result.response.stopReason;
   cursorDetail.terminal_seen = true;
