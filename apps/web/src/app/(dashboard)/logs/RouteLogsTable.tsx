@@ -68,10 +68,10 @@ function parseDetails(details?: string | null): RouteDetails | null {
 
 function fmtDuration(ms: number): { text: string; color: string } {
   const s = ms / 1000;
-  let color = "var(--fg-2)";
-  if (s < 5) color = "#00d4aa";
-  else if (s < 15) color = "#ffaa00";
-  else color = "#ff6b6b";
+  let color = "var(--ink-2)";
+  if (s < 5) color = "var(--ink-2)";
+  else if (s < 15) color = "var(--ink-2)";
+  else color = "var(--ink)";
   return { text: s < 1 ? `${ms}ms` : `${s.toFixed(1)}s`, color };
 }
 
@@ -90,12 +90,12 @@ function fmtTime(iso: string): string {
 
 function statusColor(status: number): { background: string; color: string } {
   if (status >= 200 && status < 400) {
-    return { background: "rgba(0,212,170,0.15)", color: "#00d4aa" };
+    return { background: "transparent", color: "var(--ink-2)" };
   }
   if (status >= 400 && status < 500) {
-    return { background: "rgba(255,170,0,0.15)", color: "#ffaa00" };
+    return { background: "transparent", color: "var(--ink-2)" };
   }
-  return { background: "rgba(255,107,107,0.15)", color: "#ff6b6b" };
+  return { background: "transparent", color: "var(--ink)" };
 }
 
 function captured(value: string | null | undefined): string {
@@ -116,20 +116,20 @@ function MetricPill({ label, value }: { label: string; value: string | number })
       minWidth: 120,
       padding: "8px 10px",
       borderRadius: 6,
-      background: "rgba(255,255,255,0.035)",
-      border: "1px solid rgba(255,255,255,0.05)",
+      background: "transparent",
+      border: "0",
     }}>
       <div style={{
-        color: "var(--fg-3)",
+        color: "var(--ink-3)",
         fontFamily: "var(--font-mono)",
         fontSize: 10,
-        textTransform: "uppercase",
+        
       }}>
         {label}
       </div>
       <div style={{
         marginTop: 4,
-        color: "var(--fg-1)",
+        color: "var(--ink)",
         fontFamily: "var(--font-mono)",
         fontSize: 12,
         fontVariantNumeric: "tabular-nums",
@@ -149,15 +149,15 @@ function DetailLine({ label, value, muted = false }: { label: string; value: str
       alignItems: "baseline",
     }}>
       <div style={{
-        color: "var(--fg-3)",
+        color: "var(--ink-3)",
         fontFamily: "var(--font-mono)",
         fontSize: 10,
-        textTransform: "uppercase",
+        
       }}>
         {label}
       </div>
       <div style={{
-        color: muted ? "var(--fg-3)" : "var(--fg-1)",
+        color: muted ? "var(--ink-3)" : "var(--ink)",
         fontFamily: "var(--font-mono)",
         fontSize: 12,
         lineHeight: 1.45,
@@ -194,7 +194,7 @@ function Chevron({ open }: { open: boolean }) {
       style={{
         width: 14,
         height: 14,
-        color: "var(--fg-3)",
+        color: "var(--ink-3)",
         transform: open ? "rotate(90deg)" : "rotate(0deg)",
         transition: "transform var(--dur-base)",
       }}
@@ -222,23 +222,23 @@ function LogRow({ log }: { log: RouteLogRow }) {
         aria-expanded={open}
         aria-controls={detailsId}
         style={{
-          borderBottom: "1px solid rgba(255,255,255,0.04)",
+          borderBottom: "0",
           cursor: "pointer",
         }}
       >
-        <td style={{ padding: "10px 16px", color: "var(--fg-2)", fontFamily: "var(--font-mono)", fontSize: 12, whiteSpace: "nowrap" }}>
+        <td style={{ padding: "10px 16px", color: "var(--ink-2)", fontFamily: "var(--font-mono)", fontSize: 12, whiteSpace: "nowrap" }}>
           {fmtTime(log.started_at)}
         </td>
-        <td style={{ padding: "10px 16px", color: "var(--fg-1)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+        <td style={{ padding: "10px 16px", color: "var(--ink)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
           {log.route}
         </td>
         <td style={{ padding: "10px 16px", textAlign: "right", color: dur.color, fontFamily: "var(--font-mono)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
           {dur.text}
         </td>
-        <td style={{ padding: "10px 16px", textAlign: "right", color: "var(--fg-2)", fontFamily: "var(--font-mono)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+        <td style={{ padding: "10px 16px", textAlign: "right", color: "var(--ink-2)", fontFamily: "var(--font-mono)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
           {log.render_ms !== null && log.render_ms !== undefined
             ? `${log.render_ms}ms`
-            : <span style={{ color: "var(--fg-3)" }}>—</span>}
+            : <span style={{ color: "var(--ink-3)" }}>—</span>}
         </td>
         <td style={{ padding: "10px 16px", textAlign: "center" }}>
           <StatusBadge status={log.status} />
@@ -248,8 +248,8 @@ function LogRow({ log }: { log: RouteLogRow }) {
         </td>
       </tr>
       {open && (
-        <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-          <td id={detailsId} colSpan={6} style={{ padding: "14px 20px", background: "rgba(255,255,255,0.02)" }}>
+        <tr style={{ borderBottom: "0" }}>
+          <td id={detailsId} colSpan={6} style={{ padding: "14px 20px", background: "transparent" }}>
             <div style={{ display: "grid", gridTemplateColumns: "minmax(320px, 1fr) minmax(320px, 1fr)", gap: 18, minWidth: 720 }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -298,9 +298,9 @@ function LogRow({ log }: { log: RouteLogRow }) {
                     marginTop: 2,
                     padding: 10,
                     borderRadius: 6,
-                    background: "rgba(255,255,255,0.035)",
-                    border: "1px solid rgba(255,255,255,0.05)",
-                    color: "var(--fg-3)",
+                    background: "transparent",
+                    border: "0",
+                    color: "var(--ink-3)",
                     fontFamily: "var(--font-mono)",
                     fontSize: 12,
                     lineHeight: 1.45,
@@ -322,12 +322,12 @@ export default function RouteLogsTable({ logs }: { logs: RouteLogRow[] }) {
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-sans)", fontSize: 13 }}>
         <thead>
-          <tr style={{ background: "rgba(255,255,255,0.02)", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
-            <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Time</th>
-            <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Route</th>
-            <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Duration</th>
-            <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Render</th>
-            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Status</th>
+          <tr style={{ background: "transparent", borderBottom: "0" }}>
+            <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Time</th>
+            <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Route</th>
+            <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Duration</th>
+            <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Render</th>
+            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Status</th>
             <th style={{ padding: "10px 8px", width: 32 }} aria-hidden="true" />
           </tr>
         </thead>

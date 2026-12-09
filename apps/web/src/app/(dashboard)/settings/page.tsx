@@ -1,18 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Activity,
-  BrainCircuit,
-  ChevronDown,
-  ChevronRight,
-  LogOut,
-  SlidersHorizontal,
-  UserRound,
-} from "lucide-react";
+import { useRouter } from "next/navigation";
 import styles from "./settings.module.css";
-import { SettingRow, Toggle } from "./controls";
+import { SelectValue, SettingRow, Toggle } from "./controls";
 import type { AnthropicModelOption } from "@/lib/coach/anthropic-model-options";
+import {
+  CHATGPT_MODEL_STATUS_COPY,
+  INITIAL_CHATGPT_CATALOG,
+  fetchChatGPTModelCatalog,
+  showChatGPTProvider,
+} from "@/components/coach/chatgpt-model-catalog";
 
 type LocalSetting = {
   key: string;
@@ -115,6 +113,7 @@ function formatRelative(iso: string | null): string | null {
 }
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [localValues, setLocalValues] = useState<Record<string, boolean>>({});
   const [systemPrompt, setSystemPrompt] = useState("");
   const [savedSystemPrompt, setSavedSystemPrompt] = useState("");
@@ -182,6 +181,7 @@ export default function SettingsPage() {
   const [cursorModels, setCursorModels] = useState<CursorModel[]>([]);
   const [cursorModelsStatus, setCursorModelsStatus] =
     useState<ModelCatalogStatus>("loading");
+  const [chatGPTCatalog, setChatGPTCatalog] = useState(INITIAL_CHATGPT_CATALOG);
   const anthropicCatalogRequestRef = useRef(0);
   const cursorCatalogRequestRef = useRef(0);
   const [modelSaving, setModelSaving] = useState(false);
@@ -361,6 +361,14 @@ export default function SettingsPage() {
       void refreshAnthropicModels();
     });
   }, [refreshCursorModels, refreshAnthropicModels, loadSettings]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchChatGPTModelCatalog(controller.signal).then((catalog) => {
+      if (!controller.signal.aborted) setChatGPTCatalog(catalog);
+    });
+    return () => controller.abort();
+  }, []);
 
   function toggleLocal(key: string, value: boolean) {
     localStorage.setItem(key, value ? "1" : "0");
@@ -603,6 +611,8 @@ export default function SettingsPage() {
         const data = (await response.json()) as { model_pref?: string };
         if (data.model_pref) setModelPref(data.model_pref);
         setModelPrefLoaded(true);
+        // Coach seeds its picker from the cached route payload.
+        router.refresh();
       }
     } catch (error) {
       setModelPref(previous);
@@ -717,6 +727,7 @@ export default function SettingsPage() {
   const promptDirty = systemPrompt !== savedSystemPrompt;
   const whoopStatus = whoop?.status ?? "disconnected";
   const whoopCopy = CONNECTOR_STATUS_COPY[whoopStatus];
+  const showChatGPT = showChatGPTProvider(chatGPTCatalog.status, modelPref);
   const modelGroups = [
     {
       provider: "Anthropic",
@@ -730,10 +741,19 @@ export default function SettingsPage() {
       status: cursorModelsStatus,
       models: cursorModels,
     },
+    ...(showChatGPT ? [{
+      provider: "ChatGPT",
+      prefix: "chatgpt",
+      status: chatGPTCatalog.status,
+      models: chatGPTCatalog.models,
+    }] : []),
   ];
   const selectedModelMissing = !modelGroups.some((group) =>
     group.models.some((model) => `${group.prefix}:${model.id}` === modelPref),
   );
+  const chatGPTStatusCopy = chatGPTCatalog.status === "ready" && modelPref.startsWith("chatgpt:") && !selectedModelMissing
+    ? "Your selected model uses your ChatGPT plan limits."
+    : CHATGPT_MODEL_STATUS_COPY[chatGPTCatalog.status];
   const modelDescription = modelError ??
     "Choose a model from a connected provider. Availability is checked with each provider.";
   const anthropicSourceLabel = byokStatus === "loading" ? "Checking access"
@@ -748,21 +768,9 @@ export default function SettingsPage() {
 
   return (
     <div className={styles.settingsPage}>
-      <header className={styles.pageIntro}>
-        <p className={styles.eyebrow}>Your workspace</p>
-        <h2>One place to shape how Coach works for you.</h2>
-        <p className={styles.introCopy}>
-          Manage your data source, Coach behavior, and personal preferences
-          without digging through separate setup screens.
-        </p>
-      </header>
-
       <div className={styles.settingsSurface}>
         <section className={styles.settingsSection}>
           <div className={styles.sectionIntro}>
-            <span className={styles.sectionIcon}>
-              <Activity aria-hidden size={18} />
-            </span>
             <div>
               <h2>Connections</h2>
               <p>Control the health data that flows into your dashboard.</p>
@@ -772,16 +780,12 @@ export default function SettingsPage() {
           <div className={styles.sectionBody}>
             <div className={styles.connectorRow}>
               <div className={styles.connectorIdentity}>
-                <span className={styles.whoopMark} aria-hidden>
-                  W
-                </span>
                 <div>
                   <div className={styles.connectorTitle}>
                     <h3>Whoop</h3>
                     <span
                       className={`${styles.status} ${styles[whoopCopy.tone]}`}
                     >
-                      <span className={styles.statusDot} aria-hidden />
                       {whoopCheckStatus === "loading"
                         ? "Checking"
                         : whoopCheckStatus === "error"
@@ -800,7 +804,7 @@ export default function SettingsPage() {
                   </p>
                   {whoop?.last_event_at && (
                     <p className={styles.connectorMeta}>
-                      Latest Whoop update {formatRelative(whoop.last_event_at)} · individual metrics may differ
+                      Latest Whoop update {formatRelative(whoop.last_event_at)}, individual metrics may differ
                     </p>
                   )}
                 </div>
@@ -855,9 +859,6 @@ export default function SettingsPage() {
 
         <section className={styles.settingsSection}>
           <div className={styles.sectionIntro}>
-            <span className={`${styles.sectionIcon} ${styles.coachIcon}`}>
-              <BrainCircuit aria-hidden size={18} />
-            </span>
             <div>
               <h2>Coach</h2>
               <p>Choose the intelligence, access, and voice behind each reply.</p>
@@ -872,21 +873,23 @@ export default function SettingsPage() {
                 "Coach reports distances and paces in miles or kilometers."
               }
             >
-              <select
-                className={styles.select}
-                value={distanceUnit}
-                disabled={distanceUnitSaving || distanceUnit === ""}
-                aria-label="Coach distance units"
-                onChange={(event) => saveDistanceUnit(event.target.value)}
-              >
-                {distanceUnit === "" ? (
-                  <option value="" disabled>
-                    Loading…
-                  </option>
-                ) : null}
-                <option value="km">Kilometers</option>
-                <option value="mi">Miles</option>
-              </select>
+              <SelectValue>
+                <select
+                  className={styles.select}
+                  value={distanceUnit}
+                  disabled={distanceUnitSaving || distanceUnit === ""}
+                  aria-label="Coach distance units"
+                  onChange={(event) => saveDistanceUnit(event.target.value)}
+                >
+                  {distanceUnit === "" ? (
+                    <option value="" disabled>
+                      Loading…
+                    </option>
+                  ) : null}
+                  <option value="km">Kilometers</option>
+                  <option value="mi">Miles</option>
+                </select>
+              </SelectValue>
             </SettingRow>
 
             <div className={styles.divider} />
@@ -895,47 +898,55 @@ export default function SettingsPage() {
               label="Model"
               description={modelDescription}
             >
-              <select
-                className={styles.select}
-                value={modelPrefLoaded ? modelPref : ""}
-                disabled={modelSaving || !modelPrefLoaded}
-                aria-label="Coach model"
-                onChange={(event) => saveModelPref(event.target.value)}
-              >
-                {!modelPrefLoaded ? (
-                  <option value="" disabled>
-                    {modelPrefLoadFailed ? "Unavailable" : "Loading your saved model…"}
-                  </option>
-                ) : null}
-                {modelGroups.map((group) => (
-                  <optgroup
-                    key={group.prefix}
-                    label={group.provider}
-                    disabled={group.status !== "ready"}
-                  >
-                    {group.models.map((model) => (
-                      <option
-                        key={model.id}
-                        value={`${group.prefix}:${model.id}`}
-                        disabled={group.status !== "ready"}
-                      >
-                        {model.display_name}
-                      </option>
-                    ))}
-                    {group.models.length === 0 ? (
-                      <option disabled value={`${group.prefix}:unavailable`}>
-                        {group.status === "loading" ? "Loading models…" : "No models available"}
-                      </option>
-                    ) : null}
-                  </optgroup>
-                ))}
-                {modelPrefLoaded && selectedModelMissing ? (
-                  <option value={modelPref} disabled>
-                    {modelPref.replace(/^(anthropic|cursor):/, "")} (saved, unavailable)
-                  </option>
-                ) : null}
-              </select>
+              <SelectValue>
+                <select
+                  className={styles.select}
+                  value={modelPrefLoaded ? modelPref : ""}
+                  disabled={modelSaving || !modelPrefLoaded}
+                  aria-label="Coach model"
+                  aria-describedby={showChatGPT ? "chatgpt-model-status" : undefined}
+                  onChange={(event) => saveModelPref(event.target.value)}
+                >
+                  {!modelPrefLoaded ? (
+                    <option value="" disabled>
+                      {modelPrefLoadFailed ? "Unavailable" : "Loading your saved model…"}
+                    </option>
+                  ) : null}
+                  {modelGroups.map((group) => (
+                    <optgroup
+                      key={group.prefix}
+                      label={group.provider}
+                      disabled={group.status !== "ready"}
+                    >
+                      {group.models.map((model) => (
+                        <option
+                          key={model.id}
+                          value={`${group.prefix}:${model.id}`}
+                          disabled={group.status !== "ready"}
+                        >
+                          {model.display_name}
+                        </option>
+                      ))}
+                      {group.models.length === 0 ? (
+                        <option disabled value={`${group.prefix}:unavailable`}>
+                          {group.status === "loading" ? "Loading models…" : "No models available"}
+                        </option>
+                      ) : null}
+                    </optgroup>
+                  ))}
+                  {modelPrefLoaded && selectedModelMissing ? (
+                    <option value={modelPref} disabled>
+                      {modelPref.replace(/^chatgpt:/, "ChatGPT ").replace(/^(anthropic|cursor):/, "")} (saved, unavailable)
+                    </option>
+                  ) : null}
+                </select>
+              </SelectValue>
             </SettingRow>
+            {showChatGPT ? (
+              <p id="chatgpt-model-status" className={styles.catalogStatus} role="status">
+                {chatGPTStatusCopy}
+              </p>
+            ) : null}
             {modelPrefLoadFailed ? (
               <div className={styles.inlineControl} data-testid="model-load-error">
                 <p className={styles.catalogStatus} role="alert">
@@ -964,7 +975,7 @@ export default function SettingsPage() {
                 aria-controls="anthropic-access-settings"
                 onClick={() => setCollapsedProviders((previous) => ({ ...previous, Anthropic: !previous.Anthropic }))}
               >
-                {collapsedProviders.Anthropic ? <ChevronRight size={15} aria-hidden /> : <ChevronDown size={15} aria-hidden />}
+                <span className={styles.disclosureChevron} aria-hidden>›</span>
                 <span>Anthropic access</span>
                 <span className={styles.sourceBadge}>{anthropicSourceLabel}</span>
               </button>
@@ -1047,7 +1058,7 @@ export default function SettingsPage() {
                 aria-controls="cursor-access-settings"
                 onClick={() => setCollapsedProviders((previous) => ({ ...previous, Cursor: !previous.Cursor }))}
               >
-                {collapsedProviders.Cursor ? <ChevronRight size={15} aria-hidden /> : <ChevronDown size={15} aria-hidden />}
+                <span className={styles.disclosureChevron} aria-hidden>›</span>
                 <span>Cursor access</span>
                 <span className={styles.sourceBadge}>{cursorSourceLabel}</span>
               </button>
@@ -1184,9 +1195,6 @@ export default function SettingsPage() {
 
         <section className={styles.settingsSection}>
           <div className={styles.sectionIntro}>
-            <span className={styles.sectionIcon}>
-              <SlidersHorizontal aria-hidden size={18} />
-            </span>
             <div>
               <h2>Preferences</h2>
               <p>Tune how the dashboard presents your data on this device.</p>
@@ -1212,9 +1220,6 @@ export default function SettingsPage() {
 
         <section className={styles.settingsSection}>
           <div className={styles.sectionIntro}>
-            <span className={styles.sectionIcon}>
-              <UserRound aria-hidden size={18} />
-            </span>
             <div>
               <h2>Account</h2>
               <p>Manage access to this dashboard.</p>
@@ -1237,7 +1242,6 @@ export default function SettingsPage() {
                   className={styles.dangerButton}
                   data-track="auth:signout"
                 >
-                  <LogOut aria-hidden size={14} />
                   Sign out
                 </button>
               </form>

@@ -57,7 +57,9 @@ describe("/compare page", () => {
       }),
     });
     const { container } = render(el);
-    expect(container.querySelector("h1")?.textContent).toBe("Compare periods");
+    // The title is in the bar above; the page does not say it twice.
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.textContent).toContain("Averages per scored day");
     expect(db.getRecoveryRange).toHaveBeenCalledWith(7, "2026-11-01", "2026-11-27");
     expect(db.getRecoveryRange).toHaveBeenCalledWith(7, "2026-10-01", "2026-10-27");
     for (const fn of Object.values(db)) {

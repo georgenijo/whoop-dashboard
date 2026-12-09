@@ -33,9 +33,12 @@ enum CoachEffort: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum CoachModelProvider: String {
+enum CoachModelProvider: String, CaseIterable {
     case anthropic = "Anthropic"
     case cursor = "Cursor"
+    case chatGPT = "ChatGPT"
+
+    var preferencePrefix: String { "\(rawValue.lowercased()):" }
 }
 
 struct CoachModelOption: Identifiable, Equatable {
@@ -131,6 +134,36 @@ struct ProviderTurnFailure: Decodable, Equatable {
 
     let reason: Reason
     let at: String
+}
+
+enum ChatGPTModelCatalogStatus: String, Decodable {
+    case ready
+    case notConfigured = "not_configured"
+    case reauthorizationRequired = "reauthorization_required"
+    case unavailable
+
+    var notice: String? {
+        switch self {
+        case .ready, .notConfigured: return nil
+        case .reauthorizationRequired: return CoachProviderHealth.reauthorizationRequired.detail(.chatGPT)
+        case .unavailable: return CoachProviderHealth.unavailable.detail(.chatGPT)
+        }
+    }
+}
+
+struct ChatGPTModelCatalogPayload: Decodable, Equatable {
+    let status: ChatGPTModelCatalogStatus
+    let models: [ChatGPTCoachModel]
+}
+
+struct ChatGPTCoachModel: Decodable, Equatable {
+    let id: String
+    let displayName: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case displayName = "display_name"
+    }
 }
 
 struct CursorModelParameterSelection: Codable, Equatable {
@@ -267,12 +300,27 @@ struct CoachModelSelection: Equatable {
     var anthropicModels: [AnthropicCoachModel] = []
     var anthropicFailure: ProviderTurnFailure? = nil
     var cursorFailure: ProviderTurnFailure? = nil
+    var chatGPTCatalog: ChatGPTModelCatalogPayload?
+
+    var showsChatGPTSection: Bool {
+        if modelPref.hasPrefix(CoachModelProvider.chatGPT.preferencePrefix) { return true }
+        guard let status = chatGPTCatalog?.status else { return false }
+        return status != .notConfigured
+    }
 
     /// Whether `provider` can answer right now, and if not, why.
     func health(_ provider: CoachModelProvider) -> CoachProviderHealth {
-        provider == .anthropic
-            ? CoachProviderHealth(catalog: anthropicStatus, failure: anthropicFailure)
-            : CoachProviderHealth(catalog: cursorStatus, failure: cursorFailure)
+        switch provider {
+        case .anthropic: return CoachProviderHealth(catalog: anthropicStatus, failure: anthropicFailure)
+        case .cursor: return CoachProviderHealth(catalog: cursorStatus, failure: cursorFailure)
+        case .chatGPT:
+            switch chatGPTCatalog?.status {
+            case .ready: return .ready
+            case .notConfigured: return .notConfigured
+            case .reauthorizationRequired: return .reauthorizationRequired
+            case .unavailable, nil: return .unavailable
+            }
+        }
     }
 
     /// The selected model's reasoning, as the picker and Settings say it
@@ -310,17 +358,26 @@ struct CoachModelSelection: Equatable {
             }
         )
 
-        if (modelPref.hasPrefix("cursor:") || modelPref.hasPrefix("anthropic:")),
-            !result.contains(where: { $0.id == modelPref }) {
-            let isAnthropic = modelPref.hasPrefix("anthropic:")
-            let prefix = isAnthropic ? "anthropic:" : "cursor:"
-            let rawID = String(modelPref.dropFirst(prefix.count))
+        if let chatGPTCatalog, chatGPTCatalog.status == .ready {
+            result.append(contentsOf: chatGPTCatalog.models.map {
+                CoachModelOption(
+                    id: CoachModelProvider.chatGPT.preferencePrefix + $0.id,
+                    label: $0.displayName,
+                    detail: nil,
+                    provider: .chatGPT
+                )
+            })
+        }
+
+        if !result.contains(where: { $0.id == modelPref }),
+           let provider = CoachModelProvider.allCases.first(where: { modelPref.hasPrefix($0.preferencePrefix) }) {
+            let rawID = String(modelPref.dropFirst(provider.preferencePrefix.count))
             result.append(
                 CoachModelOption(
                     id: modelPref,
-                    label: Self.friendlyName(rawID),
+                    label: provider == .chatGPT ? rawID : Self.friendlyName(rawID),
                     detail: "Saved selection · \(rawID)",
-                    provider: isAnthropic ? .anthropic : .cursor
+                    provider: provider
                 )
             )
         }
@@ -334,7 +391,9 @@ struct CoachModelSelection: Equatable {
     }
 
     var supportedEfforts: [CoachEffort] {
-        let rawID = String(modelPref.dropFirst("anthropic:".count))
+        let prefix = CoachModelProvider.anthropic.preferencePrefix
+        guard modelPref.hasPrefix(prefix) else { return [] }
+        let rawID = String(modelPref.dropFirst(prefix.count))
         return anthropicModels.first(where: { $0.id == rawID })?.efforts ?? []
     }
 
@@ -350,7 +409,8 @@ struct CoachModelSelection: Equatable {
     }
 
     var triggerLabel: String {
-        selectedOption.label.replacingOccurrences(of: "Claude ", with: "")
+        let option = selectedOption
+        return option.provider == .chatGPT ? option.label : option.label.replacingOccurrences(of: "Claude ", with: "")
     }
 
     func cursorModel(for option: CoachModelOption) -> CursorCoachModel? {
@@ -429,6 +489,7 @@ struct CoachProviderCatalogs: Equatable {
     var anthropicModels: [AnthropicCoachModel] = []
     var anthropicFailure: ProviderTurnFailure?
     var cursorFailure: ProviderTurnFailure?
+    var chatGPTCatalog: ChatGPTModelCatalogPayload?
 }
 
 extension CoachModelSelection {
@@ -442,7 +503,8 @@ extension CoachModelSelection {
             anthropicStatus: catalogs.anthropicStatus,
             anthropicModels: catalogs.anthropicModels,
             anthropicFailure: catalogs.anthropicFailure,
-            cursorFailure: catalogs.cursorFailure
+            cursorFailure: catalogs.cursorFailure,
+            chatGPTCatalog: catalogs.chatGPTCatalog
         )
     }
 
@@ -453,7 +515,8 @@ extension CoachModelSelection {
     var catalogs: CoachProviderCatalogs {
         CoachProviderCatalogs(cursorStatus: cursorStatus, cursorModels: cursorModels,
                               anthropicStatus: anthropicStatus, anthropicModels: anthropicModels,
-                              anthropicFailure: anthropicFailure, cursorFailure: cursorFailure)
+                              anthropicFailure: anthropicFailure, cursorFailure: cursorFailure,
+                               chatGPTCatalog: chatGPTCatalog)
     }
 }
 
@@ -484,20 +547,29 @@ struct CoachModelSelectionService {
     let api: APIClient
 
     /// The saved preference and the provider catalogs, fetched together.
-    func load() async throws -> (preference: CoachModelPreference, catalogs: CoachProviderCatalogs) {
+    struct Loaded {
+        let preference: CoachModelPreference
+        let catalogs: CoachProviderCatalogs
+        let chatGPTChecked: Bool
+    }
+
+    func load() async throws -> Loaded {
         async let settings: CoachSettingsPayload = api.get("/api/settings")
         async let cursor = loadCatalog()
         async let anthropic = loadAnthropicCatalog()
-        let (loadedSettings, loadedCatalog, loadedAnthropic) = try await (settings, cursor, anthropic)
+        async let chatGPT = loadChatGPTCatalog()
+        let (loadedSettings, loadedCatalog, loadedAnthropic, loadedChatGPT) = try await (settings, cursor, anthropic, chatGPT)
+        try Task.checkCancellation()
         let catalogs = CoachProviderCatalogs(
             cursorStatus: loadedCatalog.status,
             cursorModels: loadedCatalog.models,
             anthropicStatus: loadedAnthropic.status,
             anthropicModels: loadedAnthropic.models,
             anthropicFailure: loadedAnthropic.recentFailure,
-            cursorFailure: loadedCatalog.recentFailure
+            cursorFailure: loadedCatalog.recentFailure,
+            chatGPTCatalog: loadedChatGPT.catalog
         )
-        return (CoachModelPreference(loadedSettings), catalogs)
+        return Loaded(preference: CoachModelPreference(loadedSettings), catalogs: catalogs, chatGPTChecked: loadedChatGPT.checked)
     }
 
     func save(_ change: CoachPreferenceChange) async throws -> CoachSettingsPayload {
@@ -553,6 +625,16 @@ struct CoachModelSelectionService {
             return try await api.get("/api/me/cursor-models")
         } catch {
             return CursorModelCatalogPayload(status: .unavailable, models: [])
+        }
+    }
+
+    private func loadChatGPTCatalog() async -> (catalog: ChatGPTModelCatalogPayload?, checked: Bool) {
+        do {
+            return (try await api.get("/api/me/chatgpt-models", quietStatuses: [404]), true)
+        } catch APIError.serverError(404) {
+            return (nil, true)
+        } catch {
+            return (nil, false)
         }
     }
 }
@@ -620,6 +702,7 @@ enum CoachProviderHealth: Equatable {
     case outOfUsage
     /// The provider rejected the key (catalog check or the latest turn).
     case keyRejected
+    case reauthorizationRequired
     case notConfigured
     /// The catalog couldn't be reached; the key may still be fine.
     case unavailable
@@ -643,6 +726,7 @@ enum CoachProviderHealth: Equatable {
         case .ready: return "Working"
         case .outOfUsage: return "Out of usage"
         case .keyRejected: return "Key rejected"
+        case .reauthorizationRequired: return "Reconnect"
         case .notConfigured: return "Not set up"
         case .unavailable: return "Can’t reach"
         }
@@ -653,17 +737,23 @@ enum CoachProviderHealth: Equatable {
         let name = provider.rawValue
         switch self {
         case .ready:
-            return "\(name) models are available."
+            return provider == .chatGPT ? "Uses your ChatGPT plan" : "\(name) models are available."
         case .outOfUsage:
             return provider == .cursor
                 ? "Your Cursor plan is out of usage. Pick another model, or add a key with usage left."
                 : "Anthropic credits ran out. Top up the account, or add another key."
         case .keyRejected:
             return "\(name) rejected the key. Update it to use \(name) models."
+        case .reauthorizationRequired:
+            return "Reconnect \(name) on your Mac to use your plan in Coach."
         case .notConfigured:
-            return "Add a \(name) API key to use its models."
+            return provider == .chatGPT
+                ? "Connect ChatGPT on your Mac to use your plan in Coach."
+                : "Add a \(name) API key to use its models."
         case .unavailable:
-            return "Couldn’t reach \(name) to list models. Your key may still work."
+            return provider == .chatGPT
+                ? "ChatGPT models are temporarily unavailable."
+                : "Couldn’t reach \(name) to list models. Your key may still work."
         }
     }
 
@@ -673,7 +763,7 @@ enum CoachProviderHealth: Equatable {
         case .keyRejected: return "Update key"
         case .notConfigured: return "Add key"
         case .outOfUsage: return "Change key"
-        case .ready, .unavailable: return nil
+        case .ready, .unavailable, .reauthorizationRequired: return nil
         }
     }
 
@@ -681,7 +771,7 @@ enum CoachProviderHealth: Equatable {
     var symbol: String {
         switch self {
         case .ready: return "checkmark.circle.fill"
-        case .outOfUsage, .keyRejected: return "exclamationmark.triangle.fill"
+        case .outOfUsage, .keyRejected, .reauthorizationRequired: return "exclamationmark.triangle.fill"
         case .notConfigured: return "key"
         case .unavailable: return "wifi.exclamationmark"
         }

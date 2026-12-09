@@ -86,7 +86,7 @@ describe("/data-health page", () => {
     }
     expect(m.getSyncLogs).toHaveBeenCalledWith(7);
     expect(m.getUserSettings).toHaveBeenCalledWith(7);
-    expect(html).toContain("Data health");
+    expect(html).toContain("How complete your Whoop data is");
     expect(html).toContain("last 30 days (Oct 29–Nov 27)");
     expect(html).toContain("Manual sync");
     expect(html).toContain("Nov 27, 8:14 AM"); // 13:14Z in New York

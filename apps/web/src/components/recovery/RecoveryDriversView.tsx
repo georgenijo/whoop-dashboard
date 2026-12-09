@@ -1,4 +1,3 @@
-import Link from "next/link";
 import {
   DRIVER_WINDOWS,
   MIN_FACTOR_DAYS,
@@ -9,9 +8,11 @@ import {
   type RecoveryDriversViewResult,
 } from "@/lib/analytics/recoveryDriversView";
 import { MIN_ABS_R, MIN_EFFECT_POINTS } from "@/lib/analytics/recoveryDrivers";
+import Lens from "@/components/coach-ds/Lens";
+import MarginRow from "@/components/coach-ds/MarginRow";
+import { Empty, Intro, Note, Page, Section } from "@/components/page-kit/Section";
 import styles from "./recoveryDriversView.module.css";
 
-const ACCENT = "#00d4aa";
 /** Effect (recovery points) at which a bar reaches the edge of its track. */
 const BAR_FULL_POINTS = 20;
 
@@ -57,7 +58,6 @@ const pos = (v: number) => 50 + (Math.max(-BAR_FULL_POINTS, Math.min(BAR_FULL_PO
 function EffectBar({ f }: { f: FactorReady }) {
   const left = Math.min(pos(0), pos(f.effect));
   const width = Math.abs(pos(f.effect) - pos(0));
-  const tone = f.pattern !== "clear" ? styles.unclear : f.effect >= 0 ? styles.up : styles.down;
   return (
     <div
       className={styles.track}
@@ -70,52 +70,47 @@ function EffectBar({ f }: { f: FactorReady }) {
         className={styles.ci}
         style={{ left: `${pos(f.ciLow)}%`, width: `${Math.max(0.5, pos(f.ciHigh) - pos(f.ciLow))}%` }}
       />
-      <span className={`${styles.fill} ${tone}`} style={{ left: `${left}%`, width: `${width}%` }} />
+      <span
+        className={`${styles.fill} ${f.pattern === "clear" ? styles.clear : styles.unclear}`}
+        style={{ left: `${left}%`, width: `${width}%` }}
+      />
     </div>
   );
 }
 
 function ReadyRow({ f }: { f: FactorReady }) {
   return (
-    <li
-      className={`card ${styles.factor}`}
-      data-testid={`factor-${f.key}`}
-      data-status={f.status}
-      data-pattern={f.pattern}
-    >
+    <li className={styles.factor} data-testid={`factor-${f.key}`} data-status={f.status} data-pattern={f.pattern}>
       <div className={styles.factorHead}>
+        <span className={styles.effect} data-testid={`effect-${f.key}`}>
+          {pts(f.effect)}
+        </span>
         <div>
           <div className={styles.name}>{f.label}</div>
-          <div className={styles.timing}>from {TIMING_TEXT[f.timing]}</div>
-        </div>
-        <div className={styles.effectBlock}>
-          <div className={`${styles.effect} ${f.pattern === "clear" ? (f.effect >= 0 ? styles.upText : styles.downText) : ""}`} data-testid={`effect-${f.key}`}>
-            {pts(f.effect)}
+          <div className={styles.note}>
+            Recovery points, from {TIMING_TEXT[f.timing]}
           </div>
-          <div className={styles.kSub}>recovery points</div>
         </div>
       </div>
       <EffectBar f={f} />
-      <div className={styles.groups}>
-        {[f.high, f.low].map((g, i) => (
-          <div key={i} data-testid={`group-${f.key}-${i === 0 ? "high" : "low"}`}>
-            <div className={styles.kLabel}>{g.label}</div>
-            {g.range && <div className={styles.kSub}>{g.range}</div>}
-            <div className={styles.kValue}>{Math.round(g.mean)}%</div>
-            <div className={styles.kSub}>avg recovery · {g.n} days</div>
-          </div>
-        ))}
-      </div>
-      <div className={styles.stats} data-testid={`stats-${f.key}`}>
-        {f.pattern === "clear" ? (
-          <span className={styles.pill}>{f.strength} pattern</span>
-        ) : (
-          <span className={`${styles.pill} ${styles.muted}`}>no clear pattern</span>
-        )}{" "}
-        95% range <span data-testid={`ci-${f.key}`}>{signedBound(f.ciLow)} to {signedBound(f.ciHigh)}</span> (from {f.high.n} vs {f.low.n} days) · r{" "}
-        {f.r >= 0 ? "+" : "−"}
+      {[f.high, f.low].map((g, i) => (
+        <div key={i} data-testid={`group-${f.key}-${i === 0 ? "high" : "low"}`}>
+          <MarginRow
+            figure={{ value: String(Math.round(g.mean)), unit: "%" }}
+            label={g.label}
+            note={[g.range, `avg recovery, ${g.n} days`].filter(Boolean).join(", ")}
+            quiet
+          />
+        </div>
+      ))}
+      <p className={styles.stats} data-testid={`stats-${f.key}`}>
+        {f.pattern === "clear" ? `${f.strength} pattern` : "no clear pattern"}. 95% range{" "}
+        <span data-testid={`ci-${f.key}`}>
+          {signedBound(f.ciLow)} to {signedBound(f.ciHigh)}
+        </span>{" "}
+        (from {f.high.n} vs {f.low.n} days), r {f.r >= 0 ? "+" : "−"}
         {Math.abs(f.r).toFixed(2)} (over all {f.n} days)
-      </div>
+      </p>
     </li>
   );
 }
@@ -124,7 +119,7 @@ function InsufficientRow({ f }: { f: FactorResult & { status: "insufficient" } }
   return (
     <li className={styles.thin} data-testid={`factor-${f.key}`} data-status={f.status}>
       <span className={styles.name}>{f.label}</span>
-      <span className={styles.thinReason}>Not enough data — {f.reason.charAt(0).toLowerCase() + f.reason.slice(1)}</span>
+      <span className={styles.note}>Not enough data. {f.reason}</span>
     </li>
   );
 }
@@ -137,67 +132,52 @@ export default function RecoveryDriversView({ result }: { result: RecoveryDriver
   );
   const clear = ready.filter((f) => f.pattern === "clear").length;
   return (
-    <>
-      <div className="card" data-testid="drivers-hero">
-        <div className={styles.head}>
-          <div>
-            <div className="card-title">
-              <span className="dot" style={{ background: ACCENT, color: ACCENT }} />
-              Recovery drivers
-            </div>
-            <div className="card-sub" style={{ marginTop: 4 }}>
-              How your next-day recovery differs when each factor is high vs low · last {windowDays} days (
-              {shortDate(start)}–{shortDate(today)}) · {result.recoveryDays} scored recovery days
-            </div>
-          </div>
-          <nav className={styles.toggle} aria-label="Drivers window">
-            {DRIVER_WINDOWS.map((w) => (
-              <Link
-                key={w}
-                href={`/recovery/drivers?window=${w}`}
-                aria-current={w === windowDays ? "page" : undefined}
-              >
-                {w} days
-              </Link>
-            ))}
-          </nav>
-        </div>
-        <p className={styles.caveat} data-testid="drivers-caveat">
-          <strong>Correlation, not cause.</strong> These are patterns in your own data. A factor that lines up with
-          recovery may not be the reason for it. Illness, travel, stress or alcohol can move both at once, and one
-          habit often travels with another.
+    <Page testId="drivers-hero">
+      <Intro
+        lens={
+          <Lens
+            label="Drivers window"
+            selected={String(windowDays)}
+            options={DRIVER_WINDOWS.map((w) => ({ value: String(w), label: `${w} days`, href: `/recovery/drivers?window=${w}` }))}
+          />
+        }
+      >
+        How your next-day recovery differs when each factor is high vs low, last {windowDays} days (
+        {shortDate(start)}–{shortDate(today)}), {result.recoveryDays} scored recovery days
+      </Intro>
+      <p className={styles.caveat} data-testid="drivers-caveat">
+        <strong>Correlation, not cause.</strong> These are patterns in your own data. A factor that lines up with
+        recovery may not be the reason for it. Illness, travel, stress or alcohol can move both at once, and one habit
+        often travels with another.
+      </p>
+      <Note>
+        Each recovery is paired with what came before it: the sleep it was scored from (duration, consistency,
+        bedtime); the previous Whoop day, wake to sleep (strain, workouts, Whoop steps); the calendar day before
+        (journal tags and mood, Apple Health steps); and the previous morning&apos;s HRV and resting HR. Same-morning
+        HRV and RHR are left out because Whoop uses them to calculate recovery. Continuous factors compare your top
+        third of days with your bottom third; days tied at a cutoff stay in the same group, so a group can be larger
+        than a third. A factor needs {MIN_FACTOR_DAYS} paired days and {MIN_GROUP_DAYS}{" "}
+        in each group. A
+        &ldquo;clear pattern&rdquo; needs a correlation of |r| ≥ {MIN_ABS_R} (t ≥ 2) and a gap of at least{" "}
+        {MIN_EFFECT_POINTS} points whose 95% range excludes zero. Consecutive days are not independent, so the 95%
+        ranges understate the real uncertainty.
+      </Note>
+      {!result.enough ? (
+        <Empty title="Not enough data yet" testId="drivers-empty">
+          {result.recoveryDays} of {MIN_FACTOR_DAYS} scored recovery days in this window.
+          {windowDays !== DRIVER_WINDOWS[DRIVER_WINDOWS.length - 1] ? " Try a longer window, or" : ""} keep wearing
+          your strap and check back.
+        </Empty>
+      ) : (
+        <p className={styles.summary} data-testid="drivers-summary">
+          {clear === 0
+            ? "No factor lines up with your recovery clearly enough to call it in this window."
+            : `${clear} of ${result.factors.length} factors show a clear pattern in this window.`}
         </p>
-        <p className={styles.method}>
-          Each recovery is paired with what came before it: the sleep it was scored from (duration, consistency,
-          bedtime); the previous Whoop day, wake to sleep (strain, workouts, Whoop steps); the calendar day before
-          (journal tags and mood, Apple Health steps); and the previous morning&apos;s HRV and resting HR. Same-morning
-          HRV and RHR are left out because Whoop uses them to calculate recovery. Continuous factors compare your top
-          third of days with your bottom third; days tied at a cutoff stay in the same group, so a group can be larger
-          than a third. A factor needs {MIN_FACTOR_DAYS} paired days and {MIN_GROUP_DAYS} in
-          each group. A &ldquo;clear pattern&rdquo; needs a correlation of |r| ≥ {MIN_ABS_R} (t ≥ 2) and a gap of at
-          least {MIN_EFFECT_POINTS} points whose 95% range excludes zero. Consecutive days are not independent, so the
-          95% ranges understate the real uncertainty.
-        </p>
-        {!result.enough ? (
-          <div className="empty-state" data-testid="drivers-empty">
-            <div className="title">Not enough data yet</div>
-            <div className="sub">
-              {result.recoveryDays} of {MIN_FACTOR_DAYS} scored recovery days in this window.
-              {windowDays !== DRIVER_WINDOWS[DRIVER_WINDOWS.length - 1] ? " Try a longer window, or" : ""} keep
-              wearing your strap and check back.
-            </div>
-          </div>
-        ) : (
-          <div className={styles.summary} data-testid="drivers-summary">
-            {clear === 0
-              ? "No factor lines up with your recovery clearly enough to call it in this window."
-              : `${clear} of ${result.factors.length} factors show a clear pattern in this window.`}
-          </div>
-        )}
-      </div>
+      )}
 
       {result.enough && ready.length > 0 && (
-        <ul className={styles.grid}>
+        <ul className={styles.list}>
           {ready.map((f) => (
             <ReadyRow key={f.key} f={f} />
           ))}
@@ -205,21 +185,18 @@ export default function RecoveryDriversView({ result }: { result: RecoveryDriver
       )}
 
       {result.enough && insufficient.length > 0 && (
-        <div className="card" style={{ marginTop: 24 }} data-testid="drivers-insufficient">
-          <div className="card-title">Not enough data</div>
+        <Section title="Not enough data" testId="drivers-insufficient">
           <ul className={styles.thinList}>
             {insufficient.map((f) => (
               <InsufficientRow key={f.key} f={f} />
             ))}
           </ul>
-        </div>
+        </Section>
       )}
 
       {result.enough && result.journalDays === 0 && (
-        <p className={styles.method} data-testid="drivers-no-journal">
-          No journal entries in this window, so there are no journal-tag factors.
-        </p>
+        <Note testId="drivers-no-journal">No journal entries in this window, so there are no journal-tag factors.</Note>
       )}
-    </>
+    </Page>
   );
 }

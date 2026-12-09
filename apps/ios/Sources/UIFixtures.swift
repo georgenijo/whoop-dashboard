@@ -42,6 +42,7 @@ enum UIFixtures {
         case "/api/settings": return settings
         case "/api/me/anthropic-models": return #"{"status":"invalid_key","models":[],"recent_failure":null}"#
         case "/api/me/cursor-models": return cursorModels
+        case "/api/me/chatgpt-models": return #"{"status":"not_configured","models":[]}"#
         case "/api/me/anthropic-key": return #"{"present":true,"masked":"sk-ant-…a1b2","fallback_available":false}"#
         case "/api/me/cursor-key": return #"{"present":true,"masked":"key_…9f3c","fallback_available":false}"#
         default:

@@ -1,0 +1,107 @@
+/* Logs: the page's own parts (the opening disclosures and the shared-key
+   line). Tables inside them are plain rows in ink tokens. */
+
+.disclosure {
+  margin-top: 28px;
+}
+
+.disclosureButton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.disclosureButton:active {
+  opacity: 0.55;
+}
+
+.disclosureButton:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.disclosureCopy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.disclosureTitle {
+  color: var(--ink);
+  font: var(--type-week-heading);
+}
+
+.disclosureSub {
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.disclosureChevron {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font: 600 17px/1 var(--font-words);
+  transition: transform var(--dur-base, 160ms);
+}
+
+.disclosureChevron[data-open="true"] {
+  transform: rotate(90deg);
+}
+
+.disclosureBody {
+  min-width: 0;
+  overflow-x: auto;
+  padding-top: 8px;
+}
+
+.credential {
+  margin-top: 28px;
+}
+
+.credentialHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.credentialTitle {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-week-heading);
+}
+
+.credentialNote {
+  max-width: 560px;
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.state {
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.stateStrong {
+  color: var(--ink);
+  font: var(--type-row-note);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .disclosureChevron {
+    transition: none;
+  }
+}

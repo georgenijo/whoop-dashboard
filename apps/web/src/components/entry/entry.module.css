@@ -1,0 +1,174 @@
+/* The screens before the app: sign in and the welcome steps. One centered
+   column on the canvas, a title, plain sentences, one capsule. No marks,
+   dots, cards, chips or accent colors. */
+
+.screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px;
+  overflow-y: auto;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-words);
+  text-align: center;
+}
+
+.title {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-page-title);
+}
+
+.lead {
+  max-width: 360px;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-hero-caption);
+}
+
+.note {
+  max-width: 360px;
+  margin: 0;
+  color: var(--ink-3);
+  font: var(--type-row-note);
+}
+
+.error {
+  max-width: 360px;
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-row-note);
+  font-weight: 600;
+}
+
+.capsule {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 220px;
+  height: var(--capsule-height, 50px);
+  padding: 0 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--button);
+  color: var(--button-ink);
+  font: var(--type-capsule);
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.capsule:active {
+  opacity: 0.7;
+}
+
+.link {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: var(--type-link);
+  cursor: pointer;
+}
+
+.capsule:focus-visible,
+.link:focus-visible,
+.choice:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
+}
+
+/* What the app has, as plain lines: a name, then what is in it. */
+.features {
+  width: 100%;
+  max-width: 360px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.feature {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.featureName {
+  color: var(--ink);
+  font: var(--type-row-label);
+}
+
+.featureNote {
+  color: var(--ink-2);
+  font: var(--type-row-note);
+  text-align: right;
+}
+
+.question {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font: var(--type-week-heading);
+}
+
+/* Goals: words that are on or off. On is ink, semibold, with a check. */
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 20px;
+  max-width: 360px;
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: var(--type-link);
+  cursor: pointer;
+}
+
+.choice[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.choiceMark {
+  width: 1ch;
+  font-weight: 600;
+}
+
+.spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--ground);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+}

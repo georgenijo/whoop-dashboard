@@ -1,6 +1,7 @@
 import "server-only";
 import { getRecoveryRange, type RecoveryRow } from "@/lib/db";
-import { localToday, localDateNDaysAgo } from "@/lib/date";
+import { localToday } from "@/lib/date";
+import { shiftDate } from "@/lib/range";
 import { recoveryBand, type Band } from "@/components/plans/band";
 
 // ---------------------------------------------------------------------------
@@ -23,7 +24,7 @@ export type { Band };
 export interface PlansRecoveryWindow {
   /** Inclusive window start, YYYY-MM-DD (today - 6 days). */
   weekStart: string;
-  /** Today, YYYY-MM-DD (local server date). */
+  /** Today, YYYY-MM-DD. Defaults to the server's local date. */
   today: string;
   /** All scored-or-not recovery rows in [weekStart, today], ascending by date. */
   rows: RecoveryRow[];
@@ -55,9 +56,8 @@ export interface PlansRecovery {
  * Compute the today + 7-day recovery window for a user. The single source the
  * /plans page and GET /api/plans both consume. User-scoped via getRecoveryRange.
  */
-export function getPlansRecoveryWindow(userId: number): PlansRecoveryWindow {
-  const today = localToday();
-  const weekStart = localDateNDaysAgo(6); // inclusive 7-day window ending today
+export function getPlansRecoveryWindow(userId: number, today = localToday()): PlansRecoveryWindow {
+  const weekStart = shiftDate(today, -6); // inclusive 7-day window ending today
   const rows = getRecoveryRange(userId, weekStart, today); // ascending by date
 
   const todayRow = rows.find((r) => r.date === today);

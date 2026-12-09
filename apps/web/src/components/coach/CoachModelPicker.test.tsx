@@ -21,12 +21,14 @@ const fetchMock = vi.fn();
 
 const cursorCatalogMock = vi.fn();
 const anthropicCatalogMock = vi.fn();
+const chatGPTCatalogMock = vi.fn();
 const settingsMock = vi.fn();
 
 beforeEach(() => {
   vi.resetAllMocks();
   cursorCatalogMock.mockImplementation(catalogResponse);
   anthropicCatalogMock.mockImplementation(anthropicResponse);
+  chatGPTCatalogMock.mockImplementation(() => new Response(null, { status: 404 }));
   settingsMock.mockImplementation((_url, init) => {
     const body = JSON.parse(init.body);
     const response = Response.json(body.cursor_model_params ? {
@@ -39,6 +41,7 @@ beforeEach(() => {
   fetchMock.mockImplementation((url, init) => {
     if (url === "/api/me/cursor-models") return cursorCatalogMock(url, init);
     if (url === "/api/me/anthropic-models") return anthropicCatalogMock(url, init);
+    if (url === "/api/me/chatgpt-models") return chatGPTCatalogMock(url, init);
     if (url === "/api/settings") return settingsMock(url, init);
     throw new Error(`Unexpected fetch: ${url}`);
   });
@@ -90,6 +93,13 @@ function catalogResponse() {
         ],
       },
     ],
+  });
+}
+
+function chatGPTResponse() {
+  return Response.json({
+    status: "ready",
+    models: [{ id: "gpt-plan-live", display_name: "GPT Plan Live" }],
   });
 }
 
@@ -157,6 +167,68 @@ async function expectSavedModel(name: string, label: string) {
 }
 
 describe("CoachModelPicker", () => {
+  it("switches to a ChatGPT plan model and back to another provider", async () => {
+    chatGPTCatalogMock.mockImplementation(chatGPTResponse);
+    renderPicker();
+    openPicker();
+    const chatGPT = await screen.findByRole("group", { name: "ChatGPT models" });
+    expect(within(chatGPT).getByText("ChatGPT models use your ChatGPT plan limits.")).toBeVisible();
+    expect(within(chatGPT).queryByRole("button", { name: /Customize/ })).toBeNull();
+    fireEvent.click(within(chatGPT).getByRole("button", { name: "Select GPT Plan Live" }));
+    await expectSavedModel("Coach model: GPT Plan Live; ChatGPT plan", "ChatGPT plan");
+    expect(settingsMock).toHaveBeenLastCalledWith("/api/settings", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ model_pref: "chatgpt:gpt-plan-live" }),
+    }));
+
+    openPicker();
+    fireEvent.click(await screen.findByRole("button", { name: "Select GPT-5.5 High" }));
+    await expectSavedModel("Coach model: GPT-5.5 High; effort medium", "Medium");
+    expect(settingsMock).toHaveBeenLastCalledWith("/api/settings", expect.objectContaining({
+      body: JSON.stringify({ model_pref: "cursor:gpt-5.5-high" }),
+    }));
+  });
+
+  it.each([
+    { label: "unconfigured account", response: () => Response.json({ status: "not_configured", models: [] }) },
+    { label: "older server", response: () => new Response(null, { status: 404 }) },
+  ])("hides ChatGPT for an $label with no saved ChatGPT model", async ({ response }) => {
+    chatGPTCatalogMock.mockImplementation(response);
+    renderPicker();
+    await act(async () => openPicker());
+    expect(screen.queryByRole("group", { name: "ChatGPT models" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
+  });
+
+  it.each([
+    { status: "reauthorization_required", message: "Reconnect ChatGPT on your Mac to use your plan in Coach." },
+    { status: "unavailable", message: "ChatGPT models are temporarily unavailable." },
+    { status: "not_configured", message: "ChatGPT plan access hasn’t been set up on your Mac." },
+  ])("keeps the saved ChatGPT choice selected when access is $status", async ({ status, message }) => {
+    chatGPTCatalogMock.mockImplementation(() => Response.json({ status, models: [] }));
+    renderPicker({ initialModelPref: "chatgpt:gpt-plan-saved" });
+    openPicker();
+    const chatGPT = screen.getByRole("group", { name: "ChatGPT models" });
+    expect(await within(chatGPT).findByText(message)).toBeVisible();
+    const saved = within(chatGPT).getByRole("button", { name: "Select gpt-plan-saved" });
+    expect(saved).toHaveAttribute("aria-pressed", "true");
+    expect(saved).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Coach model: gpt-plan-saved; ChatGPT unavailable" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
+    expect(settingsMock).not.toHaveBeenCalled();
+  });
+
+  it("rolls back a ChatGPT model switch if access changes before saving", async () => {
+    chatGPTCatalogMock.mockImplementation(chatGPTResponse);
+    settingsMock.mockImplementation(() => Response.json({ error: "ChatGPT model unavailable" }, { status: 422 }));
+    renderPicker();
+    openPicker();
+    fireEvent.click(await screen.findByRole("button", { name: "Select GPT Plan Live" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ChatGPT model unavailable. Still using Claude Sonnet 4.6.");
+    await expectSavedModel("Coach model: Claude Sonnet 4.6; effort high", "Sonnet 4.6");
+    expect(router.refresh).not.toHaveBeenCalled();
+  });
+
   it("selects a live Anthropic model and persists its dynamic id", async () => {
     const { onSavingChange } = renderPicker();
     openPicker();
@@ -503,6 +575,7 @@ describe("Settings model catalog integration", () => {
     fetchMock.mockImplementation(async (url, init) => {
       if (url === "/api/me/cursor-models") return cursorCatalogMock(url, init);
       if (url === "/api/me/anthropic-models") return anthropicCatalogMock(url, init);
+      if (url === "/api/me/chatgpt-models") return chatGPTCatalogMock(url, init);
       if (url === "/api/settings") return settingsMock(url, init);
       if (url === "/api/me/anthropic-key") return anthropicKeyMock(url, init);
       if (url === "/api/me/cursor-key") return cursorKeyMock(url, init);
@@ -581,6 +654,7 @@ describe("Settings model catalog integration", () => {
     expect(await within(select).findByRole("option", { name: "Claude Opus Live" })).toBeEnabled();
     expect(within(select).getByRole("group", { name: "Anthropic" })).toBeInTheDocument();
     expect(within(select).getByRole("group", { name: "Cursor" })).toBeInTheDocument();
+    expect(within(select).queryByRole("group", { name: "ChatGPT" })).toBeNull();
     expect(select).toHaveValue("anthropic:claude-opus-live");
     fireEvent.change(select, { target: { value: "anthropic:claude-thinking" } });
     await waitFor(() => expect(settingsMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({ body: JSON.stringify({ model_pref: "anthropic:claude-thinking" }) })));
@@ -588,6 +662,42 @@ describe("Settings model catalog integration", () => {
       expect(select).toHaveValue("anthropic:claude-thinking");
       expect(select).toBeEnabled();
     });
+  });
+
+  it("saves ChatGPT from its Settings group and refreshes the route cache", async () => {
+    chatGPTCatalogMock.mockImplementation(chatGPTResponse);
+    render(<SettingsPage />);
+    const select = screen.getByRole("combobox", { name: "Coach model" });
+    const chatGPT = await within(select).findByRole("group", { name: "ChatGPT" });
+    expect(within(chatGPT).getByRole("option", { name: "GPT Plan Live" })).toBeEnabled();
+    expect(select).toHaveAccessibleDescription("ChatGPT models use your ChatGPT plan limits.");
+    await waitFor(() => expect(select).toHaveValue("anthropic:claude-opus-live"));
+    fireEvent.change(select, { target: { value: "chatgpt:gpt-plan-live" } });
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledOnce());
+    expect(settingsMock).toHaveBeenLastCalledWith("/api/settings", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ model_pref: "chatgpt:gpt-plan-live" }),
+    }));
+    expect(select).toHaveValue("chatgpt:gpt-plan-live");
+    expect(select).toHaveAccessibleDescription("Your selected model uses your ChatGPT plan limits.");
+    expect(select).toBeEnabled();
+  });
+
+  it("shows a saved ChatGPT model when discovery is unavailable and allows switching away", async () => {
+    settingsMock.mockImplementation((_url, init) => init?.method === "POST"
+      ? Response.json(JSON.parse(init.body))
+      : Response.json({ system_prompt: "", model_pref: "chatgpt:gpt-plan-saved" }));
+    render(<SettingsPage />);
+    const select = screen.getByRole("combobox", { name: "Coach model" });
+    const saved = await within(select).findByRole("option", { name: "ChatGPT gpt-plan-saved (saved, unavailable)" });
+    expect(saved).toBeDisabled();
+    expect(select).toHaveValue("chatgpt:gpt-plan-saved");
+    expect(select).toHaveAccessibleDescription("ChatGPT models are temporarily unavailable.");
+    expect(await within(select).findByRole("option", { name: "GPT-5.5 High" })).toBeEnabled();
+    fireEvent.change(select, { target: { value: "cursor:gpt-5.5-high" } });
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledOnce());
+    expect(select).toHaveValue("cursor:gpt-5.5-high");
+    expect(within(select).queryByRole("group", { name: "ChatGPT" })).toBeNull();
   });
 
   it("keeps unavailable saved models visible and other providers usable", async () => {

@@ -1,6 +1,8 @@
 import { headers } from "next/headers";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { getChatLogs, getChatThreadInfo, getRouteLogs, getSyncLogs, recentClientLogs } from "@/lib/db";
+import MarginRow from "@/components/coach-ds/MarginRow";
+import { Empty, Page } from "@/components/page-kit/Section";
 import ChatLogsByThread from "./ChatLogsByThread";
 import ClientLogsTable from "./ClientLogsTable";
 import { isSharedKeyProbeEnabled, SHARED_CURSOR_CREDENTIAL } from "@/lib/coach/shared-key-probe";
@@ -79,47 +81,14 @@ export default async function LogsPage() {
     ? (logs.filter((l) => l.status !== "ok").length / logs.length) * 100
     : 0;
 
+  const errors = logs.filter((l) => l.status !== "ok").length;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      <div className="kpi-strip" aria-label="Chat metrics" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
-        <div className="kpi" style={{ cursor: "default" }}>
-          <div className="head">
-            <span className="lbl">Total requests</span>
-            <span className="dot" style={{ background: "#7b61ff", color: "#7b61ff" }} />
-          </div>
-          <div className="val">{logs.length}</div>
-          <div className="delta flat">{logs.filter((l) => l.status !== "ok").length} errors</div>
-        </div>
-        <div className="kpi" style={{ cursor: "default" }}>
-          <div className="head">
-            <span className="lbl">Avg duration</span>
-            <span className="dot" style={{ background: "#00d4aa", color: "#00d4aa" }} />
-          </div>
-          <div className="val">
-            {(avgDur / 1000).toFixed(1)}<span className="unit">s</span>
-          </div>
-          <div className="delta flat">across {okLogs.length} ok</div>
-        </div>
-        <div className="kpi" style={{ cursor: "default" }}>
-          <div className="head">
-            <span className="lbl">p50 / p95</span>
-            <span className="dot" style={{ background: "#ffaa00", color: "#ffaa00" }} />
-          </div>
-          <div className="val">
-            {(p50 / 1000).toFixed(1)}<span className="unit">s</span>
-          </div>
-          <div className="delta flat">p95 {(p95 / 1000).toFixed(1)}s</div>
-        </div>
-        <div className="kpi" style={{ cursor: "default" }}>
-          <div className="head">
-            <span className="lbl">Error rate</span>
-            <span className="dot" style={{ background: "#ff6b6b", color: "#ff6b6b" }} />
-          </div>
-          <div className="val">
-            {errorRate.toFixed(1)}<span className="unit">%</span>
-          </div>
-          <div className="delta flat">last {logs.length} req</div>
-        </div>
+    <Page testId="logs-page">
+      <div aria-label="Chat metrics" role="group">
+        <MarginRow figure={{ value: String(logs.length) }} label="Total requests" note={`${errors} errors`} />
+        <MarginRow figure={{ value: (avgDur / 1000).toFixed(1), unit: "s" }} label="Average duration" note={`across ${okLogs.length} ok`} />
+        <MarginRow figure={{ value: (p50 / 1000).toFixed(1), unit: "s" }} label="Median duration" note={`95th percentile ${(p95 / 1000).toFixed(1)}s`} />
+        <MarginRow figure={{ value: errorRate.toFixed(1), unit: "%" }} label="Error rate" note={`last ${logs.length} requests`} />
       </div>
 
       <CredentialHealthCard
@@ -130,36 +99,27 @@ export default async function LogsPage() {
 
       <CollapsibleCard
         title="Chat by thread"
-        sub={`${distinctThreads} thread${distinctThreads === 1 ? "" : "s"} · ${logs.length} call${logs.length === 1 ? "" : "s"}`}
+        sub={`${distinctThreads} thread${distinctThreads === 1 ? "" : "s"}, ${logs.length} call${logs.length === 1 ? "" : "s"}`}
         defaultOpen={false}
       >
         {logs.length === 0 ? (
-          <div className="empty-state">
-            <div className="title">No chat requests yet</div>
-            <div className="sub">Send a message in Coach to populate this log</div>
-          </div>
+          <Empty title="No chat requests yet">Send a message in Coach to populate this log</Empty>
         ) : (
           <ChatLogsByThread logs={logs} threads={threadsObj} />
         )}
       </CollapsibleCard>
 
-      <CollapsibleCard title="Sync history" sub={`${syncLogs.length} syncs · most recent first`} defaultOpen={false}>
+      <CollapsibleCard title="Sync history" sub={`${syncLogs.length} syncs, most recent first`} defaultOpen={false}>
         {syncLogs.length === 0 ? (
-          <div className="empty-state">
-            <div className="title">No syncs yet</div>
-            <div className="sub">Tap the refresh icon in the top bar to pull fresh Whoop data</div>
-          </div>
+          <Empty title="No syncs yet">Tap the refresh icon in the top bar to pull fresh Whoop data</Empty>
         ) : (
           <SyncLogsTable logs={syncLogs} />
         )}
       </CollapsibleCard>
 
-      <CollapsibleCard title="Page render history" sub={`${routeLogs.length} renders · most recent first`} defaultOpen={false}>
+      <CollapsibleCard title="Page render history" sub={`${routeLogs.length} renders, most recent first`} defaultOpen={false}>
         {routeLogs.length === 0 ? (
-          <div className="empty-state">
-            <div className="title">No page renders yet</div>
-            <div className="sub">Refresh a dashboard page to populate this log</div>
-          </div>
+          <Empty title="No page renders yet">Refresh a dashboard page to populate this log</Empty>
         ) : (
           <RouteLogsTable logs={routeLogs} />
         )}
@@ -167,18 +127,15 @@ export default async function LogsPage() {
 
       <CollapsibleCard
         title="Client events"
-        sub={`${clientLogs.length} events · ${cspViolationCount} CSP violation${cspViolationCount === 1 ? "" : "s"} · most recent first`}
+        sub={`${clientLogs.length} events, ${cspViolationCount} CSP violation${cspViolationCount === 1 ? "" : "s"}, most recent first`}
         defaultOpen={false}
       >
         {clientLogs.length === 0 ? (
-          <div className="empty-state">
-            <div className="title">No client events yet</div>
-            <div className="sub">Errors, CSP violations, and lifecycle events reported from the browser show up here</div>
-          </div>
+          <Empty title="No client events yet">Errors, CSP violations, and lifecycle events reported from the browser show up here</Empty>
         ) : (
           <ClientLogsTable logs={clientLogs} />
         )}
       </CollapsibleCard>
-    </div>
+    </Page>
   );
 }

@@ -90,24 +90,27 @@ export const BASELINE_MIN_DAYS = 7;
 /** Within ±this fraction of the baseline median reads as "Usual". */
 export const BASELINE_TOLERANCE = 0.05;
 
+/**
+ * The Coach design system's colors as literals (Satori has no CSS variables):
+ * canvas, ink, ink2 and ground, and the recovery state fills. A tone is a fill
+ * only: it colors a band, never text.
+ */
 export const PALETTES: Record<ShareTheme, SharePalette> = {
   dark: {
-    background: "#0e0e10",
-    surface: "#1a1a1d",
-    border: "#2c2c31",
-    text: "#f3f3f1",
-    muted: "#9c9c98",
-    // The same band colours the Day detail page uses (day.module.css).
-    tones: { green: "#16ec06", yellow: "#ffde00", red: "#ff0026", neutral: "#9c9c98" },
+    background: "#000000",
+    surface: "#262523",
+    border: "#262523",
+    text: "#f5f3f0",
+    muted: "#a5a19c",
+    tones: { green: "#a4dc80", yellow: "#ffd257", red: "#ff9a7e", neutral: "#262523" },
   },
   light: {
-    background: "#f5f4f0",
-    surface: "#ffffff",
-    border: "#e0ded8",
-    text: "#151515",
-    muted: "#5c5c58",
-    // Darkened band colours so text on white stays at or above 4.5:1.
-    tones: { green: "#1a7a10", yellow: "#8a6a00", red: "#c4001d", neutral: "#5c5c58" },
+    background: "#ffffff",
+    surface: "#edece8",
+    border: "#edece8",
+    text: "#1c1b19",
+    muted: "#6d6a66",
+    tones: { green: "#a4dc80", yellow: "#ffd257", red: "#ff9a7e", neutral: "#edece8" },
   },
 };
 

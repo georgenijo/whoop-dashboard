@@ -19,6 +19,8 @@ struct RootView: View {
     @State private var tab: Tab = .home
     @State private var showsSettings = false
     @State private var navigation = AppNavigation()
+    /// This build's notes, shown once when it first opens.
+    @State private var whatsNew: WhatsNew?
 
     var body: some View {
         TabView(selection: $tab) {
@@ -56,6 +58,11 @@ struct RootView: View {
         .onAppear {
             ScreenTracker.shared.select(tab: tab.telemetryName)
             applyPendingPushRoute()
+            showWhatsNewIfUpdated()
+        }
+        .sheet(item: $whatsNew) { notes in
+            WhatsNewSheet(whatsNew: notes)
+                .onAppear { if let bundled = BuildNotes.bundled { WhatsNewMemory().markSeen(bundled) } }
         }
         .onChange(of: tab) { _, new in ScreenTracker.shared.select(tab: new.telemetryName) }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
@@ -89,6 +96,13 @@ struct RootView: View {
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
+    }
+
+    /// The changes in this build that haven't been shown yet, once per update.
+    /// Builds without notes (local, Verify) and UI-test runs show nothing.
+    private func showWhatsNewIfUpdated() {
+        guard whatsNew == nil, WhatsNewMemory.launchSheetAllowed else { return }
+        whatsNew = WhatsNew.onLaunch(BuildNotes.bundled, lastSeen: WhatsNewMemory().lastSeen)
     }
 
     /// A tapped push (#287) can arrive before this view exists (cold launch),

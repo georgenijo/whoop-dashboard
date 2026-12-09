@@ -83,6 +83,7 @@ export function savedModelMatches(expected: ExpectedModel, settings: SavedModelS
     return expected.coach_effort === undefined ||
       parseCoachEffort(settings?.coach_effort) === expected.coach_effort;
   }
+  if (selection.provider === "chatgpt") return true;
   const saved = settings?.cursor_model_params?.[selection.model] ?? [];
   return expected.cursor_params === undefined || sameParams(saved, expected.cursor_params);
 }

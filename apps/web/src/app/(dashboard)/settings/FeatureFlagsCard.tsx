@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { FlaskConical } from "lucide-react";
 import type { FeatureFlagState } from "@/lib/feature-flags";
 import { SettingRow, Toggle } from "./controls";
 import styles from "./settings.module.css";
@@ -65,9 +64,6 @@ export default function FeatureFlagsCard({
   return (
     <section className={styles.settingsSection} aria-labelledby="features-heading">
       <div className={styles.sectionIntro}>
-        <span className={styles.sectionIcon}>
-          <FlaskConical aria-hidden size={18} />
-        </span>
         <div>
           <h2 id="features-heading">Features</h2>
           <p>
@@ -86,7 +82,7 @@ export default function FeatureFlagsCard({
         )}
         {GROUPS.map(({ group, title }) => (
           <div key={group} role="group" aria-label={title}>
-            <p className={styles.eyebrow}>{title}</p>
+            <p className={styles.groupTitle}>{title}</p>
             {flags
               .filter((flag) => flag.group === group)
               .map((flag) => (

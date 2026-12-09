@@ -186,7 +186,8 @@ final class APIClient {
     func openSSE<U: Encodable>(
         _ path: String,
         query: [URLQueryItem]? = nil,
-        body: U
+        body: U,
+        authorization: String?
     ) async throws -> (headers: HTTPURLResponse, lines: SSELineSequence<URLSession.AsyncBytes>) {
         let bodyData: Data
         do {
@@ -198,7 +199,8 @@ final class APIClient {
             )
             throw APIError.decode(error)
         }
-        var request = makeRequest(path: path, query: query, method: "POST", bodyData: bodyData)
+        var request = makeRequest(path: path, query: query, method: "POST", bodyData: bodyData,
+                                  authorization: authorization)
         request.timeoutInterval = 130
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         return try await openSSERequest(request, path: path)
@@ -208,7 +210,8 @@ final class APIClient {
         _ path: String,
         query: [URLQueryItem]? = nil,
         fields: [String: String],
-        files: [MultipartFile]
+        files: [MultipartFile],
+        authorization: String?
     ) async throws -> (
         headers: HTTPURLResponse,
         lines: SSELineSequence<URLSession.AsyncBytes>
@@ -219,7 +222,8 @@ final class APIClient {
             files: files,
             boundary: boundary
         )
-        var request = makeRequest(path: path, query: query, method: "POST", bodyData: body)
+        var request = makeRequest(path: path, query: query, method: "POST", bodyData: body,
+                                  authorization: authorization)
         request.timeoutInterval = 130
         request.setValue(
             MultipartFormData.contentType(boundary: boundary),
@@ -252,9 +256,7 @@ final class APIClient {
         case 200..<300:
             return data
         case 401:
-            if request.value(forHTTPHeaderField: "Authorization") != nil {
-                await handleUnauthorized()
-            }
+            await handleUnauthorized(for: request)
             throw APIError.unauthorized
         default:
             throw APIError.serverError(http.statusCode)
@@ -294,44 +296,46 @@ final class APIClient {
         case 200..<300:
             return (http, SSELineSequence(base: bytes))
         case 401:
-            if request.value(forHTTPHeaderField: "Authorization") != nil {
-                await handleUnauthorized()
-            }
+            await handleUnauthorized(for: request)
             throw APIError.unauthorized
         default:
-            var body = ""
-            var count = 0
-            for try await line in bytes.lines {
-                body += line + "\n"
-                count += 1
-                if body.count > 4_000 || count > 20 { break }
-            }
             ClientLogger.shared.warn(
                 "api_non2xx",
                 details: [
                     "endpoint": path,
                     "status": http.statusCode,
-                    "body_preview": String(body.prefix(500)),
                 ]
             )
+            let payload = try await Self.readChatFailure(bytes)
             if http.statusCode == 409 {
-                // 409 `model_changed`: the server's saved model wasn't the one
-                // sent; ChatSendFlow resends once with the new one.
-                let payload = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
-                throw APIError.conflict(code: payload?["code"] as? String)
+                let code = payload?.code ?? payload?.reason
+                throw APIError.conflict(code: code)
             }
-            // Anything else: the JSON body says why (`reason`, `provider`,
-            // `code`), so the caller can name what went wrong instead of
-            // guessing from the status.
-            throw ChatRequestRejected(status: http.statusCode, payload: ChatErrorPayload.decode(Data(body.utf8)))
+            throw ChatRequestRejected(status: http.statusCode, payload: payload)
         }
+    }
+
+    private static func readChatFailure(_ bytes: URLSession.AsyncBytes) async throws -> ChatErrorPayload? {
+        var body = Data()
+        do {
+            for try await byte in bytes {
+                guard body.count < 8_192 else { return nil }
+                body.append(byte)
+            }
+        } catch {
+            try Task.checkCancellation()
+            // The HTTP status still resolves the turn if its body is truncated.
+            return nil
+        }
+        return ChatErrorPayload.decode(body)
     }
 
     private func makeRequest(
         path: String,
         query: [URLQueryItem]?,
         method: String,
-        bodyData: Data?
+        bodyData: Data?,
+        authorization: String? = APIClient.sessionAuthorization()
     ) -> URLRequest {
         let pathURL = baseURL.appendingPathComponent(path)
         var components = URLComponents(url: pathURL, resolvingAgainstBaseURL: false)
@@ -343,20 +347,7 @@ final class APIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        #if DEBUG
-        // Local-test bypass: prefer the launch-injected token so a fresh-sim
-        // Keychain (AfterFirstUnlock refuses writes pre-unlock) doesn't leave
-        // requests unauthenticated. DEBUG-only; never shipped.
-        if let dbg = DebugSession.token {
-            request.setValue("Bearer \(dbg)", forHTTPHeaderField: "Authorization")
-        } else if let token = KeychainStore.loadSessionToken() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        #else
-        if let token = KeychainStore.loadSessionToken() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        #endif
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
         request.httpBody = bodyData
         return request
     }
@@ -408,9 +399,7 @@ final class APIClient {
                 throw APIError.decode(error)
             }
         case 401:
-            if request.value(forHTTPHeaderField: "Authorization") != nil {
-                await handleUnauthorized()
-            }
+            await handleUnauthorized(for: request)
             throw APIError.unauthorized
         default:
             if path != "/api/log/client", !quietStatuses.contains(http.statusCode) {
@@ -428,8 +417,23 @@ final class APIClient {
         }
     }
 
+    static func sessionAuthorization() -> String? {
+        #if DEBUG
+        // The injected token also works before a fresh simulator's first unlock.
+        if let token = DebugSession.token { return "Bearer \(token)" }
+        #endif
+        return KeychainStore.loadSessionToken().map { "Bearer \($0)" }
+    }
+
+    static func matchesAuthorization(_ request: URLRequest, current: String?) -> Bool {
+        guard let current else { return false }
+        return request.value(forHTTPHeaderField: "Authorization") == current
+    }
+
     @MainActor
-    private func handleUnauthorized() {
+    private func handleUnauthorized(for request: URLRequest) {
+        // A request from a previous account can finish after another sign-in.
+        guard Self.matchesAuthorization(request, current: Self.sessionAuthorization()) else { return }
         KeychainStore.deleteSessionToken()
         NotificationCenter.default.post(name: .apiUnauthorized, object: nil)
     }

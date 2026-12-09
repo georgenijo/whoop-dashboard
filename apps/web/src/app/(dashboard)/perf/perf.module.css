@@ -1,0 +1,35 @@
+.tableWrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--ink);
+  font: var(--type-value);
+  font-size: 15px;
+}
+
+.table th {
+  padding: 6px 16px 6px 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 8px 16px 8px 0;
+  font-family: var(--font-code);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.quiet {
+  color: var(--ink-2);
+}
+
+.strong {
+  font-weight: 600;
+}

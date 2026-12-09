@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Share2 } from "lucide-react";
 
 type Feedback =
   | { kind: "idle" }
@@ -186,7 +185,6 @@ export default function CoachMessageActions({ text }: { text: string }) {
         disabled={busy}
         onClick={() => { void copyAnswer(); }}
       >
-        {copiedAction === "copy" ? <Check aria-hidden="true" size={16} /> : <Copy aria-hidden="true" size={16} />}
         {copiedAction === "copy" ? "Copied" : "Copy"}
       </button>
       <button
@@ -195,7 +193,6 @@ export default function CoachMessageActions({ text }: { text: string }) {
         disabled={busy}
         onClick={() => { void shareAnswer(); }}
       >
-        {copiedAction === "share" ? <Check aria-hidden="true" size={16} /> : <Share2 aria-hidden="true" size={16} />}
         {copiedAction === "share" ? "Copied" : "Share"}
       </button>
       <span className="coach-message-action-status" role="status">

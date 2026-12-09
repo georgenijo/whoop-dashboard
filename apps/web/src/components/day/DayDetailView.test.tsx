@@ -41,27 +41,30 @@ const FULL: Partial<DayDetailInput> = {
 describe("DayDetailView", () => {
   it("renders every section for a full day", () => {
     render(<DayDetailView day={day(FULL)} />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Friday, Nov 20, 2026");
+    // The page title is in the bar above; the date is this page's own heading.
+    expect(screen.getByRole("heading", { level: 2, name: "Friday, Nov 20, 2026" })).toBeTruthy();
     expect(screen.getByTestId("day-recap").textContent).toMatch(/^Yellow recovery at 45%/);
 
     const recovery = screen.getByRole("region", { name: "Recovery" });
-    expect(within(recovery).getByText("45%")).toBeTruthy();
+    // Each stat is a margin row: the number and its unit sit in one figure.
+    const text = (el: HTMLElement) => (el.textContent ?? "").replace(/\s+/g, " ");
+    expect(text(recovery)).toContain("45%Recovery");
     expect(within(recovery).getByText("Yellow")).toBeTruthy();
-    expect(within(recovery).getByText("48 ms")).toBeTruthy();
-    expect(within(recovery).getByText("15.2 rpm")).toBeTruthy();
-    expect(within(recovery).getByText("33.6 °C")).toBeTruthy();
+    expect(text(recovery)).toContain("48msHRV");
+    expect(text(recovery)).toContain("15.2rpmRespiratory rate");
+    expect(text(recovery)).toContain("33.6°CSkin temp");
 
     const sleep = screen.getByRole("region", { name: "Sleep" });
-    expect(within(sleep).getByText("6h 30m")).toBeTruthy();
+    expect(text(sleep)).toContain("6h 30mAsleep");
     expect(within(sleep).getByText(/11:30 PM → 7:00 AM/)).toBeTruthy();
     expect(within(sleep).getByRole("img", { name: "Sleep stages" }).children.length).toBe(4);
 
     const strain = screen.getByRole("region", { name: "Day strain" });
-    expect(within(strain).getByText("9.8")).toBeTruthy();
-    expect(within(strain).getByText("1,912 kcal")).toBeTruthy();
+    expect(text(strain)).toContain("9.8Strain");
+    expect(text(strain)).toContain("1,912kcalCalories");
 
-    const workouts = screen.getByRole("region", { name: "Workouts · 1" });
-    const link = within(workouts).getByRole("link", { name: "Cycling" });
+    const workouts = screen.getByRole("region", { name: "Workouts, 1" });
+    const link = within(workouts).getByRole("link", { name: /Cycling/ });
     expect(link.getAttribute("href")).toBe("/workouts/w%2F1");
     expect(within(workouts).getByText(/5:00 PM/)).toBeTruthy();
     expect(within(workouts).getByText(/30\.00 km/)).toBeTruthy();
@@ -86,7 +89,7 @@ describe("DayDetailView", () => {
     render(<DayDetailView day={day({ ...FULL, date: TODAY })} />);
     expect(screen.queryByRole("link", { name: /^Next day/ })).toBeNull();
     expect(screen.getByLabelText("Next day (in the future)").getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Today");
+    expect(screen.getByRole("heading", { level: 2, name: /, Today$/ })).toBeTruthy();
   });
 
   it("no-data day shows the empty state and nearest days with data", () => {

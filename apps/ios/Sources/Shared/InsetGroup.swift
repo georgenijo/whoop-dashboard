@@ -82,7 +82,7 @@ struct ProviderHealthLabel: View {
     static func color(_ health: CoachProviderHealth) -> Color {
         switch health {
         case .ready: return Theme.Palette.success
-        case .outOfUsage, .keyRejected: return Theme.Palette.danger
+        case .outOfUsage, .keyRejected, .reauthorizationRequired: return Theme.Palette.danger
         case .notConfigured, .unavailable: return Theme.Palette.ink2
         }
     }

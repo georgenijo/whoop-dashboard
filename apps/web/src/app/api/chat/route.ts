@@ -17,7 +17,8 @@ import {
   runAndPersistCoachTurn,
   titleChatThread,
 } from "@/lib/coach/persistence";
-import { cursorProviderEnabled, resolveCoachProvider } from "@/lib/coach/provider";
+import { cursorProviderEnabled, modelPrefForSelection, resolveCoachProvider } from "@/lib/coach/provider";
+import { ChatGptAuthError, getChatGptAccessToken } from "@/lib/coach/chatgpt-auth";
 import { classifyChatError } from "@/lib/coach/error-mapping";
 import { deriveTitleFromText } from "@/lib/coach/title";
 import { forModule } from "@/lib/logger";
@@ -292,6 +293,8 @@ function registerTitleRefinement(
 export async function POST(req: Request) {
   try {
     const { user, source } = await requireAuth(req);
+    const { turn, requestedThreadId, days, expectedModel } = await parseChatRequest(req);
+    if (req.signal.aborted) return new Response(null, { status: 499 });
 
     // Provider selection drives which key is mandatory. Anthropic (the
     // default) requires its key up front — a missing key is a configuration
@@ -299,50 +302,54 @@ export async function POST(req: Request) {
     // empty "ghost" threads. The Cursor provider uses a personal or shared
     // CURSOR_API_KEY and only
     // needs an Anthropic key opportunistically, for auto-titling.
-    const selection = resolveCoachProvider(user.id);
+    const settings = getUserSettings(user.id);
+    const selection = resolveCoachProvider(user.id, settings);
+    const currentModelPref = modelPrefForSelection(selection);
+    // Older clients know only the established providers. A ChatGPT plan turn
+    // requires confirmation of the model the client is actually displaying.
+    if (expectedModel ? !savedModelMatches(expectedModel, { ...settings, model_pref: currentModelPref }) : selection.provider === "chatgpt") {
+      return Response.json({
+        error: "Your Coach model changed on another device. Choose a model and send again.",
+        kind: "upstream_error",
+        code: "model_changed",
+        reason: "model_changed",
+        model_pref: currentModelPref,
+      }, { status: 409 });
+    }
     if (selection.provider === "cursor" && !cursorProviderEnabled(user.id)) {
       return Response.json({ error: "No Cursor API key configured. Add a key in Settings or choose another provider.", reason: "missing_key", provider: "cursor" }, { status: 503 });
     }
     let apiKey: string | null = null;
     let apiKeyOrigin: ApiKeyOrigin = "env";
-    try {
-      const resolved = resolveApiKeyForUser(user.id);
-      apiKey = resolved.key;
-      apiKeyOrigin = resolved.origin;
-    } catch (err) {
-      if (err instanceof MissingApiKeyError) {
+    if (selection.provider !== "chatgpt") {
+      try {
+        const resolved = resolveApiKeyForUser(user.id);
+        apiKey = resolved.key;
+        apiKeyOrigin = resolved.origin;
+      } catch (err) {
+        if (!(err instanceof MissingApiKeyError)) throw err;
         if (selection.provider === "anthropic") {
-          return Response.json(
-            {
-              error:
-                "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
-              reason: "missing_key",
-              provider: "anthropic",
-            },
-            { status: 503 },
-          );
+          return Response.json({
+            error: "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
+            reason: "missing_key",
+            provider: "anthropic",
+          }, { status: 503 });
         }
         // Cursor provider: Anthropic key is optional (used only for auto-title).
-      } else {
-        throw err;
       }
     }
 
-    const { turn, requestedThreadId, days, expectedModel } = await parseChatRequest(req);
-
-    // The client said which model it showed. If the saved model is no longer
-    // that one (a change landed while the message was on its way), run
-    // nothing: no thread, no turn, no provider call. The client resends on
-    // the model it now shows, or hands the message back to the person.
-    if (expectedModel && !savedModelMatches(expectedModel, getUserSettings(user.id))) {
-      return Response.json(
-        {
-          error: "Your model changed while sending; check it and send again.",
-          code: "model_changed",
-        },
-        { status: 409 },
-      );
+    if (selection.provider === "chatgpt") {
+      try {
+        await getChatGptAccessToken(user.id);
+      } catch (error) {
+        if (req.signal.aborted) return new Response(null, { status: 499 });
+        if (!(error instanceof ChatGptAuthError)) throw error;
+        const classified = classifyChatError(error);
+        return Response.json({ error: classified.message, kind: classified.kind, reason: classified.reason, provider: "chatgpt" }, { status: classified.status });
+      }
     }
+    if (req.signal.aborted) return new Response(null, { status: 499 });
 
     const thread =
       requestedThreadId == null
@@ -379,7 +386,7 @@ export async function POST(req: Request) {
           source,
           apiKey ?? "",
           apiKeyOrigin,
-          { signal: req.signal },
+          { signal: req.signal, selection },
         );
         if (shouldAutoTitle) {
           persistDeterministicTitle(thread.id, titleSeed);
@@ -421,12 +428,14 @@ export async function POST(req: Request) {
     }
 
     const abortController = new AbortController();
+    const signal = AbortSignal.any([req.signal, abortController.signal]);
     const turnHandle = createCoachTurnHandle(thread.id);
     const relayAbort = () => {
       turnHandle.flushAborted();
       abortController.abort();
     };
     req.signal.addEventListener("abort", relayAbort, { once: true });
+    if (req.signal.aborted) relayAbort();
 
     // Hoisted so cancel() (a sibling of start(), not in its scope) can tear the
     // watchdog down too.
@@ -437,13 +446,13 @@ export async function POST(req: Request) {
       async start(controller) {
         let lastActivityMs = Date.now();
         const send = (event: ChatSseEvent, data: unknown) => {
-          if (!abortController.signal.aborted && !streamClosed) {
+          if (!signal.aborted && !streamClosed) {
             controller.enqueue(encodeSse(event, data));
             lastActivityMs = Date.now();
           }
         };
         const sendHeartbeat = () => {
-          if (!abortController.signal.aborted && !streamClosed) {
+          if (!signal.aborted && !streamClosed) {
             controller.enqueue(SSE_HEARTBEAT);
             lastActivityMs = Date.now();
           }
@@ -466,7 +475,7 @@ export async function POST(req: Request) {
         // streaming turn never triggers it. Covers whichever provider this turn
         // dispatches to (Anthropic SDK loop or the Cursor subprocess loop).
         heartbeatTimer = setInterval(() => {
-          if (streamClosed || abortController.signal.aborted) return;
+          if (streamClosed || signal.aborted) return;
           if (Date.now() - lastActivityMs >= HEARTBEAT_IDLE_MS) sendHeartbeat();
         }, HEARTBEAT_CHECK_MS);
 
@@ -481,7 +490,8 @@ export async function POST(req: Request) {
             apiKey ?? "",
             apiKeyOrigin,
             {
-              signal: abortController.signal,
+              signal,
+              selection,
               onTextDelta: (text) => send("text_delta", { text }),
               onToolUseStart: ({ id, name, input }) =>
                 send("tool_use_start", { id, name, input }),
@@ -506,7 +516,7 @@ export async function POST(req: Request) {
             turnHandle
           );
 
-          if (abortController.signal.aborted) {
+          if (signal.aborted) {
             close();
             return;
           }
@@ -530,7 +540,7 @@ export async function POST(req: Request) {
           close();
           return;
         } catch (err) {
-          if (!abortController.signal.aborted) {
+          if (!signal.aborted) {
             const classified = classifyChatError(err);
             // The failed turn is already stored (before this terminal event),
             // so a new thread needs its title like a successful one.

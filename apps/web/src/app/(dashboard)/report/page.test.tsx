@@ -77,6 +77,6 @@ describe("/report page", () => {
     render(await ReportPage(params("7")));
     expect(screen.getByTestId("hr-coverage")).toHaveTextContent("2/7 days scored recovery");
     expect(screen.getByTestId("hr-metric-recovery")).toHaveTextContent("60%");
-    expect(screen.getByTestId("hr-notable")).toHaveTextContent("80% · Fri, Nov 27");
+    expect(screen.getByTestId("hr-notable")).toHaveTextContent("80%, Fri, Nov 27");
   });
 });

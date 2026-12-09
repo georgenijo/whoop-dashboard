@@ -1,4 +1,6 @@
-import Link from "next/link";
+import Lens from "@/components/coach-ds/Lens";
+import MarginRow from "@/components/coach-ds/MarginRow";
+import { Empty, Intro, Note, Page, Section } from "@/components/page-kit/Section";
 import {
   ENVIRONMENT_WINDOWS,
   MIN_PAIRED_DAYS,
@@ -12,12 +14,6 @@ import {
 } from "@/lib/analytics/environment";
 import type { RefreshState } from "@/lib/environment/refresh";
 import styles from "./environment.module.css";
-
-const BLUE = "#5aa9ff";
-const RED = "#ff6b6b";
-const GREEN = "#00d4aa";
-const PURPLE = "#7b61ff";
-const AMBER = "#ffb347";
 
 const W = 720;
 const PANEL_H = 120;
@@ -53,12 +49,11 @@ function formatAgo(iso: string, now: Date): string {
 
 type Series = {
   label: string;
-  color: string;
   kind: "line" | "bars";
   values: (number | null)[];
 };
 
-type Panel = { title: string; unit: string; series: Series[]; band?: { lo: (number | null)[]; hi: (number | null)[]; color: string } };
+type Panel = { title: string; unit: string; series: Series[]; band?: { lo: (number | null)[]; hi: (number | null)[] } };
 
 /** Indices of values with no non-null neighbour: a path would not draw them. */
 function isolatedIndices(values: (number | null)[]): number[] {
@@ -158,14 +153,13 @@ function Timeline({
                     width={barW}
                     y={y(h)}
                     height={Math.max(1, y(l) - y(h))}
-                    fill={p.band!.color}
-                    opacity={0.22}
+                    className={styles.band}
                   />
                 );
               })}
             {p.series.map((s) =>
               s.kind === "bars" ? (
-                <g key={s.label} fill={s.color} opacity={0.7}>
+                <g key={s.label} className={styles.bars}>
                   {s.values.map((v, i) =>
                     v == null ? null : (
                       <rect key={i} x={x(i) - barW / 2} width={barW} y={y(v)} height={Math.max(0.5, y(lo) - y(v))} />
@@ -176,13 +170,10 @@ function Timeline({
                 <g key={s.label}>
                   <path
                     d={linePath(s.values, x, y)}
-                    fill="none"
-                    stroke={s.color}
-                    strokeWidth={1.5}
-                    strokeLinejoin="round"
+                    className={styles.line}
                   />
                   {isolatedIndices(s.values).map((i) => (
-                    <circle key={i} cx={x(i)} cy={y(s.values[i]!)} r={2} fill={s.color} data-isolated />
+                    <circle key={i} className={styles.isolated} cx={x(i)} cy={y(s.values[i]!)} r={2} data-isolated />
                   ))}
                 </g>
               ),
@@ -203,19 +194,6 @@ function Timeline({
           </text>
         ))}
     </svg>
-  );
-}
-
-function Legend({ items }: { items: { label: string; color: string }[] }) {
-  return (
-    <div className={styles.legend}>
-      {items.map((it) => (
-        <span key={it.label}>
-          <span className={styles.swatch} style={{ background: it.color }} />
-          {it.label}
-        </span>
-      ))}
-    </div>
   );
 }
 
@@ -280,13 +258,13 @@ function Scatter({ p }: { p: PairResult }) {
   );
 }
 
-function PairCard({ p }: { p: PairResult }) {
+function PairItem({ p }: { p: PairResult }) {
   return (
-    <li className={`card ${styles.pair}`} data-testid={`pair-${p.key}`} data-status={p.status}>
+    <li className={styles.pair} data-testid={`pair-${p.key}`} data-status={p.status}>
       <div className={styles.pairHead}>
-        <div className={styles.name}>
+        <h3 className={styles.name}>
           {p.xLabel} → {p.yLabel}
-        </div>
+        </h3>
         <div className={styles.r} data-testid={`r-${p.key}`}>
           {`${p.status === "ok" ? `r = ${p.r.toFixed(2)}` : "r = —"} · n = ${p.n}`}
         </div>
@@ -311,13 +289,13 @@ function PairCard({ p }: { p: PairResult }) {
   );
 }
 
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Stat({ label, value, unit, sub }: { label: string; value: string | null; unit?: string; sub?: string }) {
   return (
-    <li className={`card ${styles.stat}`}>
-      <div className={styles.kLabel}>{label}</div>
-      <div className={styles.kValue}>{value}</div>
-      {sub && <div className={styles.kSub}>{sub}</div>}
-    </li>
+    <MarginRow
+      figure={value == null ? { blank: true } : { value, unit }}
+      label={label}
+      note={sub}
+    />
   );
 }
 
@@ -344,211 +322,173 @@ export default function EnvironmentView({
   const hrv7 = rollingMean(days.map((d) => d.hrv), 7);
 
   return (
-    <>
-      <div className="card" data-testid="environment-hero">
-        <div className={styles.head}>
-          <div>
-            <div className="card-title">
-              <span className="dot" style={{ background: BLUE, color: BLUE }} />
-              Environment · {locationName}
-            </div>
-            <div className="card-sub" style={{ marginTop: 4 }}>
-              Weather, daylight and air quality next to your recovery and sleep ({shortDate(result.start, true)}–
-              {shortDate(result.end, true)})
-            </div>
-          </div>
-          <nav className={styles.toggle} aria-label="Environment window">
-            {ENVIRONMENT_WINDOWS.map((w) => (
-              <Link key={w} href={`/environment?window=${w}`} aria-current={w === window ? "page" : undefined}>
-                {WINDOW_LABEL[w]}
-              </Link>
-            ))}
-          </nav>
-        </div>
-        <p className={styles.method}>
-          Weather and daylight for {locationName}{" "}come from Open-Meteo (historical reanalysis; the most recent few
-          days are forecast-model values until the archive catches up). Air quality is Open-Meteo&apos;s CAMS model:
-          daily average PM2.5 and the worst hour&apos;s US AQI. Temperatures are in °F. Each day is matched to the
-          recovery and sleep you woke up to that morning.
-        </p>
-        <p className={styles.status} data-testid="environment-status">
-          {refreshState?.last_ok ? `Updated ${formatAgo(refreshState.last_ok, now)}. ` : null}
-          {refreshState?.status === "error" && (
-            <span className={styles.warn}>The last update failed; showing cached data. </span>
-          )}
-          {refreshing && <>Fetching new data in the background — reload in a minute to see it.</>}
-        </p>
-        {!hasWeather && (
-          <div className="empty-state" data-testid="environment-empty">
-            <div className="title">{refreshing ? "Fetching weather history" : "No weather data yet"}</div>
-            <div className="sub">
-              {refreshing
-                ? `Backfilling weather for ${locationName} to match your Whoop history. Reload in a minute.`
-                : "The weather cache is empty for this window. It refreshes automatically; try again later."}
-            </div>
-          </div>
-        )}
-      </div>
+    <Page testId="environment-hero">
+      <Intro
+        lens={
+          <Lens
+            label="Environment window"
+            selected={window}
+            options={ENVIRONMENT_WINDOWS.map((w) => ({ value: w, label: WINDOW_LABEL[w], href: `/environment?window=${w}` }))}
+          />
+        }
+      >
+        {locationName}: weather, daylight and air quality next to your recovery and sleep, {shortDate(result.start, true)} to{" "}
+        {shortDate(result.end, true)}
+      </Intro>
+      <Note>
+        Weather and daylight for {locationName}{" "}come from Open-Meteo (historical reanalysis; the most recent few days
+        are forecast-model values until the archive catches up). Air quality is Open-Meteo&apos;s CAMS model: daily
+        average PM2.5 and the worst hour&apos;s US AQI. Temperatures are in °F. Each day is matched to the recovery and
+        sleep you woke up to that morning.
+      </Note>
+      <Note testId="environment-status">
+        {refreshState?.last_ok ? `Updated ${formatAgo(refreshState.last_ok, now)}. ` : null}
+        {refreshState?.status === "error" && <>The last update failed; showing cached data. </>}
+        {refreshing && <>Fetching new data in the background, reload in a minute to see it.</>}
+      </Note>
+      {!hasWeather && (
+        <Empty title={refreshing ? "Fetching weather history" : "No weather data yet"} testId="environment-empty">
+          {refreshing
+            ? `Backfilling weather for ${locationName} to match your Whoop history. Reload in a minute.`
+            : "The weather cache is empty for this window. It refreshes automatically; try again later."}
+        </Empty>
+      )}
 
       {hasWeather && (
         <>
-          <ul className={styles.stats} data-testid="environment-stats">
-            <Stat
-              label="Coldest night"
-              value={s.coldestNight ? `${s.coldestNight.f.toFixed(0)}°F` : "—"}
-              sub={s.coldestNight ? shortDate(s.coldestNight.date, true) : undefined}
-            />
-            <Stat
-              label="Hottest day"
-              value={s.hottestDay ? `${s.hottestDay.f.toFixed(0)}°F` : "—"}
-              sub={s.hottestDay ? shortDate(s.hottestDay.date, true) : undefined}
-            />
-            <Stat
-              label="Daylight"
-              value={s.shortestDay && s.longestDay ? `${s.shortestDay.h.toFixed(1)}–${s.longestDay.h.toFixed(1)} h` : "—"}
-              sub="shortest to longest day"
-            />
-            <Stat
-              label="Wet days"
-              value={String(s.wetDays)}
-              sub={`of ${s.weatherDays} days had ≥ ${WET_DAY_MM} mm`}
-            />
-            <Stat
-              label="PM2.5"
-              value={s.avgPm25 != null ? `${s.avgPm25.toFixed(1)} µg/m³` : "—"}
-              sub={s.worstAqi ? `worst AQI ${s.worstAqi.aqi.toFixed(0)} on ${shortDate(s.worstAqi.date)}` : "no air-quality data"}
-            />
-            <Stat
-              label="Matched days"
-              value={String(result.matchedDays)}
-              sub="weather + a Whoop reading"
-            />
-          </ul>
-
-          <div className={`card ${styles.section}`} data-testid="chart-temperature">
-            <div className="card-title">
-              <span className="dot" style={{ background: BLUE, color: BLUE }} />
-              Temperature and sleep
-            </div>
-            <Timeline
-              testId="timeline-temperature"
-              days={days}
-              ariaLabel="Daily low and high temperature above your 7-day average sleep performance"
-              panels={[
-                {
-                  title: "Temperature",
-                  unit: "°F",
-                  band: { lo: days.map((d) => d.low_f), hi: days.map((d) => d.high_f), color: RED },
-                  series: [{ label: "Overnight low", color: BLUE, kind: "line", values: days.map((d) => d.low_f) }],
-                },
-                {
-                  title: "Sleep performance, 7-day avg",
-                  unit: "%",
-                  series: [{ label: "Sleep performance", color: PURPLE, kind: "line", values: sleep7 }],
-                },
-              ]}
-            />
-            <Legend
-              items={[
-                { label: "Low–high range", color: RED },
-                { label: "Overnight low", color: BLUE },
-                { label: "Sleep performance (7-day avg)", color: PURPLE },
-              ]}
-            />
+          <div data-testid="environment-stats">
+            <Section title="At a glance">
+              <Stat
+                label="Coldest night"
+                value={s.coldestNight ? s.coldestNight.f.toFixed(0) : null}
+                unit="°F"
+                sub={s.coldestNight ? shortDate(s.coldestNight.date, true) : undefined}
+              />
+              <Stat
+                label="Hottest day"
+                value={s.hottestDay ? s.hottestDay.f.toFixed(0) : null}
+                unit="°F"
+                sub={s.hottestDay ? shortDate(s.hottestDay.date, true) : undefined}
+              />
+              <Stat
+                label={
+                  s.shortestDay && s.longestDay
+                    ? `Daylight, ${s.shortestDay.h.toFixed(1)} to ${s.longestDay.h.toFixed(1)} hours`
+                    : "Daylight"
+                }
+                value={null}
+                sub="shortest to longest day"
+              />
+              <Stat label="Wet days" value={String(s.wetDays)} sub={`of ${s.weatherDays} days had ≥ ${WET_DAY_MM} mm`} />
+              <Stat
+                label="PM2.5"
+                value={s.avgPm25 != null ? s.avgPm25.toFixed(1) : null}
+                unit="µg/m³"
+                sub={s.worstAqi ? `worst AQI ${s.worstAqi.aqi.toFixed(0)} on ${shortDate(s.worstAqi.date)}` : "no air-quality data"}
+              />
+              <Stat label="Matched days" value={String(result.matchedDays)} sub="weather + a Whoop reading" />
+            </Section>
           </div>
 
-          <div className={`card ${styles.section}`} data-testid="chart-daylight">
-            <div className="card-title">
-              <span className="dot" style={{ background: AMBER, color: AMBER }} />
-              Daylight and recovery
-            </div>
-            <Timeline
-              testId="timeline-daylight"
-              days={days}
-              ariaLabel="Hours of daylight above your 7-day average recovery"
-              panels={[
-                {
-                  title: "Daylight",
-                  unit: "h",
-                  series: [{ label: "Daylight", color: AMBER, kind: "line", values: days.map((d) => d.daylight_h) }],
-                },
-                {
-                  title: "Recovery, 7-day avg",
-                  unit: "%",
-                  series: [{ label: "Recovery", color: GREEN, kind: "line", values: recovery7 }],
-                },
-              ]}
-            />
-            <Legend
-              items={[
-                { label: "Daylight hours", color: AMBER },
-                { label: "Recovery (7-day avg)", color: GREEN },
-              ]}
-            />
+          <div data-testid="chart-temperature">
+            <Section title="Temperature and sleep" lead="Line is the overnight low." rest="Shading is the day's low to high.">
+              <Timeline
+                testId="timeline-temperature"
+                days={days}
+                ariaLabel="Daily low and high temperature above your 7-day average sleep performance"
+                panels={[
+                  {
+                    title: "Temperature",
+                    unit: "°F",
+                    band: { lo: days.map((d) => d.low_f), hi: days.map((d) => d.high_f) },
+                    series: [{ label: "Overnight low", kind: "line", values: days.map((d) => d.low_f) }],
+                  },
+                  {
+                    title: "Sleep performance, 7-day avg",
+                    unit: "%",
+                    series: [{ label: "Sleep performance", kind: "line", values: sleep7 }],
+                  },
+                ]}
+              />
+            </Section>
+          </div>
+
+          <div data-testid="chart-daylight">
+            <Section title="Daylight and recovery">
+              <Timeline
+                testId="timeline-daylight"
+                days={days}
+                ariaLabel="Hours of daylight above your 7-day average recovery"
+                panels={[
+                  {
+                    title: "Daylight",
+                    unit: "h",
+                    series: [{ label: "Daylight", kind: "line", values: days.map((d) => d.daylight_h) }],
+                  },
+                  {
+                    title: "Recovery, 7-day avg",
+                    unit: "%",
+                    series: [{ label: "Recovery", kind: "line", values: recovery7 }],
+                  },
+                ]}
+              />
+            </Section>
           </div>
 
           {hasAq && (
-            <div className={`card ${styles.section}`} data-testid="chart-air">
-              <div className="card-title">
-                <span className="dot" style={{ background: RED, color: RED }} />
-                Air quality and HRV
-              </div>
-              <Timeline
-                testId="timeline-air"
-                days={days}
-                ariaLabel="Daily average PM2.5 above your 7-day average HRV"
-                panels={[
-                  {
-                    title: "PM2.5",
-                    unit: "µg/m³",
-                    series: [{ label: "PM2.5", color: RED, kind: "bars", values: days.map((d) => d.pm25) }],
-                  },
-                  {
-                    title: "HRV, 7-day avg",
-                    unit: "ms",
-                    series: [{ label: "HRV", color: GREEN, kind: "line", values: hrv7 }],
-                  },
-                ]}
-              />
-              <Legend
-                items={[
-                  { label: "PM2.5 daily average", color: RED },
-                  { label: "HRV (7-day avg)", color: GREEN },
-                ]}
-              />
+            <div data-testid="chart-air">
+              <Section title="Air quality and HRV">
+                <Timeline
+                  testId="timeline-air"
+                  days={days}
+                  ariaLabel="Daily average PM2.5 above your 7-day average HRV"
+                  panels={[
+                    {
+                      title: "PM2.5",
+                      unit: "µg/m³",
+                      series: [{ label: "PM2.5", kind: "bars", values: days.map((d) => d.pm25) }],
+                    },
+                    {
+                      title: "HRV, 7-day avg",
+                      unit: "ms",
+                      series: [{ label: "HRV", kind: "line", values: hrv7 }],
+                    },
+                  ]}
+                />
+              </Section>
             </div>
           )}
 
-          <div className={styles.section}>
-            <div className="card-title">Simple correlations</div>
-            <div className="card-sub" style={{ marginTop: 4 }}>
-              Pearson r between each pair, over every day that has both values (n). r runs from −1 to 1; near 0 means
-              no straight-line link. Needs {MIN_PAIRED_DAYS} matched days.
-            </div>
+          <Section
+            title="Simple correlations"
+            lead="Pearson r between each pair"
+            rest={`over every day that has both values (n). r runs from −1 to 1; near 0 means no straight-line link. Needs ${MIN_PAIRED_DAYS} matched days.`}
+          >
             <ul className={styles.pairs} data-testid="environment-pairs">
               {result.pairs.map((p) => (
-                <PairCard key={p.key} p={p} />
+                <PairItem key={p.key} p={p} />
               ))}
             </ul>
-          </div>
+          </Section>
 
-          <div className={`card ${styles.section}`} data-testid="environment-caveat">
-            <div className="card-title">Correlation isn&apos;t causation</div>
-            <p className={styles.caveat}>
-              These numbers show what tends to happen together in your data, not what causes what. Temperature,
-              daylight, training, travel and illness all shift with the seasons, so a seasonal trend can look like a
-              link between weather and recovery even when neither drives the other.
-            </p>
-            <p className={styles.caveat}>
-              The weather is for {locationName}, not where you actually slept, and the overnight low is the outdoor
-              low for the day you woke, not your bedroom temperature. Days are matched as calendar dates, which
-              assumes you live in {locationName}&apos;s time zone. The 95% range is computed from an effective
-              number of days, because one day&apos;s weather and readings are a lot like the next day&apos;s; an r under about
-              0.3 is easily noise.
-            </p>
+          <div data-testid="environment-caveat">
+            <Section title="Correlation isn't causation">
+              <p className={styles.caveat}>
+                These numbers show what tends to happen together in your data, not what causes what. Temperature,
+                daylight, training, travel and illness all shift with the seasons, so a seasonal trend can look like a
+                link between weather and recovery even when neither drives the other.
+              </p>
+              <p className={styles.caveat}>
+                The weather is for {locationName}, not where you actually slept, and the overnight low is the outdoor
+                low for the day you woke, not your bedroom temperature. Days are matched as calendar dates, which
+                assumes you live in {locationName}&apos;s time zone. The 95% range is computed from an effective
+                number of days, because one day&apos;s weather and readings are a lot like the next day&apos;s; an r
+                under about 0.3 is easily noise.
+              </p>
+            </Section>
           </div>
         </>
       )}
-    </>
+    </Page>
   );
 }

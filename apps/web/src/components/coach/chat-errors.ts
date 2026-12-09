@@ -5,7 +5,10 @@
 export type CoachErrorClass =
   | "missing_key"
   | "invalid_key"
+  | "provider_reauthorization_required"
+  | "chatgpt_usage_limit"
   | "model_unavailable"
+  | "model_changed"
   | "overloaded"
   | "timeout"
   | "cancelled"
@@ -36,6 +39,7 @@ type FailureInfo = {
   kind?: unknown;
   status?: number;
   message?: string | null;
+  modelPref?: string;
 };
 
 /** Thrown inside the send path so the catch block keeps the server's class. */
@@ -64,9 +68,21 @@ export const COACH_ERROR_COPY: Record<
     title: "The API key for this model was rejected.",
     hint: "Update the key in Settings, then retry.",
   },
+  provider_reauthorization_required: {
+    title: "ChatGPT needs to be connected.",
+    hint: "Connect ChatGPT on your Mac, or select another model.",
+  },
+  chatgpt_usage_limit: {
+    title: "ChatGPT usage limit reached.",
+    hint: "Check your ChatGPT usage or select another model.",
+  },
   model_unavailable: {
     title: "That model isn't available right now.",
     hint: "Pick another model below, then retry.",
+  },
+  model_changed: {
+    title: "Your Coach model changed on another device.",
+    hint: "Check the model in the composer and send again when you’re ready.",
   },
   overloaded: {
     title: "The model provider is busy.",
@@ -105,7 +121,10 @@ export const COACH_ERROR_COPY: Record<
 const REASONS = new Set<CoachErrorClass>([
   "missing_key",
   "invalid_key",
+  "provider_reauthorization_required",
+  "chatgpt_usage_limit",
   "model_unavailable",
+  "model_changed",
   "overloaded",
   "timeout",
   "quota",
@@ -171,6 +190,8 @@ export function classifyCoachFailure(error: unknown): CoachTurnError {
       ? message
       : null;
   return error instanceof CoachRequestError
-    ? { errorClass, detail }
+    ? (errorClass === "chatgpt_usage_limit" || errorClass === "provider_reauthorization_required" || errorClass === "model_changed"
+      ? { errorClass, detail, retryable: false }
+      : { errorClass, detail })
     : { errorClass, detail, uncertain: true };
 }
