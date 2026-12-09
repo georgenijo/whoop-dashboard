@@ -214,7 +214,7 @@ enum ChatStreamEvent {
     case toolUseEnd(id: String?, name: String, status: String, rows: Int?, durationMs: Int, error: String?)
     case toolProgress(id: String?, tool: String, stage: String, message: String?)
     case done(reply: String, workLog: CoachWorkLog?, presentationBlocks: [CoachPresentationBlock])
-    case error(kind: String, message: String, origin: String?)
+    case error(kind: String, message: String, origin: String?, reason: String? = nil, provider: String? = nil)
 }
 
 struct SSETextDelta: Decodable {
@@ -277,6 +277,10 @@ struct SSEError: Decodable {
     let kind: String
     let message: String
     let origin: String?
+    /// Finer failure class (`missing_key`, `quota`, `timeout`, …); absent on older servers.
+    var reason: String?
+    /// Which provider ran the turn (`cursor`, `anthropic`); absent on older servers.
+    var provider: String?
 }
 
 enum ChatRecovery {

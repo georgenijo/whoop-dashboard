@@ -136,6 +136,8 @@ enum ChatTurnOutcome: Equatable {
     /// too. Nothing ran or was saved, so this is not a stopped turn: there is
     /// nothing to re-read, and the message goes back quietly, unsent.
     case refusedAfterStop
+    /// The server refused the request before streaming; nothing was stored.
+    case rejected(ChatRequestRejected)
     /// The task was cancelled (the view went away); the turn stays in flight.
     case cancelled
     /// The stream ended or broke without a terminal event: recover the reply.
@@ -160,6 +162,7 @@ enum ChatTurnOutcome: Equatable {
         case APIError.unauthorized: return .unauthorized
         case APIError.serverError(let code): return .serverError(code)
         case APIError.conflict(let code): return code == "model_changed" ? .modelChanged : .serverError(409)
+        case let rejection as ChatRequestRejected: return .rejected(rejection)
         case is CancellationError: return .cancelled
         default:
             if ChatView.isTransportDrop(thrown) { return .dropped }

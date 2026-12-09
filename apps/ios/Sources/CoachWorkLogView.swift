@@ -76,8 +76,14 @@ struct CoachWorkLogView: View {
     }
 }
 
-/// The opened sentence: one line per tool call with what it returned in the
-/// margin, capped with "and N more".
+/// The opened sentence: one line per tool call with what it returned, capped
+/// with "and N more", then what Coach said while it worked, one paragraph
+/// per sentence group.
+///
+/// Each line is the figure and its unit, the lookup, and its time, in that
+/// order with real gaps between them. It sits on one line when it fits and
+/// stacks the lookup and time under the figure when it does not (a narrow
+/// column or a large text size), so no piece ever runs into the next.
 struct CoachReadLines: View {
     let calls: [CoachReadSummary.Call]
     var notes: [String] = []
@@ -87,33 +93,26 @@ struct CoachReadLines: View {
         let built = CoachReadSummary.lines(calls)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(built.lines.enumerated()), id: \.offset) { _, line in
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(line.figure)
-                            .font(.system(size: 22, weight: .regular, design: .rounded).monospacedDigit())
-                            .foregroundStyle(Theme.Palette.ink)
-                        if let unit = line.unit {
-                            Text(unit).typeRole(.rowUnit).foregroundStyle(Theme.Palette.ink2)
-                        }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        figure(line)
+                        details(line)
                     }
-                    .frame(width: 96, alignment: .leading)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(line.label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
-                        if let note = line.note {
-                            Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                        }
+                    VStack(alignment: .leading, spacing: 0) {
+                        figure(line)
+                        details(line)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(line.spoken)
             }
             if built.more > 0 {
                 Text("and \(built.more) more")
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
-                    .padding(.leading, 96)
             }
-            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+            ForEach(Array(CoachNarration.paragraphs(notes).enumerated()), id: \.offset) { _, note in
                 Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -122,6 +121,37 @@ struct CoachReadLines: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// "35 workouts": the figure in rounded tabular digits, its unit beside it.
+    @ViewBuilder
+    private func figure(_ line: CoachReadSummary.Line) -> some View {
+        if !line.figure.isEmpty || line.unit != nil {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if !line.figure.isEmpty {
+                    Text(line.figure)
+                        .font(Theme.FontStyle.mono(20))
+                        .foregroundStyle(Theme.Palette.ink)
+                }
+                if let unit = line.unit {
+                    Text(unit).typeRole(.rowUnit).foregroundStyle(Theme.Palette.ink2)
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    /// The lookup ("Recovery") and its time ("0.4s").
+    private func details(_ line: CoachReadSummary.Line) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let label = line.label {
+                Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
+            }
+            if let note = line.note {
+                Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+            }
+        }
+        .fixedSize()
     }
 }
 

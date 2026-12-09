@@ -217,6 +217,8 @@ describe("POST /api/chat — SSE wiring", () => {
     vi.mocked(cursorProviderEnabled).mockReturnValueOnce(false);
     const res = await POST(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "Hello" }] }) }));
     expect(res.status).toBe(503);
+    // Clients name the provider from this field instead of guessing.
+    expect(await res.json()).toMatchObject({ reason: "missing_key", provider: "cursor" });
     expect(createChatThread).not.toHaveBeenCalled();
     expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
   });
@@ -369,6 +371,7 @@ describe("POST /api/chat — SSE wiring", () => {
     expect(titledBeforeFailure).toBe(false);
     expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
     expect(text).toContain("event: error");
+    expect(text).toContain('"provider":"anthropic"');
     // Failed turns never get the LLM-refined title.
     expect(titleChatThread).not.toHaveBeenCalled();
     for (const callback of testState.afterCallbacks) await callback();
@@ -386,6 +389,7 @@ describe("POST /api/chat — SSE wiring", () => {
     );
 
     expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ kind: "server_error", provider: "anthropic" });
     expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
   });
 
