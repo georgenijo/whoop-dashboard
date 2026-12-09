@@ -4,17 +4,44 @@ import type {
   CoachToolActivity,
   CoachWorkLog,
 } from "@/lib/coach/work-log-types";
+import { readSentence, runningText, type ReadCall } from "@/lib/coach/read-summary";
 import { useEffect, useRef, useState } from "react";
-import CoachActivityMark from "./CoachActivityMark";
 import CoachToolCall, { formatWorkDuration } from "./CoachToolCall";
 import { workPhaseLabel } from "./useChatSend";
 
-function disclosureLabel(workLog: CoachWorkLog, elapsedMs: number): string {
-  const duration = workLog.duration_ms ?? elapsedMs;
-  const formatted = formatWorkDuration(duration) || "0s";
+/** How many finished calls show before the older ones fold into "N earlier calls". */
+const VISIBLE_COMPLETED = 6;
+
+function toCall(tool: CoachToolActivity): ReadCall {
+  return {
+    name: tool.name,
+    rows: tool.rows,
+    durationMs: tool.duration_ms,
+    failed: tool.status === "error",
+  };
+}
+
+/** "Working for 3s", "Worked for 12s", "Stopped after 4s": the turn's clock, for a turn that read nothing. */
+function clockLabel(workLog: CoachWorkLog, elapsedMs: number): string {
+  const formatted = formatWorkDuration(workLog.duration_ms ?? elapsedMs) || "0s";
   if (workLog.status === "running") return `Working for ${formatted}`;
   if (workLog.status === "complete") return `Worked for ${formatted}`;
   return `Stopped after ${formatted}`;
+}
+
+/**
+ * The one ink2 sentence under the question: what Coach read ("Read 30 days of
+ * recovery, 7 nights of sleep and 2 workouts."). While the turn runs it says
+ * what the running step is doing; without tools it falls back to the clock.
+ */
+function summaryLabel(workLog: CoachWorkLog, elapsedMs: number): string {
+  const running = [...workLog.tools].reverse().find((tool) => tool.state === "running");
+  if (workLog.status === "running") {
+    return running ? runningText(running.name) : clockLabel(workLog, elapsedMs);
+  }
+  const sentence = readSentence(workLog.tools.filter((tool) => tool.state === "complete").map(toCall));
+  const stopped = workLog.status === "aborted" ? " Stopped." : workLog.status === "error" ? " Stopped with an error." : "";
+  return sentence ? `${sentence}${stopped}` : clockLabel(workLog, elapsedMs);
 }
 
 function partitionTools(tools: CoachToolActivity[]) {
@@ -22,7 +49,7 @@ function partitionTools(tools: CoachToolActivity[]) {
     .map((tool, index) => ({ tool, index }))
     .filter(({ tool }) => tool.state === "complete")
     .map(({ index }) => index);
-  const visibleCompleted = new Set(completedIndexes.slice(-3));
+  const visibleCompleted = new Set(completedIndexes.slice(-VISIBLE_COMPLETED));
   return {
     previous: tools.filter(
       (tool, index) => tool.state === "complete" && !visibleCompleted.has(index),
@@ -89,9 +116,8 @@ export default function CoachWorkDisclosure({
       className={`coach-work-disclosure ${workLog.status}`}
     >
       <summary>
-        <CoachActivityMark active={workLog.status === "running"} />
         <span className="coach-work-summary-label">
-          {disclosureLabel(workLog, elapsedMs)}
+          {summaryLabel(workLog, elapsedMs)}
         </span>
         {phase && !hasActivity ? (
           <span className="coach-work-summary-phase">{phase}</span>
@@ -100,14 +126,9 @@ export default function CoachWorkDisclosure({
       </summary>
       <div className="coach-work-body">
         {workLog.notes.map((note, index) => (
-          <div className="coach-work-trace-row" key={`${index}:${note}`}>
-            <span className="coach-work-step complete" aria-hidden="true">
-              <svg viewBox="0 0 16 16">
-                <path d="m4 8 2.5 2.5L12 5" />
-              </svg>
-            </span>
-            <p className="coach-work-note">{note}</p>
-          </div>
+          <p className="coach-work-note" key={`${index}:${note}`}>
+            {note}
+          </p>
         ))}
         {phase && hasActivity ? (
           <div className="coach-work-phase">{phase}</div>
@@ -120,7 +141,9 @@ export default function CoachWorkDisclosure({
           <div className="coach-tool-list">
             {previous.length > 0 ? (
               <details className="coach-previous-tools">
-                <summary>+{previous.length} previous tool calls</summary>
+                <summary>
+                  {previous.length === 1 ? "1 earlier call" : `${previous.length} earlier calls`}
+                </summary>
                 <div className="coach-tool-list">
                   {previous.map((tool) => (
                     <CoachToolCall key={tool.id} tool={tool} />

@@ -46,7 +46,7 @@ describe("DataHealthView", () => {
   it("empty: explains there is no data, no sync history", () => {
     render(<DataHealthView summary={summary()} tz="UTC" />);
     expect(screen.getByText("No Whoop data in this window")).toBeTruthy();
-    expect(screen.getByTestId("overall-pct").textContent).toBe("0%");
+    expect(screen.getByTestId("overall-pct").textContent).toMatch(/^0%Core coverage/);
     expect(screen.getByText("No sync history recorded.")).toBeTruthy();
     expect(screen.getByText("No duplicate or overlapping sleeps in this window.")).toBeTruthy();
   });
@@ -59,9 +59,9 @@ describe("DataHealthView", () => {
     expect(within(row).getByText("No gaps")).toBeTruthy();
     expect(screen.getByTestId("metric-spo2").getAttribute("data-status")).toBe("not-recorded");
     expect(screen.getByText(/every trend has full data/)).toBeTruthy();
-    expect(screen.getByTestId("newest-data").textContent).toBe("Nov 27");
+    expect(screen.getByTestId("newest-data").textContent).toMatch(/^Nov 27Newest data/);
     // Window toggle marks the active window.
-    expect(screen.getByRole("link", { name: "30 days" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "30 days" }).getAttribute("aria-current")).toBe("true");
     expect(screen.getByRole("link", { name: "90 days" }).getAttribute("href")).toBe("/data-health?window=90");
   });
 
@@ -69,7 +69,7 @@ describe("DataHealthView", () => {
     const skip = ["2026-11-10", "2026-11-11", "2026-11-12"];
     render(<DataHealthView summary={summary(filled(skip))} tz="UTC" />);
     const row = screen.getByTestId("metric-sleep");
-    expect(within(row).getByText("Longest gap 3d · Nov 10–Nov 12")).toBeTruthy();
+    expect(within(row).getByText("Longest gap 3d, Nov 10–Nov 12")).toBeTruthy();
     expect(row.querySelectorAll('[data-state="missing"]')).toHaveLength(3);
     expect(within(row).getByText("90%")).toBeTruthy();
     const effects = screen.getByTestId("gap-effects");

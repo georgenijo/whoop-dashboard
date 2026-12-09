@@ -33,12 +33,13 @@ export function titleForPath(pathname: string): string {
 }
 
 /**
- * Pages that draw their own title and date: Today, the Activity log and its
- * Year page, a session, and a metric's history. The bar is absent there.
+ * Pages that draw their own title and date: Today, Plans, the Activity log and
+ * its Year page, a session, and a metric's history. The bar is absent there.
  */
 export function drawsOwnTitle(pathname: string): boolean {
   return (
     pathname === "/" ||
+    pathname === "/plans" ||
     pathname === "/activity" ||
     pathname.startsWith("/activity/") ||
     pathname.startsWith("/workouts/") ||
@@ -53,7 +54,7 @@ function formatToday(): string {
     month: "short",
     day: "numeric",
     year: "numeric",
-  }).replace(",", " ·");
+  });
 }
 
 /** The title and the date, on the pages that do not draw their own. Sync and quick-jump live in the rail. */

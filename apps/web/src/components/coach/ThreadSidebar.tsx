@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import Link from "next/link";
-import { ArrowLeft, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { Trash2 } from "lucide-react";
+import MarginRow from "@/components/coach-ds/MarginRow";
 
 type ThreadSummary = {
   id: number;
@@ -22,15 +22,29 @@ type ThreadSidebarProps = {
   onDeleteThread: (threadId: number) => Promise<void>;
 };
 
-function formatRelativeTime(value: string): string {
-  const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
-  if (Number.isNaN(minutes)) return "";
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  return `${days}d ago`;
+// The day is in the reader's own time zone, which the server doesn't know:
+// the first (server and hydration) pass says it in UTC and the next tick fixes it.
+const subscribeToBrowser = (notify: () => void) => {
+  const timeout = window.setTimeout(notify, 0);
+  return () => window.clearTimeout(timeout);
+};
+const browserSnapshot = () => true;
+const serverSnapshot = () => false;
+
+/** "Dec 3": the thread's last day, the figure in the margin. */
+export function threadDay(value: string, local: boolean): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(local ? {} : { timeZone: "UTC" }),
+  });
+}
+
+export function threadNote(count: number): string {
+  if (count === 0) return "No messages yet";
+  return count === 1 ? "1 message" : `${count} messages`;
 }
 
 function getFocusableElements(root: HTMLElement): HTMLElement[] {
@@ -57,29 +71,26 @@ function ThreadList({
   ThreadSidebarProps,
   "threads" | "activeThreadId" | "onSelectThread" | "onDeleteThread"
 >) {
+  const local = useSyncExternalStore(subscribeToBrowser, browserSnapshot, serverSnapshot);
   return (
     <div className="coach-thread-list">
       {threads.map((thread) => {
         const active = thread.id === activeThreadId;
+        const title = thread.title?.trim() || "New chat";
         return (
-          <div key={thread.id} className="coach-thread-row">
-            <button
-              type="button"
-              className={`sb-link coach-thread-item ${active ? "active" : ""}`}
+          <div key={thread.id} className={`coach-thread-row${active ? " active" : ""}`}>
+            <MarginRow
+              figure={{ date: threadDay(thread.updated_at, local) }}
+              label={title}
+              note={threadNote(thread.message_count)}
+              quiet={!active}
+              current={active}
               onClick={() => onSelectThread(thread.id)}
-            >
-              <span className="coach-thread-title">
-                {thread.title?.trim() || "New chat"}
-              </span>
-              <span className="coach-thread-meta">
-                {formatRelativeTime(thread.updated_at)}
-                {thread.message_count ? ` · ${thread.message_count} messages` : ""}
-              </span>
-            </button>
+            />
             <button
               type="button"
               className="coach-thread-delete"
-              aria-label={`Delete ${thread.title?.trim() || "New chat"}`}
+              aria-label={`Delete ${title}`}
               onClick={() => void onDeleteThread(thread.id)}
             >
               <Trash2 size={14} strokeWidth={1.8} aria-hidden />
@@ -162,66 +173,49 @@ export default function ThreadSidebar({
 
   return (
     <>
-      <aside className="coach-sidebar">
-        <Link href="/" className="coach-back-link">
-          <ArrowLeft size={13} strokeWidth={1.8} aria-hidden />
-          Overview
-        </Link>
-
-        <div className="coach-sidebar-brand">
-          <span className="mark" aria-hidden />
-          <span className="wm">Coach</span>
+      <aside className="coach-threads" aria-label="Threads">
+        <div className="coach-threads-head">
+          <div className="coach-threads-title">Coach</div>
+          <button
+            type="button"
+            className="coach-new-thread"
+            onClick={() => void onCreateThread()}
+          >
+            New chat
+          </button>
         </div>
-
-        <button
-          type="button"
-          className="sb-link coach-new-thread"
-          onClick={() => void onCreateThread()}
-        >
-          <Plus size={16} strokeWidth={1.8} aria-hidden />
-          New chat
-        </button>
-
-        <div className="sb-group-label">Threads</div>
         <ThreadList
           threads={threads}
           activeThreadId={activeThreadId}
           onSelectThread={onSelectThread}
           onDeleteThread={onDeleteThread}
         />
-
-        <div className="coach-sidebar-profile">
-          <span className="av">G</span>
-          <span>
-            <span className="name">George</span>
-            <span className="status">private workspace</span>
-          </span>
-        </div>
       </aside>
 
       {mobileOpen && (
         <>
           <div
-            className="bn-drawer-backdrop"
+            className="coach-drawer-backdrop"
             onClick={() => onMobileOpenChange(false)}
             aria-hidden
           />
           <div
             ref={drawerRef}
-            className="bn-drawer coach-drawer"
+            className="coach-drawer"
             role="dialog"
             aria-label="Threads"
             tabIndex={-1}
           >
-            <div className="bn-drawer-handle" />
-            <button
-              type="button"
-              className="sb-link coach-new-thread"
-              onClick={() => void onCreateThread()}
-            >
-              <Plus size={16} strokeWidth={1.8} aria-hidden />
-              New chat
-            </button>
+            <div className="coach-drawer-head">
+              <div className="coach-threads-title">Threads</div>
+              <button
+                type="button"
+                className="coach-new-thread"
+                onClick={() => void onCreateThread()}
+              >
+                New chat
+              </button>
+            </div>
             <ThreadList
               threads={threads}
               activeThreadId={activeThreadId}

@@ -50,7 +50,7 @@ function Notable({ label, day, render }: { label: string; day: NotableDay | null
   return (
     <div className="hr-notable">
       <dt>{label}</dt>
-      <dd>{day ? `${render(day.value)} · ${formatReportDate(day.date)}` : "—"}</dd>
+      <dd>{day ? `${render(day.value)}, ${formatReportDate(day.date)}` : "—"}</dd>
     </div>
   );
 }
@@ -65,7 +65,7 @@ export default function HealthReportView({ report }: { report: HealthReport }) {
     <article className="hr-report" data-testid="health-report">
       <header className="hr-head">
         <div>
-          <h1 className="hr-title">Health summary · last {report.days} days</h1>
+          <h1 className="hr-title">Health summary, last {report.days} days</h1>
           <p className="hr-range" data-testid="hr-range">{range}</p>
         </div>
         <div className="hr-actions hr-no-print" data-testid="hr-actions">
@@ -86,8 +86,8 @@ export default function HealthReportView({ report }: { report: HealthReport }) {
       </header>
 
       <p className="hr-coverage" data-testid="hr-coverage">
-        Data coverage: <strong>{c.recoveryDays}/{c.days}</strong> days scored recovery ·{" "}
-        <strong>{c.sleepNights}/{c.days}</strong> nights of sleep ·{" "}
+        Data coverage: <strong>{c.recoveryDays}/{c.days}</strong> days scored recovery,{" "}
+        <strong>{c.sleepNights}/{c.days}</strong> nights of sleep,{" "}
         <strong>{c.strainDays}/{c.days}</strong> days of strain
       </p>
 

@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Watch } from "lucide-react";
 import styles from "./settings.module.css";
 
 // Garmin Personal API connector card for /settings, rendered by ./layout.tsx
@@ -151,9 +150,6 @@ export default function GarminConnectorCard() {
   return (
     <section className={styles.settingsSection} aria-labelledby="garmin-heading">
       <div className={styles.sectionIntro}>
-        <span className={styles.sectionIcon}>
-          <Watch aria-hidden size={18} />
-        </span>
         <div>
           <h2 id="garmin-heading">Garmin</h2>
           <p>
@@ -170,7 +166,6 @@ export default function GarminConnectorCard() {
               <div className={styles.connectorTitle}>
                 <h3>Personal API</h3>
                 <span className={`${styles.status} ${styles[copy.tone]}`}>
-                  <span className={styles.statusDot} aria-hidden />
                   {loadError ? "Unavailable" : conn ? copy.label : "Checking"}
                 </span>
               </div>

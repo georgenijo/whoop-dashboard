@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import MarginRow, { type MarginRowFigure } from "@/components/coach-ds/MarginRow";
+import { Empty, Note, Page, Section as PageSection } from "@/components/page-kit/Section";
 import {
   formatDayLong,
   formatDayShort,
@@ -14,29 +16,28 @@ import styles from "./day.module.css";
 // hydration.
 
 const BAND_LABEL: Record<RecoveryBand, string> = { green: "Green", yellow: "Yellow", red: "Red" };
-const STAGE_COLOR = { deep: "#7b61ff", rem: "#00b7ff", light: "#6f8fa8", awake: "#c9c9c9" } as const;
+const STAGE_CLASS = { deep: "stageDeep", rem: "stageRem", light: "stageLight", awake: "stageAwake" } as const;
 
 const dash = "—";
-const fixed = (v: number | null, digits = 0, unit = "") =>
-  v === null ? dash : `${v.toFixed(digits)}${unit}`;
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className={styles.stat}>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
+/** "48" and "ms": the figure for a margin row; a missing value is a quiet dash. */
+function figureOf(v: number | null, digits = 0, unit = ""): MarginRowFigure {
+  return v === null ? { value: dash } : { value: v.toFixed(digits), unit: unit.trim() || undefined };
 }
 
-function Section({ id, title, children, wide }: { id: string; title: string; children: ReactNode; wide?: boolean }) {
+/** "6h 30m" as "6" and "h 30m", so a duration still fits the figure column. */
+function durationFigure(ms: number | null): MarginRowFigure {
+  if (ms === null) return { value: dash };
+  const text = formatHm(ms);
+  const match = /^(\d+)(.*)$/.exec(text);
+  return match ? { value: match[1], unit: match[2].trim() || undefined } : { value: text };
+}
+
+function Block({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section className={`card${wide ? ` ${styles.span2}` : ""}`} aria-labelledby={`day-${id}`} data-section={id}>
-      <div className={styles.label} id={`day-${id}`}>
-        {title}
-      </div>
-      {children}
-    </section>
+    <PageSection title={title} id={`day-${id}`}>
+      <div data-section={id}>{children}</div>
+    </PageSection>
   );
 }
 
@@ -55,33 +56,27 @@ function NavLink({ href, children, label }: { href: string | null; children: Rea
   );
 }
 
-function workoutDuration(sec: number | null): string {
-  return sec === null ? dash : formatHm(sec * 1000);
-}
-
 export default function DayDetailView({ day }: { day: DayDetail }) {
   const { recovery, sleep, strain, naps, workouts, journal } = day;
   return (
-    <div>
-      <div className={styles.head}>
-        <div>
-          <h1 className={styles.title}>
-            {formatDayLong(day.date)}
-            {day.isToday ? <span className={styles.band}> · Today</span> : null}
-          </h1>
-          <p className={styles.recap} data-testid="day-recap">
-            {day.recap}
-          </p>
-        </div>
+    <Page>
+      <header className={styles.head}>
+        <h2 className={styles.title}>
+          {formatDayLong(day.date)}
+          {day.isToday ? ", Today" : null}
+        </h2>
+        <p className={styles.recap} data-testid="day-recap">
+          {day.recap}
+        </p>
         <nav className={styles.nav} aria-label="Day navigation">
           <NavLink href={`/day/${day.prevDate}`} label={`Previous day, ${formatDayShort(day.prevDate)}`}>
-            ← Prev
+            ‹ Previous
           </NavLink>
           <NavLink
             href={day.nextDate ? `/day/${day.nextDate}` : null}
             label={day.nextDate ? `Next day, ${formatDayShort(day.nextDate)}` : "Next day (in the future)"}
           >
-            Next →
+            Next ›
           </NavLink>
           {day.pickerDates.length > 0 ? (
             <form className={styles.picker} action="/day" method="get">
@@ -97,89 +92,86 @@ export default function DayDetailView({ day }: { day: DayDetail }) {
                   </option>
                 ))}
               </select>
-              <button type="submit" className={styles.btn}>
+              <button type="submit" className={`${styles.btn} ${styles.go}`}>
                 Go
               </button>
             </form>
           ) : null}
         </nav>
-      </div>
+      </header>
 
       {!day.hasAnyData ? (
-        <section className="card" data-section="empty">
-          <div className="empty-state">
-            <div className="title">No data for this day</div>
-            <div className="sub">
-              {day.isToday
-                ? "Today's data appears here once your Whoop syncs."
-                : "Nothing was recorded or synced for this date."}
-            </div>
-          </div>
+        <section data-section="empty">
+          <Empty title="No data for this day">
+            {day.isToday
+              ? "Today's data appears here once your Whoop syncs."
+              : "Nothing was recorded or synced for this date."}
+          </Empty>
           {day.prevWithData || day.nextWithData ? (
-            <div className={styles.nav} style={{ justifyContent: "center", marginTop: "var(--s4)" }}>
+            <div className={styles.nearest}>
               {day.prevWithData ? (
                 <Link className={styles.btn} href={`/day/${day.prevWithData}`}>
-                  ← Nearest earlier: {formatDayShort(day.prevWithData)}
+                  ‹ Nearest earlier: {formatDayShort(day.prevWithData)}
                 </Link>
               ) : null}
               {day.nextWithData ? (
                 <Link className={styles.btn} href={`/day/${day.nextWithData}`}>
-                  Nearest later: {formatDayShort(day.nextWithData)} →
+                  Nearest later: {formatDayShort(day.nextWithData)} ›
                 </Link>
               ) : null}
             </div>
           ) : null}
         </section>
       ) : (
-        <div className={styles.grid}>
-          <Section id="recovery" title="Recovery">
+        <>
+          <Block id="recovery" title="Recovery">
             {recovery ? (
               <>
-                <div className={styles.big}>
-                  {recovery.score === null ? dash : `${Math.round(recovery.score)}%`}
-                  {recovery.band ? (
-                    <span className={`${styles.band} ${styles[recovery.band]}`}>{BAND_LABEL[recovery.band]}</span>
-                  ) : null}
-                </div>
-                <dl className={styles.stats}>
-                  <Stat label="HRV" value={fixed(recovery.hrv, 0, " ms")} />
-                  <Stat label="Resting HR" value={fixed(recovery.rhr, 0, " bpm")} />
-                  <Stat label="Respiratory rate" value={fixed(recovery.respiratoryRate, 1, " rpm")} />
-                  <Stat label="Skin temp" value={fixed(recovery.skinTemp, 1, " °C")} />
-                  <Stat label="SpO₂" value={fixed(recovery.spo2, 0, "%")} />
-                </dl>
+                <MarginRow
+                  figure={recovery.score === null ? { value: dash } : { value: String(Math.round(recovery.score)), unit: "%" }}
+                  label="Recovery"
+                  note={recovery.band ? BAND_LABEL[recovery.band] : null}
+                />
+                <MarginRow figure={figureOf(recovery.hrv, 0, "ms")} label="HRV" />
+                <MarginRow figure={figureOf(recovery.rhr, 0, "bpm")} label="Resting HR" />
+                <MarginRow figure={figureOf(recovery.respiratoryRate, 1, "rpm")} label="Respiratory rate" />
+                <MarginRow figure={figureOf(recovery.skinTemp, 1, "°C")} label="Skin temp" />
+                <MarginRow figure={figureOf(recovery.spo2, 0, "%")} label="SpO₂" />
               </>
             ) : (
-              <p className={styles.empty}>No recovery recorded.</p>
+              <Note>No recovery recorded.</Note>
             )}
-          </Section>
+          </Block>
 
-          <Section id="sleep" title="Sleep">
+          <Block id="sleep" title="Sleep">
             {sleep ? (
               <>
-                <div className={styles.big}>{sleep.asleepMs === null ? dash : formatHm(sleep.asleepMs)}</div>
-                <div className={styles.meta}>
-                  {sleep.bedtime && sleep.wake ? `${sleep.bedtime} → ${sleep.wake}` : null}
-                  {sleep.inBedMs !== null ? ` · ${formatHm(sleep.inBedMs)} in bed` : null}
-                </div>
-                <dl className={styles.stats}>
-                  <Stat label="Performance" value={fixed(sleep.performance, 0, "%")} />
-                  <Stat label="Efficiency" value={fixed(sleep.efficiency, 0, "%")} />
-                  <Stat label="Consistency" value={fixed(sleep.consistency, 0, "%")} />
-                  <Stat label="Disturbances" value={fixed(sleep.disturbances)} />
-                  <Stat label="Sleep need" value={sleep.needMs === null ? dash : formatHm(sleep.needMs)} />
-                </dl>
+                <MarginRow
+                  figure={durationFigure(sleep.asleepMs)}
+                  label="Asleep"
+                  note={[
+                    sleep.bedtime && sleep.wake ? `${sleep.bedtime} → ${sleep.wake}` : null,
+                    sleep.inBedMs !== null ? `${formatHm(sleep.inBedMs)} in bed` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                />
+                <MarginRow figure={figureOf(sleep.performance, 0, "%")} label="Performance" />
+                <MarginRow figure={figureOf(sleep.efficiency, 0, "%")} label="Efficiency" />
+                <MarginRow figure={figureOf(sleep.consistency, 0, "%")} label="Consistency" />
+                <MarginRow figure={figureOf(sleep.disturbances)} label="Disturbances" />
+                <MarginRow figure={durationFigure(sleep.needMs)} label="Sleep need" />
                 {sleep.stages.length > 0 ? (
                   <>
                     <div className={styles.stages} role="img" aria-label="Sleep stages">
                       {sleep.stages.map((s) => (
-                        <span key={s.key} style={{ width: `${s.pct}%`, background: STAGE_COLOR[s.key] }} />
+                        <span key={s.key} className={styles[STAGE_CLASS[s.key]]} style={{ width: `${s.pct}%` }} />
                       ))}
                     </div>
                     <div className={styles.stageLegend}>
                       {sleep.stages.map((s) => (
                         <span key={s.key}>
-                          <span aria-hidden style={{ color: STAGE_COLOR[s.key] }}>● </span>
+                          <i aria-hidden className={`${styles.swatch} ${styles[STAGE_CLASS[s.key]]}`} />
                           {s.label} {formatHm(s.ms)}
                         </span>
                       ))}
@@ -187,82 +179,74 @@ export default function DayDetailView({ day }: { day: DayDetail }) {
                   </>
                 ) : null}
                 {naps.count > 0 ? (
-                  <p className={styles.empty}>
-                    Plus {naps.count === 1 ? "1 nap" : `${naps.count} naps`} · {formatHm(naps.totalMs)}
-                  </p>
+                  <Note>
+                    Plus {naps.count === 1 ? "1 nap" : `${naps.count} naps`}, {formatHm(naps.totalMs)}
+                  </Note>
                 ) : null}
               </>
             ) : naps.count > 0 ? (
-              <p className={styles.empty}>
-                No main sleep recorded · {naps.count === 1 ? "1 nap" : `${naps.count} naps`} ({formatHm(naps.totalMs)})
-              </p>
+              <Note>
+                No main sleep recorded. {naps.count === 1 ? "1 nap" : `${naps.count} naps`} ({formatHm(naps.totalMs)})
+              </Note>
             ) : (
-              <p className={styles.empty}>No sleep recorded.</p>
+              <Note>No sleep recorded.</Note>
             )}
-          </Section>
+          </Block>
 
-          <Section id="strain" title="Day strain">
+          <Block id="strain" title="Day strain">
             {strain ? (
               <>
-                <div className={styles.big}>{fixed(strain.strain, 1)}</div>
-                <dl className={styles.stats}>
-                  <Stat label="Calories" value={strain.kcal === null ? dash : `${strain.kcal.toLocaleString("en-US")} kcal`} />
-                  <Stat label="Avg HR" value={fixed(strain.avgHr, 0, " bpm")} />
-                  <Stat label="Max HR" value={fixed(strain.maxHr, 0, " bpm")} />
-                </dl>
+                <MarginRow figure={figureOf(strain.strain, 1)} label="Strain" />
+                <MarginRow
+                  figure={strain.kcal === null ? { value: dash } : { value: strain.kcal.toLocaleString("en-US"), unit: "kcal" }}
+                  label="Calories"
+                />
+                <MarginRow figure={figureOf(strain.avgHr, 0, "bpm")} label="Avg HR" />
+                <MarginRow figure={figureOf(strain.maxHr, 0, "bpm")} label="Max HR" />
               </>
             ) : (
-              <p className={styles.empty}>No strain recorded.</p>
+              <Note>No strain recorded.</Note>
             )}
-          </Section>
+          </Block>
 
-          <Section id="workouts" title={`Workouts${workouts.length ? ` · ${workouts.length}` : ""}`}>
+          <Block id="workouts" title={`Workouts${workouts.length ? `, ${workouts.length}` : ""}`}>
             {workouts.length > 0 ? (
-              <ul className={styles.list}>
-                {workouts.map((w) => (
-                  <li key={w.id}>
-                    <span>
-                      <Link href={`/workouts/${encodeURIComponent(w.id)}`}>{w.sport}</Link>
-                      {w.startTime ? <span className={styles.meta}> · {w.startTime}</span> : null}
-                    </span>
-                    <span className={styles.meta}>
-                      {workoutDuration(w.durationSec)} · strain {fixed(w.strain, 1)}
-                      {w.avgHr !== null ? ` · ${Math.round(w.avgHr)} bpm avg` : ""}
-                      {w.kcal !== null ? ` · ${w.kcal} kcal` : ""}
-                      {w.distanceKm !== null ? ` · ${w.distanceKm.toFixed(2)} km` : ""}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              workouts.map((w) => (
+                <MarginRow
+                  key={w.id}
+                  figure={w.durationSec === null ? { value: dash } : durationFigure(w.durationSec * 1000)}
+                  label={w.sport}
+                  note={[
+                    w.startTime,
+                    `strain ${w.strain === null ? dash : w.strain.toFixed(1)}`,
+                    w.avgHr !== null ? `${Math.round(w.avgHr)} bpm avg` : null,
+                    w.kcal !== null ? `${w.kcal} kcal` : null,
+                    w.distanceKm !== null ? `${w.distanceKm.toFixed(2)} km` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  href={`/workouts/${encodeURIComponent(w.id)}`}
+                />
+              ))
             ) : (
-              <p className={styles.empty}>No workouts.</p>
+              <Note>No workouts.</Note>
             )}
-          </Section>
+          </Block>
 
           {journal.length > 0 ? (
-            <Section id="journal" title="Journal" wide>
-              <ul className={styles.list}>
-                {journal.map((j, i) => (
-                  <li key={i} style={{ display: "block" }}>
-                    {j.title ? <strong style={{ color: "var(--fg)" }}>{j.title}</strong> : null}
-                    {j.mood ? <span className={styles.meta}> · mood: {j.mood}</span> : null}
-                    {j.content ? <p className={styles.journalText}>{j.content}</p> : null}
-                    {j.tags.length > 0 ? (
-                      <div style={{ marginTop: "var(--s2)" }}>
-                        {j.tags.map((t) => (
-                          <span key={t} className={styles.tag}>
-                            {t}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </Section>
+            <Block id="journal" title="Journal">
+              {journal.map((j, i) => (
+                <div key={i} className={styles.entry}>
+                  {j.title ? <p className={styles.entryTitle}>{j.title}</p> : null}
+                  {j.mood ? <p className={styles.entryNote}>Mood: {j.mood}</p> : null}
+                  {j.content ? <p className={styles.journalText}>{j.content}</p> : null}
+                  {j.tags.length > 0 ? <p className={styles.entryNote}>{j.tags.join(", ")}</p> : null}
+                </div>
+              ))}
+            </Block>
           ) : null}
-        </div>
+        </>
       )}
-    </div>
+    </Page>
   );
 }

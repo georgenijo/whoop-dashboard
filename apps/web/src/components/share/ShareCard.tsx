@@ -43,7 +43,6 @@ export default function ShareCard({ model, scale = 1, forImage = false }: ShareC
           maxWidth: px(CARD_BASE_WIDTH),
           minHeight: px(CARD_BASE_HEIGHT),
           borderRadius: px(24),
-          border: `1px solid ${p.border}`,
           fontFamily: "var(--font-geist-sans), system-ui, sans-serif",
         }),
   };
@@ -52,21 +51,19 @@ export default function ShareCard({ model, scale = 1, forImage = false }: ShareC
     <div style={root} data-theme-card={model.theme} role="figure" aria-label={`${model.dayLabel} snapshot, ${model.dateLabel}`}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
         <div style={{ display: "flex", flexDirection: "column" }}>
-          <div style={{ display: "flex", fontSize: px(13), letterSpacing: px(1.5), color: p.muted, textTransform: "uppercase" }}>
-            {model.dayLabel}
-          </div>
-          <div style={{ display: "flex", fontSize: px(24), fontWeight: 700, marginTop: px(4) }}>{model.dateLabel}</div>
+          <div style={{ display: "flex", fontSize: px(17), color: p.muted }}>{model.dayLabel}</div>
+          <div style={{ display: "flex", fontSize: px(26), fontWeight: 700, marginTop: px(2) }}>{model.dateLabel}</div>
         </div>
-        <div style={{ display: "flex", fontSize: px(14), color: p.muted, letterSpacing: px(1) }}>Coach</div>
+        <div style={{ display: "flex", fontSize: px(17), color: p.muted }}>Coach</div>
       </div>
 
       <RecoveryHero tile={recovery} model={model} px={px} />
 
-      <div style={{ display: "flex", flexDirection: "column", marginTop: px(20) }}>
+      <div style={{ display: "flex", flexDirection: "column", marginTop: px(28) }}>
         {rows.map((row, i) => (
-          <div key={i} style={{ display: "flex", marginTop: i === 0 ? 0 : px(12) }}>
+          <div key={i} style={{ display: "flex", marginTop: i === 0 ? 0 : px(20) }}>
             {row.map((t, j) => (
-              <Tile key={t.key} tile={t} model={model} px={px} gapLeft={j === 0 ? 0 : px(12)} />
+              <Tile key={t.key} tile={t} model={model} px={px} gapLeft={j === 0 ? 0 : px(24)} />
             ))}
           </div>
         ))}
@@ -74,11 +71,11 @@ export default function ShareCard({ model, scale = 1, forImage = false }: ShareC
 
       <div style={{ display: "flex", flexGrow: 1 }} />
 
-      <div style={{ display: "flex", fontSize: px(17), lineHeight: 1.4, marginTop: px(20) }} data-share-recap="">
+      <div style={{ display: "flex", fontSize: px(19), lineHeight: 1.4, marginTop: px(24) }} data-share-recap="">
         {model.recap}
       </div>
-      <div style={{ display: "flex", fontSize: px(12), color: p.muted, marginTop: px(12) }}>
-        {model.hideNumbers ? "Numbers hidden - bands only" : "Whoop data, summarised by Coach"}
+      <div style={{ display: "flex", fontSize: px(13), color: p.muted, marginTop: px(12) }}>
+        {model.hideNumbers ? "Numbers hidden, bands only" : "Whoop data, summarised by Coach"}
       </div>
     </div>
   );
@@ -86,47 +83,51 @@ export default function ShareCard({ model, scale = 1, forImage = false }: ShareC
 
 type Px = (n: number) => number;
 
+/**
+ * Recovery as the one big figure, with its state as a flat band of fill under
+ * it (the card's landform). In hide-numbers mode the band word stands in for
+ * the figure.
+ */
 function RecoveryHero({ tile, model, px }: { tile: ShareTile; model: TodayCardModel; px: Px }) {
   const p = model.palette;
-  const color = p.tones[tile.tone];
-  const ring = px(132);
-  // In hide-numbers mode the ring shows the band word in place of the score.
   const center = tile.value ?? (tile.missing ? "--" : (tile.band ?? "--"));
+  const numeric = tile.value !== null;
   return (
-    <div style={{ display: "flex", alignItems: "center", marginTop: px(28) }} data-share-tile="recovery">
+    <div style={{ display: "flex", flexDirection: "column", marginTop: px(36) }} data-share-tile="recovery">
+      <div style={{ display: "flex", alignItems: "baseline" }}>
+        <div
+          style={{
+            display: "flex",
+            fontSize: numeric ? px(112) : px(56),
+            fontWeight: 700,
+            lineHeight: 1,
+            letterSpacing: numeric ? px(-3) : 0,
+            color: tile.missing ? p.muted : p.text,
+          }}
+        >
+          {center}
+        </div>
+      </div>
+      <div style={{ display: "flex", fontSize: px(17), color: p.muted, marginTop: px(12) }}>{tile.label}</div>
+      {/* Hide mode already shows the band as the figure; don't repeat it. */}
+      {tile.value !== null || tile.missing ? (
+        <div style={{ display: "flex", fontSize: px(22), fontWeight: 700, marginTop: px(2) }}>{tile.band ?? ""}</div>
+      ) : null}
       <div
         style={{
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: ring,
-          height: ring,
-          borderRadius: ring,
-          border: `${px(10)}px solid ${tile.missing ? p.border : color}`,
-          boxSizing: "border-box",
-          fontSize: tile.value ? px(38) : px(22),
-          fontWeight: 700,
-          color: tile.missing ? p.muted : p.text,
+          height: px(14),
+          marginTop: px(20),
+          borderRadius: px(7),
+          background: p.tones[tile.tone],
         }}
-      >
-        {center}
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", marginLeft: px(24) }}>
-        <div style={{ display: "flex", fontSize: px(14), color: p.muted }}>{tile.label}</div>
-        {/* Hide mode already shows the band inside the ring; don't repeat it. */}
-        {tile.value !== null || tile.missing ? (
-          <div style={{ display: "flex", fontSize: px(22), fontWeight: 700, marginTop: px(4), color: tile.missing ? p.muted : color }}>
-            {tile.band ?? ""}
-          </div>
-        ) : null}
-      </div>
+      />
     </div>
   );
 }
 
 function Tile({ tile, model, px, gapLeft }: { tile: ShareTile; model: TodayCardModel; px: Px; gapLeft: number }) {
   const p = model.palette;
-  const color = p.tones[tile.tone];
   // The big line is the number, or (hide mode / missing) the band.
   const headline = tile.value ?? tile.band ?? "--";
   const showBandTag = tile.value !== null && tile.band !== null;
@@ -139,35 +140,23 @@ function Tile({ tile, model, px, gapLeft }: { tile: ShareTile; model: TodayCardM
         flexBasis: 0,
         flexGrow: 1,
         marginLeft: gapLeft,
-        padding: px(16),
-        borderRadius: px(16),
-        background: p.surface,
-        border: `1px solid ${p.border}`,
-        minHeight: px(104),
         boxSizing: "border-box",
       }}
     >
-      <div style={{ display: "flex", fontSize: px(13), color: p.muted }}>{tile.label}</div>
+      <div style={{ display: "flex", fontSize: px(15), color: p.muted }}>{tile.label}</div>
       <div
         style={{
           display: "flex",
-          fontSize: tile.value ? px(26) : px(20),
+          fontSize: tile.value ? px(32) : px(22),
           fontWeight: 700,
-          marginTop: px(6),
-          color: tile.missing ? p.muted : tile.value ? p.text : color,
+          marginTop: px(4),
+          color: tile.missing ? p.muted : p.text,
         }}
       >
         {headline}
       </div>
-      {showBandTag ? (
-        <div style={{ display: "flex", alignItems: "center", marginTop: px(6), fontSize: px(13), color }}>
-          <div style={{ display: "flex", width: px(8), height: px(8), borderRadius: px(8), background: color, marginRight: px(6) }} />
-          {tile.band}
-        </div>
-      ) : null}
-      {tile.detail ? (
-        <div style={{ display: "flex", marginTop: px(4), fontSize: px(12), color: p.muted }}>{tile.detail}</div>
-      ) : null}
+      {showBandTag ? <div style={{ display: "flex", marginTop: px(2), fontSize: px(15), color: p.muted }}>{tile.band}</div> : null}
+      {tile.detail ? <div style={{ display: "flex", marginTop: px(2), fontSize: px(13), color: p.muted }}>{tile.detail}</div> : null}
     </div>
   );
 }

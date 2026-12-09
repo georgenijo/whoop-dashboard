@@ -13,6 +13,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { COACH_SESSION_COOKIE } from "@/lib/auth/cookies";
 import { getSessionUser } from "@/lib/auth";
+import styles from "@/components/entry/entry.module.css";
 
 type SignInPageProps = {
   searchParams?: Promise<{ error?: string; from?: string }>;
@@ -68,103 +69,25 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
     : "/api/auth/apple-web/start";
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 24,
-        background: "var(--bg)",
-        color: "var(--fg)",
-        fontFamily: "var(--font-text)",
-        padding: 24,
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          fontSize: 17,
-          fontWeight: 550,
-          letterSpacing: -0.2,
-        }}
-      >
-        <span
-          aria-hidden
-          style={{ width: 6, height: 6, borderRadius: 999, background: "var(--brand)" }}
-        />
-        Coach
-      </div>
-      <div
-        style={{
-          fontSize: 14,
-          opacity: 0.65,
-          maxWidth: 360,
-          textAlign: "center",
-          lineHeight: 1.5,
-        }}
-      >
-        Sign in with your Apple ID to access your dashboard, coach, and
-        connected services.
-      </div>
-      <a
-        href={startHref}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 10,
-          padding: "12px 20px",
-          background: "var(--fg-hi)",
-          color: "var(--bg)",
-          borderRadius: "var(--r-md)",
-          fontSize: 14,
-          fontWeight: 500,
-          textDecoration: "none",
-          border: "var(--stroke) solid var(--fg-hi)",
-          minWidth: 220,
-        }}
-      >
-        <span aria-hidden style={{ fontSize: 16 }}>{""}</span>
+    <main className={styles.screen}>
+      <h1 className={styles.title}>Coach</h1>
+      <p className={styles.lead}>
+        Sign in with your Apple ID to access your dashboard, coach, and connected services.
+      </p>
+      <a href={startHref} className={styles.capsule}>
         Sign in with Apple
       </a>
-      <div
-        style={{
-          fontSize: 12,
-          opacity: 0.5,
-          maxWidth: 360,
-          textAlign: "center",
-          lineHeight: 1.5,
-        }}
-      >
-        New here? Signing in creates your account automatically.
-      </div>
+      <p className={styles.note}>New here? Signing in creates your account automatically.</p>
       {errorText && (
-        <div
-          role="alert"
-          style={{
-            maxWidth: 360,
-            textAlign: "center",
-            fontSize: 12,
-            color: "var(--bad)",
-            background: "transparent",
-            border: "var(--stroke) solid var(--bad)",
-            padding: "10px 14px",
-            borderRadius: "var(--r-md)",
-          }}
-        >
+        <p role="alert" className={styles.error}>
           {errorText}
-        </div>
+        </p>
       )}
       {safeFrom && (
-        <div style={{ fontSize: 11, opacity: 0.45 }}>
+        <p className={styles.note}>
           You will be returned to <code>{safeFrom}</code> after signing in.
-        </div>
+        </p>
       )}
-    </div>
+    </main>
   );
 }

@@ -134,10 +134,10 @@ describe("/recovery/drivers page", () => {
       expect(fn).toHaveBeenCalledWith(7, "2026-08-28", "2026-11-27");
     }
     expect(m.getUserSettings).toHaveBeenCalledWith(7);
-    expect(out).toContain("Recovery drivers");
+    expect(out).toContain("How your next-day recovery differs");
     expect(out).toContain("last 90 days (Aug 30–Nov 27)");
     expect(out).toContain("90 scored recovery days");
-    expect(out).toContain('aria-current="page" href="/recovery/drivers?window=90"');
+    expect(out).toMatch(/href="\/recovery\/drivers\?window=90"[^>]*aria-current="true"|aria-current="true"[^>]*href="\/recovery\/drivers\?window=90"/);
     // Correlation-not-cause caveat is always on the page.
     expect(out).toContain('data-testid="drivers-caveat"');
     expect(out).toContain("Correlation, not cause.");
@@ -165,7 +165,7 @@ describe("/recovery/drivers page", () => {
     const out = await html(w);
     expect(m.getRecoveryLinksRange).toHaveBeenCalledWith(7, start, "2026-11-27");
     expect(out).toContain(`${w} scored recovery days`);
-    expect(out).toContain(`aria-current="page" href="/recovery/drivers?window=${w}"`);
+    expect(out).toMatch(new RegExp(`href="/recovery/drivers\\?window=${w}"[^>]*aria-current="true"|aria-current="true"[^>]*href="/recovery/drivers\\?window=${w}"`));
   });
 
   it("an unknown window falls back to 90 days", async () => {

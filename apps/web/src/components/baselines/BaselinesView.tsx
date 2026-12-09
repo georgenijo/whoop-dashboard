@@ -1,4 +1,3 @@
-import Link from "next/link";
 import {
   BAND_HIGH_PCT,
   BAND_LOW_PCT,
@@ -12,12 +11,12 @@ import {
   type MetricBaseline,
 } from "@/lib/analytics/baselines";
 import { shiftDate } from "@/lib/range";
+import Lens from "@/components/coach-ds/Lens";
+import MarginRow from "@/components/coach-ds/MarginRow";
+import { Empty, Intro, Note, Page } from "@/components/page-kit/Section";
+import TrendLandform from "@/components/page-kit/TrendLandform";
+import { dailyReadings } from "@/lib/coach-ds/landform-readings";
 import styles from "./baselines.module.css";
-
-const ACCENT = "#00d4aa";
-const SPARK_W = 240;
-const SPARK_H = 56;
-const PAD = 4;
 
 function shortDate(date: string): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", {
@@ -42,121 +41,92 @@ const POSITION_TEXT: Record<BandPosition, string> = {
   above: "Above your normal",
 };
 
-/**
- * Pill colour. Within is good; for directional metrics the good side is good.
- * Neutral metrics: a rise in respiratory rate or skin temperature is a
- * warning sign, a drop is not; strain is neither.
- */
-function positionTone(m: MetricBaseline, p: BandPosition): "good" | "bad" | "neutral" {
-  if (p === "within") return "good";
-  if (m.direction === "neutral") return p === "above" && m.key !== "strain" ? "bad" : "neutral";
-  return (m.direction === "higher") === (p === "above") ? "good" : "bad";
-}
-
 function dayIndex(date: string, start: string): number {
   return Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
 }
 
-function Sparkline({ m, start, span }: { m: MetricBaseline; start: string; span: number }) {
-  if (m.baseline == null || m.bandLow == null || m.bandHigh == null || m.series.length === 0) return null;
-  const values = m.series.map((p) => p.value);
-  let lo = Math.min(...values, m.bandLow);
-  let hi = Math.max(...values, m.bandHigh);
-  if (hi === lo) {
-    lo -= 1;
-    hi += 1;
-  }
-  const x = (date: string) => PAD + (dayIndex(date, start) / Math.max(1, span - 1)) * (SPARK_W - 2 * PAD);
-  const y = (v: number) => PAD + ((hi - v) / (hi - lo)) * (SPARK_H - 2 * PAD);
-  const d = m.series.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.date).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
-  const last = m.series[m.series.length - 1];
+/** The headline value as a margin figure: "38" and "ms", or a signed deviation. */
+function figureOf(m: MetricBaseline) {
+  const latest = m.latest;
+  if (latest == null) return { value: "—" };
+  const text = m.showAsDeviation ? fmt(m, latest.delta ?? 0, true) : fmt(m, latest.value);
+  // "38 ms" splits into the number and its unit; "81%" and "+0.2 °C" likewise.
+  const match = /^([+−±-]?[\d.,]+)\s*(.*)$/.exec(text);
+  return match ? { value: match[1], unit: match[2] || undefined } : { value: text };
+}
+
+/** The window as a ridge, drawn through every day; the baseline is the dotted line. */
+function Trend({ m, result }: { m: MetricBaseline; result: BaselinesResult }) {
+  if (m.baseline == null || m.series.length < 3) return null;
+  const samples = m.series.map((p) => ({ day: dayIndex(p.date, m.start), value: p.value }));
+  const unit = m.unit ? m.unit.trim() : null;
   return (
-    <svg
-      className={styles.spark}
-      viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
-      preserveAspectRatio="none"
-      role="img"
-      aria-label={`${m.label} over the window, normal range shaded from ${fmt(m, m.bandLow)} to ${fmt(m, m.bandHigh)}`}
-      data-testid={`spark-${m.key}`}
-    >
-      <rect
-        className={styles.band}
-        x={0}
-        width={SPARK_W}
-        y={y(m.bandHigh)}
-        height={Math.max(1, y(m.bandLow) - y(m.bandHigh))}
-        data-band
-      />
-      <line className={styles.baseline} x1={0} x2={SPARK_W} y1={y(m.baseline)} y2={y(m.baseline)} />
-      <path className={styles.line} d={d} vectorEffect="non-scaling-stroke" />
-      <circle className={styles.dot} cx={x(last.date)} cy={y(last.value)} r={2.5} />
-    </svg>
+    <TrendLandform
+      testId={`spark-${m.key}`}
+      samples={samples}
+      days={result.windowDays}
+      readings={dailyReadings(samples, result.windowDays, result.today, unit, m.decimals)}
+      average={m.baseline}
+      averageLabel={`Baseline, ${fmt(m, m.baseline)}`}
+      startLabel={shortDate(m.start)}
+      endLabel="Today"
+      sigma={result.windowDays > 30 ? 0.8 : 0.5}
+      ariaLabel={`${m.label} over the last ${result.windowDays} days. Baseline ${fmt(m, m.baseline)}, normal range ${fmt(m, m.bandLow!)} to ${fmt(m, m.bandHigh!)}`}
+    />
   );
 }
 
-function MetricCard({ m, result }: { m: MetricBaseline; result: BaselinesResult }) {
+function MetricBlock({ m, result }: { m: MetricBaseline; result: BaselinesResult }) {
   const ready = m.status === "ready" && m.baseline != null && m.bandLow != null && m.bandHigh != null;
   const latest = m.latest;
-  const tone = latest?.position ? positionTone(m, latest.position) : "neutral";
   return (
-    <li className={`card ${styles.metric}`} data-testid={`baseline-${m.key}`} data-status={m.status} data-position={latest?.position ?? "none"}>
-      <div className={styles.metricHead}>
-        <div className={styles.name}>{m.label}</div>
-        {ready && latest?.position && (
-          <span className={`${styles.pill} ${styles[tone]}`}>{POSITION_TEXT[latest.position]}</span>
-        )}
-        {!ready && <span className={`${styles.pill} ${styles.neutral}`}>Building baseline</span>}
-      </div>
-
+    <li
+      className={styles.metric}
+      data-testid={`baseline-${m.key}`}
+      data-status={m.status}
+      data-position={latest?.position ?? "none"}
+    >
       {ready ? (
         <>
-          <div className={styles.values}>
-            <div>
-              <div className={styles.kLabel}>{latest ? dayLabel(latest.date, result.today) : "Latest"}</div>
-              <div className={styles.kValue} data-testid={`latest-${m.key}`}>
-                {latest == null ? "—" : m.showAsDeviation ? fmt(m, latest.delta ?? 0, true) : fmt(m, latest.value)}
-              </div>
-              {latest && m.showAsDeviation && (
-                <div className={styles.kSub}>{fmt(m, latest.value)} measured</div>
-              )}
-            </div>
-            <div>
-              <div className={styles.kLabel}>Baseline</div>
-              <div className={styles.kValue} data-testid={`median-${m.key}`}>{fmt(m, m.baseline!)}</div>
-              <div className={styles.kSub}>median of {m.days} days</div>
-            </div>
-            <div>
-              <div className={styles.kLabel}>Normal range</div>
-              <div className={styles.kValue} data-testid={`band-${m.key}`}>
-                {formatMetricValue(m.bandLow!, m.decimals)}–{fmt(m, m.bandHigh!)}
-              </div>
-              <div className={styles.kSub}>middle half of your days</div>
-            </div>
-          </div>
-          <Sparkline m={m} start={m.start} span={result.windowDays} />
-          <div className={styles.trend} data-testid={`trend-${m.key}`} data-trend={m.trend?.direction ?? "none"}>
-            {m.trend == null ? (
-              <>Baseline trend: not enough history for {TREND_LOOKBACK_DAYS} days ago</>
-            ) : (
-              <>
-                Baseline trend:{" "}
-                <span className={styles[m.trend.meaning === "better" ? "good" : m.trend.meaning === "worse" ? "bad" : "muted"]}>
-                  {m.trend.direction === "steady" ? "→ steady" : m.trend.direction === "rising" ? "↑ rising" : "↓ falling"}
-                </span>{" "}
-                ({fmt(m, m.trend.change, true)} vs {fmt(m, m.trend.previous)} {TREND_LOOKBACK_DAYS} days ago)
-              </>
-            )}
-          </div>
+          <MarginRow
+            figure={figureOf(m)}
+            label={m.label}
+            note={[latest ? dayLabel(latest.date, result.today) : null, latest?.position ? POSITION_TEXT[latest.position] : null]
+              .filter(Boolean)
+              .join(", ")}
+          />
+          <span className="sr-only" data-testid={`latest-${m.key}`}>
+            {latest == null ? "—" : m.showAsDeviation ? fmt(m, latest.delta ?? 0, true) : fmt(m, latest.value)}
+          </span>
+          <Trend m={m} result={result} />
+          <p className={styles.facts}>
+            Baseline <span data-testid={`median-${m.key}`}>{fmt(m, m.baseline!)}</span>, median of {m.days} days.
+            Normal range{" "}
+            <span data-testid={`band-${m.key}`}>
+              {formatMetricValue(m.bandLow!, m.decimals)}–{fmt(m, m.bandHigh!)}
+            </span>
+            , the middle half of your days.
+            {latest && m.showAsDeviation ? ` ${fmt(m, latest.value)} measured.` : null}
+          </p>
+          <p className={styles.facts} data-testid={`trend-${m.key}`} data-trend={m.trend?.direction ?? "none"}>
+            {m.trend == null
+              ? `Baseline trend: not enough history for ${TREND_LOOKBACK_DAYS} days ago.`
+              : `Baseline trend: ${
+                  m.trend.direction === "steady" ? "steady" : m.trend.direction === "rising" ? "rising" : "falling"
+                }, ${fmt(m, m.trend.change, true)} vs ${fmt(m, m.trend.previous)} ${TREND_LOOKBACK_DAYS} days ago.`}
+          </p>
         </>
       ) : (
-        <div className={styles.building}>
-          <div className={styles.meter} aria-hidden>
-            <span style={{ width: `${Math.min(100, (m.days / MIN_BASELINE_DAYS) * 100)}%` }} />
-          </div>
-        </div>
+        <>
+          <MarginRow figure={{ blank: true }} label={m.label} note="Building baseline" quiet />
+          <p className={styles.facts}>
+            {m.days} of {MIN_BASELINE_DAYS} days so far
+          </p>
+        </>
       )}
-
-      <p className={styles.summary} data-testid={`summary-${m.key}`}>{m.summary}</p>
+      <p className={styles.summary} data-testid={`summary-${m.key}`}>
+        {m.summary}
+      </p>
       <p className={styles.about}>{m.about}</p>
     </li>
   );
@@ -165,48 +135,36 @@ function MetricCard({ m, result }: { m: MetricBaseline; result: BaselinesResult 
 export default function BaselinesView({ result }: { result: BaselinesResult }) {
   const { windowDays, start, today } = result;
   return (
-    <>
-      <div className="card" data-testid="baselines-hero">
-        <div className={styles.head}>
-          <div>
-            <div className="card-title">
-              <span className="dot" style={{ background: ACCENT, color: ACCENT }} />
-              Your baselines
-            </div>
-            <div className="card-sub" style={{ marginTop: 4 }}>
-              What is normal for you over the last {windowDays} days ({shortDate(start)}–{shortDate(today)})
-            </div>
-          </div>
-          <nav className={styles.toggle} aria-label="Baseline window">
-            {BASELINE_WINDOWS.map((w) => (
-              <Link key={w} href={`/baselines?window=${w}`} aria-current={w === windowDays ? "page" : undefined}>
-                {w} days
-              </Link>
-            ))}
-          </nav>
-        </div>
-        <p className={styles.method}>
-          Baseline = median of your daily values in the window. Normal range = the{" "}
-          {Math.round(BAND_LOW_PCT * 100)}th–{Math.round(BAND_HIGH_PCT * 100)}th percentile (the middle half of
-          your days), shaded on each chart. A metric needs {MIN_BASELINE_DAYS} days of data before it gets a
-          baseline. The trend compares today&apos;s baseline with the one from {TREND_LOOKBACK_DAYS} days ago. Day
-          strain uses yesterday, because today is still in progress.
-        </p>
-        {!result.anyReady && (
-          <div className="empty-state" data-testid="baselines-empty">
-            <div className="title">Building your baselines</div>
-            <div className="sub">
-              Each metric needs {MIN_BASELINE_DAYS} days of Whoop data in the window. Keep wearing your strap — they
-              fill in automatically.
-            </div>
-          </div>
-        )}
-      </div>
-      <ul className={styles.grid}>
+    <Page testId="baselines-hero">
+      <Intro
+        lens={
+          <Lens
+            label="Baseline window"
+            selected={String(windowDays)}
+            options={BASELINE_WINDOWS.map((w) => ({ value: String(w), label: `${w} days`, href: `/baselines?window=${w}` }))}
+          />
+        }
+      >
+        What is normal for you over the last {windowDays} days ({shortDate(start)}–{shortDate(today)})
+      </Intro>
+      <Note>
+        Baseline = median of your daily values in the window. Normal range = the {Math.round(BAND_LOW_PCT * 100)}th–
+        {Math.round(BAND_HIGH_PCT * 100)}th percentile (the middle half of your days). A metric needs{" "}
+        {MIN_BASELINE_DAYS}{" "}
+        days of data before it gets a baseline. The trend compares today&apos;s baseline with the
+        one from {TREND_LOOKBACK_DAYS} days ago. Day strain uses yesterday, because today is still in progress.
+      </Note>
+      {!result.anyReady && (
+        <Empty title="Building your baselines" testId="baselines-empty">
+          Each metric needs {MIN_BASELINE_DAYS} days of Whoop data in the window. Keep wearing your strap, they fill in
+          automatically.
+        </Empty>
+      )}
+      <ul className={styles.list}>
         {result.metrics.map((m) => (
-          <MetricCard key={m.key} m={m} result={result} />
+          <MetricBlock key={m.key} m={m} result={result} />
         ))}
       </ul>
-    </>
+    </Page>
   );
 }

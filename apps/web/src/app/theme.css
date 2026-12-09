@@ -196,47 +196,12 @@ small, .caption {
 }
 
 /* Eyebrow / label — the all-caps section tag */
-.eyebrow {
-  font-family: var(--font-sans);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: var(--tracking-caps);
-  color: var(--fg-2);
-}
 
 /* Metric readout — for KPI numbers */
-.metric-value {
-  font-family: var(--font-numeric);
-  font-size: var(--fs-metric);
-  font-weight: 500;
-  line-height: var(--lh-tight);
-  letter-spacing: var(--tracking-tight);
-  color: var(--fg-0);
-  font-variant-numeric: tabular-nums;
-}
-
-.metric-label {
-  font-family: var(--font-sans);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: var(--tracking-caps);
-  color: var(--fg-2);
-}
-
-.metric-delta {
-  font-family: var(--font-numeric);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.metric-delta.up { color: var(--success); }
-.metric-delta.down { color: var(--danger); }
-.metric-delta.flat { color: var(--fg-2); }
 
 /* Monospace data + code */
-code, .mono, .num {
+code,
+.num {
   font-family: var(--font-mono);
   font-size: 0.92em;
   font-variant-numeric: tabular-nums;

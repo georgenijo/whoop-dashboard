@@ -1,6 +1,5 @@
 "use client";
 
-import { Menu } from "lucide-react";
 import { useState } from "react";
 import BadApiKeyBanner from "@/components/coach/BadApiKeyBanner";
 import ChatInput from "@/components/coach/ChatInput";
@@ -82,6 +81,8 @@ export default function CoachWorkspace({
   const threadTitle = activeThread?.title?.trim() || "New chat";
   const threadMeta = activeThread ? formatCount(activeThread.message_count) : "";
 
+  const startersVisible = input.trim() === "" && pendingImages.length === 0;
+
   return (
     <div className="coach-page">
       <div className="coach-shell">
@@ -98,20 +99,16 @@ export default function CoachWorkspace({
         <section className="coach-chat">
           <div className={`coach-topbar${loading ? " is-live" : ""}`}>
             <div className="coach-title-block">
-              <div className="coach-kicker">Conversation</div>
               <h1>{threadTitle}</h1>
-              <div className="coach-subtitle">{threadMeta}</div>
+              {threadMeta ? <span className="coach-subtitle">{threadMeta}</span> : null}
             </div>
-            <div className="coach-topbar-actions">
-              <button
-                type="button"
-                className="coach-mobile-threads"
-                onClick={() => setMobileOpen(true)}
-              >
-                <Menu size={16} strokeWidth={1.8} aria-hidden />
-                Threads
-              </button>
-            </div>
+            <button
+              type="button"
+              className="coach-mobile-threads"
+              onClick={() => setMobileOpen(true)}
+            >
+              Threads
+            </button>
           </div>
           {badApiKey ? <BadApiKeyBanner onDismiss={dismissBadApiKey} /> : null}
           <div
@@ -119,29 +116,29 @@ export default function CoachWorkspace({
             ref={messagesRef}
             onScroll={onMessagesScroll}
           >
-            {messages.length === 0 && threadLoad !== "idle" ? (
+            {messages.length === 0 && threadLoad === "loading" ? (
+              // History is on its way: the canvas and the composer, nothing
+              // shaped like text and nothing that pulses.
+              <div className="coach-empty" role="status" aria-label="Loading conversation" />
+            ) : messages.length === 0 && threadLoad !== "idle" ? (
               <div className="coach-empty" role="status">
-                <div className="coach-empty-copy">
-                  {threadLoad === "loading"
-                    ? "Loading conversation…"
-                    : "Couldn't load this conversation. Pick it again to retry."}
-                </div>
+                <p className="coach-empty-copy">
+                  Couldn’t load this conversation. Pick it again to retry.
+                </p>
               </div>
             ) : messages.length === 0 ? (
               <div className="coach-empty">
-                <div className="coach-empty-orb" aria-hidden="true">
-                  <span />
-                </div>
-                <div className="coach-empty-mark">Coach</div>
-                <div className="coach-empty-title">Ask anything about your health data</div>
-                <div className="coach-empty-copy">
-                  Keep one thread per topic. The sidebar stays with you across devices.
-                </div>
-                <SuggestionChips
-                  context={suggestionContext}
-                  disabled={modelSaving}
-                  onSelect={(text) => void send(text)}
-                />
+                <h2 className="coach-empty-title">Ask Coach</h2>
+                <p className="coach-empty-copy">
+                  Reads your recovery, sleep, workouts and trends before answering.
+                </p>
+                {startersVisible ? (
+                  <SuggestionChips
+                    context={suggestionContext}
+                    disabled={modelSaving}
+                    onSelect={(text) => void send(text)}
+                  />
+                ) : null}
               </div>
             ) : (
               <MessageList

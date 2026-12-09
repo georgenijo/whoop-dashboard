@@ -1122,3 +1122,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/ios/Sources/CoachModelStore.swift`, `apps/ios/Sources/CoachModelSelection.swift`, `apps/ios/Tests/CoachModelStoreTests.swift`, `apps/web/src/lib/coach/expected-model.ts`, `apps/web/src/app/api/chat/route.ts`
+
+---
+
+## 2026-12-09: Coach, Plans, Settings and the utility pages on the Coach design system (web)
+
+**Decision:** Web `/coach`, `/plans`, `/settings` and the utility pages (`/alerts /baselines /compare /data-health /day /environment /report /share/today /logs /perf /recovery/drivers /sleep/regularity /welcome /signin`) use the Coach tokens and the PR 1 primitives (`MarginRow`, `Landform`, `Lens`, `InkCapsule`, `WeekHeading`): no cards, bordered boxes, chips or pills, uppercase tracked labels, gradients or accent colors; a state is said in words, and color is only the recovery landform fill (and run blue for workouts). The Coach work disclosure, tool calls and charts are rewritten on the same terms (`CoachChartCard` replaces the Recharts inline and rich charts and draws a `Landform`). Plans reads like the iOS screen (a guidance sentence from `lib/plans/guidance.ts`, saved plans as rows, a plan's days and exercises side by side). Utility pages share a small kit, `components/page-kit` (`Page`, `Section`, `Intro` + `Lens`, `Note`, `Empty`, `TrendLandform`), so they do not restyle the global `.card` classes that the Activity, Workouts and Stats pages still use. Their `--figure-column` is 128 px (a figure there can be "363 min/wk"). Dead Aurora and Quiet Instrument rules were removed from `globals.css`, `quiet-instrument.css` and `theme.css` (grep-verified; `.kpi` and `.card` rules, and anything the Activity/Workouts/Stats pages use, stay).
+
+**Rationale:** The iOS app had already moved; the web was the last place the old look lived. Restyling pages one by one with local overrides would have left two systems in the stylesheet, so the pages move together and the shared kit keeps their markup uniform. Dropping the old classes only where nothing references them lets the pages still on `.card` ship in PR 2 without a visual break. Two things to know: a container cannot be styled by its own `@container` query (Today and Plans use `.root > *` for the container-dependent variables), and Settings, Logs and Perf keep their data and testids, with only markup and style assertions updated in their tests. Production has no workout plans yet, so the Plans screens were checked against two synthetic plans in a local database copy only.
+
+**Status:** active
+
+**References:** `apps/web/src/components/page-kit/`, `apps/web/src/components/plans/`, `apps/web/src/styles/coach.css`, `apps/web/src/app/(dashboard)/settings/settings.module.css`

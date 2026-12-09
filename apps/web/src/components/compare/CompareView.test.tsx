@@ -26,7 +26,7 @@ describe("CompareView", () => {
     expect((form.querySelector('input[name="a_from"]') as HTMLInputElement).value).toBe("2026-11-01");
     expect((form.querySelector('input[name="b_to"]') as HTMLInputElement).value).toBe("2026-10-31");
     const active = screen.getByRole("link", { name: "This month vs last month" });
-    expect(active.getAttribute("aria-current")).toBe("page");
+    expect(active.getAttribute("aria-current")).toBe("true");
     expect(active.getAttribute("href")).toBe("/compare?preset=month");
     expect(screen.getByLabelText("Notes").textContent).toMatch(/27 vs 31 days/);
   });

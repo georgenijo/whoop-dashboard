@@ -27,6 +27,8 @@ export type MarginRowProps = {
   trailing?: string;
   /** A navigation row in a Settings-style list shows a trailing chevron. */
   chevron?: boolean;
+  /** The row is the current one in a list (the open thread): `aria-current`. */
+  current?: boolean;
   /** Makes the row a link. */
   href?: string;
   /** Makes the row a button. */
@@ -66,6 +68,7 @@ export default function MarginRow({
   labelSuffix,
   trailing,
   chevron = false,
+  current = false,
   href,
   onClick,
   className,
@@ -103,17 +106,21 @@ export default function MarginRow({
 
   if (href) {
     return (
-      <Link href={href} className={rootClass}>
+      <Link href={href} className={rootClass} aria-current={current ? "true" : undefined}>
         {body}
       </Link>
     );
   }
   if (onClick) {
     return (
-      <button type="button" className={rootClass} onClick={onClick}>
+      <button type="button" className={rootClass} onClick={onClick} aria-current={current ? "true" : undefined}>
         {body}
       </button>
     );
   }
-  return <div className={rootClass}>{body}</div>;
+  return (
+    <div className={rootClass} aria-current={current ? "true" : undefined}>
+      {body}
+    </div>
+  );
 }
