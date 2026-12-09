@@ -19,7 +19,8 @@ enum ActivityFixtures {
     /// the week before has a doubled run day. This week has nothing yet.
     static func payload(currentEmpty: Bool = true) -> ActivityPayload {
         let current = ActivityPayload.Week(start: "2026-12-07", end: "2026-12-13", isCurrent: true, sessions: [],
-                                           totals: .init(sessions: 0, durationSec: 0, runDistanceM: 0))
+                                           totals: .init(sessions: 0, durationSec: 0, runDistanceM: 0),
+                                           steps: [.init(date: "2026-12-07", steps: 4210, distanceM: 3100)])
         let last = ActivityPayload.Week(
             start: "2026-11-30", end: "2026-12-06", sessions: [
                 session("run-a", "2026-12-06", "running", seconds: 4260, meters: 8369, strain: 16.4),
@@ -28,7 +29,11 @@ enum ActivityFixtures {
                 session("walk-a", "2026-12-01", "walking", seconds: 2280, strain: 4.6),
                 session("run-long", "2026-11-30", "running", seconds: 4900, meters: 10940, strain: 15.0),
             ],
-            totals: .init(sessions: 5, durationSec: 18820, runDistanceM: 26389), recoveryAvg: 64.2, sleepAvgHours: 6.9)
+            totals: .init(sessions: 5, durationSec: 18820, runDistanceM: 26389), recoveryAvg: 64.2, sleepAvgHours: 6.9,
+            steps: zip(["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"],
+                       [16020, 9100, 7450, 14800, 6230, 11240, 15560]).map {
+                .init(date: $0, steps: $1, distanceM: Double($1) * 0.78)
+            })
         let before = ActivityPayload.Week(
             start: "2026-11-23", end: "2026-11-29", sessions: [
                 session("run-c", "2026-11-28", "running", seconds: 2400, meters: 5000, strain: 11.0),
@@ -36,13 +41,16 @@ enum ActivityFixtures {
                 session("walk-b", "2026-11-26", "walking", seconds: 1800, strain: 3.0),
                 session("run-e", "2026-11-24", "running", seconds: 3600, meters: 8000, strain: 13.0),
             ],
-            totals: .init(sessions: 4, durationSec: 8400, runDistanceM: 14000), recoveryAvg: 58.0, sleepAvgHours: 6.4)
+            totals: .init(sessions: 4, durationSec: 8400, runDistanceM: 14000), recoveryAvg: 58.0, sleepAvgHours: 6.4,
+            steps: [.init(date: "2026-11-26", steps: 8000), .init(date: "2026-11-28", steps: 12000)])
         let starts = ["2026-09-21", "2026-09-28", "2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26", "2026-11-02",
                       "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30", "2026-12-07"]
         let meters: [Double] = [0, 0, 0, 0, 3200, 5100, 6400, 9800, 11200, 14000, 26389, 0]
+        let avgSteps: [Double?] = [nil, 7400, 8100, 6900, 9050, 8800, 7700, 9900, 10400, 10000, 11486, 4210]
         return ActivityPayload(
             today: today, weeks: [current, last, before],
             runDistanceByWeek: zip(starts, meters).map { .init(start: $0, distanceM: $1) },
+            stepsByWeek: zip(starts, avgSteps).map { .init(start: $0, avgSteps: $1) },
             records: .init(longestRun: .init(workoutId: "run-long", date: "2026-11-30", distanceM: 10940, previousBestM: 8000),
                            biggestRunWeek: .init(start: "2026-11-30", distanceM: 26389, previousBestM: 14000)),
             year: .init(year: 2026, sessions: 140, durationSec: 400_000, runDistanceM: 210_000,

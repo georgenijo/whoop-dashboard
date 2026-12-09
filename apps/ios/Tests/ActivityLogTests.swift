@@ -7,7 +7,7 @@ final class ActivityLogTests: XCTestCase {
 
     private func build(lens: ActivityLens = .all, payload: ActivityPayload = ActivityFixtures.payload()) -> ActivityLogModel {
         ActivityLogBuilder.build(weeks: payload.weeks, runDistanceByWeek: payload.runDistanceByWeek,
-                                 records: payload.records, year: payload.year, today: payload.today, lens: lens,
+                                 stepsByWeek: payload.stepsByWeek, records: payload.records, year: payload.year, today: payload.today, lens: lens,
                                  context: context)
     }
 
@@ -237,8 +237,8 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(heading.summary, "4 sessions · 8.7 mi · recovery 58%")
         let runs = try XCTUnwrap(build(lens: .runs).history.first).heading
         XCTAssertEqual(runs.summary, "3 runs · 8.7 mi")
-        let walks = try XCTUnwrap(build(lens: .walks).history.first).heading
-        XCTAssertEqual(walks.summary, "1 walk · 30m")
+        let other = try XCTUnwrap(build(lens: .other).history.first).heading
+        XCTAssertEqual(other.summary, "1 session · 30m", "Recorded walks sit under Other")
     }
 
     func testAWeekWithoutRunningHasNoDistanceClause() {
@@ -252,10 +252,89 @@ final class ActivityLogTests: XCTestCase {
     }
 
     func testFilteredLensSkipsWeeksWithNoMatch() {
-        // The week before has no "other" sessions at all, and neither does last week except soccer.
+        // Other is everything but running: last week's soccer and walk, and the week before's walk.
         let model = build(lens: .other)
-        XCTAssertEqual(model.history.count, 0)
-        XCTAssertEqual(model.heroRows.map(\.label), ["Soccer"])
+        XCTAssertEqual(model.heroRows.map(\.label), ["Soccer", "Walk"])
+        XCTAssertEqual(model.history.map(\.id), ["2026-11-23"])
+        let runsOnly = ActivityFixtures.payload()
+        let noOther = ActivityPayload(
+            today: runsOnly.today,
+            weeks: runsOnly.weeks.map { w in
+                .init(start: w.start, end: w.end, isCurrent: w.isCurrent,
+                      sessions: w.sessions.filter { ActivitySport($0.sport) == .run }, totals: w.totals)
+            },
+            runDistanceByWeek: runsOnly.runDistanceByWeek, records: runsOnly.records, year: runsOnly.year,
+            nextBefore: nil)
+        XCTAssertEqual(build(lens: .other, payload: noOther).history.count, 0)
+    }
+
+    // MARK: Steps lens
+
+    func testStepsLensIsDailyWalkingNotSessions() throws {
+        let model = build(lens: .steps)
+        XCTAssertEqual(ActivityLens.allCases.map(\.title), ["All sessions", "Runs", "Steps", "Other"])
+        // This week has today's count, so it is the hero.
+        XCTAssertEqual(model.hero.figure, "4,210")
+        XCTAssertEqual(model.hero.unit, "steps")
+        XCTAssertEqual(model.hero.lead, "This week · daily avg")
+        XCTAssertEqual(model.hero.quiet, "4,210 steps · 1.9 mi")
+        XCTAssertFalse(model.heroIsPastWeek)
+        XCTAssertEqual(model.heroRows.map(\.label), ["4,210 steps"])
+        XCTAssertEqual(model.heroRows.first?.note, "1.9 mi")
+        XCTAssertNil(model.heroRows.first?.openId, "A day of steps opens nothing")
+
+        let last = try XCTUnwrap(model.history.first)
+        XCTAssertEqual(last.heading.title, "November 30 to December 6")
+        XCTAssertEqual(last.heading.summary, "avg 11,486 a day · 39.0 mi")
+        XCTAssertEqual(last.heading.opens, .steps)
+        XCTAssertEqual(last.rows.map(\.dayNumber), ["6", "5", "4", "3", "2", "1", "30"], "Newest day first")
+        XCTAssertEqual(last.rows.map(\.hard), [true, true, false, true, false, false, true], "10,000+ days are bold")
+        XCTAssertEqual(model.history.count, 2)
+        XCTAssertNil(model.history[1].rows.first?.note, "No distance, no note")
+    }
+
+    func testStepsLandformIsTheWeeklyDailyAverage() throws {
+        let landform = try XCTUnwrap(build(lens: .steps).landform)
+        XCTAssertEqual(landform.days, 12)
+        XCTAssertEqual(landform.samples.count, 11, "The week with no data is a gap")
+        XCTAssertEqual(landform.samples.last?.value, 4210)
+        XCTAssertTrue(landform.partialLast)
+        XCTAssertEqual(landform.endLabel, "This week")
+        XCTAssertEqual(landform.readings.readings.last?.valueText, "4,210 a day")
+        XCTAssertEqual(landform.averageLabel?.hasPrefix("12-week avg "), true)
+    }
+
+    func testStepsLensWithoutHealthDataSaysWhereStepsComeFrom() {
+        let p = ActivityFixtures.payload()
+        let bare = ActivityPayload(
+            today: p.today,
+            weeks: p.weeks.map { .init(start: $0.start, end: $0.end, isCurrent: $0.isCurrent, sessions: $0.sessions, totals: $0.totals) },
+            runDistanceByWeek: p.runDistanceByWeek, records: p.records, year: p.year, nextBefore: nil)
+        let model = build(lens: .steps, payload: bare)
+        XCTAssertEqual(model.heroRows.map(\.label), ["No step data yet. Connect Apple Health in Settings."])
+        XCTAssertNil(model.landform)
+        XCTAssertTrue(model.history.isEmpty)
+    }
+
+    func testPayloadDecodesStepsAndToleratesTheirAbsence() throws {
+        let json = """
+        {"today":"2026-12-07","weeks":[{"start":"2026-12-07","end":"2026-12-13","is_current":true,"sessions":[],
+         "totals":{"sessions":0,"duration_sec":0,"run_distance_m":0},"recovery_avg":null,"sleep_avg_hours":null,
+         "steps":[{"date":"2026-12-07","steps":4210,"distance_m":3100},{"date":"2026-12-08","steps":10,"distance_m":null}]}],
+         "run_distance_by_week":[],"steps_by_week":[{"start":"2026-12-07","avg_steps":2110},{"start":"2026-11-30","avg_steps":null}],
+         "records":{"longest_run":null,"biggest_run_week":null},
+         "year":{"year":2026,"sessions":0,"duration_sec":0,"run_distance_m":0,"sports":[],"previous_year_sessions":0},
+         "next_before":null}
+        """
+        let payload = try JSONDecoder().decode(ActivityPayload.self, from: Data(json.utf8))
+        XCTAssertEqual(payload.weeks[0].steps, [.init(date: "2026-12-07", steps: 4210, distanceM: 3100),
+                                                .init(date: "2026-12-08", steps: 10, distanceM: nil)])
+        XCTAssertEqual(payload.stepsByWeek.map(\.avgSteps), [2110, nil])
+
+        // A server that predates steps.
+        let old = json.replacingOccurrences(of: #","steps_by_week":[{"start":"2026-12-07","avg_steps":2110},{"start":"2026-11-30","avg_steps":null}]"#, with: "")
+        let legacy = try JSONDecoder().decode(ActivityPayload.self, from: Data(old.utf8))
+        XCTAssertTrue(legacy.stepsByWeek.isEmpty)
     }
 
     // MARK: Landform

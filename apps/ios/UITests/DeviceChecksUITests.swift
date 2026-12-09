@@ -155,7 +155,7 @@ final class DeviceChecksUITests: XCTestCase {
 
     // MARK: 1. Folded Activity lenses
 
-    private let lenses = ["All sessions", "Runs", "Walks", "Other"]
+    private let lenses = ["All sessions", "Runs", "Steps", "Other"]
 
     private func lens(_ name: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex

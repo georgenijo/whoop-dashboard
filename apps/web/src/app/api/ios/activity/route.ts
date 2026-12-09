@@ -1,5 +1,6 @@
 import { requireAuth } from "@/lib/auth";
 import {
+  getDailyMovementRange,
   getRecoveryRange,
   getSleepRange,
   getUserSettings,
@@ -12,6 +13,7 @@ import { isGarminEnabled } from "@/lib/garmin-flag";
 import {
   DEFAULT_WEEKS,
   MAX_WEEKS,
+  RUN_SERIES_WEEKS,
   buildActivity,
   dateInTz,
   newestWeekStart,
@@ -93,6 +95,10 @@ export async function GET(req: Request) {
       hours: asleepHours(s),
     }));
 
+    // Steps for the page and the 12-week series behind it.
+    const stepsStart = shiftDate(newest, -7 * (RUN_SERIES_WEEKS - 1));
+    const steps = getDailyMovementRange(user.id, stepsStart < pageStart ? stepsStart : pageStart, pageEnd);
+
     const body: ActivityResponse = buildActivity({
       now,
       tz,
@@ -104,6 +110,7 @@ export async function GET(req: Request) {
       healthKitOnlyIds,
       recovery,
       sleep,
+      steps,
     });
     return Response.json(body);
   } catch (err) {
