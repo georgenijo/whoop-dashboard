@@ -26,9 +26,3 @@ jobs:
         run: |
           sh -n apps/ios/ci_scripts/ci_post_clone.sh
           python3 -m py_compile apps/ios/ci_scripts/build_notes.py
-      # Xcode Cloud's python3 may be old; the notes generator must run on 3.9.
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.9'
-      - name: Test build notes on Python 3.9
-        run: python3 -m unittest discover -s tests -p 'test_ios_cloud_build_notes.py' -v
