@@ -226,7 +226,8 @@ export async function runCursorAcpTurn(
   const prefetchPlan = planRecentPrefetch(turn.modelText, coachTodayForUser(userId));
   const selectedPrefetchTool = prefetchPlan?.toolName ?? null;
   const prefetchCallId = `prefetch:${selectedPrefetchTool ?? "none"}:${turnStartedAt}`;
-  const prefetchInput = { intent: "recent_context" };
+  // The dates make the work-log entry and chat_logs say what was read.
+  const prefetchInput = { intent: "recent_context", ...prefetchPlan?.dateRange };
   if (selectedPrefetchTool) {
     options.onToolUseStart?.({
       id: prefetchCallId,

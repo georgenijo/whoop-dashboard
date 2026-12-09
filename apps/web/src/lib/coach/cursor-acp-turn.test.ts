@@ -239,6 +239,22 @@ describe("runCursorAcpTurn", () => {
     });
   });
 
+  it("names the read-ahead's dates in its work-log entry", async () => {
+    const detailState: DetailState = { iterations: 0 };
+    const onToolUseStart = vi.fn();
+    const toolDetails: Array<{ id: string; input: unknown }> = [];
+
+    await runCursorAcpTurn(baseArgs(detailState, { toolDetails: toolDetails as never[], options: { onToolUseStart } }));
+
+    const dates = { start_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), end_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) };
+    expect(onToolUseStart).toHaveBeenCalledWith({
+      id: expect.stringMatching(/^prefetch:query_recovery:/),
+      name: "query_recovery",
+      input: { intent: "recent_context", ...dates },
+    });
+    expect(toolDetails[0]).toMatchObject({ input: { intent: "recent_context", ...dates } });
+  });
+
   it("records every ACP phase timing on a successful turn", async () => {
     const detailState: DetailState = { iterations: 0 };
 
