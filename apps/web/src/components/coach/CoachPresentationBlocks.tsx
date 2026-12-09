@@ -12,15 +12,34 @@ import MarginRow from "@/components/coach-ds/MarginRow";
 import CoachChartCard from "./CoachChartCard";
 import { formatBlockNumber as number } from "./CoachChartParts";
 
+type Metric = MetricStripBlock["metrics"][number];
+
+/** The one comparison item that is unambiguously this metric (same label, unit and current value). */
+function comparisonMatch(metric: Metric, comparison?: ComparisonBlock): ComparisonBlock["items"][number] | undefined {
+  if (metric.value === null || !comparison) return undefined;
+  const matches = comparison.items.filter((item) =>
+    item.label === metric.label && item.unit === metric.unit && item.current === metric.value,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/**
+ * Whether the label already says the unit: "Green days" with unit "days".
+ * Showing it after the figure too reads "8 of 31 days Green days".
+ */
+export function labelCarriesUnit(label: string, unit: string): boolean {
+  const u = unit.trim().toLowerCase();
+  if (!u || !/^[a-z]/.test(u)) return false;
+  const words = label.toLowerCase().replace(/\([^)]*\)/g, " ").trim().split(/\s+/);
+  return words.at(-1) === u;
+}
+
 /** Key metrics as margin rows: the value in the margin, the label and what it is against beside it. */
 function MetricRows({ metrics, comparison }: { metrics: MetricStripBlock["metrics"]; comparison?: ComparisonBlock }) {
   return (
     <div className="coach-rich-metrics">
       {metrics.map((metric) => {
-        const matches = metric.value === null ? [] : comparison?.items.filter((item) =>
-          item.label === metric.label && item.unit === metric.unit && item.current === metric.value,
-        ) ?? [];
-        const match = matches.length === 1 ? matches[0] : undefined;
+        const match = comparisonMatch(metric, comparison);
         const baseline = match?.baseline != null ? match : undefined;
         const direction = baseline
           ? comparisonChange(baseline)
@@ -29,7 +48,11 @@ function MetricRows({ metrics, comparison }: { metrics: MetricStripBlock["metric
             : metric.direction === "up" ? "↑ Higher" : "↓ Lower";
         const baselineText = baseline && baseline.baseline !== null ? `Baseline ${number(baseline.baseline, baseline.unit)}` : null;
         const note = [direction, baselineText].filter(Boolean).join(", ") || (metric.value === null ? "Not available" : null);
-        const showsUnit = metric.value !== null && metric.unit && !metric.display_value.toLowerCase().includes(metric.unit.toLowerCase());
+        const showsUnit =
+          metric.value !== null &&
+          metric.unit &&
+          !metric.display_value.toLowerCase().includes(metric.unit.toLowerCase()) &&
+          !labelCarriesUnit(metric.label, metric.unit);
         return (
           <MarginRow
             key={metric.label}
@@ -134,9 +157,16 @@ function CoachPresentationBlocks({ blocks }: { blocks: CoachPresentationBlock[] 
   if (blocks.length === 0) return null;
   const comparisons = blocks.filter((block) => block.type === "comparison");
   const comparison = comparisons.length === 1 ? comparisons[0] : undefined;
+  // A comparison whose every item already sits beside its key metric (value,
+  // change and baseline) would only repeat those rows in a table: drop it.
+  const metrics = blocks.flatMap((block) => (block.type === "metric_strip" ? block.metrics : []));
+  const comparisonShownInline =
+    comparison !== undefined &&
+    comparison.items.every((item) => metrics.some((metric) => comparisonMatch(metric, comparison) === item));
+  const shown = comparisonShownInline ? blocks.filter((block) => block !== comparison) : blocks;
   return (
     <div className="coach-rich-blocks">
-      {blocks.map((block, index) => (
+      {shown.map((block, index) => (
         <div className="coach-rich-enter" key={`${block.type}:${index}`}>
           <RichBlock block={block} comparison={comparison} />
         </div>

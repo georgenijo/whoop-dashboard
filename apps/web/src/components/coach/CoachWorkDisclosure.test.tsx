@@ -47,7 +47,7 @@ function log(
 describe("CoachWorkDisclosure", () => {
   it("starts running turns open and historical completed turns collapsed", async () => {
     const running = render(
-      <CoachWorkDisclosure workLog={log("running")} startedAt={Date.now()} />,
+      <CoachWorkDisclosure workLog={log("running")}/>,
     );
     await waitFor(() =>
       expect(running.container.querySelector("details")?.open).toBe(true),
@@ -60,13 +60,13 @@ describe("CoachWorkDisclosure", () => {
 
   it("collapses once on completion and respects a manual live collapse", async () => {
     const { container, rerender } = render(
-      <CoachWorkDisclosure workLog={log("running")} startedAt={Date.now()} />,
+      <CoachWorkDisclosure workLog={log("running")}/>,
     );
     const details = container.querySelector("details")!;
     await waitFor(() => expect(details.open).toBe(true));
     details.open = false;
     rerender(
-      <CoachWorkDisclosure workLog={log("running")} startedAt={Date.now()} />,
+      <CoachWorkDisclosure workLog={log("running")}/>,
     );
     expect(details.open).toBe(false);
 
@@ -120,18 +120,33 @@ describe("CoachWorkDisclosure", () => {
     expect(container.querySelector(".coach-tool-call.running")).not.toBeNull();
   });
 
-  it("shows the clock while a turn has read nothing, without a dangling phase marker", () => {
+  it("names the step instead of ticking a clock while a turn has read nothing", () => {
     const { container } = render(
-      <CoachWorkDisclosure
-        workLog={{ ...log("running"), notes: [] }}
-        startedAt={Date.now()}
-      />,
+      <CoachWorkDisclosure workLog={{ ...log("running"), notes: [] }} />,
     );
 
-    expect(screen.getByText(/^Working for/)).toBeInTheDocument();
-    expect(screen.getByText("Thinking…")).toHaveClass("coach-work-summary-phase");
-    expect(screen.getByText("Thinking…").closest("summary")).not.toBeNull();
+    expect(screen.getByText("Thinking…", { selector: ".coach-work-summary-label" })).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/Working for/);
+    // Said once, in the summary: no second "Thinking…" in the body.
+    expect(screen.getAllByText("Thinking…")).toHaveLength(1);
     expect(container.querySelector(".coach-work-step.current")).toBeNull();
+  });
+
+  it("says the results are being analyzed once tools finish, still without a clock", () => {
+    render(<CoachWorkDisclosure workLog={log("running", [tool("one")])} />);
+    expect(screen.getByText("Analyzing results…", { selector: ".coach-work-summary-label" })).toBeInTheDocument();
+    expect(screen.getAllByText("Analyzing results…")).toHaveLength(1);
+  });
+
+  it("keeps a finished turn's time inside the disclosure", () => {
+    const { container } = render(<CoachWorkDisclosure workLog={log("complete", [tool("one")])} />);
+    expect(container.querySelector("summary")).not.toHaveTextContent("Worked for");
+    expect(container.querySelector(".coach-work-timing")).toHaveTextContent("Worked for 8.4s");
+  });
+
+  it("says how long a turn that read nothing worked", () => {
+    const { container } = render(<CoachWorkDisclosure workLog={log("complete")} />);
+    expect(container.querySelector("summary")).toHaveTextContent("Worked for 8.4s");
   });
 
   it("reports no tools for a direct reply", () => {

@@ -88,6 +88,8 @@ export type ComposerMessage = {
   clientId: string;
   role: "user" | "assistant";
   content: string;
+  /** When the message was written (ISO); a sent question uses the send time. */
+  createdAt?: string;
   streaming?: boolean;
   status?: ChatMessageStatus;
   workLog?: CoachWorkLog | null;
@@ -389,6 +391,7 @@ function toComposerMessages(messages: ChatMessage[]): ComposerMessage[] {
       clientId: `m:${message.id}`,
       role: message.role,
       content: message.content,
+      createdAt: message.created_at,
       status: message.status,
       workLog: message.work_log ?? null,
       ...(presentationBlocks.length > 0 ? { presentationBlocks } : {}),
@@ -785,6 +788,7 @@ async function sendChatMessage(params: SendParams) {
     clientId: nextLocalId(),
     role: "user",
     content: params.text,
+    createdAt: new Date().toISOString(),
     attachments: optimisticAttachments(draftImages),
   };
   const nextMessages = [
