@@ -14,15 +14,18 @@ struct CoachStreamText: Equatable {
 
     /// Adds a `text_delta`. The server starts a new paragraph ("\n\n…") when a
     /// segment follows a finished sentence, including the first answer delta
-    /// after a tool, so leading whitespace is dropped until the answer has
-    /// visible text.
+    /// after a tool, so line breaks before the answer's first character are
+    /// dropped. Spaces and tabs are kept: they can be an indented code block.
     mutating func append(_ delta: String) {
         if text.isEmpty {
-            text = String(delta.drop(while: { $0.isWhitespace || $0.isNewline }))
+            text = String(delta.drop(while: { $0.isNewline }))
         } else {
             text += delta
         }
     }
+
+    /// The answer has something to draw (not just indentation so far).
+    var hasVisibleText: Bool { text.contains { !$0.isWhitespace } }
 
     /// A tool started: whatever was said so far was narration.
     mutating func toolStarted() {

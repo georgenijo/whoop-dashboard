@@ -4,28 +4,41 @@ import SwiftUI
 /// What Coach read, as one `ink2` sentence that opens to one line per tool
 /// call ("30 days  Recovery  0.4s"). Nothing about it is boxed or ruled.
 struct CoachWorkLogView: View {
-    let workLog: CoachWorkLog
+    let workLog: CoachWorkLog?
+    /// The message itself is stored as stopped (`status: aborted`). A turn
+    /// stopped mid-answer is stored with no work log, so the label cannot
+    /// come from the work log alone.
+    var stopped = false
 
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var calls: [CoachReadSummary.Call] { workLog.tools.map(CoachReadSummary.Call.init) }
+    private var calls: [CoachReadSummary.Call] { (workLog?.tools ?? []).map(CoachReadSummary.Call.init) }
 
-    private var sentence: String? { Self.sentence(for: workLog) }
+    private var sentence: String? { Self.sentence(for: workLog, stopped: stopped) }
+
+    /// Something to open: tool lines, notes or errors.
+    private var hasDetail: Bool {
+        guard let workLog else { return false }
+        return !workLog.tools.isEmpty || !workLog.notes.isEmpty
+    }
 
     /// What the sentence says, or nil when the turn read nothing and stopped normally.
-    static func sentence(for workLog: CoachWorkLog?) -> String? {
-        guard let workLog else { return nil }
-        var text = CoachReadSummary.sentence(workLog.tools.map(CoachReadSummary.Call.init))
-        switch workLog.status {
-        case .error, .aborted: text = [text, "Stopped early."].compactMap { $0 }.joined(separator: " ")
-        case .running, .complete: break
-        }
+    static func sentence(for workLog: CoachWorkLog?, stopped: Bool = false) -> String? {
+        var text = workLog.flatMap { CoachReadSummary.sentence($0.tools.map(CoachReadSummary.Call.init)) }
+        let endedEarly = stopped || workLog?.status == .error || workLog?.status == .aborted
+        if endedEarly { text = [text, "Stopped early."].compactMap { $0 }.joined(separator: " ") }
         return text
     }
 
     var body: some View {
-        if let sentence {
+        if let sentence, !hasDetail {
+            Text(sentence)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("coach-read-sentence")
+        } else if let sentence, let workLog {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }

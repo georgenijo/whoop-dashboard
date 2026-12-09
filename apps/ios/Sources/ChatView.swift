@@ -59,6 +59,13 @@ struct ChatView: View {
     @State private var stoppableTurn: UUID?
     /// The turn the person stopped. A cancelled stream for it is a stop, not a drop.
     @State private var stoppedTurn: UUID?
+    /// Bumped when a turn starts. A stopped turn's history re-read applies
+    /// only while this still has the value it started with, so it can never
+    /// replace a newer turn with an older snapshot.
+    @State private var turnGeneration = 0
+    /// A turn stopped before its thread id arrived is being looked for in
+    /// the thread list; new messages queue until that settles.
+    @State private var findingStoppedThread = false
     @State private var recoveryStatus: RecoveryStatus?
     @State private var showAbandonRecoveryConfirmation = false
     @State private var photoPickerItems: [PhotosPickerItem] = []
@@ -837,7 +844,7 @@ struct ChatView: View {
     }
 
     private var isBusy: Bool {
-        queue.shouldQueueNewMessage(isSending: isSending, isRecovering: recoveryStatus != nil)
+        queue.shouldQueueNewMessage(isSending: isSending, isRecovering: recoveryStatus != nil || findingStoppedThread)
     }
 
     /// A turn that dropped while the app was backgrounded stays marked until it
@@ -928,7 +935,8 @@ struct ChatView: View {
 
     private var latestPersistedMessageId: Int? {
         rows.reversed().compactMap { row -> Int? in
-            if case .persisted(let message) = row { return message.id }
+            // Stopped placeholders carry a negative id; they are not server rows.
+            if case .persisted(let message) = row, message.id > 0 { return message.id }
             return nil
         }.first
     }
@@ -951,7 +959,7 @@ struct ChatView: View {
         loadError = nil
         do {
             let detail = try await ChatService(api: api).threadDetail(id: threadId)
-            rows = detail.messages.map { .persisted($0) }
+            rows = Self.historyRows(detail.messages)
             // A turn still running server-side is not persisted yet; keep the
             // user's own message visible until history catches up.
             if !isSending,
@@ -1020,6 +1028,8 @@ struct ChatView: View {
         streamText = CoachStreamText()
         activeTools = []
         stoppableTurn = optimisticId
+        turnGeneration &+= 1
+        let requestStartedAt = Date()
         defer {
             streamFlushTask?.cancel()
             streamFlushTask = nil
@@ -1064,14 +1074,7 @@ struct ChatView: View {
             for try await event in stream {
                 switch event {
                 case .threadId(let id):
-                    if threadId == nil, let conversation {
-                        NotificationCenter.default.post(
-                            name: .chatThreadCreated,
-                            object: ChatThreadCreated(conversation: conversation, threadId: id)
-                        )
-                    }
-                    threadId = id
-                    NotificationCenter.default.post(name: .chatThreadListChanged, object: id)
+                    adoptThread(id)
                     markInFlight(id)
 
                 case .textDelta(let delta):
@@ -1131,7 +1134,8 @@ struct ChatView: View {
                 await loadHistory()
             } else if wasStopped() && !sawError {
                 finishStoppedTurn(optimisticId: optimisticId, draft: sentDraft, content: trimmed, fromQueue: fromQueue,
-                                  baselineMessageId: baselineMessageId, clearInFlight: clearInFlight)
+                                  baselineMessageId: baselineMessageId, startedAt: requestStartedAt,
+                                  clearInFlight: clearInFlight)
             } else if !sawError {
                 flushStreamingText()
                 // Stream ended without `done` or an SSE `error`: a transport drop.
@@ -1163,7 +1167,8 @@ struct ChatView: View {
             clearInFlight()
         } catch where wasStopped() && !sawDone && !sawError {
             finishStoppedTurn(optimisticId: optimisticId, draft: sentDraft, content: trimmed, fromQueue: fromQueue,
-                              baselineMessageId: baselineMessageId, clearInFlight: clearInFlight)
+                              baselineMessageId: baselineMessageId, startedAt: requestStartedAt,
+                              clearInFlight: clearInFlight)
         } catch is CancellationError {
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
             rows.removeAll { if case .typing = $0 { return true }; return false }
@@ -1252,7 +1257,7 @@ struct ChatView: View {
                     detail.messages,
                     afterMessageId: baselineMessageId
                 ) {
-                    rows = detail.messages.map { .persisted($0) }
+                    rows = Self.historyRows(detail.messages)
                     chatInFlight.inFlight.removeValue(forKey: threadId)
                     recoveryStatus = nil
                     loadError = nil
@@ -1315,8 +1320,8 @@ struct ChatView: View {
         streamBuffer.pending = ""
         guard !delta.isEmpty else { return }
         streamText.append(delta)
-        // Whitespace before an answer's first words draws nothing yet.
-        guard !streamText.text.isEmpty else { return }
+        // Indentation before an answer's first words draws nothing yet.
+        guard streamText.hasVisibleText else { return }
         if var assistant = streamingAssistant {
             assistant.text = streamText.text
             streamingAssistant = assistant
@@ -1348,49 +1353,85 @@ struct ChatView: View {
         streamingAssistant = nil
     }
 
-    /// The person stopped the reply. What the server kept (the question and
-    /// any partial answer, stored as `aborted`) replaces the local rows once
-    /// history has it; if it kept nothing, the stopped turn stays as shown,
-    /// with no error banner.
+    /// The server named this conversation's thread.
+    @MainActor
+    private func adoptThread(_ id: Int) {
+        if threadId == nil, let conversation {
+            NotificationCenter.default.post(
+                name: .chatThreadCreated,
+                object: ChatThreadCreated(conversation: conversation, threadId: id)
+            )
+        }
+        threadId = id
+        NotificationCenter.default.post(name: .chatThreadListChanged, object: id)
+    }
+
+    /// The person stopped the reply. The question and whatever answer had
+    /// arrived stay on screen, marked stopped, with no error banner. History
+    /// then replaces them once it has what the server kept (the question and
+    /// any partial answer, stored as `aborted`).
     @MainActor
     private func finishStoppedTurn(optimisticId: UUID, draft: ChatDraft, content: String, fromQueue: Bool,
-                                   baselineMessageId: Int?, clearInFlight: () -> Void) {
+                                   baselineMessageId: Int?, startedAt: Date, clearInFlight: () -> Void) {
         clearInFlight()
-        guard let threadId else {
-            // Stopped before the server named a thread: nothing was created,
-            // so the message goes back to the composer (or the queue's front).
-            activeTools = []
-            rollbackOptimistic(optimisticId: optimisticId, restore: draft, fromQueue: fromQueue)
-            return
-        }
         flushStreamingText()
-        rows = Self.stoppedRows(rows, optimisticId: optimisticId, content: content, images: draft.images,
-                                partial: streamText.text, streamingId: streamingAssistant?.id)
+        let stoppedId = UUID()
+        rows = Self.stoppedRows(rows, optimisticId: optimisticId, stoppedId: stoppedId, content: content,
+                                images: draft.images, partial: streamText.text,
+                                streamingId: streamingAssistant?.id)
         streamingAssistant = nil
         activeTools = []
         // Queued messages wait for a Resume rather than sending straight after a stop.
         queue.halt()
-        NotificationCenter.default.post(name: .chatThreadListChanged, object: threadId)
-        // The send task is cancelled, so the reload runs in its own task.
+        let generation = turnGeneration
+        // The send task is cancelled, so the re-read runs in its own task.
         // Counted now so the queue cannot start before it does.
         reloadsInFlight += 1
-        Task { @MainActor in
-            defer { reloadsInFlight -= 1 }
-            await reconcileStoppedTurn(threadId: threadId, baselineMessageId: baselineMessageId)
+        if let threadId {
+            NotificationCenter.default.post(name: .chatThreadListChanged, object: threadId)
+            Task { @MainActor in
+                defer { reloadsInFlight -= 1 }
+                await reconcileStoppedTurn(threadId: threadId, baselineMessageId: baselineMessageId,
+                                           generation: generation)
+            }
+        } else {
+            // No `x-thread-id` yet, but the server creates the thread before
+            // it answers, so it may already hold the stopped question.
+            findingStoppedThread = true
+            Task { @MainActor in
+                defer {
+                    findingStoppedThread = false
+                    reloadsInFlight -= 1
+                }
+                let found = await findStoppedThread(question: content, startedAt: startedAt, generation: generation)
+                guard generation == turnGeneration, self.threadId == nil else { return }
+                if let found {
+                    adoptThread(found.thread.id)
+                    rows = Self.historyRows(found.messages)
+                    currentTitle = found.thread.title
+                } else {
+                    // Nothing was stored: the message goes back to the composer
+                    // (or the queue's front) so it can be sent again.
+                    rows.removeAll { $0.id == "o-\(optimisticId.uuidString)" || $0.id == "c-\(stoppedId.uuidString)" }
+                    placeFailedDraft(draft, fromQueue: fromQueue)
+                }
+            }
         }
     }
 
-    /// The server stores the stopped turn when it sees the request end, which
-    /// can be a moment after this side cancels; a few short reads cover that.
+    /// Re-reads after a stop until history has the question; the server
+    /// stores it when it sees the request end, a moment after this side
+    /// cancels. Applies only while no newer turn has started.
     @MainActor
-    private func reconcileStoppedTurn(threadId: Int, baselineMessageId: Int?) async {
-        for delay in [0.0, 0.5, 1.5] {
+    private func reconcileStoppedTurn(threadId: Int, baselineMessageId: Int?, generation: Int) async {
+        let owns = { generation == turnGeneration && self.threadId == threadId && !isSending }
+        for delay in Self.stopRereadDelays {
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            guard self.threadId == threadId, !isSending else { return }
+            guard owns() else { return }
             guard let detail = try? await ChatService(api: api).threadDetail(id: threadId) else { continue }
-            guard self.threadId == threadId, !isSending else { return }
+            guard owns() else { return }
             if ChatRecovery.hasUserMessage(detail.messages, afterMessageId: baselineMessageId) {
-                rows = detail.messages.map { .persisted($0) }
+                rows = Self.historyRows(detail.messages)
                 currentTitle = detail.thread.title
                 loadError = nil
                 needsHistoryRefresh = false
@@ -1399,10 +1440,75 @@ struct ChatView: View {
         }
     }
 
+    /// Looks for the thread a stopped new chat created: a thread updated
+    /// since the request started whose only question is this one.
+    @MainActor
+    private func findStoppedThread(question: String, startedAt: Date,
+                                   generation: Int) async -> ChatThreadDetail? {
+        let service = ChatService(api: api)
+        for delay in Self.stopRereadDelays {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard generation == turnGeneration else { return nil }
+            guard let threads = try? await service.listThreads() else { continue }
+            for id in Self.stoppedThreadCandidates(threads, startedAt: startedAt) {
+                guard generation == turnGeneration else { return nil }
+                guard let detail = try? await service.threadDetail(id: id) else { continue }
+                if Self.isStoppedTurnThread(detail.messages, question: question) { return detail }
+            }
+        }
+        return nil
+    }
+
+    /// Seconds after a stop at which the server's copy is read.
+    static let stopRereadDelays: [Double] = [0, 0.5, 1.5]
+
+    /// Threads that could be a stopped new chat: updated no earlier than the
+    /// request started (with slack for the phone's and server's clocks),
+    /// newest first, at most three.
+    nonisolated static func stoppedThreadCandidates(_ threads: [ChatThread], startedAt: Date,
+                                                    clockSlack: TimeInterval = 120) -> [Int] {
+        threads
+            .filter { $0.updatedAt >= startedAt.addingTimeInterval(-clockSlack) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .prefix(3)
+            .map(\.id)
+    }
+
+    /// A brand-new thread holding just this question (and at most its stopped answer).
+    nonisolated static func isStoppedTurnThread(_ messages: [ChatMessage], question: String) -> Bool {
+        let questions = messages.filter { $0.role == .user }
+        guard questions.count == 1, let only = questions.first else { return false }
+        let normalize = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return normalize(only.content) == normalize(question)
+    }
+
+    /// History as transcript rows. A question with no visible answer after
+    /// it was stopped: the server stores a stopped turn's last assistant row
+    /// as `aborted`, and when that row was a tool call it is hidden, leaving
+    /// the question alone. It gets a stopped placeholder (negative id) so the
+    /// transcript still says what happened.
+    nonisolated static func historyRows(_ messages: [ChatMessage]) -> [ChatRow] {
+        var result: [ChatRow] = []
+        for (index, message) in messages.enumerated() {
+            result.append(.persisted(message))
+            guard message.role == .user else { continue }
+            let next = index + 1 < messages.count ? messages[index + 1] : nil
+            if next == nil || next?.role == .user {
+                result.append(.persisted(stoppedPlaceholder(after: message)))
+            }
+        }
+        return result
+    }
+
+    nonisolated static func stoppedPlaceholder(after question: ChatMessage) -> ChatMessage {
+        ChatMessage(id: -question.id, role: .assistant, content: "", createdAt: question.createdAt,
+                    status: .aborted)
+    }
+
     /// The local transcript of a stopped turn: the question as sent, and
     /// whatever answer had arrived, marked stopped.
-    nonisolated static func stoppedRows(_ rows: [ChatRow], optimisticId: UUID, content: String,
-                                        images: [PendingChatImage], partial: String,
+    nonisolated static func stoppedRows(_ rows: [ChatRow], optimisticId: UUID, stoppedId: UUID = UUID(),
+                                        content: String, images: [PendingChatImage], partial: String,
                                         streamingId: UUID?) -> [ChatRow] {
         var result: [ChatRow] = rows.compactMap { row in
             switch row {
@@ -1413,10 +1519,8 @@ struct ChatView: View {
             default: return row
             }
         }
-        result.append(.completed(id: UUID(), message: ChatMessage(
-            id: 0, role: .assistant, content: partial, createdAt: .now,
-            workLog: CoachWorkLog(version: 1, status: .aborted, durationMs: nil, notes: [], tools: []),
-            status: .aborted
+        result.append(.completed(id: stoppedId, message: ChatMessage(
+            id: 0, role: .assistant, content: partial, createdAt: .now, status: .aborted
         )))
         return result
     }
@@ -1626,7 +1730,8 @@ private struct MessageBubble: View {
         switch row {
         case .typing: return 6
         case .persisted(let message), .completed(_, let message):
-            return message.role == .assistant && CoachWorkLogView.sentence(for: message.workLog) != nil ? 6 : 12
+            return message.role == .assistant
+                && CoachWorkLogView.sentence(for: message.workLog, stopped: message.status == .aborted) != nil ? 6 : 12
         default: return 12
         }
     }
@@ -1643,7 +1748,8 @@ private struct MessageBubble: View {
                     attachments: message.attachments,
                     pendingAttachments: [],
                     workLog: message.workLog,
-                    presentationBlocks: message.presentationBlocks
+                    presentationBlocks: message.presentationBlocks,
+                    stopped: message.status == .aborted
                 )
             }
         // A question waiting on its reply reads as sent: the reply can take a
@@ -1685,7 +1791,8 @@ private struct MessageBubble: View {
         attachments: [ChatAttachment],
         pendingAttachments: [PendingChatImage],
         workLog: CoachWorkLog?,
-        presentationBlocks: [CoachPresentationBlock]
+        presentationBlocks: [CoachPresentationBlock],
+        stopped: Bool = false
     ) -> some View {
         if role == .user {
             if part == .whole || part == .margin {
@@ -1696,7 +1803,7 @@ private struct MessageBubble: View {
                 )
             }
         } else {
-            assistantMessage(content: content, workLog: workLog, presentationBlocks: presentationBlocks)
+            assistantMessage(content: content, workLog: workLog, presentationBlocks: presentationBlocks, stopped: stopped)
         }
     }
 
@@ -1745,14 +1852,15 @@ private struct MessageBubble: View {
     private func assistantMessage(
         content: String,
         workLog: CoachWorkLog?,
-        presentationBlocks: [CoachPresentationBlock]
+        presentationBlocks: [CoachPresentationBlock],
+        stopped: Bool
     ) -> some View {
         let isStreaming: Bool = { if case .streaming = row { return true } else { return false } }()
-        let readsSomething = !isStreaming && CoachWorkLogView.sentence(for: workLog) != nil
+        let readsSomething = !isStreaming && CoachWorkLogView.sentence(for: workLog, stopped: stopped) != nil
         let summary = ([content] + presentationBlocks.map(\.fallbackText))
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
         let log = Group {
-            if readsSomething, let workLog { CoachWorkLogView(workLog: workLog) }
+            if readsSomething { CoachWorkLogView(workLog: workLog, stopped: stopped) }
         }
         let text = MarkdownView(content: content, style: .chat)
             .foregroundStyle(Theme.Palette.ink)

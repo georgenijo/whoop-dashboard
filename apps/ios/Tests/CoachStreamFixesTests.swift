@@ -37,6 +37,22 @@ final class CoachStreamFixesTests: XCTestCase {
         XCTAssertEqual(stream.text, "Answer")
     }
 
+    func testIndentationAtTheStartOfAnAnswerIsKept() {
+        var stream = CoachStreamText()
+        stream.append("Checking.")
+        stream.toolStarted()
+        stream.append("\n\n  ")
+        XCTAssertEqual(stream.text, "  ")
+        XCTAssertFalse(stream.hasVisibleText, "indentation alone draws nothing yet")
+        stream.append("  let x = 1\n")
+        XCTAssertEqual(stream.text, "    let x = 1\n")
+        XCTAssertTrue(stream.hasVisibleText)
+
+        var tabs = CoachStreamText()
+        tabs.append("\r\n\tcode")
+        XCTAssertEqual(tabs.text, "\tcode")
+    }
+
     func testAnswerKeepsItsOwnParagraphs() {
         var stream = CoachStreamText()
         stream.append("First.\n\n")
@@ -111,23 +127,31 @@ final class CoachStreamFixesTests: XCTestCase {
 
     // MARK: Strip and comparison of the same metrics
 
-    private func strip(_ metrics: [(String, String)]) -> CoachPresentationBlock {
-        .metricStrip(MetricStrip(fallback: "strip", metrics: metrics.map { label, tone in
-            MetricStrip.Metric(label: label, value: 1, displayValue: "1", unit: "", direction: "flat", tone: tone)
-        }))
+    private func metric(_ label: String, _ value: Double?, _ unit: String, tone: String = "neutral") -> MetricStrip.Metric {
+        MetricStrip.Metric(label: label, value: value, displayValue: value.map(CoachNumber.format) ?? "—",
+                           unit: unit, direction: "flat", tone: tone)
+    }
+
+    private func strip(_ metrics: [MetricStrip.Metric]) -> CoachPresentationBlock {
+        .metricStrip(MetricStrip(fallback: "strip", metrics: metrics))
     }
 
     private func comparison(_ items: [Comparison.Item]) -> CoachPresentationBlock {
         .comparison(Comparison(fallback: "comparison", title: "Today vs 30-day average", items: items))
     }
 
-    func testCoveredStripIsDroppedAndLendsItsTones() {
+    private var todayStrip: CoachPresentationBlock {
+        strip([metric("Recovery", 47, "%", tone: "warning"), metric("HRV", 40, "ms", tone: "positive"),
+               metric("RHR", 61, "bpm", tone: "negative")])
+    }
+
+    func testRepeatedStripIsDroppedAndLendsItsTones() {
         let blocks: [CoachPresentationBlock] = [
-            strip([("Recovery", "warning"), ("HRV", "positive"), ("RHR", "negative")]),
+            todayStrip,
             comparison([
                 item(" recovery ", 47, 63, -16, "%"),
-                item("HRV", 40, 38.3, 1.7, "ms", tone: "neutral"),
-                item("rhr", 61, 63.3, -2.3, "bpm"),
+                item("HRV", 40.02, 38.3, 1.7, "ms", tone: "neutral"),
+                item("rhr", 61, 63.3, -2.3, "BPM"),
                 item("Sleep", 7, 7.5, -0.5, "h"),
             ]),
             .fallback("note"),
@@ -141,14 +165,44 @@ final class CoachStreamFixesTests: XCTestCase {
 
     func testStripStaysWhenTheComparisonMissesAMetric() {
         let blocks: [CoachPresentationBlock] = [
-            strip([("Recovery", "warning"), ("Strain", "neutral")]),
+            strip([metric("Recovery", 47, "%", tone: "warning"), metric("Strain", 12, "")]),
             comparison([item("Recovery", 47, 63, -16, "%")]),
         ]
         XCTAssertEqual(CoachPresentationDedup.apply(blocks), blocks)
     }
 
+    func testStripStaysBesideADifferentValueOfTheSameMetric() {
+        // Today's 81% beside a weekly 70%: two facts, both shown, no tone moved.
+        let blocks: [CoachPresentationBlock] = [
+            strip([metric("Recovery", 81, "%", tone: "positive")]),
+            comparison([item("Recovery", 70, 63, 7, "%")]),
+        ]
+        XCTAssertEqual(CoachPresentationDedup.apply(blocks), blocks)
+    }
+
+    func testStripStaysWhenTheComparisonHasNoCurrentValue() {
+        let blocks: [CoachPresentationBlock] = [
+            strip([metric("Recovery", 47, "%", tone: "warning")]),
+            comparison([item("Recovery", nil, 63, nil, "%")]),
+        ]
+        XCTAssertEqual(CoachPresentationDedup.apply(blocks), blocks)
+    }
+
+    func testStripStaysWhenTheUnitsDiffer() {
+        let blocks: [CoachPresentationBlock] = [
+            strip([metric("Sleep", 7.5, "h", tone: "warning")]),
+            comparison([item("Sleep", 7.5, 8, -0.5, "%")]),
+        ]
+        XCTAssertEqual(CoachPresentationDedup.apply(blocks), blocks)
+        // A strip metric with no value never matches.
+        let empty: [CoachPresentationBlock] = [
+            strip([metric("Recovery", nil, "%")]), comparison([item("Recovery", 47, 63, -16, "%")]),
+        ]
+        XCTAssertEqual(CoachPresentationDedup.apply(empty), empty)
+    }
+
     func testStripWithoutAComparisonIsUntouched() {
-        let blocks: [CoachPresentationBlock] = [strip([("Recovery", "warning")])]
+        let blocks: [CoachPresentationBlock] = [strip([metric("Recovery", 47, "%", tone: "warning")])]
         XCTAssertEqual(CoachPresentationDedup.apply(blocks), blocks)
     }
 
@@ -245,7 +299,70 @@ final class CoachStreamFixesTests: XCTestCase {
         guard case .completed(_, let reply) = stopped[2] else { return XCTFail("stopped reply") }
         XCTAssertEqual(reply.content, "Because")
         XCTAssertEqual(reply.status, .aborted)
-        XCTAssertEqual(CoachWorkLogView.sentence(for: reply.workLog), "Stopped early.")
+        XCTAssertNil(reply.workLog, "stored like the server stores it: status only")
+        XCTAssertEqual(CoachWorkLogView.sentence(for: reply.workLog, stopped: reply.status == .aborted), "Stopped early.")
+    }
+
+    func testStoppedLabelComesFromTheMessageStatusToo() {
+        XCTAssertNil(CoachWorkLogView.sentence(for: nil))
+        XCTAssertEqual(CoachWorkLogView.sentence(for: nil, stopped: true), "Stopped early.")
+        let read = try? JSONDecoder().decode(CoachWorkLog.self, from: Data("""
+        {"version":1,"status":"complete","duration_ms":10,"notes":[],"tools":[
+          {"id":"t","name":"query_workouts","state":"complete","status":"ok","rows":3,"duration_ms":5}]}
+        """.utf8))
+        XCTAssertEqual(CoachWorkLogView.sentence(for: read, stopped: true), "Read 3 workouts. Stopped early.")
+        XCTAssertEqual(CoachWorkLogView.sentence(for: read), "Read 3 workouts.")
+    }
+
+    private func message(_ id: Int, _ role: ChatMessage.Role, _ content: String = "x",
+                         status: ChatMessage.Status = .complete) -> ChatMessage {
+        ChatMessage(id: id, role: role, content: content, createdAt: Date(timeIntervalSince1970: 0), status: status)
+    }
+
+    func testHistoryKeepsAStoppedPlaceholderForAnUnansweredQuestion() {
+        // Stopped during a tool read: the aborted row is the hidden tool call,
+        // so history holds the question alone.
+        let rows = ChatView.historyRows([message(1, .user), message(2, .assistant), message(3, .user)])
+        XCTAssertEqual(rows.count, 4)
+        guard case .persisted(let placeholder) = rows[3] else { return XCTFail("placeholder") }
+        XCTAssertEqual(placeholder.role, .assistant)
+        XCTAssertEqual(placeholder.status, .aborted)
+        XCTAssertLessThan(placeholder.id, 0, "never mistaken for a server row")
+
+        // A stopped question followed by a later turn keeps its marker too.
+        let later = ChatView.historyRows([message(1, .user), message(3, .user), message(4, .assistant)])
+        XCTAssertEqual(later.count, 4)
+        XCTAssertEqual(later[1].id, "p--1")
+    }
+
+    func testHistoryWithAnsweredOrStoredStoppedTurnsIsUnchanged() {
+        let messages = [message(1, .user), message(2, .assistant, "Partial", status: .aborted),
+                        message(3, .user), message(4, .assistant, "Sorry", status: .error)]
+        XCTAssertEqual(ChatView.historyRows(messages), messages.map { .persisted($0) })
+    }
+
+    func testStoppedNewChatLooksAtRecentThreadsNewestFirst() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        func thread(_ id: Int, _ updated: TimeInterval) throws -> ChatThread {
+            try decoder.decode(ChatThread.self, from: Data(
+                #"{"id":\#(id),"title":null,"updated_at":\#(updated),"message_count":1,"last_preview":null}"#.utf8))
+        }
+        let start = Date(timeIntervalSince1970: 10_000)
+        let threads = [try thread(1, 5_000), try thread(2, 9_950), try thread(3, 10_020),
+                       try thread(4, 10_010), try thread(5, 10_001)]
+        XCTAssertEqual(ChatView.stoppedThreadCandidates(threads, startedAt: start), [3, 4, 5])
+        XCTAssertEqual(ChatView.stoppedThreadCandidates([try thread(1, 5_000)], startedAt: start), [])
+    }
+
+    func testStoppedNewChatAdoptsOnlyAThreadHoldingJustThisQuestion() {
+        XCTAssertTrue(ChatView.isStoppedTurnThread([message(1, .user, " Why? ")], question: "Why?"))
+        XCTAssertTrue(ChatView.isStoppedTurnThread(
+            [message(1, .user, "Why?"), message(2, .assistant, "Bec", status: .aborted)], question: "Why?"))
+        XCTAssertFalse(ChatView.isStoppedTurnThread([message(1, .user, "Other")], question: "Why?"))
+        XCTAssertFalse(ChatView.isStoppedTurnThread(
+            [message(1, .user, "Why?"), message(2, .assistant), message(3, .user, "Why?")], question: "Why?"))
+        XCTAssertFalse(ChatView.isStoppedTurnThread([], question: "Why?"))
     }
 
     func testStoppedTurnIsReconciledOnlyOnceHistoryHasTheQuestion() {

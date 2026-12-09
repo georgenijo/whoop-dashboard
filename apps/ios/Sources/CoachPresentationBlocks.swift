@@ -207,34 +207,66 @@ enum ComparisonFormat {
 }
 
 /// The server asks for a metric strip and a comparison of the same metrics,
-/// which shows Recovery, HRV and RHR twice. When a comparison names every
-/// metric of a strip, the strip is dropped and its tones carry over to the
-/// comparison rows that have none.
+/// which shows Recovery, HRV and RHR twice. A strip is left out only when the
+/// comparison repeats every one of its metrics: same label, a current value
+/// equal to the strip's, and the same unit. Then each comparison row with no
+/// tone takes its strip metric's tone. Anything less (a weekly figure beside
+/// today's, a missing current value, another unit) shows both.
 enum CoachPresentationDedup {
     static func apply(_ blocks: [CoachPresentationBlock]) -> [CoachPresentationBlock] {
         var result = blocks
         var dropped = IndexSet()
         for (stripIndex, block) in blocks.enumerated() {
             guard case .metricStrip(let strip) = block, !strip.metrics.isEmpty else { continue }
-            let stripKeys = Set(strip.metrics.map { key($0.label) })
-            guard let comparisonIndex = result.indices.first(where: { index in
-                guard case .comparison(let comparison) = result[index] else { return false }
-                return stripKeys.isSubset(of: Set(comparison.items.map { key($0.label) }))
-            }), case .comparison(let comparison) = result[comparisonIndex] else { continue }
-            let tones = Dictionary(strip.metrics.map { (key($0.label), $0.tone) }, uniquingKeysWith: { first, _ in first })
-            let items = comparison.items.map { item -> Comparison.Item in
-                guard item.tone == nil, let tone = ComparisonFormat.knownTone(tones[key(item.label)]) else { return item }
-                return Comparison.Item(label: item.label, current: item.current, baseline: item.baseline,
-                                       delta: item.delta, unit: item.unit, direction: item.direction, tone: tone)
+            for comparisonIndex in result.indices {
+                guard case .comparison(let comparison) = result[comparisonIndex],
+                      let matches = match(strip, comparison) else { continue }
+                let items = comparison.items.enumerated().map { index, item -> Comparison.Item in
+                    guard item.tone == nil, let metric = matches[index],
+                          let tone = ComparisonFormat.knownTone(metric.tone) else { return item }
+                    return Comparison.Item(label: item.label, current: item.current, baseline: item.baseline,
+                                           delta: item.delta, unit: item.unit, direction: item.direction, tone: tone)
+                }
+                result[comparisonIndex] = .comparison(Comparison(fallback: comparison.fallback,
+                                                                 title: comparison.title, items: items))
+                dropped.insert(stripIndex)
+                break
             }
-            result[comparisonIndex] = .comparison(Comparison(fallback: comparison.fallback, title: comparison.title, items: items))
-            dropped.insert(stripIndex)
         }
         return result.enumerated().filter { !dropped.contains($0.offset) }.map(\.element)
     }
 
+    /// The strip metric each comparison row repeats, by row index, when every
+    /// strip metric is repeated by a distinct row; nil otherwise.
+    static func match(_ strip: MetricStrip, _ comparison: Comparison) -> [Int: MetricStrip.Metric]? {
+        var matches: [Int: MetricStrip.Metric] = [:]
+        for metric in strip.metrics {
+            guard let index = comparison.items.indices.first(where: { index in
+                matches[index] == nil && repeats(comparison.items[index], metric)
+            }) else { return nil }
+            matches[index] = metric
+        }
+        return matches
+    }
+
+    static func repeats(_ item: Comparison.Item, _ metric: MetricStrip.Metric) -> Bool {
+        guard key(item.label) == key(metric.label),
+              let current = item.current, let value = metric.value,
+              unit(item.unit) == unit(metric.unit) else { return false }
+        // Rounding on either side: 47 and 47.0, or 40.2 and 40.24.
+        return abs(current - value) <= max(0.051, abs(value) * 0.005)
+    }
+
     private static func key(_ label: String) -> String {
         label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func unit(_ unit: String) -> String {
+        switch key(unit) {
+        case "percent", "pct": return "%"
+        case "beats/min", "beats per minute": return "bpm"
+        case let other: return other
+        }
     }
 }
 
