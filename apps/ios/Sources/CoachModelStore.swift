@@ -2,147 +2,259 @@ import Foundation
 import Observation
 
 /// The Coach model and reasoning choice, loaded from and saved to the server.
-/// One per presenter (the chat's model line, the Settings row); every one
-/// shares `CoachModelSelectionCache`, so a new one starts on the last saved
-/// choice and a load that raced a save never overwrites it.
+///
+/// One for the app (`shared`): the chat's model line, its sheet and Settings
+/// all read the same instance, so a choice made in one is what the others
+/// show, with nothing to keep in sync.
+///
+/// - The preference (model, reasoning, Cursor values) and the provider
+///   catalogs (models, health) are kept apart. A save changes only the
+///   preference; only a catalog fetch changes health or its freshness.
+/// - Saves run one at a time, in the order they were made. Each sends only
+///   its own change; the shown preference is the last server-confirmed one
+///   with the changes still waiting applied on top, so a failed save falls
+///   back to what the server holds.
+/// - Every fetch is numbered, and an older answer never overwrites a newer
+///   one. A fetch's preference is dropped when a save started or settled
+///   while it ran.
 @MainActor
 @Observable
 final class CoachModelStore {
-    private(set) var selection: CoachModelSelection
-    /// True only while nothing has loaded in this app session. A refresh of
-    /// a list already on screen runs quietly and never blocks the sheet.
-    private(set) var isLoading: Bool
-    /// False until settings loaded once in this app session.
-    private(set) var hasLoadedSettings: Bool
-    private(set) var isSaving = false
+    static let shared = CoachModelStore()
+
+    /// The preference the server last confirmed, by a load or a settled
+    /// save; nil until one loads.
+    private(set) var confirmed: CoachModelPreference?
+    /// Changes saving or waiting to save, oldest first.
+    private var pending: [(seq: Int, change: CoachPreferenceChange)] = []
+    private(set) var catalogs: CoachProviderCatalogs
+    /// When the catalogs and provider health were last fetched.
+    private(set) var catalogsCheckedAt: Date?
     var errorMessage: String?
 
-    /// Every store alive now: a save in one (Settings) must reach the others
-    /// (an open chat's model line), or a chat keeps showing, and sending
-    /// with, a choice that was replaced.
-    private static let live = NSHashTable<CoachModelStore>.weakObjects()
+    private var blockingLoads = 0
+    private var firstLoadFailed = false
+
+    /// Changes are numbered as they are made; `confirmedSeq` is the newest
+    /// one whose server answer became `confirmed`.
+    private var mutationSeq = 0
+    private var confirmedSeq = 0
+    /// Bumped when a save starts and when it settles: a fetch that saw
+    /// another value began before a change the server may not have shown it.
+    private var preferenceEpoch = 0
+    private var saveQueue: Task<Void, Never>?
+
+    private var fetchSeq = 0
+    private var appliedFetchSeq = 0
+    private var inFlight: (seq: Int, task: Task<Void, Never>)?
+    /// Health must come from a fetch numbered at least this: set when a
+    /// reply ends, so a fetch that started before then doesn't count.
+    private var healthNeededFrom = 0
+    /// Bumped by `reset` (sign-out): nothing started before lands after.
+    private var account = 0
 
     convenience init() {
-        self.init(cache: CoachModelSelectionCache.latest)
+        self.init(cache: nil)
     }
 
+    /// Starts on `cache` as if the server had confirmed it (previews, tests).
     init(cache: CoachModelSelection?) {
-        selection = cache ?? .fallback
-        hasLoadedSettings = cache != nil
-        isLoading = cache == nil
-        Self.live.add(self)
+        confirmed = cache?.preference
+        catalogs = cache?.catalogs ?? CoachProviderCatalogs()
     }
 
-    /// A save elsewhere settled with `saved`, the server's answer. A store in
-    /// the middle of its own save keeps it: that save settles later and
-    /// reaches everyone in turn.
-    private func adopt(_ saved: CoachModelSelection) {
-        guard !isSaving else { return }
-        selection = saved
-        hasLoadedSettings = true
-        errorMessage = nil
+    /// What every presenter shows: the confirmed preference with the changes
+    /// still saving applied, over the latest catalogs.
+    var selection: CoachModelSelection {
+        var preference = confirmed ?? .fallback
+        for item in pending { item.change.apply(to: &preference) }
+        return CoachModelSelection(preference: preference, catalogs: catalogs)
     }
+
+    /// False until settings loaded once in this app session.
+    var hasLoadedSettings: Bool { confirmed != nil }
+
+    var isSaving: Bool { !pending.isEmpty }
+
+    /// A first load, or an explicit re-check ("Check providers again"). A
+    /// refresh of a list already on screen runs quietly and never blocks.
+    var isLoading: Bool { blockingLoads > 0 || (confirmed == nil && !firstLoadFailed) }
 
     /// Nothing loaded yet in this app session: show a placeholder rather than
     /// a model name that may not be the saved one.
     var showsPlaceholder: Bool { !hasLoadedSettings && isLoading }
 
-    /// Whether a choice can be made now.
-    var canChoose: Bool { hasLoadedSettings && !isLoading && !isSaving }
+    /// Whether a choice can be made now. A save in progress doesn't block
+    /// another: it waits its turn.
+    var canChoose: Bool { hasLoadedSettings && !isLoading }
 
-    /// Every presenter shares one request (`CoachModelSelectionCache.refresh`),
-    /// and one confirmed less than `maxAge` seconds ago is reused. `force`
-    /// asks the server now, after a provider key changed or on a retry.
+    // MARK: Loading
+
+    /// Fetches the preference and catalogs, or reuses catalogs fetched less
+    /// than `maxAge` seconds ago. Joins a fetch already running unless
+    /// `force` asks for one that starts now (after a key change, on a retry).
     func load(api: APIClient, maxAge: TimeInterval = 0, force: Bool = false) async {
-        // A quiet refresh leaves the list usable; only a first load or an
-        // explicit re-check ("Check providers again") shows as loading.
-        if !hasLoadedSettings || force { isLoading = true }
-        errorMessage = nil
-        defer { isLoading = false }
-        do {
-            // nil: a save or sign-out happened while the request ran, so its
-            // answer is older than what is shown.
-            guard
-                let loaded = try await CoachModelSelectionCache.refresh(api: api, ifOlderThan: maxAge, force: force),
-                !isSaving
-            else { return }
-            if selection != loaded { selection = loaded }
-            hasLoadedSettings = true
-            errorMessage = nil
-        } catch is CancellationError {
+        let blocking = confirmed == nil || force
+        if blocking { blockingLoads += 1 }
+        defer { if blocking { blockingLoads -= 1 } }
+        if force { firstLoadFailed = false }
+        if force { errorMessage = nil }
+        let needed = force ? fetchSeq + 1 : healthNeededFrom
+        while true {
+            if !force, confirmed != nil, appliedFetchSeq >= needed, let checked = catalogsCheckedAt,
+               Date().timeIntervalSince(checked) < maxAge {
+                return
+            }
+            if let running = inFlight, running.seq >= needed {
+                await running.task.value
+                return
+            }
+            if let running = inFlight, !force {
+                // Started before the answer it must give could exist: let it
+                // land, then ask again (one follow-up, shared by everyone
+                // who was waiting).
+                await running.task.value
+                continue
+            }
+            await startFetch(api: api).value
             return
-        } catch {
-            if APIError.isCancellation(error) { return }
-            // Settings already loaded in this session stay usable; only a
-            // picker with nothing loaded is blocked until a retry succeeds.
-            errorMessage = hasLoadedSettings
-                ? "Couldn’t refresh your Coach settings. Showing the last saved choice."
-                : "Couldn’t load your saved Coach settings."
         }
     }
 
-    func selectModel(_ option: CoachModelOption, api: APIClient) async {
-        guard !isSaving, option.id != selection.modelPref else { return }
-        let previous = selection.modelPref
-        selection.modelPref = option.id
-        await save(failure: "Couldn’t switch models. Please try again.", revert: { $0.modelPref = previous }) {
-            try await CoachModelSelectionService(api: api).selectModel(option.id)
+    /// A reply ended, so a provider may have just run out or recovered: the
+    /// next fetch must start after now. Quiet; never blocks a choice.
+    func turnEnded(api: APIClient) async {
+        healthNeededFrom = fetchSeq + 1
+        await load(api: api, maxAge: 0)
+    }
+
+    private func startFetch(api: APIClient) -> Task<Void, Never> {
+        fetchSeq += 1
+        let seq = fetchSeq
+        let epoch = preferenceEpoch
+        let startAccount = account
+        let task = Task { @MainActor [weak self] in
+            do {
+                let loaded = try await CoachModelSelectionService(api: api).load()
+                self?.land(seq: seq, epoch: epoch, account: startAccount, loaded: loaded)
+            } catch {
+                self?.fail(seq: seq, account: startAccount, error: error)
+            }
         }
+        inFlight = (seq, task)
+        return task
+    }
+
+    private func land(seq: Int, epoch: Int, account startAccount: Int,
+                      loaded: (preference: CoachModelPreference, catalogs: CoachProviderCatalogs)) {
+        if inFlight?.seq == seq { inFlight = nil }
+        // Signed out since, or a newer fetch already answered.
+        guard startAccount == account, seq > appliedFetchSeq else { return }
+        appliedFetchSeq = seq
+        if catalogs != loaded.catalogs { catalogs = loaded.catalogs }
+        catalogsCheckedAt = Date()
+        // A save that started or settled while this ran is newer than the
+        // preference it read.
+        if epoch == preferenceEpoch, pending.isEmpty, confirmed != loaded.preference {
+            confirmed = loaded.preference
+        }
+        firstLoadFailed = false
+        errorMessage = nil
+    }
+
+    private func fail(seq: Int, account startAccount: Int, error: Error) {
+        if inFlight?.seq == seq { inFlight = nil }
+        guard startAccount == account, seq > appliedFetchSeq,
+              !(error is CancellationError), !APIError.isCancellation(error) else { return }
+        if confirmed == nil { firstLoadFailed = true }
+        // Settings already loaded in this session stay usable; only a
+        // picker with nothing loaded is blocked until a retry succeeds.
+        errorMessage = confirmed != nil
+            ? "Couldn’t refresh your Coach settings. Showing the last saved choice."
+            : "Couldn’t load your saved Coach settings."
+    }
+
+    /// Sign-out: the next account must not see this one's choice.
+    func reset() {
+        account += 1
+        inFlight = nil
+        saveQueue = nil
+        pending = []
+        confirmed = nil
+        confirmedSeq = 0
+        catalogs = CoachProviderCatalogs()
+        catalogsCheckedAt = nil
+        appliedFetchSeq = 0
+        healthNeededFrom = 0
+        firstLoadFailed = false
+        errorMessage = nil
+    }
+
+    // MARK: Saving
+
+    func selectModel(_ option: CoachModelOption, api: APIClient) async {
+        guard option.id != selection.modelPref else { return }
+        await save(.model(option.id), api: api)
     }
 
     func selectEffort(_ effort: CoachEffort, api: APIClient) async {
-        guard selection.supportedEfforts.contains(effort), effort != selection.effort, !isSaving else { return }
-        let previous = selection.effort
-        selection.effort = effort
-        await save(failure: "Couldn’t change reasoning. Please try again.", revert: { $0.effort = previous }) {
-            try await CoachModelSelectionService(api: api).selectEffort(effort)
-        }
+        let current = selection
+        guard current.supportedEfforts.contains(effort), effort != current.effort else { return }
+        await save(.effort(effort), api: api)
     }
 
     func selectCursorValue(_ value: String, model: CursorCoachModel, parameter: CursorModelParameterDefinition,
                            api: APIClient) async {
-        let current = selection.cursorParameters(for: model).first { $0.id == parameter.id }?.value
-        guard value != current, !isSaving else { return }
-        let previous = selection.cursorModelParams
-        let next = selection.cursorParameters(for: model).filter { $0.id != parameter.id }
-            + [CursorModelParameterSelection(id: parameter.id, value: value)]
-        selection.cursorModelParams[model.id] = next
-        await save(failure: "Couldn’t change reasoning. Please try again.",
-                   revert: { $0.cursorModelParams = previous }) {
-            try await CoachModelSelectionService(api: api).selectCursorParameters(modelID: model.id, params: next)
-        }
+        let params = selection.cursorParameters(for: model)
+        guard value != params.first(where: { $0.id == parameter.id })?.value else { return }
+        let next = params.filter { $0.id != parameter.id } + [CursorModelParameterSelection(id: parameter.id, value: value)]
+        await save(.cursorParameters(modelID: model.id, params: next), api: api)
     }
 
-    /// Applies an optimistic edit's save: the server's answer on success, the
-    /// previous value on failure. Bumps the cache revision around it so a load
-    /// that began before or during the save drops its result.
-    private func save(failure: String, revert: (inout CoachModelSelection) -> Void,
-                      _ request: () async throws -> CoachSettingsPayload) async {
-        isSaving = true
-        CoachModelSelectionCache.beginSave()
+    /// Shows `change` at once and queues its save behind any still running.
+    /// Returns once it settled.
+    private func save(_ change: CoachPreferenceChange, api: APIClient) async {
+        guard confirmed != nil else { return }
+        mutationSeq += 1
+        let seq = mutationSeq
+        let startAccount = account
+        pending.append((seq, change))
+        preferenceEpoch += 1
         errorMessage = nil
-        var settled: CoachModelSelection?
-        defer {
-            isSaving = false
-            CoachModelSelectionCache.endSave()
-            // After the revision settles, so a load that began before or
-            // during the save is already dropped by its revision check.
-            if let settled {
-                for store in Self.live.allObjects where store !== self { store.adopt(settled) }
-            }
+        let previous = saveQueue
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.send(seq: seq, change: change, account: startAccount, api: api)
         }
+        saveQueue = task
+        await task.value
+    }
+
+    private func send(seq: Int, change: CoachPreferenceChange, account startAccount: Int, api: APIClient) async {
+        guard startAccount == account else { return }
+        let outcome: Result<CoachSettingsPayload, Error>
         do {
-            let saved = try await request()
-            selection.modelPref = saved.modelPref
-            selection.effort = saved.coachEffort
-            selection.cursorModelParams = saved.cursorModelParams
-            CoachModelSelectionCache.latest = selection
-            settled = selection
-        } catch is CancellationError {
-            revert(&selection)
+            outcome = .success(try await CoachModelSelectionService(api: api).save(change))
         } catch {
-            revert(&selection)
-            if !APIError.isCancellation(error) { errorMessage = failure }
+            outcome = .failure(error)
+        }
+        guard startAccount == account else { return }
+        pending.removeAll { $0.seq == seq }
+        preferenceEpoch += 1
+        switch outcome {
+        case .success(let saved):
+            // Saves settle in order, so this is the newest; the check keeps
+            // it that way if that ever changes.
+            if seq > confirmedSeq {
+                confirmedSeq = seq
+                confirmed = CoachModelPreference(saved)
+            }
+        case .failure(let error):
+            // `confirmed` is still the server's; the shown preference falls
+            // back to it (plus any later changes still waiting).
+            if !(error is CancellationError), !APIError.isCancellation(error) {
+                errorMessage = change.failureMessage
+            }
         }
     }
 }

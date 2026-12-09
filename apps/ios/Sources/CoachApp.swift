@@ -127,7 +127,7 @@ struct CoachApp: App {
                     if signedIn {
                         prefetchCoachModels()
                     } else {
-                        CoachModelSelectionCache.reset()
+                        CoachModelStore.shared.reset()
                     }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
@@ -158,7 +158,7 @@ struct CoachApp: App {
     /// at once instead of waiting on the provider catalogs.
     private func prefetchCoachModels() {
         let client = api
-        Task { _ = try? await CoachModelSelectionCache.refresh(api: client, ifOlderThan: 300) }
+        Task { await CoachModelStore.shared.load(api: client, maxAge: 300) }
     }
 
     @ViewBuilder

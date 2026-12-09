@@ -7,10 +7,14 @@ struct CoachModelPicker: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let disabled: Bool
+    /// The app's one model store, shared with Settings and every chat.
+    let store: CoachModelStore
 
-    // Seeded from the last selection this app saw so opening a conversation
-    // shows the saved model immediately, not the fallback until settings load.
-    @State private var store = CoachModelStore()
+    init(disabled: Bool, store: CoachModelStore? = nil) {
+        self.disabled = disabled
+        self.store = store ?? .shared
+    }
+
     @State private var presenting = false
     @State private var didStartLoad = false
 
@@ -64,17 +68,18 @@ struct CoachModelPicker: View {
         }
         // A reply that just ended may have run out the plan, or shown that a
         // rejected key works again: check the providers once it settles.
-        // Quiet (the line stays usable) and never served from the cache.
+        // Quiet (the line stays usable), and only a fetch that starts after
+        // the reply ended counts.
         .onChange(of: disabled) { wasSending, isSending in
             if Self.turnEnded(wasSending: wasSending, isSending: isSending) {
-                Task { await store.load(api: api, maxAge: 0) }
+                Task { await store.turnEnded(api: api) }
             }
         }
         .task {
             guard !didStartLoad else { return }
             didStartLoad = true
-            // Every conversation makes a picker; they share one request, and
-            // one that finished in the last minute is reused.
+            // Every conversation makes a picker; they share one store and
+            // one request, and catalogs fetched in the last minute are reused.
             await store.load(api: api, maxAge: 60)
         }
     }

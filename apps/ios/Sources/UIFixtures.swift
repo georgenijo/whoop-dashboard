@@ -139,10 +139,23 @@ enum UIFixtures {
     /// The model choice and provider states the owner had when this was
     /// written: Cursor's Gemini 4 Neon on high reasoning, the Cursor plan out of
     /// usage, and the Anthropic key rejected.
-    private static let settings = """
-    {"system_prompt":"","distance_unit":"mi","distance_unit_set":true,
-     "model_pref":"cursor:gemini-4-neon","coach_effort":"high","cursor_model_params":{},"cursor_available":true}
-    """
+    /// The model choice a fixture session saved; starts as the owner's.
+    private static let savedChoice = FixtureModelChoice()
+
+    private static var settings: String {
+        let (model, effort) = savedChoice.value
+        return """
+        {"system_prompt":"","distance_unit":"mi","distance_unit_set":true,
+         "model_pref":"\(model)","coach_effort":"\(effort)","cursor_model_params":{},"cursor_available":true}
+        """
+    }
+
+    /// POST /api/settings: remember a new model or reasoning for this run, so
+    /// a choice made in one screen is what the server answers everywhere.
+    static func save(settings body: Data?) {
+        guard let body, let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
+        savedChoice.update(model: sent["model_pref"] as? String, effort: sent["coach_effort"] as? String)
+    }
 
     private static let cursorModels = """
     {"status":"ready","recent_failure":{"reason":"quota","at":"2026-12-09T15:40:00.000Z"},
@@ -257,9 +270,42 @@ struct MainThreadStallLabel: View {
 }
 
 /// Answers `APIClient` requests from `UIFixtures`, instantly and in-process.
+/// The fixture server's saved model and reasoning; requests arrive on
+/// URLSession's threads.
+final class FixtureModelChoice: @unchecked Sendable {
+    private let lock = NSLock()
+    private var model = "cursor:gemini-4-neon"
+    private var effort = "high"
+
+    var value: (String, String) { lock.withLock { (model, effort) } }
+
+    func update(model: String?, effort: String?) {
+        lock.withLock {
+            if let model { self.model = model }
+            if let effort { self.effort = effort }
+        }
+    }
+}
+
 final class FixtureProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    /// A request's body: URLSession hands a protocol a stream, not `httpBody`.
+    private static func bodyData(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            if read <= 0 { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
 
     override func startLoading() {
         let path = request.url?.path ?? ""
@@ -267,6 +313,7 @@ final class FixtureProtocol: URLProtocol {
             (URLComponents(url: request.url ?? URL(string: "https://fixture.invalid")!, resolvingAgainstBaseURL: false)?
                 .queryItems ?? []).map { ($0.name, $0.value ?? "") },
             uniquingKeysWith: { first, _ in first })
+        if request.httpMethod == "POST", path == "/api/settings" { UIFixtures.save(settings: Self.bodyData(of: request)) }
         let body = UIFixtures.body(for: path, query: query)
         let url = request.url ?? URL(string: "https://fixture.invalid")!
         let answer = { [weak self] in
