@@ -301,7 +301,7 @@ export async function POST(req: Request) {
     // needs an Anthropic key opportunistically, for auto-titling.
     const selection = resolveCoachProvider(user.id);
     if (selection.provider === "cursor" && !cursorProviderEnabled(user.id)) {
-      return Response.json({ error: "No Cursor API key configured. Add a key in Settings or choose another provider.", reason: "missing_key" }, { status: 503 });
+      return Response.json({ error: "No Cursor API key configured. Add a key in Settings or choose another provider.", reason: "missing_key", provider: "cursor" }, { status: 503 });
     }
     let apiKey: string | null = null;
     let apiKeyOrigin: ApiKeyOrigin = "env";
@@ -317,6 +317,7 @@ export async function POST(req: Request) {
               error:
                 "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
               reason: "missing_key",
+              provider: "anthropic",
             },
             { status: 503 },
           );
@@ -406,9 +407,12 @@ export async function POST(req: Request) {
         }
         // The failed turn is stored in history, so a new thread needs its title.
         if (shouldAutoTitle) persistDeterministicTitle(thread.id, titleSeed);
+        // `provider` lets a client name which provider failed (issue: the
+        // iOS banner had Anthropic hardcoded for a Cursor quota error).
         const payload: Record<string, unknown> = {
           error: classified.message,
           kind: classified.kind,
+          provider: selection.provider,
         };
         if (classified.origin) payload.origin = classified.origin;
         if (classified.reason) payload.reason = classified.reason;
@@ -546,6 +550,11 @@ export async function POST(req: Request) {
               const payload: Record<string, unknown> = {
                 kind: classified.kind,
                 message: classified.message,
+                provider: selection.provider,
+                // The status the same failure gets outside a stream, so a
+                // client can tell a transient model-catalog outage (503) from
+                // a model that is really unavailable (422).
+                status: classified.status,
               };
               if (classified.origin) payload.origin = classified.origin;
               if (classified.reason) payload.reason = classified.reason;

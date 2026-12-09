@@ -4,6 +4,7 @@ import { cursorProviderEnabled } from "@/lib/coach/provider";
 import { createChatThread } from "@/lib/db";
 import { runAndPersistCoachTurn } from "@/lib/coach/persistence";
 import sharp from "sharp";
+import { AnthropicModelCatalogError } from "@/lib/coach/anthropic-models";
 
 vi.mock("server-only", () => ({}));
 
@@ -217,6 +218,8 @@ describe("POST /api/chat — SSE wiring", () => {
     vi.mocked(cursorProviderEnabled).mockReturnValueOnce(false);
     const res = await POST(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "Hello" }] }) }));
     expect(res.status).toBe(503);
+    // Clients name the provider from this field instead of guessing.
+    expect(await res.json()).toMatchObject({ reason: "missing_key", provider: "cursor" });
     expect(createChatThread).not.toHaveBeenCalled();
     expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
   });
@@ -369,10 +372,26 @@ describe("POST /api/chat — SSE wiring", () => {
     expect(titledBeforeFailure).toBe(false);
     expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
     expect(text).toContain("event: error");
+    expect(text).toContain('"provider":"anthropic"');
     // Failed turns never get the LLM-refined title.
     expect(titleChatThread).not.toHaveBeenCalled();
     for (const callback of testState.afterCallbacks) await callback();
     expect(titleChatThread).not.toHaveBeenCalled();
+  });
+
+  it("carries the classified status on an SSE error so a catalog outage reads as transient", async () => {
+    runAndPersistImpl = async () => {
+      throw new AnthropicModelCatalogError("unavailable");
+    };
+
+    const res = await POST(
+      makeRequest({ messages: [{ role: "user", content: "How did I sleep?" }], thread_id: 42 }),
+    );
+    const text = await readEntireStream(res.body as ReadableStream<Uint8Array>);
+
+    expect(text).toContain("event: error");
+    expect(text).toContain('"reason":"model_unavailable"');
+    expect(text).toContain('"status":503');
   });
 
   it("titles a new thread when the non-stream turn fails", async () => {
@@ -386,6 +405,7 @@ describe("POST /api/chat — SSE wiring", () => {
     );
 
     expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ kind: "server_error", provider: "anthropic" });
     expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
   });
 

@@ -14,6 +14,7 @@ struct ChatView: View {
     @Environment(\.chatInFlight) private var chatInFlight
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.paneGeometry) private var pane
     @Environment(\.coachPaneTop) private var paneTop
@@ -46,6 +47,14 @@ struct ChatView: View {
     @State private var queue = ChatSendQueue<ChatDraft>()
     @State private var loadError: String?
     @State private var sendError: String?
+    /// What the current send error offers (Retry, Provider keys). Its actions
+    /// show only while `sendError` still says its message.
+    @State private var sendFailure: ChatSendFailure?
+    @State private var showProviderKeys = false
+    /// Stored failed turns whose question was sent again from here, and the
+    /// one being sent again now; see `retryFailedTurn`.
+    @State private var retriedFailedTurns: Set<Int> = []
+    @State private var retryingFailedTurn: Int?
     @State private var didLoadInitial = false
     /// The first history load. Not tied to the view's `.task`: the split view
     /// can re-host this view as it collapses, cancelling that task mid-request,
@@ -201,6 +210,12 @@ struct ChatView: View {
 
     var body: some View {
         messagesList
+            .environment(\.failedTurnRetry, FailedTurnRetryContext(
+                retried: retriedFailedTurns,
+                retrying: retryingFailedTurn,
+                busy: isBusy || hasUnresolvedTurn || isPreparingImages,
+                perform: { retryFailedTurn($0) }
+            ))
             .onChange(of: isComposerFocused) { _, focused in
                 if focused { onComposerInteraction?() }
             }
@@ -322,6 +337,16 @@ struct ChatView: View {
             onComposerInteraction?()
             Task { await prepareSelectedPhotos(items) }
         }
+        .sheet(isPresented: $showProviderKeys) {
+            NavigationStack {
+                ProviderKeysView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showProviderKeys = false }
+                        }
+                    }
+            }
+        }
         .sheet(item: $selectedAttachment) { attachment in
             ChatAttachmentViewer(
                 attachment: attachment,
@@ -384,7 +409,19 @@ struct ChatView: View {
     }
 
     private func sendErrorBanner(_ text: String, onDismiss: (() -> Void)? = nil) -> some View {
-        notice(text) {
+        let actions = onDismiss == nil && sendFailure?.message == text ? sendFailure?.actions ?? [] : []
+        return notice(text) {
+            if actions.contains(.retry) {
+                InkTextButton("Retry") { Task { await retryFailedSend() } }
+                    .disabled(bannerRetryTarget == nil)
+                    .accessibilityHint("Sends your message again")
+                    .accessibilityIdentifier("chat-send-retry")
+            }
+            if actions.contains(.providerKeys) {
+                InkTextButton("Provider keys") { showProviderKeys = true }
+                    .accessibilityHint("Opens your model provider keys")
+                    .accessibilityIdentifier("chat-send-provider-keys")
+            }
             InkTextButton("Dismiss") {
                 if let onDismiss { onDismiss() } else { sendError = nil }
             }
@@ -765,7 +802,9 @@ struct ChatView: View {
                     .padding(.horizontal, 16)
                 }
 
-                HStack(alignment: .center, spacing: 0) {
+                // Bottom-aligned, so Attach and Send stay beside the last line
+                // when a long draft or large text grows the field.
+                HStack(alignment: .bottom, spacing: 0) {
                     PhotosPicker(
                         selection: $photoPickerItems,
                         maxSelectionCount: max(1, 3 - pendingImages.count),
@@ -786,10 +825,12 @@ struct ChatView: View {
                               prompt: Text("Ask Coach")
                                   .foregroundColor(Theme.Palette.ink2),
                               axis: .vertical)
-                        .font(.system(size: 17))
+                        // The draft scales with the text-size setting like the
+                        // transcript; past the limit the field scrolls.
+                        .font(Theme.TypeRole.heroCaption.font(dynamicTypeSize))
                         .foregroundStyle(Theme.Palette.ink)
                         .tint(Theme.Palette.ink)
-                        .lineLimit(1...6)
+                        .lineLimit(ChatComposerRules.lineLimit(dynamicTypeSize))
                         .textFieldStyle(.plain)
                         .focused($isComposerFocused)
                         .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount))
@@ -963,7 +1004,7 @@ struct ChatView: View {
             // Sending directly ends a Stop's pause of the (empty) queue, so
             // follow-ups typed during this reply queue and send as usual.
             if queue.isEmpty { queue.resume() }
-            sendTask = Task { await send(draft, fromQueue: false) }
+            sendTask = Task { _ = await send(draft, fromQueue: false) }
         }
     }
 
@@ -972,7 +1013,7 @@ struct ChatView: View {
         guard drainReady, let next = queue.popNext() else { return }
         // Its own task, so Stop cancels the send and nothing else.
         isSending = true
-        let task = Task { await send(next.payload, fromQueue: true) }
+        let task = Task { _ = await send(next.payload, fromQueue: true) }
         sendTask = task
         await task.value
     }
@@ -1072,8 +1113,11 @@ struct ChatView: View {
         return false
     }
 
+    /// Returns how the send flow ended, or nil when it never started (history
+    /// couldn't refresh first).
     @MainActor
-    private func send(_ draft: ChatDraft, fromQueue: Bool) async {
+    @discardableResult
+    private func send(_ draft: ChatDraft, fromQueue: Bool) async -> ChatSendFlow.Result? {
         // A previous done event can be complete locally while its history
         // reconciliation failed. Establish fresh server IDs before another
         // turn so dropped-stream recovery cannot mistake that older reply for
@@ -1088,7 +1132,7 @@ struct ChatView: View {
                 sendError = "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept."
                 isSending = false
                 placeFailedDraft(draft, fromQueue: fromQueue)
-                return
+                return nil
             }
         }
 
@@ -1107,18 +1151,21 @@ struct ChatView: View {
         }
         switch result {
         case .sent:
-            return
+            return result
         case .cancelled:
             break
         case .modelNotSaved:
-            sendError = ChatSendGate.modelNotSaved
+            // No Retry on these: the flow already made its one resend, and the
+            // message is back for the person to send on the model shown.
+            showSendFailure(ChatSendFailure(message: ChatSendGate.modelNotSaved))
         case .modelChanged:
-            sendError = ChatSendGate.modelChangedWhileSending
+            showSendFailure(ChatSendFailure(message: ChatSendGate.modelChangedWhileSending))
         }
         // Not sent: the message goes back, with its photos, and the queue
         // pauses, so the person decides.
         isSending = false
         placeFailedDraft(draft, fromQueue: fromQueue)
+        return result
     }
 
     /// One request for `draft`, through to its reply or error. Returns
@@ -1244,11 +1291,13 @@ struct ChatView: View {
                     clearInFlight()
                     photoPickerItems = []
 
-                case .error(_, let message, _):
+                case .error(let kind, let message, let origin, let reason, let provider, let status):
                     sawError = true
                     stoppableTurn = nil
                     activeTools = []
-                    sendError = message
+                    showSendFailure(ChatSendErrors.streamed(
+                        kind: kind, message: message, reason: reason, origin: origin,
+                        provider: provider, status: status, selected: selectedProvider))
                     rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
                     clearInFlight()
                 }
@@ -1272,7 +1321,14 @@ struct ChatView: View {
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
         case .serverError(let code):
-            sendError = ChatView.friendlySendError(forStatus: code)
+            showSendFailure(ChatSendErrors.rejected(
+                status: code, payload: nil, selected: selectedProvider))
+            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
+            clearInFlight()
+        case .rejected(let rejection):
+            showSendFailure(ChatSendErrors.rejected(
+                status: rejection.status, payload: rejection.payload,
+                selected: selectedProvider))
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
         case .modelChanged:
@@ -1323,9 +1379,10 @@ struct ChatView: View {
                 )
             }
         case .failed:
-            // Open succeeded but no event resolved the turn and the error is
-            // not a recognized transport drop: surface a generic banner.
-            sendError = "Could not send. Please try again."
+            // No event resolved the turn and the error is not a recognized
+            // transport drop: the message was not sent. Say whether the server
+            // was unreachable, and offer Retry.
+            showSendFailure(ChatSendErrors.notSent(thrown ?? APIError.badResponse))
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
         }
@@ -1637,28 +1694,88 @@ struct ChatView: View {
         return false
     }
 
-    private static func friendlySendError(forStatus code: Int) -> String {
-        switch code {
-        case 400:
-            return "The message or image fields were invalid. Check the draft and try again."
-        case 413:
-            return "The selected images exceed Coach’s upload limits."
-        case 415:
-            return "One of the selected images uses an unsupported format."
-        case 422:
-            return "One of the selected images could not be read."
-        case 402:
-            return "Anthropic credits exhausted. Top up your Anthropic account, or add a personal key in Settings."
-        case 429:
-            return "Rate limited by Anthropic. Try again in a moment."
-        case 503:
-            return "Coach or secure attachment storage is temporarily unavailable. Try again shortly."
-        case 502:
-            return "Anthropic returned an error. Try again."
-        case 500:
-            return "Coach call failed. Please try again."
-        default:
-            return "Server error (\(code)). Try again."
+    /// The provider of the model shown, for error copy that names it when the
+    /// server didn't. Nil until the shared store has loaded a preference.
+    private var selectedProvider: CoachModelProvider? {
+        let store = CoachModelStore.shared
+        return store.confirmed == nil ? nil : store.selection.selectedOption.provider
+    }
+
+    private func showSendFailure(_ failure: ChatSendFailure) {
+        sendFailure = failure
+        sendError = failure.message
+    }
+
+    /// Retry on the send banner: a failed queued message waits at the front
+    /// of the paused queue (resume it); otherwise the kept message is back in
+    /// the composer (send it). Nil while a reply or recovery is running.
+    private var bannerRetryTarget: ChatSendErrors.RetryTarget? {
+        ChatSendErrors.retryTarget(isSending: isSending, isRecovering: recoveryStatus != nil,
+                                   hasUnresolvedTurn: hasUnresolvedTurn, queueIsEmpty: queue.isEmpty,
+                                   composerCanSubmit: canSend)
+    }
+
+    @MainActor
+    private func retryFailedSend() async {
+        guard let target = bannerRetryTarget else { return }
+        sendError = nil
+        sendFailure = nil
+        switch target {
+        case .resumeQueue: await resumeQueue()
+        case .submitComposer: submit()
+        }
+    }
+
+    /// Sends a stored failed turn's question again, with its photos, as a new
+    /// turn. One at a time: every failed turn's Retry is disabled while one
+    /// loads or any reply runs, so a double tap cannot send twice. What
+    /// happens after the photos load is `FailedTurnRetryRun`'s decision: a
+    /// Stop or failure meanwhile leaves the question in a paused queue.
+    @MainActor
+    private func retryFailedTurn(_ failedId: Int) {
+        guard retryingFailedTurn == nil, !isSending, !isBusy, !hasUnresolvedTurn,
+              let question = ChatFailedTurnRetry.question(forFailed: failedId, in: rows) else { return }
+        retryingFailedTurn = failedId
+        let epochAtStart = queue.epoch
+        Task { @MainActor in
+            let outcome = await FailedTurnRetryRun.run(
+                question: question,
+                loadImages: {
+                    var images: [PendingChatImage] = []
+                    for attachment in question.attachments {
+                        images.append(try ChatImageNormalizer.normalize(
+                            try await attachmentCache.data(for: attachment, api: api)))
+                    }
+                    return images
+                },
+                interrupted: { queue.wasInterrupted(since: epochAtStart) },
+                canSendNow: { !isBusy && !hasUnresolvedTurn },
+                send: { draft in
+                    sendError = nil
+                    sendFailure = nil
+                    isSending = true
+                    if queue.isEmpty { queue.resume() }
+                    sendTask = Task {
+                        let result = await send(draft, fromQueue: false)
+                        // Stopped, refused or failed: the question went back
+                        // to the composer or queue, so this turn keeps its
+                        // Retry and nothing resends it by itself.
+                        if !ChatFailedTurnRetry.sentAgain(result, sendError: sendError) {
+                            retriedFailedTurns.remove(failedId)
+                        }
+                    }
+                },
+                enqueue: { draft, paused in
+                    queue.enqueue(draft)
+                    if paused { queue.pause() }
+                }
+            )
+            retryingFailedTurn = nil
+            if outcome == .photosFailed {
+                showSendFailure(ChatSendFailure(message: "Couldn’t load the photos from that question, so it wasn’t sent again. Try again."))
+            } else {
+                retriedFailedTurns.insert(failedId)
+            }
         }
     }
 
@@ -1808,7 +1925,7 @@ private struct MessageBubble: View {
         switch row {
         case .persisted(let message), .completed(_, let message):
             if message.role == .assistant && message.status == .error {
-                if part == .whole || part == .answer { failedTurnNotice(message.content) }
+                if part == .whole || part == .answer { FailedTurnNotice(message: message) }
             } else {
                 bubble(
                     role: message.role,
@@ -1840,16 +1957,6 @@ private struct MessageBubble: View {
         case .typing:
             if part == .whole || part == .margin { LiveCoachWorkView(tools: activeTools, notes: liveNotes) }
         }
-    }
-
-    /// A stored failed-turn notice: the server's explanation, not a Coach answer.
-    private func failedTurnNotice(_ content: String) -> some View {
-        Text(content)
-            .typeRole(.rowNote)
-            .foregroundStyle(Theme.Palette.ink2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
