@@ -8,11 +8,16 @@ struct CoachModelPicker: View {
     let disabled: Bool
     /// While a message is typed, a name with no mark shrinks to its first
     /// word ("Muse") so the text keeps the width.
-    var compact = false
+    let compact: Bool
+    /// The app's one model store, shared with Settings and every chat.
+    let store: CoachModelStore
 
-    // Seeded from the last selection this app saw so opening a conversation
-    // shows the saved model immediately, not the fallback until settings load.
-    @State private var store = CoachModelStore()
+    init(disabled: Bool, compact: Bool = false, store: CoachModelStore? = nil) {
+        self.disabled = disabled
+        self.compact = compact
+        self.store = store ?? .shared
+    }
+
     @State private var presenting = false
     @State private var didStartLoad = false
 
@@ -64,14 +69,26 @@ struct CoachModelPicker: View {
             // A provider key changed: the catalogs must be fetched again.
             Task { await store.load(api: api, force: true) }
         }
+        // A reply that just ended may have run out the plan, or shown that a
+        // rejected key works again: check the providers once it settles.
+        // Quiet (the line stays usable), and only a fetch that starts after
+        // the reply ended counts.
+        .onChange(of: disabled) { wasSending, isSending in
+            if Self.turnEnded(wasSending: wasSending, isSending: isSending) {
+                Task { await store.turnEnded(api: api) }
+            }
+        }
         .task {
             guard !didStartLoad else { return }
             didStartLoad = true
-            // Every conversation makes a picker; they share one request, and
-            // one that finished in the last minute is reused.
+            // Every conversation makes a picker; they share one store and
+            // one request, and catalogs fetched in the last minute are reused.
             await store.load(api: api, maxAge: 60)
         }
     }
+
+    /// The line was disabled for a reply and is enabled again.
+    static func turnEnded(wasSending: Bool, isSending: Bool) -> Bool { wasSending && !isSending }
 
     private var shortName: String {
         String(store.selection.triggerLabel.split(separator: " ").first ?? "Model")
@@ -155,6 +172,10 @@ struct CoachModelSheet: View {
                 }
             }
         }
+        // Opening the sheet, from the chat or from Settings, checks the
+        // providers again quietly; an answer from the last 30 seconds (the
+        // chat line's own refresh on tap) is reused, not asked twice.
+        .task { await store.load(api: api, maxAge: 30) }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)

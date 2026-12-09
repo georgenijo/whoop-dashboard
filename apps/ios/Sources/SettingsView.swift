@@ -150,7 +150,7 @@ struct SettingsView: View {
     @State private var syncStatus: SyncStatus?
     @State private var summary = SettingsSummary(version: SettingsView.versionString)
     @State private var unitMessage: String?
-    @State private var modelStore = CoachModelStore()
+    private let modelStore = CoachModelStore.shared
     @State private var showingModels = false
     @State private var keys: [CoachModelProvider: ProviderKeyState] = [:]
 
