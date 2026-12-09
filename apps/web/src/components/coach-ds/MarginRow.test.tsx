@@ -57,4 +57,13 @@ describe("MarginRow", () => {
     expect(screen.getByText("Longest run yet")).toBeTruthy();
     expect(screen.getByText("strain 18.3")).toBeTruthy();
   });
+
+  it("marks the current row of a list for assistive tech, whichever element it is", () => {
+    const { container, rerender } = render(<MarginRow figure={{ date: "Dec 3" }} label="Thread" current onClick={() => {}} />);
+    expect(container.querySelector("button")).toHaveAttribute("aria-current", "true");
+    rerender(<MarginRow figure={{ date: "Dec 3" }} label="Thread" current />);
+    expect(container.firstElementChild).toHaveAttribute("aria-current", "true");
+    rerender(<MarginRow figure={{ date: "Dec 3" }} label="Thread" />);
+    expect(container.firstElementChild).not.toHaveAttribute("aria-current");
+  });
 });

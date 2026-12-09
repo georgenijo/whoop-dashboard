@@ -23,35 +23,40 @@
 }
 
 .fieldLabel {
-  color: var(--fg-3);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  color: var(--ink-2);
+  font: var(--type-row-note);
 }
 
+/* In a form a select is a field, not a value: the ground, its own arrow. */
 .field select {
-  max-width: none;
+  appearance: auto;
+  -webkit-appearance: auto;
   width: 100%;
+  max-width: none;
+  padding: 0 10px;
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--ground);
+  text-align: left;
+  text-align-last: left;
 }
 
 .date {
   width: 100%;
-  font-family: var(--font-mono);
 }
 
 .hint {
   max-width: 560px;
   margin: 0;
-  color: var(--fg-3);
-  font-size: 11.5px;
-  line-height: 1.5;
+  color: var(--ink-2);
+  font: var(--type-row-note);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 4px 20px;
 }
 
 .actions a {

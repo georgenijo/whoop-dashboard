@@ -3,6 +3,8 @@ import { BadApiKeyError } from "./api-key";
 import { CursorAgentError, MissingCursorKeyError } from "./cursor-key";
 import { CursorInsufficientMemoryError } from "./cursor-memory";
 import { AnthropicModelCatalogError, AnthropicModelUnavailableError } from "./anthropic-models";
+import { ChatGptAuthError } from "./chatgpt-auth";
+import { ChatGptRequestError } from "./chatgpt-client";
 
 export type ChatErrorKind =
   | "bad_api_key"
@@ -21,6 +23,8 @@ export type ChatErrorKind =
 export type ChatErrorReason =
   | "missing_key"
   | "invalid_key"
+  | "provider_reauthorization_required"
+  | "chatgpt_usage_limit"
   | "model_unavailable"
   | "overloaded"
   | "timeout"
@@ -44,6 +48,27 @@ function isCreditBalanceError(err: APIError): boolean {
 }
 
 export function classifyChatError(err: unknown): ClassifiedChatError {
+  if (err instanceof ChatGptAuthError || err instanceof ChatGptRequestError) {
+    if (err.reason === "not_configured") {
+      return { status: 503, kind: "server_error", reason: "provider_reauthorization_required", message: "Connect ChatGPT on your Mac to use your plan in Coach." };
+    }
+    if (err.reason === "reauthorization_required") {
+      return { status: 422, kind: "upstream_error", reason: "provider_reauthorization_required", message: "Reconnect ChatGPT on your Mac to use your plan in Coach." };
+    }
+    if (err.reason === "quota") {
+      return { status: 429, kind: "quota_exceeded", reason: "chatgpt_usage_limit", message: err.message };
+    }
+    if (err.reason === "rate_limited") {
+      return { status: 429, kind: "rate_limited", reason: "overloaded", message: err.message };
+    }
+    if (err.reason === "restricted") {
+      return { status: 403, kind: "upstream_error", message: err.message };
+    }
+    if (err.reason === "model_unavailable") {
+      return { status: 422, kind: "upstream_error", reason: "model_unavailable", message: err.message };
+    }
+    return { status: 503, kind: "upstream_error", message: "ChatGPT plan usage is temporarily unavailable. Try again shortly." };
+  }
   if (err instanceof AnthropicModelUnavailableError) {
     return { status: 422, kind: "upstream_error", reason: "model_unavailable", message: err.message };
   }

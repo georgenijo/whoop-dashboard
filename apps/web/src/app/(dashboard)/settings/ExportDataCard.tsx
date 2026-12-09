@@ -1,4 +1,3 @@
-import { Download } from "lucide-react";
 import styles from "./settings.module.css";
 import own from "./export-data.module.css";
 import { DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS } from "@/lib/export/data-export";
@@ -22,9 +21,6 @@ export default function ExportDataCard() {
   return (
     <section className={styles.settingsSection} aria-labelledby="export-data-heading">
       <div className={styles.sectionIntro}>
-        <span className={styles.sectionIcon}>
-          <Download aria-hidden size={18} />
-        </span>
         <div>
           <h2 id="export-data-heading">Export my data</h2>
           <p>Download your own recovery, sleep, strain, workout and step records.</p>
@@ -62,12 +58,11 @@ export default function ExportDataCard() {
           </div>
           <p className={own.hint}>
             Leave the dates blank for the last {DEFAULT_RANGE_DAYS} days. Up to{" "}
-            {MAX_RANGE_DAYS} days per file. Only your own data is included — never
+            {MAX_RANGE_DAYS} days per file. Only your own data is included, never
             tokens, keys, Coach chats or logs.
           </p>
           <div className={own.actions}>
             <button type="submit" className={styles.primaryButton} data-track="export:download">
-              <Download aria-hidden size={14} />
               Download
             </button>
             <a
@@ -76,7 +71,7 @@ export default function ExportDataCard() {
               className={styles.secondaryButton}
               data-track="export:quick-csv"
             >
-              Last {DEFAULT_RANGE_DAYS} days · CSV
+              Last {DEFAULT_RANGE_DAYS} days, CSV
             </a>
             <a
               href="/api/export?kind=all&format=json"
@@ -84,7 +79,7 @@ export default function ExportDataCard() {
               className={styles.secondaryButton}
               data-track="export:quick-json"
             >
-              Last {DEFAULT_RANGE_DAYS} days · JSON
+              Last {DEFAULT_RANGE_DAYS} days, JSON
             </a>
           </div>
         </form>

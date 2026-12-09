@@ -12,20 +12,20 @@ struct CoachModelPicker: View {
     /// The app's one model store, shared with Settings and every chat.
     let store: CoachModelStore
 
-    init(disabled: Bool, compact: Bool = false, store: CoachModelStore? = nil) {
+    init(disabled: Bool, compact: Bool = false, store: CoachModelStore? = nil, presenting: Binding<Bool>? = nil) {
         self.disabled = disabled
         self.compact = compact
         self.store = store ?? .shared
+        self.presenting = presenting
     }
 
-    @State private var presenting = false
+    private let presenting: Binding<Bool>?
+    @State private var isPresented = false
     @State private var didStartLoad = false
 
     var body: some View {
         Button {
-            presenting = true
-            // Opening shows the list at once; a quiet refresh catches changes.
-            Task { await store.load(api: api, maxAge: 30) }
+            (presenting ?? $isPresented).wrappedValue = true
         } label: {
             HStack(spacing: 4) {
                 if let problem {
@@ -62,7 +62,7 @@ struct CoachModelPicker: View {
         .accessibilityLabel("Coach model")
         .accessibilityValue(store.showsPlaceholder ? "Loading" : label)
         .accessibilityHint("Opens model and reasoning choices")
-        .sheet(isPresented: $presenting) {
+        .sheet(isPresented: presenting ?? $isPresented) {
             CoachModelSheet(store: store)
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
@@ -80,10 +80,10 @@ struct CoachModelPicker: View {
         }
         .task {
             guard !didStartLoad else { return }
-            didStartLoad = true
             // Every conversation makes a picker; they share one store and
             // one request, and catalogs fetched in the last minute are reused.
             await store.load(api: api, maxAge: 60)
+            if !Task.isCancelled { didStartLoad = true }
         }
     }
 
@@ -108,7 +108,7 @@ struct CoachModelPicker: View {
         guard !store.showsPlaceholder, store.hasLoadedSettings else { return nil }
         let health = store.selection.health(store.selection.selectedOption.provider)
         switch health {
-        case .outOfUsage, .keyRejected, .notConfigured: return health
+        case .outOfUsage, .keyRejected, .notConfigured, .reauthorizationRequired: return health
         default: return nil
         }
     }
@@ -144,6 +144,7 @@ struct CoachModelSheet: View {
                     statusRow
                     providerSection(.anthropic)
                     providerSection(.cursor)
+                    if selection.showsChatGPTSection { providerSection(.chatGPT) }
                     if needsRecheck {
                         Button("Check providers again") { Task { await store.load(api: api, force: true) } }
                             .typeRole(.link)
@@ -212,7 +213,9 @@ struct CoachModelSheet: View {
     private var selection: CoachModelSelection { store.selection }
 
     private var needsRecheck: Bool {
-        !selection.health(.anthropic).isWorking || !selection.health(.cursor).isWorking
+        store.needsRefresh || !store.hasLoadedSettings || !selection.health(.anthropic).isWorking
+            || !selection.health(.cursor).isWorking
+            || (selection.showsChatGPTSection && !selection.health(.chatGPT).isWorking)
     }
 
     // MARK: Now using
@@ -276,6 +279,12 @@ struct CoachModelSheet: View {
             if !health.isWorking {
                 providerNotice(provider, health: health)
                 if !models.isEmpty { InsetGroupDivider() }
+            } else if provider == .chatGPT {
+                Text(health.detail(provider))
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(InsetGroupMetrics.rowInset)
+                if !models.isEmpty { InsetGroupDivider() }
             }
             ForEach(Array(models.enumerated()), id: \.element.id) { index, option in
                 if index > 0 { InsetGroupDivider() }
@@ -314,12 +323,13 @@ struct CoachModelSheet: View {
 
     /// What is wrong with a provider and, when a key fixes it, the way there.
     private func providerNotice(_ provider: CoachModelProvider, health: CoachProviderHealth) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let keyAction = provider == .chatGPT ? nil : health.keyActionLabel
+        return VStack(alignment: .leading, spacing: 8) {
             Text(health.detail(provider))
                 .typeRole(.rowNote)
                 .foregroundStyle(Theme.Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            if let action = health.keyActionLabel {
+            if let action = keyAction {
                 NavigationLink(value: provider) {
                     HStack(spacing: 4) {
                         Text(action).typeRole(.link)
@@ -337,7 +347,7 @@ struct CoachModelSheet: View {
         }
         .padding(.horizontal, InsetGroupMetrics.rowInset)
         .padding(.top, 12)
-        .padding(.bottom, health.keyActionLabel == nil ? 12 : 0)
+        .padding(.bottom, keyAction == nil ? 12 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -376,7 +386,7 @@ struct CoachModelSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(MarginRowButtonStyle())
-            .disabled(!store.canChoose)
+            .disabled(!store.canSelectModel(option))
             .accessibilityIdentifier("coach-model-\(option.id)")
             .accessibilityLabel(option.label)
             .accessibilityValue(selected ? "Selected" : "Not selected")
@@ -597,8 +607,10 @@ private struct SearchWhenLong: ViewModifier {
 }
 
 #Preview {
+    @Previewable @State var store = CoachModelStore()
+    @Previewable @State var presenting = false
     ZStack {
         Theme.Palette.canvas.ignoresSafeArea()
-        CoachModelPicker(disabled: false)
+        CoachModelPicker(disabled: false, store: store, presenting: $presenting)
     }
 }

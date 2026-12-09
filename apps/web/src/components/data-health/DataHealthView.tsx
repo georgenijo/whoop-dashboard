@@ -1,13 +1,13 @@
-import Link from "next/link";
 import {
   DATA_HEALTH_WINDOWS,
   daysBetween,
   type DataHealthSummary,
   type MetricCoverage,
 } from "@/lib/analytics/dataHealth";
+import Lens from "@/components/coach-ds/Lens";
+import MarginRow from "@/components/coach-ds/MarginRow";
+import { Empty, Intro, Note, Page, Section } from "@/components/page-kit/Section";
 import styles from "./data-health.module.css";
-
-const ACCENT = "#00d4aa";
 
 function shortDate(date: string): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", {
@@ -51,7 +51,7 @@ function cellTitle(m: MetricCoverage, date: string, state: string): string {
         : state === "pending"
           ? "not in yet (today)"
           : m.kind === "activity" ? "no workout" : "not recorded";
-  return `${m.label} · ${shortDate(date)}: ${what}`;
+  return `${m.label}, ${shortDate(date)}: ${what}`;
 }
 
 function MetricRow({ m }: { m: MetricCoverage }) {
@@ -61,7 +61,7 @@ function MetricRow({ m }: { m: MetricCoverage }) {
       : m.kind === "activity"
         ? `${m.present} active day${m.present === 1 ? "" : "s"}`
         : m.longestGap
-          ? `Longest gap ${m.longestGap.days}d · ${gapRange(m.longestGap.start, m.longestGap.end)}`
+          ? `Longest gap ${m.longestGap.days}d, ${gapRange(m.longestGap.start, m.longestGap.end)}`
           : m.present > 0 ? "No gaps" : "Nothing recorded yet";
   return (
     <li className={styles.row} data-testid={`metric-${m.key}`} data-status={m.status}>
@@ -97,38 +97,15 @@ function MetricRow({ m }: { m: MetricCoverage }) {
         {m.kind === "activity" || m.status === "not-recorded" ? (
           <span className={styles.muted}>{m.kind === "activity" ? `${m.present}/${m.days.length}` : "—"}</span>
         ) : (
-          <span className={styles[m.status]}>{m.pct === null ? "—" : `${m.pct}%`}</span>
+          <span>{m.pct === null ? "—" : `${m.pct}%`}</span>
         )}
         <div className={styles.statSub}>
           {m.kind === "activity" || m.status === "not-recorded"
             ? STATUS_TEXT[m.status]
-            : `${m.present}/${m.expected} days · ${STATUS_TEXT[m.status]}`}
+            : `${m.present}/${m.expected} days, ${STATUS_TEXT[m.status]}`}
         </div>
       </div>
     </li>
-  );
-}
-
-function Card({ title, sub, color = ACCENT, children, testId }: {
-  title: string;
-  sub?: string;
-  color?: string;
-  children: React.ReactNode;
-  testId?: string;
-}) {
-  return (
-    <div className="card" style={{ marginTop: 24 }} data-testid={testId}>
-      <div className="card-head">
-        <div>
-          <div className="card-title">
-            <span className="dot" style={{ background: color, color }} />
-            {title}
-          </div>
-          {sub && <div className="card-sub" style={{ marginTop: 4 }}>{sub}</div>}
-        </div>
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -143,77 +120,59 @@ export default function DataHealthView({ summary, tz }: { summary: DataHealthSum
   const midIdx = Math.floor(summary.dates.length / 2);
 
   return (
-    <>
-      <div className="card" data-testid="data-health-hero">
-        <div className={styles.head}>
-          <div>
-            <div className="card-title">
-              <span className="dot" style={{ background: ACCENT, color: ACCENT }} />
-              Data health
-            </div>
-            <div className="card-sub" style={{ marginTop: 4 }}>
-              How complete your Whoop data is over the last {window} days ({shortDate(summary.start)}–{shortDate(today)})
-            </div>
-          </div>
-          <nav className={styles.toggle} aria-label="Coverage window">
-            {DATA_HEALTH_WINDOWS.map((w) => (
-              <Link key={w} href={`/data-health?window=${w}`} aria-current={w === window ? "page" : undefined}>
-                {w} days
-              </Link>
-            ))}
-          </nav>
-        </div>
+    <Page testId="data-health-hero">
+      <Intro
+        lens={
+          <Lens
+            label="Coverage window"
+            selected={String(window)}
+            options={DATA_HEALTH_WINDOWS.map((w) => ({ value: String(w), label: `${w} days`, href: `/data-health?window=${w}` }))}
+          />
+        }
+      >
+        How complete your Whoop data is over the last {window} days ({shortDate(summary.start)}–{shortDate(today)})
+      </Intro>
 
-        <div className={styles.kpis}>
-          <div>
-            <div className={styles.kpiLabel}>Core coverage</div>
-            <div className={styles.kpiValue} data-testid="overall-pct">
-              {summary.overallPct === null ? "—" : `${summary.overallPct}%`}
-            </div>
-            <div className={styles.kpiSub}>Recovery, sleep and strain days recorded</div>
-          </div>
-          <div>
-            <div className={styles.kpiLabel}>Missing metric-days</div>
-            <div className={styles.kpiValue}>{totalMissing}</div>
-            <div className={styles.kpiSub}>Across {daily.length} daily metrics</div>
-          </div>
-          <div>
-            <div className={styles.kpiLabel}>Newest data</div>
-            <div className={styles.kpiValue} data-testid="newest-data">
-              {summary.latestDataDate ? shortDate(summary.latestDataDate) : "—"}
-            </div>
-            <div className={styles.kpiSub}>
-              {staleDays === null
+      <div className={styles.kpis}>
+        <div data-testid="overall-pct">
+          <MarginRow
+            figure={{ value: summary.overallPct === null ? "—" : String(summary.overallPct), unit: summary.overallPct === null ? undefined : "%" }}
+            label="Core coverage"
+            note="Recovery, sleep and strain days recorded"
+          />
+        </div>
+        <MarginRow figure={{ value: String(totalMissing) }} label="Missing metric-days" note={`Across ${daily.length} daily metrics`} />
+        <div data-testid="newest-data">
+          <MarginRow
+            figure={{ value: summary.latestDataDate ? shortDate(summary.latestDataDate) : "—" }}
+            label="Newest data"
+            note={
+              staleDays === null
                 ? "No Whoop data yet"
                 : staleDays === 0
                   ? "Up to date (today)"
-                  : `${staleDays} day${staleDays === 1 ? "" : "s"} ago`}
-            </div>
-          </div>
-          <div>
-            <div className={styles.kpiLabel}>Data warnings</div>
-            <div className={styles.kpiValue}>{summary.warningTotal}</div>
-            <div className={styles.kpiSub}>Duplicate or overlapping sleeps</div>
-          </div>
+                  : `${staleDays} day${staleDays === 1 ? "" : "s"} ago`
+            }
+          />
         </div>
+        <MarginRow figure={{ value: String(summary.warningTotal) }} label="Data warnings" note="Duplicate or overlapping sleeps" />
       </div>
 
-      <Card
-        title={`Coverage · ${window} days`}
-        sub="One cell per day, oldest on the left. Today stays dashed until its data arrives."
+      <Section
+        title={`Coverage, ${window} days`}
+        rest="One cell per day, oldest on the left. Today stays dashed until its data arrives."
         testId="coverage-card"
       >
         {!hasAnyData ? (
-          <div className="empty-state">
-            <div className="title">No Whoop data in this window</div>
-            <div className="sub">Connect Whoop or run a sync from Settings; coverage fills in as days arrive.</div>
-          </div>
+          <Empty title="No Whoop data in this window">
+            Connect Whoop or run a sync from Settings; coverage fills in as days arrive.
+          </Empty>
         ) : (
           <>
             {groups.map((g) => (
               <section key={g} aria-label={`${g} metrics`}>
-                <div className={styles.groupLabel}>{g}</div>
-                <ul className={styles.rows} style={{ margin: 0 }}>
+                <h3 className={styles.groupLabel}>{g}</h3>
+                <ul className={styles.rows}>
                   {metrics.filter((m) => m.group === g).map((m) => (
                     <MetricRow key={m.key} m={m} />
                   ))}
@@ -226,19 +185,18 @@ export default function DataHealthView({ summary, tz }: { summary: DataHealthSum
               <span>Today</span>
             </div>
             <div className={styles.legend}>
-              <span><i className={styles.swatch} style={{ background: "#00d4aa" }} />Recorded</span>
-              <span><i className={styles.swatch} style={{ background: "#ff4d6a" }} />Missing</span>
-              <span><i className={styles.swatch} style={{ background: "#5aa9ff" }} />Workout day</span>
-              <span><i className={styles.swatch} style={{ background: "rgba(255,255,255,0.06)" }} />Rest day / not recorded</span>
+              <span><i className={`${styles.swatch} ${styles.present}`} />Recorded</span>
+              <span><i className={`${styles.swatch} ${styles.missing}`} />Missing</span>
+              <span><i className={`${styles.swatch} ${styles.activity}`} />Workout day</span>
+              <span><i className={`${styles.swatch} ${styles.idle}`} />Rest day or not recorded</span>
             </div>
           </>
         )}
-      </Card>
+      </Section>
 
-      <Card
+      <Section
         title="What missing data affects"
-        sub="Features that need a minimum amount of history, and what gaps do to the rest"
-        color="#ffaa00"
+        rest="Features that need a minimum amount of history, and what gaps do to the rest"
         testId="affects-card"
       >
         {summary.requirements.length > 0 && (
@@ -247,8 +205,8 @@ export default function DataHealthView({ summary, tz }: { summary: DataHealthSum
               <li key={r.key} data-met={r.met ? "yes" : "no"}>
                 <div className={styles.itemHead}>
                   <span>{r.feature}</span>
-                  <span className={`${styles.meta} ${r.met ? styles.ok : styles.warn}`}>
-                    {r.have}/{r.need} days · last {r.lookbackDays}d · {r.met ? "Ready" : "Needs more data"}
+                  <span className={styles.meta}>
+                    {r.have}/{r.need} days, last {r.lookbackDays}d, {r.met ? "Ready" : "Needs more data"}
                   </span>
                 </div>
                 <p className={styles.detail}>{r.explanation}</p>
@@ -269,21 +227,20 @@ export default function DataHealthView({ summary, tz }: { summary: DataHealthSum
             ))}
           </ul>
         ) : (
-          hasAnyData && <p className={styles.empty}>No missing days in this window — every trend has full data.</p>
+          hasAnyData && <Note>No missing days in this window, every trend has full data.</Note>
         )}
         {!hasAnyData && summary.requirements.length === 0 && (
-          <p className={styles.empty}>Once data arrives, this lists what each gap affects.</p>
+          <Note>Once data arrives, this lists what each gap affects.</Note>
         )}
-      </Card>
+      </Section>
 
-      <Card
-        title="Duplicates & overlaps"
-        sub="Same rules the charts use: one main sleep per day (the longest), naps kept separate"
-        color="#ff4d6a"
+      <Section
+        title="Duplicates and overlaps"
+        rest="Same rules the charts use: one main sleep per day (the longest), naps kept separate"
         testId="warnings-card"
       >
         {summary.warnings.length === 0 ? (
-          <p className={styles.empty}>No duplicate or overlapping sleeps in this window.</p>
+          <Note>No duplicate or overlapping sleeps in this window.</Note>
         ) : (
           <>
             <ul className={styles.list}>
@@ -298,44 +255,44 @@ export default function DataHealthView({ summary, tz }: { summary: DataHealthSum
               ))}
             </ul>
             {summary.warningTotal > summary.warnings.length && (
-              <p className={styles.note}>
+              <Note>
                 Showing the newest {summary.warnings.length} of {summary.warningTotal}.
-              </p>
+              </Note>
             )}
           </>
         )}
-      </Card>
+      </Section>
 
-      <Card title="Last sync by source" sub="From your recent sync history" color="#5aa9ff" testId="sync-card">
+      <Section title="Last sync by source" rest="From your recent sync history" testId="sync-card">
         {summary.sync.length === 0 ? (
-          <p className={styles.empty}>
+          <Note>
             No sync history recorded.
             {summary.latestDataDate ? ` Your newest data is from ${shortDate(summary.latestDataDate)}.` : ""}
-          </p>
+          </Note>
         ) : (
           <ul className={styles.list}>
             {summary.sync.map((s) => (
               <li key={s.source} data-source={s.source}>
                 <div className={styles.itemHead}>
                   <span>{s.label}</span>
-                  <span className={`${styles.meta} ${s.failing ? styles.bad : styles.ok}`}>
+                  <span className={styles.meta}>
                     {s.failing ? "Last attempt failed" : s.lastOkAt ? "OK" : "Never succeeded"}
                   </span>
                 </div>
                 <p className={styles.detail}>
                   {s.lastOkAt ? `Last success ${formatInstant(s.lastOkAt, tz)}` : "No successful sync yet"}
-                  {s.failing && s.lastErrorAt ? ` · failed ${formatInstant(s.lastErrorAt, tz)}: ${s.failing}` : ""}
+                  {s.failing && s.lastErrorAt ? `, failed ${formatInstant(s.lastErrorAt, tz)}: ${s.failing}` : ""}
                 </p>
               </li>
             ))}
           </ul>
         )}
-      </Card>
+      </Section>
 
-      <p className="card-sub" style={{ marginTop: 16 }}>
-        A day counts as recorded when Whoop scored it. Days are your local calendar days ({tz}). Nothing here
-        changes your data — it only reads what is already synced.
-      </p>
-    </>
+      <Note>
+        A day counts as recorded when Whoop scored it. Days are your local calendar days ({tz}). Nothing here changes
+        your data, it only reads what is already synced.
+      </Note>
+    </Page>
   );
 }

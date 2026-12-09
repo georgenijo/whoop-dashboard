@@ -23,4 +23,6 @@ jobs:
       - name: Test workflow reconciliation without credentials
         run: python3 -m unittest discover -s tests -p 'test_ios_cloud*.py' -v
       - name: Check Cloud hook syntax
-        run: sh -n apps/ios/ci_scripts/ci_post_clone.sh
+        run: |
+          sh -n apps/ios/ci_scripts/ci_post_clone.sh
+          python3 -m py_compile apps/ios/ci_scripts/build_notes.py

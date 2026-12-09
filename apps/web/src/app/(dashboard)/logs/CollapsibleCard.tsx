@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useId, useState } from "react";
+import styles from "./logs.module.css";
 
 type CollapsibleCardProps = {
   title: string;
@@ -9,60 +10,31 @@ type CollapsibleCardProps = {
   children: ReactNode;
 };
 
+/** A titled part of the page that opens in place: a heading row with a chevron, then its content. */
 export default function CollapsibleCard({ title, sub, defaultOpen, children }: CollapsibleCardProps) {
   const [open, setOpen] = useState(defaultOpen);
   const contentId = useId();
 
   return (
-    <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+    <section className={styles.disclosure}>
       <button
         type="button"
-        className="card-head"
+        className={styles.disclosureButton}
         aria-expanded={open}
         aria-controls={contentId}
         onClick={() => setOpen((value) => !value)}
-        style={{
-          width: "100%",
-          marginBottom: 0,
-          padding: "16px 20px",
-          border: 0,
-          borderBottom: open ? "1px solid rgba(255,255,255,0.05)" : 0,
-          background: "transparent",
-          color: "inherit",
-          cursor: "pointer",
-          font: "inherit",
-          textAlign: "left",
-        }}
       >
-        <div>
-          <div className="card-title">{title}</div>
-          <span className="card-sub">{sub}</span>
-        </div>
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 16 16"
-          style={{
-            width: 16,
-            height: 16,
-            flex: "0 0 auto",
-            color: "var(--fg-3)",
-            transform: open ? "rotate(90deg)" : "rotate(0deg)",
-            transition: "transform var(--dur-base)",
-          }}
-        >
-          <path
-            d="M6 4l4 4-4 4"
-            fill="none"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth="1.8"
-          />
-        </svg>
+        <span className={styles.disclosureCopy}>
+          <span className={styles.disclosureTitle}>{title}</span>
+          <span className={styles.disclosureSub}>{sub}</span>
+        </span>
+        <span className={styles.disclosureChevron} aria-hidden="true" data-open={open}>
+          ›
+        </span>
       </button>
-      <div id={contentId} hidden={!open}>
+      <div id={contentId} hidden={!open} className={styles.disclosureBody}>
         {children}
       </div>
-    </div>
+    </section>
   );
 }

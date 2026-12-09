@@ -1,0 +1,52 @@
+/* Health alerts: a severity word in the figure column, then plain lines. No cards, colored rails or pills. */
+.list {
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alert {
+  margin: 0 0 24px;
+}
+
+.help {
+  max-width: 560px;
+  margin: 2px 0 0 var(--figure-column);
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.help span {
+  color: var(--ink);
+}
+
+.link {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.checks {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.check {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  align-items: center;
+  color: var(--ink);
+  font: var(--type-value);
+}
+
+.status {
+  color: var(--ink-2);
+}
+
+.flagged {
+  color: var(--ink);
+  font-weight: 600;
+}

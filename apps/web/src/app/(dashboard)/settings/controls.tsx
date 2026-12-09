@@ -49,3 +49,15 @@ export function SettingRow({
     </div>
   );
 }
+
+/** A quiet value with a chevron: a native select drawn as text, so it keeps its picker and keyboard behaviour. */
+export function SelectValue({ children }: { children: React.ReactNode }) {
+  return (
+    <span className={styles.selectValue}>
+      {children}
+      <span className={styles.selectChevron} aria-hidden="true">
+        ›
+      </span>
+    </span>
+  );
+}

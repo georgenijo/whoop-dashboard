@@ -48,7 +48,7 @@ describe("HealthAlertsView", () => {
     expect(items[0]).toHaveTextContent("Early illness pattern");
     expect(items[0]).toHaveTextContent("Act");
     expect(items[0]).toHaveTextContent("resting HR +4.2 bpm");
-    expect(items[0]).toHaveTextContent("since Nov 26 · 2 days");
+    expect(items[0]).toHaveTextContent("since Nov 26, 2 days");
     expect(items[0]).toHaveTextContent("What usually helps: Keep strain light.");
     expect(items[1]).toHaveTextContent("since Nov 27");
     expect(items[1]).not.toHaveTextContent("1 days");

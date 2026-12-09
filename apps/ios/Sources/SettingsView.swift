@@ -154,6 +154,7 @@ struct SettingsView: View {
     @State private var unitMessage: String?
     private let modelStore = CoachModelStore.shared
     @State private var showingModels = false
+    @State private var whatsNew: WhatsNew?
     @State private var keys: [CoachModelProvider: ProviderKeyState] = [:]
 
     enum SyncStatus: Equatable {
@@ -174,12 +175,14 @@ struct SettingsView: View {
                 onOpenHealth: { open("x-apple-health://") },
                 onOpenNotifications: { open(UIApplication.openSettingsURLString) },
                 onOpenModel: { showingModels = true },
+                onOpenWhatsNew: BuildNotes.bundled.map { notes in { whatsNew = .all(notes) } },
                 onSignOut: { confirmingSignOut = true })
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .background(Theme.Palette.canvas)
         .modifier(PageDrawnTitle(title: "Settings"))
         .sheet(isPresented: $showingModels) { CoachModelSheet(store: modelStore) }
+        .sheet(item: $whatsNew) { WhatsNewSheet(whatsNew: $0) }
         .trackScreen("settings", tab: "today")
         .task { await loadSummaries() }
         .onChange(of: scenePhase) { _, phase in
@@ -403,6 +406,8 @@ struct SettingsContent: View {
     var onOpenHealth: () -> Void = {}
     var onOpenNotifications: () -> Void = {}
     var onOpenModel: () -> Void = {}
+    /// Opens this build's "What's new"; nil hides the row (no notes bundled).
+    var onOpenWhatsNew: (() -> Void)?
     var onSignOut: () -> Void = {}
 
     /// Where the groups start: 110 under the top in the inner poses.
@@ -498,6 +503,14 @@ struct SettingsContent: View {
                 InsetGroupDivider()
             }
             SettingsRow(title: "Version", value: summary.version)
+            if let onOpenWhatsNew {
+                InsetGroupDivider()
+                Button(action: onOpenWhatsNew) {
+                    SettingsRow(title: "What’s new", chevron: true)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityIdentifier("settings-whats-new")
+            }
             if let lab = BuildVariant.label(build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String) {
                 SettingsRow(title: "App", value: lab)
             }

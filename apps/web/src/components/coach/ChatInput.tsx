@@ -25,6 +25,8 @@ type Props = {
   modelPicker: ReactNode;
   preparingImages: boolean;
   pendingImages: PendingChatImage[];
+  savedDraftCount?: number;
+  onRestoreSavedDraft?: () => void;
   attachmentError?: string | null;
   progressLabel?: string | null;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -46,6 +48,8 @@ export default function ChatInput({
   modelPicker,
   preparingImages,
   pendingImages,
+  savedDraftCount = 0,
+  onRestoreSavedDraft,
   attachmentError,
   progressLabel,
   inputRef,
@@ -158,6 +162,16 @@ export default function ChatInput({
           {attachmentError}
         </p>
       ) : null}
+      {savedDraftCount > 0 ? (
+        <button
+          type="button"
+          className="coach-message-retry"
+          onClick={onRestoreSavedDraft}
+          disabled={busy || Boolean(input) || pendingImages.length > 0}
+        >
+          Restore unsent draft{savedDraftCount > 1 ? ` (${savedDraftCount})` : ""}
+        </button>
+      ) : null}
       <div className="coach-input-shell">
         <input
           ref={fileInputRef}
@@ -170,6 +184,22 @@ export default function ChatInput({
             event.target.value = "";
           }}
         />
+        <div className="coach-input-tools">
+          <button
+            type="button"
+            className="coach-attach"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={busy || atLimit}
+            aria-label="Attach images"
+            aria-describedby={atLimit ? "coach-image-limit" : undefined}
+            title={atLimit ? "You can attach up to 3 images." : "Attach images"}
+          >
+            <Paperclip size={18} strokeWidth={1.8} aria-hidden />
+            <span className="sr-only">
+              {pendingImages.length} of 3 images selected
+            </span>
+          </button>
+        </div>
         <textarea
           ref={inputRef}
           value={input}
@@ -191,70 +221,52 @@ export default function ChatInput({
           rows={1}
           className="coach-input"
         />
-        <div className="coach-input-toolbar">
-          <div className="coach-input-tools">
+        <div className="coach-input-submit-controls">
+          {modelPicker}
+          {loading ? (
             <button
               type="button"
-              className="coach-attach"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={busy || atLimit}
-              aria-label="Attach images"
-              aria-describedby={atLimit ? "coach-image-limit" : undefined}
-              title={atLimit ? "You can attach up to 3 images." : "Attach images"}
+              className="coach-send is-stop"
+              onClick={onStop}
+              aria-label="Stop reply"
+              title="Stop (Esc)"
+              data-track="coach:stop"
             >
-              <Paperclip size={18} strokeWidth={1.8} aria-hidden />
-              <span className="sr-only">
-                {pendingImages.length} of 3 images selected
-              </span>
+              <Square size={13} fill="currentColor" strokeWidth={0} aria-hidden />
             </button>
-          </div>
-          <div className="coach-input-submit-controls">
-            {modelPicker}
-            {loading ? (
-              <button
-                type="button"
-                className="coach-send is-stop"
-                onClick={onStop}
-                aria-label="Stop reply"
-                title="Stop (Esc)"
-                data-track="coach:stop"
+          ) : (
+            <button
+              type="button"
+              className="coach-send"
+              onClick={onSubmit}
+              disabled={
+                (!input.trim() && pendingImages.length === 0) || busy
+              }
+              aria-label="Send message"
+              data-track="coach:send"
+            >
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
               >
-                <Square size={13} fill="currentColor" strokeWidth={0} aria-hidden />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="coach-send"
-                onClick={onSubmit}
-                disabled={
-                  (!input.trim() && pendingImages.length === 0) || busy
-                }
-                aria-label="Send message"
-                data-track="coach:send"
-              >
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 19V5M5 12l7-7 7 7" />
-                </svg>
-              </button>
-            )}
-          </div>
+                <path d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
       <div className="coach-footer">
         <span id="coach-image-limit">
           {atLimit
             ? "3 image limit reached"
-            : "Enter to send · Shift+Enter for newline"}
+            : "Enter to send, Shift+Enter for a new line"}
         </span>
         <span className="coach-composer-status" role="status" aria-live="polite">
           {statusLabel ? <span>{statusLabel}</span> : " "}

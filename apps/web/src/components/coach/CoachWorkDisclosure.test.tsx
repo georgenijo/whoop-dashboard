@@ -82,31 +82,45 @@ describe("CoachWorkDisclosure", () => {
     const disclosures = container.querySelectorAll("details");
     disclosures[0].open = true;
     expect(screen.getByText("I’ll compare your recent recovery.")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Queried recovery"));
+    fireEvent.click(screen.getByText("Recovery"));
     expect(screen.getByText("query_recovery")).toBeInTheDocument();
     expect(screen.getByText(/start_date/)).toBeInTheDocument();
     expect(screen.getByText("72.0")).toBeInTheDocument();
   });
 
+  it("says what Coach read in one sentence, and one line per tool call when opened", () => {
+    const { container } = render(
+      <CoachWorkDisclosure
+        workLog={log("complete", [
+          { ...tool("one"), rows: 30 },
+          { ...tool("two"), name: "query_sleep", rows: 7 },
+          { ...tool("three"), name: "query_workouts", rows: 2 },
+        ])}
+      />,
+    );
+    expect(
+      screen.getByText("Read 30 days of recovery, 7 nights of sleep and 2 workouts."),
+    ).toBeInTheDocument();
+    expect(container.querySelectorAll(".coach-tool-call")).toHaveLength(3);
+  });
+
   it("compresses older completed tools while keeping every running tool visible", () => {
     const tools = [
-      tool("one"),
-      tool("two"),
-      tool("three"),
-      tool("four"),
+      ...Array.from({ length: 7 }, (_, index) => tool(`done-${index}`)),
       { ...tool("running", "running"), name: "query_sleep" },
     ];
     const { container } = render(
       <CoachWorkDisclosure workLog={log("running", tools)} />,
     );
 
-    expect(screen.getByText("+1 previous tool calls")).toBeInTheDocument();
+    expect(screen.getByText("1 earlier call")).toBeInTheDocument();
     expect(screen.getByText("Running query sleep…")).toBeInTheDocument();
-    expect(screen.getByText("Querying sleep")).toBeInTheDocument();
-    expect(container.querySelector(".coach-tool-state")).not.toBeNull();
+    // While the turn runs, the sentence is what the running step is doing.
+    expect(screen.getByText("Reading sleep…", { selector: ".coach-work-summary-label" })).toBeInTheDocument();
+    expect(container.querySelector(".coach-tool-call.running")).not.toBeNull();
   });
 
-  it("uses one animated activity mark without a dangling phase marker", () => {
+  it("shows the clock while a turn has read nothing, without a dangling phase marker", () => {
     const { container } = render(
       <CoachWorkDisclosure
         workLog={{ ...log("running"), notes: [] }}
@@ -114,7 +128,7 @@ describe("CoachWorkDisclosure", () => {
       />,
     );
 
-    expect(container.querySelector(".coach-activity-mark.is-active")).not.toBeNull();
+    expect(screen.getByText(/^Working for/)).toBeInTheDocument();
     expect(screen.getByText("Thinking…")).toHaveClass("coach-work-summary-phase");
     expect(screen.getByText("Thinking…").closest("summary")).not.toBeNull();
     expect(container.querySelector(".coach-work-step.current")).toBeNull();

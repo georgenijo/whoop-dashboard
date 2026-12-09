@@ -22,10 +22,9 @@ import {
 import { titleModel } from "./model-defaults";
 import { TITLE_SYSTEM_PROMPT } from "./prompts";
 import { localDate, resolveCoachTimeZone } from "./local-time";
-import { anthropicReasoningConfig } from "./provider";
+import { anthropicReasoningConfig, resolveCoachProvider, type CoachModelSelection } from "./provider";
 import { deriveTitleFromText } from "./title";
 import { type ToolDetail, chatLogToolSummaries } from "./tools";
-import { resolveCoachProvider } from "./provider";
 import { runCoachProviderTurn } from "./provider-runner";
 import { CoachWorkLogCollector } from "./work-log";
 import {
@@ -83,6 +82,7 @@ export function failedTurnMessage(classified: ClassifiedChatError): string {
     classified.kind === "bad_api_key" ||
     classified.kind === "quota_exceeded" ||
     classified.reason === "missing_key" ||
+    classified.reason === "provider_reauthorization_required" ||
     classified.reason === "out_of_memory" ||
     classified.reason === "model_unavailable";
   const why =
@@ -146,7 +146,9 @@ export async function runAndPersistCoachTurn(
   source: AuthSource,
   apiKey: string,
   apiKeyOrigin: ApiKeyOrigin,
-  options: RunAnthropicOptions = {},
+  { selection = resolveCoachProvider(userId), ...options }: RunAnthropicOptions & {
+    selection?: CoachModelSelection;
+  } = {},
   handle?: CoachTurnHandle
 ): Promise<{
   reply: string;
@@ -169,7 +171,6 @@ export async function runAndPersistCoachTurn(
   };
   const detailState: DetailState = { iterations: 0 };
   const accumulator = handle?.accumulator;
-  const selection = resolveCoachProvider(userId);
   const workLogCollector = new CoachWorkLogCollector();
   const presentationStream = new CoachPresentationStreamFilter();
   const clientTextDelta = options.onTextDelta;

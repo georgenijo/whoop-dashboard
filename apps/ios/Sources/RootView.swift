@@ -22,6 +22,11 @@ struct RootView: View {
     @Environment(\.api) private var api
     /// "What do you wear?" for a new person (Multiple devices on, no main device).
     @State private var showsDeviceOnboarding = false
+    /// Device onboarding is due but waits for the What's new sheet to close:
+    /// SwiftUI presents one modal at a time and drops the second.
+    @State private var deviceOnboardingPending = false
+    /// This build's notes, shown once when it first opens.
+    @State private var whatsNew: WhatsNew?
 
     var body: some View {
         TabView(selection: $tab) {
@@ -67,6 +72,16 @@ struct RootView: View {
         .onAppear {
             ScreenTracker.shared.select(tab: tab.telemetryName)
             applyPendingPushRoute()
+            showWhatsNewIfUpdated()
+        }
+        .sheet(item: $whatsNew) { notes in
+            WhatsNewSheet(whatsNew: notes)
+                .onAppear { if let bundled = BuildNotes.bundled { WhatsNewMemory().markSeen(bundled) } }
+        }
+        .onChange(of: whatsNew == nil) { _, closed in
+            guard closed, deviceOnboardingPending else { return }
+            deviceOnboardingPending = false
+            showsDeviceOnboarding = true
         }
         .onChange(of: tab) { _, new in ScreenTracker.shared.select(tab: new.telemetryName) }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
@@ -84,8 +99,11 @@ struct RootView: View {
     @MainActor
     private func checkDeviceOnboarding() async {
         guard let devices = try? await DevicesService(api: api).load() else { return }
-        if DevicesPresentation.needsOnboarding(devices, skipped: DeviceOnboardingState.skipped) {
+        guard DevicesPresentation.needsOnboarding(devices, skipped: DeviceOnboardingState.skipped) else { return }
+        if whatsNew == nil {
             showsDeviceOnboarding = true
+        } else {
+            deviceOnboardingPending = true
         }
     }
 
@@ -111,6 +129,13 @@ struct RootView: View {
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
+    }
+
+    /// The changes in this build that haven't been shown yet, once per update.
+    /// Builds without notes (local, Verify) and UI-test runs show nothing.
+    private func showWhatsNewIfUpdated() {
+        guard whatsNew == nil, !showsDeviceOnboarding, WhatsNewMemory.launchSheetAllowed else { return }
+        whatsNew = WhatsNew.onLaunch(BuildNotes.bundled, lastSeen: WhatsNewMemory().lastSeen)
     }
 
     /// A tapped push (#287) can arrive before this view exists (cold launch),

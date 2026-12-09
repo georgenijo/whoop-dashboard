@@ -42,6 +42,10 @@ export type CoachProviderTurnInput = {
 export async function runCoachProviderTurn(
   input: CoachProviderTurnInput,
 ): Promise<CoachProviderTurnResult> {
+  if (input.selection.provider === "chatgpt") {
+    const { runChatGptProviderTurn } = await import("./chatgpt-provider");
+    return runChatGptProviderTurn(input);
+  }
   if (input.selection.provider === "cursor") {
     return runCursorProviderTurn({
       userId: input.userId,

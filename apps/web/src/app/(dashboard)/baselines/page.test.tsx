@@ -103,13 +103,13 @@ describe("/baselines page", () => {
       expect(fn).toHaveBeenCalledWith(7, "2026-08-29", "2026-11-27");
     }
     expect(m.getUserSettings).toHaveBeenCalledWith(7);
-    expect(out).toContain("Your baselines");
+    expect(out).toContain("What is normal for you");
     expect(out).toContain("over the last 30 days (Oct 29–Nov 27)");
     for (const key of ["hrv", "rhr", "respiratory_rate", "skin_temp", "sleep_hours", "sleep_performance", "recovery", "strain"]) {
       expect(out).toContain(`data-testid="baseline-${key}"`);
       expect(out).toContain(`data-testid="spark-${key}"`);
     }
-    expect((out.match(/data-band="true"/g) ?? []).length).toBe(8);
+    expect((out.match(/data-testid="spark-/g) ?? []).length).toBe(8);
     expect((out.match(/data-status="ready"/g) ?? []).length).toBe(8);
     // Today's HRV of 30 is far below the band.
     expect(out).toMatch(/data-testid="baseline-hrv" data-status="ready" data-position="below"/);
@@ -130,7 +130,7 @@ describe("/baselines page", () => {
     const out = await html("90");
     expect(m.getRecoveryRange).toHaveBeenCalledWith(7, "2026-06-30", "2026-11-27");
     expect(out).toContain("median of 90 days");
-    expect(out).toContain('aria-current="page" href="/baselines?window=90"');
+    expect(out).toMatch(/aria-current="true"[^>]*>90 days|href="\/baselines\?window=90"[^>]*aria-current="true"/);
   });
 
   it("an unknown window falls back to 30 days", async () => {
@@ -147,7 +147,7 @@ describe("/baselines page", () => {
     expect(out).toContain('data-testid="baselines-empty"');
     expect((out.match(/data-status="building"/g) ?? []).length).toBe(8);
     expect(out).toContain("Building baseline");
-    expect(out).not.toContain("data-band");
+    expect(out).not.toContain('data-testid="spark-');
   });
 
   it("sparse data: a few days shows progress, not a baseline", async () => {

@@ -48,14 +48,14 @@ describe("titleForPath", () => {
 });
 
 describe("drawsOwnTitle", () => {
-  it("is true for Today, the Activity log and Year, a session, and a metric history", () => {
-    for (const path of ["/", "/activity", "/activity/year", "/workouts/abc-123", "/history/recovery"]) {
+  it("is true for Today, Plans, the Activity log and Year, a session, and a metric history", () => {
+    for (const path of ["/", "/plans", "/activity", "/activity/year", "/workouts/abc-123", "/history/recovery"]) {
       expect(drawsOwnTitle(path)).toBe(true);
     }
   });
 
   it("is false for every page that still has the bar", () => {
-    for (const path of ["/coach", "/plans", "/settings", "/recovery/drivers", "/sleep/regularity", "/day/2026-11-27"]) {
+    for (const path of ["/coach", "/settings", "/recovery/drivers", "/sleep/regularity", "/day/2026-11-27"]) {
       expect(drawsOwnTitle(path)).toBe(false);
     }
   });

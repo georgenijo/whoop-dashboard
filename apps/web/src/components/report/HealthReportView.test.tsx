@@ -36,7 +36,7 @@ describe("HealthReportView", () => {
     expect(screen.getByTestId("hr-metric-sleepHours")).toHaveTextContent("No data");
     expect(screen.queryByTestId("hr-metric-skinTemp")).toBeNull();
     expect(screen.queryByTestId("hr-skin-dev")).toBeNull();
-    expect(screen.getByTestId("hr-notable")).toHaveTextContent("Worst recovery55% · Thu, Nov 26");
+    expect(screen.getByTestId("hr-notable")).toHaveTextContent("Worst recovery55%, Thu, Nov 26");
   });
 
   it("shows skin temp row and signed deviation when present", () => {

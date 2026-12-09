@@ -101,3 +101,26 @@ struct ChatSendQueue<Payload> {
         return .composer
     }
 }
+
+extension ChatSendQueue where Payload == ChatSubmission {
+    func firstNeedsModelConfirmation(currentModelPref: String) -> Bool {
+        guard let first = items.first else { return false }
+        return first.payload.modelPref != currentModelPref
+    }
+
+    mutating func confirmModel(_ modelPref: String, forFirst id: UUID) -> Bool {
+        guard let first = items.first, first.id == id else { return false }
+        items[0].payload = ChatSubmission(draft: first.payload.draft, modelPref: modelPref)
+        return true
+    }
+
+    /// Return the draft for the composer or keep its original model in the paused queue.
+    mutating func restoreFailed(_ submission: ChatSubmission, fromQueue: Bool, composerIsEmpty: Bool) -> ChatDraft? {
+        let placement = failurePlacement(fromQueue: fromQueue, composerIsEmpty: composerIsEmpty)
+        if placement == .queueFront {
+            requeueFront(.init(id: UUID(), payload: submission))
+        }
+        halt()
+        return placement == .composer ? submission.draft : nil
+    }
+}

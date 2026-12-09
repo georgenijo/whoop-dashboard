@@ -110,7 +110,7 @@ struct CoachApp: App {
                 .environment(\.api, api)
                 .environment(\.chatInFlight, chatInFlight)
                 .onReceive(NotificationCenter.default.publisher(for: .apiUnauthorized)) { _ in
-                    isSignedIn = false
+                    signOut()
                 }
                 .onAppear {
                     // Browser-mirrored simulators cannot render or control
@@ -124,11 +124,7 @@ struct CoachApp: App {
                     if isSignedIn { prefetchCoachModels() }
                 }
                 .onChange(of: isSignedIn) { _, signedIn in
-                    if signedIn {
-                        prefetchCoachModels()
-                    } else {
-                        CoachModelStore.shared.reset()
-                    }
+                    if signedIn { prefetchCoachModels() }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
@@ -158,15 +154,23 @@ struct CoachApp: App {
     /// at once instead of waiting on the provider catalogs.
     private func prefetchCoachModels() {
         let client = api
-        Task { await CoachModelStore.shared.load(api: client, maxAge: 300) }
+        Task { @MainActor in
+            guard isSignedIn else { return }
+            await CoachModelStore.shared.load(api: client, maxAge: 300)
+        }
+    }
+
+    private func signOut() {
+        guard isSignedIn else { return }
+        CoachModelStore.shared.reset()
+        chatInFlight.inFlight.removeAll()
+        isSignedIn = false
     }
 
     @ViewBuilder
     private var content: some View {
         if isSignedIn {
-            RootView(onSignOut: {
-                isSignedIn = false
-            })
+            RootView(onSignOut: signOut)
         } else {
             AuthView(onSignedIn: {
                 isSignedIn = true

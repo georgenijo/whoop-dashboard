@@ -12,6 +12,14 @@ if [ "$actual_build" != "$expected_build" ]; then
   exit 1
 fi
 
+# "What's new" notes for the TestFlight build (Resources/BuildNotes.json,
+# gitignored). Beta's archive only: Verify's tests must not meet the sheet.
+# Best effort: a failure logs one line, writes no file and never stops the build.
+if [ "${CI_WORKFLOW:-}" = "Beta" ] && [ "${CI_XCODEBUILD_ACTION:-archive}" = "archive" ]; then
+  python3 ci_scripts/build_notes.py --repo "$CI_PRIMARY_REPOSITORY_PATH" \
+    --out Resources/BuildNotes.json --build "${CI_BUILD_NUMBER:-}" || true
+fi
+
 if ! command -v xcodegen >/dev/null 2>&1; then
   brew install xcodegen
 fi

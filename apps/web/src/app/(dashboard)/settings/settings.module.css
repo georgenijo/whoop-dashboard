@@ -1,107 +1,66 @@
+/* Settings: plain rows on the same two text edges as every other page. A
+   title and its value or control, nothing around them: no cards, borders,
+   icons, chips or colored states. Shared with the Features, Garmin and
+   Export sections the layout adds below. */
+
+:global(.main):has(.settingsPage) :global(.content) {
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: var(--pane-inset);
+}
+
 .settingsPage {
+  align-self: flex-start;
   width: 100%;
-  max-width: 1040px;
-  padding-bottom: 24px;
-}
-
-.pageIntro {
-  max-width: 680px;
-  margin: 4px 0 28px;
-}
-
-.eyebrow {
-  margin: 0 0 9px;
-  color: var(--fg-3);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-
-.pageIntro h2 {
-  max-width: 620px;
-  margin: 0;
-  font-size: clamp(22px, 3vw, 30px);
-  font-weight: 560;
-  letter-spacing: -0.035em;
-  line-height: 1.14;
-}
-
-.introCopy {
-  max-width: 620px;
-  margin: 10px 0 0;
-  color: var(--fg-2);
-  font-size: 13px;
-  line-height: 1.6;
+  max-width: 720px;
+  padding-bottom: 32px;
 }
 
 .settingsSurface {
-  border-top: var(--stroke) solid var(--rule);
+  display: block;
 }
 
 .settingsSection {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 38px;
-  padding: var(--s5) 0;
-}
-
-.settingsSection + .settingsSection {
-  border-top: var(--stroke) solid var(--rule-soft);
+  padding: 28px 0 8px;
 }
 
 .sectionIntro {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.sectionIcon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: var(--stroke) solid var(--rule);
-  border-radius: var(--r-md);
-  color: var(--fg-2);
-  background: transparent;
-}
-
-.coachIcon {
-  border-color: var(--rule);
-  color: var(--fg-2);
-  background: transparent;
-  box-shadow: none;
+  margin: 0 0 8px;
 }
 
 .sectionIntro h2 {
-  margin: 1px 0 5px;
-  font-size: 15px;
-  letter-spacing: -0.015em;
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-week-heading);
 }
 
 .sectionIntro p {
-  margin: 0;
-  color: var(--fg-3);
-  font-size: 11px;
-  line-height: 1.5;
+  max-width: 520px;
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
 }
 
 .sectionBody {
   min-width: 0;
 }
 
+.groupTitle {
+  margin: 20px 0 0;
+  color: var(--ink-2);
+  font: var(--type-section-label);
+}
+
+/* A row: the title on the leading edge, its value or control on the trailing one. */
 .settingRow,
 .connectorRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-width: 0;
-  gap: 28px;
-  min-height: 52px;
+  gap: 24px;
+  min-height: 56px;
+  padding: 10px 0;
 }
 
 .settingCopy {
@@ -110,102 +69,58 @@
 
 .settingCopy h3,
 .connectorTitle h3 {
-  margin: 0 0 4px;
-  color: var(--fg-0);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 540;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-row-label);
 }
 
 .settingCopy p,
 .connectorMeta {
-  max-width: 500px;
-  margin: 0;
-  color: var(--fg-3);
-  font-size: 11.5px;
-  line-height: 1.5;
+  max-width: 460px;
+  margin: 1px 0 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
 }
 
 .connectorIdentity {
-  display: flex;
-  align-items: center;
   min-width: 0;
-  gap: 12px;
-}
-
-.whoopMark {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: var(--stroke) solid var(--rule);
-  border-radius: var(--r-md);
-  color: var(--fg);
-  background: var(--bg-sunk);
-  box-shadow: none;
-  font-family: var(--font-display);
-  font-size: 12px;
-  font-weight: 760;
-  letter-spacing: -0.08em;
 }
 
 .connectorTitle {
   display: flex;
-  align-items: center;
-  gap: 9px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 10px;
 }
 
-.connectorTitle h3 {
-  margin-bottom: 0;
-}
-
+/* A state is said in words, in ink2: color is for recovery landforms only. */
 .status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  color: var(--ink-2);
+  font: var(--type-row-note);
   white-space: nowrap;
 }
 
-.statusDot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentcolor;
-  box-shadow: none;
-}
-
-.statusGood {
-  color: var(--success);
+.statusGood,
+.statusWarning,
+.statusMuted {
+  color: var(--ink-2);
 }
 
 .statusWarning {
-  color: var(--warning);
-}
-
-.statusMuted {
-  color: var(--fg-3);
-}
-
-.connectorMeta {
-  margin-top: 4px;
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .divider {
-  height: 1px;
-  margin: 26px 0;
-  background: var(--rule-soft);
+  height: 0;
+  margin: 4px 0;
 }
 
 .stackedSetting {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  padding: 10px 0;
 }
 
 .stackedHeader {
@@ -215,216 +130,181 @@
   gap: 20px;
 }
 
-.labelWithIcon {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--fg-2);
-}
-
-.labelWithIcon h3 {
-  margin-bottom: 0;
-}
-
 .sourceBadge,
 .saveState {
   flex: 0 0 auto;
-  color: var(--fg-3);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  line-height: 1.4;
+  color: var(--ink-2);
+  font: var(--type-row-note);
   white-space: nowrap;
-}
-
-.sourceBadge {
-  padding: 4px 8px;
-  border: var(--stroke) solid var(--rule);
-  border-radius: var(--r-full);
-  background: transparent;
-}
-
-.sourcePersonal {
-  border-color: var(--rule);
-  color: var(--fg-2);
-  background: transparent;
-}
-
-.saveState {
-  padding-top: 2px;
 }
 
 .inlineControl {
   display: flex;
   align-items: center;
   width: 100%;
-  gap: 10px;
+  gap: 12px;
 }
 
 .actionGroup {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 18px;
 }
 
+/* Buttons are words: ink2 for the quiet ones, ink semibold for the one that does the thing. */
 .primaryButton,
 .secondaryButton,
 .dangerButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
-  padding: 7px 12px;
-  border-radius: var(--r-md);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 540;
-  line-height: 1;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: var(--type-link);
   white-space: nowrap;
   cursor: pointer;
-  transition:
-    border-color var(--dur-fast),
-    background var(--dur-fast),
-    color var(--dur-fast),
-    transform var(--dur-fast);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .primaryButton {
-  border: var(--stroke) solid var(--fg-hi);
-  color: var(--bg);
-  background: var(--fg-hi);
-  box-shadow: none;
+  color: var(--ink);
+  font-weight: 600;
 }
 
-.secondaryButton {
-  border: var(--stroke) solid var(--rule);
-  color: var(--fg-2);
-  background: transparent;
-}
-
+.secondaryButton,
 .dangerButton {
-  gap: 6px;
-  border: 1px solid rgba(255, 68, 68, 0.22);
-  color: #ff8585;
-  background: rgba(255, 68, 68, 0.035);
+  color: var(--ink-2);
 }
 
-.primaryButton:hover:not(:disabled) {
-  border-color: var(--fg);
-  background: var(--fg);
-  transform: none;
+.primaryButton:active:not(:disabled),
+.secondaryButton:active:not(:disabled),
+.dangerButton:active:not(:disabled) {
+  opacity: 0.55;
 }
 
 .primaryButton:focus-visible,
 .secondaryButton:focus-visible,
 .dangerButton:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--brand) 22%, transparent);
-}
-
-.secondaryButton:hover:not(:disabled) {
-  border-color: var(--fg-3);
-  color: var(--fg);
-  background: var(--bg-lift);
-}
-
-.dangerButton:hover:not(:disabled) {
-  border-color: rgba(255, 68, 68, 0.42);
-  background: rgba(255, 68, 68, 0.08);
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 
 .primaryButton:disabled,
 .secondaryButton:disabled,
 .dangerButton:disabled {
   cursor: default;
-  opacity: 0.38;
-  transform: none;
+  opacity: 0.4;
 }
 
+/* One quiet field: the ground color, no border, no glow. */
 .textInput,
 .promptInput,
-.select,
 .maskedKey {
-  border: var(--stroke) solid var(--rule);
-  border-radius: var(--r-md);
-  color: var(--fg);
-  background: var(--bg-sunk);
-  box-shadow: none;
-  font-size: 11.5px;
-  transition:
-    border-color var(--dur-fast),
-    background var(--dur-fast),
-    box-shadow var(--dur-fast);
+  border: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--ground);
+  font: var(--type-value);
 }
 
 .textInput {
   min-width: 0;
   flex: 1;
-  height: 36px;
-  padding: 0 11px;
-  font-family: var(--font-mono);
+  height: 44px;
+  padding: 0 14px;
 }
 
-.select {
-  max-width: 260px;
-  height: 36px;
-  padding: 0 32px 0 11px;
-  font-family: var(--font-sans);
-  cursor: pointer;
-}
-
-.select:disabled {
-  cursor: wait;
-  opacity: 0.55;
+.maskedKey {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 14px;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-family: var(--font-code);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .promptInput {
   display: block;
   width: 100%;
   min-height: 176px;
-  padding: 12px 13px;
+  padding: 12px 14px;
   resize: vertical;
-  font-family: var(--font-mono);
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
-.textInput::placeholder {
-  color: var(--fg-4);
+.textInput::placeholder,
+.promptInput::placeholder {
+  color: var(--ink-3);
 }
 
-.textInput:focus,
-.promptInput:focus,
-.select:focus {
-  outline: none;
-  border-color: var(--fg-3);
-  background: var(--bg-sunk);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--brand) 14%, transparent);
+.textInput:focus-visible,
+.promptInput:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 2px;
 }
 
-.maskedKey {
-  flex: 1;
+/* A select drawn as its value: ink2 text on the trailing edge, then a chevron. */
+.selectValue {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  width: min(260px, 48%);
   min-width: 0;
-  padding: 9px 11px;
-  overflow: hidden;
-  color: var(--fg-2);
-  font-family: var(--font-mono);
+}
+
+.select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 22px 0 0;
+  border: 0;
+  border-radius: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  color: var(--ink-2);
+  background: transparent;
+  font: var(--type-value);
+  text-align: right;
+  text-align-last: right;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  cursor: pointer;
+}
+
+.select:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.selectChevron {
+  position: absolute;
+  right: 4px;
+  color: var(--ink-3);
+  font: 600 17px/1 var(--font-words);
+  pointer-events: none;
 }
 
 .privacyNote,
 .errorMessage {
-  margin: -3px 0 0;
-  font-size: 10.5px;
-  line-height: 1.45;
+  margin: 0;
+  font: var(--type-row-note);
 }
 
 .privacyNote {
-  color: var(--fg-4);
+  color: var(--ink-3);
 }
 
 .errorMessage {
-  color: #ff8585;
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .promptActions {
@@ -435,51 +315,51 @@
 }
 
 .promptActions > span {
-  color: var(--fg-4);
-  font-size: 10.5px;
+  color: var(--ink-2);
+  font: var(--type-row-note);
 }
 
+/* The one control that is not a word: a switch, ground when off, ink when on. */
 .toggle {
   position: relative;
   flex: 0 0 auto;
-  width: 42px;
-  height: 24px;
+  width: 51px;
+  height: 31px;
   padding: 0;
-  border: var(--stroke) solid var(--rule);
+  border: 0;
   border-radius: 999px;
-  background: var(--bg-lift);
+  background: var(--ground);
   cursor: pointer;
-  transition:
-    border-color var(--dur-base),
-    background var(--dur-base),
-    box-shadow var(--dur-base);
+  transition: background var(--dur-base, 160ms);
 }
 
 .toggle[data-checked="true"] {
-  border-color: var(--fg-2);
-  background: var(--fg-2);
-  box-shadow: none;
+  background: var(--ink);
+}
+
+.toggle:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .toggle:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--brand) 18%, transparent);
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
 }
 
 .toggleThumb {
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 16px;
-  height: 16px;
+  width: 25px;
+  height: 25px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-  transition: transform var(--dur-base) var(--ease-out);
+  background: var(--canvas);
+  transition: transform var(--dur-base, 160ms) var(--ease-out, ease-out);
 }
 
 .toggle[data-checked="true"] .toggleThumb {
-  transform: translateX(18px);
+  transform: translateX(20px);
 }
 
 .signoutForm {
@@ -487,68 +367,71 @@
   margin: 0;
 }
 
-@media (max-width: 900px) {
-  .settingsSection {
-    grid-template-columns: 170px minmax(0, 1fr);
-    gap: 28px;
-    padding: 30px 28px;
-  }
+.providerDisclosure {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  font: var(--type-row-label);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.providerDisclosure:active {
+  opacity: 0.55;
+}
+
+.providerDisclosure:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.providerDisclosure .sourceBadge {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.disclosureChevron {
+  order: 3;
+  color: var(--ink-3);
+  font: 600 17px/1 var(--font-words);
+  transition: transform var(--dur-base, 160ms);
+}
+
+.providerDisclosure[aria-expanded="true"] .disclosureChevron {
+  transform: rotate(90deg);
+}
+
+.providerContent {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.catalogStatus {
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
 }
 
 @media (max-width: 700px) {
-  .pageIntro {
-    margin-bottom: 22px;
-  }
-
-  .introCopy {
-    font-size: 12px;
-  }
-
-  .settingsSurface {
-    border-radius: 16px;
-  }
-
-  .settingsSection {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
-    padding: 26px 20px;
-  }
-
-  .sectionIntro p {
-    max-width: 360px;
-  }
-
   .settingRow,
+  .connectorRow {
+    gap: 16px;
+  }
+
   .connectorRow {
     align-items: flex-start;
     flex-direction: column;
-    gap: 15px;
-  }
-
-  .connectorIdentity {
-    align-items: flex-start;
-  }
-
-  .actionGroup {
-    flex-wrap: wrap;
-  }
-
-  .connectorRow > .actionGroup,
-  .settingRow > .signoutForm {
-    width: 100%;
-  }
-
-  .connectorRow > .actionGroup > button {
-    flex: 1;
-  }
-
-  .select {
-    width: 100%;
-    max-width: none;
-  }
-
-  .stackedHeader {
-    gap: 12px;
+    gap: 4px;
   }
 
   .inlineControl {
@@ -563,79 +446,19 @@
   .promptActions {
     align-items: flex-start;
     flex-direction: column;
+    gap: 4px;
   }
 
   .promptActions .actionGroup {
     align-self: stretch;
     justify-content: flex-end;
   }
-
-  .promptInput {
-    min-height: 210px;
-  }
-
-  .signoutForm .dangerButton {
-    width: 100%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .primaryButton,
-  .secondaryButton,
-  .dangerButton,
-  .textInput,
-  .promptInput,
-  .select,
   .toggle,
-  .toggleThumb {
+  .toggleThumb,
+  .disclosureChevron {
     transition: none;
   }
-}
-
-.providerDisclosure {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 0;
-  border: 0;
-  border-radius: var(--r-md);
-  color: var(--fg-0);
-  background: transparent;
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 540;
-  text-align: left;
-  cursor: pointer;
-}
-
-.providerDisclosure > svg {
-  flex-shrink: 0;
-}
-
-.providerDisclosure .sourceBadge {
-  margin-left: auto;
-}
-
-.providerDisclosure:hover {
-  background: var(--bg-lift);
-}
-
-.providerDisclosure:focus-visible {
-  outline: 2px solid var(--fg-2);
-  outline-offset: 3px;
-}
-
-.providerContent {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.catalogStatus {
-  margin: 0;
-  color: var(--fg-2);
-  font-size: 11.5px;
-  line-height: 1.5;
 }
