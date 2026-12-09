@@ -50,10 +50,12 @@ export function isCursorReasoningParameter(
   const id = parameter.id.trim().toLowerCase();
   const name = (parameter.display_name ?? "").trim().toLowerCase();
   return (
-    id === "thinking" ||
-    id === "reasoning" ||
-    id === "effort" ||
-    id === "thought_level" ||
+    // Whole words of the id, so `reasoning_effort` (Gemini, Grok) and
+    // `thinking_level` count. Callers such as the turn wall pass no display
+    // name, so the id alone has to be enough.
+    id.split(/[^a-z0-9]+/).some((word) =>
+      ["thinking", "reasoning", "effort", "thought"].includes(word),
+    ) ||
     name.includes("thinking") ||
     name.includes("reasoning") ||
     name.includes("thought") ||
