@@ -22,7 +22,7 @@ import { dbPath } from "@/lib/db/connection";
 import { buildCursorSystemPrompt } from "./prompts";
 import { formatNowLine, localDate, resolveCoachTimeZone } from "./local-time";
 import { resolveDistanceUnit } from "./distance-unit";
-import { CursorAgentError, resolveCursorKey } from "./cursor-key";
+import { CursorAgentError, isCursorPlanLimitReply, resolveCursorKey } from "./cursor-key";
 import { describeCursorExit, type CursorExitInfo } from "./cursor-errors";
 import type { DetailState, RunAnthropicOptions, Usage } from "./loop";
 import {
@@ -1419,6 +1419,9 @@ export async function runCursorTurn(
     }
 
     const reply = visibleText.value().trim();
+    if (toolCalls === 0 && isCursorPlanLimitReply(reply)) {
+      throw new CursorAgentError("quota", `Cursor plan limit: ${reply.slice(0, 120)}`, keyOrigin);
+    }
     messages.push({
       role: "assistant",
       content: reply,

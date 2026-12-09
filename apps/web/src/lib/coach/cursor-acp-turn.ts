@@ -32,7 +32,7 @@ import {
   cursorPromptFingerprint,
 } from "./cursor-acp-registry";
 import { canonicalCoachToolName } from "./cursor-acp-runtime";
-import { CursorAgentError } from "./cursor-errors";
+import { CursorAgentError, isCursorPlanLimitReply } from "./cursor-errors";
 import { cursorWallMs } from "./cursor-wall";
 import { isCursorReasoningParameter } from "./cursor-model-params";
 
@@ -822,6 +822,11 @@ export async function runCursorAcpTurn(
     throw new Error("Cursor refused the request");
   }
   const reply = result.reply;
+  if (completedToolCalls === 0 && isCursorPlanLimitReply(reply)) {
+    cursorDetail.terminal_subtype = "plan_limit";
+    cursorDetail.terminal_seen = true;
+    throw new CursorAgentError("quota", `Cursor plan limit: ${reply.trim().slice(0, 120)}`, keyOrigin);
+  }
   detailState.iterations = completedToolCalls + 1;
   cursorDetail.terminal_subtype = result.response.stopReason;
   cursorDetail.terminal_seen = true;

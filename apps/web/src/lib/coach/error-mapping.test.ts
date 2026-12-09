@@ -102,3 +102,13 @@ describe("classifyChatError — Cursor process signal deaths (issue #475-C)", ()
     expect(classifyChatError(new CursorAgentError("agent", "x")).message).toBe(generic);
   });
 });
+
+describe("classifyChatError — Cursor plan limit", () => {
+  it("maps a quota failure to a 402 that names the plan, not a retry", () => {
+    const user = classifyChatError(new CursorAgentError("quota", "Cursor plan limit", "user"));
+    expect(user).toMatchObject({ status: 402, kind: "quota_exceeded", reason: "quota" });
+    expect(user.message).toMatch(/Cursor plan is out of usage/);
+    expect(user.message).not.toMatch(/Try again/);
+    expect(classifyChatError(new CursorAgentError("quota", "Cursor plan limit", "env")).message).toMatch(/server's Cursor plan/);
+  });
+});

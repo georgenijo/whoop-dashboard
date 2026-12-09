@@ -93,6 +93,18 @@ export function classifyChatError(err: unknown): ClassifiedChatError {
         message: "The Cursor coach took too long. Try again.",
       };
     }
+    if (err.reason === "quota") {
+      return {
+        status: 402,
+        kind: "quota_exceeded",
+        reason: "quota",
+        message:
+          err.origin === "env"
+            ? "The server's Cursor plan is out of usage. Switch to another model in Settings, or add a personal Cursor key."
+            : "Your Cursor plan is out of usage. Switch to another model in Settings, or wait for the plan to reset.",
+        origin: err.origin,
+      };
+    }
     const signal = err.exit?.code === null ? err.exit.signal : null;
     if (signal) {
       // The subprocess died by signal before replying (issue #475-C). Say

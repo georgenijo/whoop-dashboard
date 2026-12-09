@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachMcpAuditEvent } from "@/coach-mcp/audit-events";
+import { CursorAgentError } from "./cursor-errors";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({
@@ -457,6 +458,26 @@ describe("runCursorAcpTurn", () => {
         options: {},
       }),
     ).rejects.toThrow("Cursor refused the request");
+  });
+
+  it("raises Cursor's plan-limit notice as a quota error instead of an answer", async () => {
+    runtime.prompt.mockImplementationOnce(async (_text, _signal, onUpdate) => {
+      onUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Upgrade your plan to continue" },
+        },
+      });
+      return { stopReason: "end_turn", usage: {} };
+    });
+    const detailState: DetailState = { iterations: 0 };
+
+    const error = await runCursorAcpTurn(baseArgs(detailState)).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(CursorAgentError);
+    expect(error).toMatchObject({ reason: "quota", origin: "user" });
+    expect(detailState.cursor?.terminal_subtype).toBe("plan_limit");
   });
 
   it("honors an already-aborted turn before invoking the runtime", async () => {
