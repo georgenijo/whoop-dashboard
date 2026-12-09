@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import styles from "./settings.module.css";
 import { SelectValue, SettingRow, Toggle } from "./controls";
 import type { AnthropicModelOption } from "@/lib/coach/anthropic-model-options";
