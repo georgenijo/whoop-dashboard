@@ -115,7 +115,7 @@ targetTemplates:
         # a build setting and was silently dropped (App Store ITMS-90474).
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSHealthShareUsageDescription: "Coach reads your workouts, heart rate, and step counts from Health to enrich your training stats."
+        INFOPLIST_KEY_NSHealthShareUsageDescription: "Coach reads your workouts, heart rate, step counts, walking and running distance, sleep, heart rate variability, resting heart rate, respiratory rate, blood oxygen and active energy from Health to build your training, sleep and recovery stats."
         INFOPLIST_KEY_NSHealthUpdateUsageDescription: "Coach does not write to Health; this access is declared only because the HealthKit entitlement requires it."
 
 targets:

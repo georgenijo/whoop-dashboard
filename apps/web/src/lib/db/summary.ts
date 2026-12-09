@@ -7,7 +7,7 @@ import {
   safeDays,
   TREND_MAX_POINTS,
 } from "./connection";
-import { forDaily } from "./daily-source";
+import { forDaily, getDailySource } from "./daily-source";
 import { forUser } from "./scoped";
 import {
   type RecoveryRow,
@@ -284,7 +284,14 @@ export function getOverview(userId: number, days = 30, stepsSource: StepsSource 
 
 
 export function getHealthContext(userId: number, days = 30): string {
-  const lines: string[] = [`=== WHOOP DATA (last ${days} days) ===\n`];
+  const appleMain = getDailySource(userId) === "apple_health";
+  const lines: string[] = [
+    appleMain
+      ? `=== APPLE HEALTH DATA (last ${days} days) ===\n` +
+        "Main device is Apple Watch: there is no recovery score or strain score (shown n/a), " +
+        "and HRV is SDNN, not Whoop's RMSSD. Judge HRV only against this user's own trend.\n"
+      : `=== WHOOP DATA (last ${days} days) ===\n`,
+  ];
   const limit = safeDays(days);
 
   const recovery = forDaily(userId).all<RecoveryRow>(

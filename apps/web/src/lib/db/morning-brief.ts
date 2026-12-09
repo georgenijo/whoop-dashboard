@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { Database as DB } from "better-sqlite3";
 import { hasColumn, hasTable } from "./connection";
 import { SLEEP_DEDUP_WHERE, getSleepRange } from "./sleep";
-import { getDailySourceWithDb } from "./daily-source";
+import { getDailySourceWithDb, toAppleDailySql } from "./daily-source";
 import { forUser } from "./scoped";
 import { getRecoveryRange } from "./recovery";
 import { getStrainRange } from "./strain";
@@ -346,20 +346,26 @@ function selectMetrics(
 ): MorningBrief["metrics"] {
   const startDate = subtractDays(requestedDate, 7);
   // Only the main device's daily rows may feed the brief (see daily-source.ts).
-  const whoopDaily = getDailySourceWithDb(db, userId) === "whoop";
-  const recovery = !whoopDaily ? [] : db
+  const dailySource = getDailySourceWithDb(db, userId);
+  const whoopDaily = dailySource === "whoop";
+  const appleDaily = dailySource === "apple_health";
+  // Apple Health's daily tables mirror the Whoop column shapes, so the same
+  // statements run against them with the table names swapped.
+  const dailySql = (sql: string) => (appleDaily ? toAppleDailySql(sql) : sql);
+  const dailyMetricSource: Exclude<MorningMetricSource, null> = appleDaily ? "apple_health" : "whoop";
+  const recovery = !whoopDaily && !appleDaily ? [] : db
     .prepare(
-      `SELECT date, recovery_score, hrv, rhr,
+      dailySql(`SELECT date, recovery_score, hrv, rhr,
               CASE WHEN json_valid(raw) THEN json_extract(raw, '$.updated_at') END
                 AS source_updated_at
        FROM recovery
        WHERE date BETWEEN ? AND ? AND user_id = ?
-       ORDER BY date DESC`,
+       ORDER BY date DESC`),
     )
     .all(startDate, requestedDate, userId) as RecoveryRow[];
-  const sleep = !whoopDaily ? [] : db
+  const sleep = !whoopDaily && !appleDaily ? [] : db
     .prepare(
-      `SELECT s.date, s.light_ms, s.deep_ms, s.rem_ms, s.performance,
+      dailySql(`SELECT s.date, s.light_ms, s.deep_ms, s.rem_ms, s.performance,
               CASE WHEN json_valid(s.raw) THEN json_extract(s.raw, '$.start') END
                 AS period_start,
               CASE WHEN json_valid(s.raw) THEN json_extract(s.raw, '$.end') END
@@ -371,12 +377,12 @@ function selectMetrics(
          AND s.date BETWEEN ? AND ?
          AND ${SLEEP_DEDUP_WHERE}
          AND s.user_id = ?
-       ORDER BY s.date DESC`,
+       ORDER BY s.date DESC`),
     )
     .all(startDate, requestedDate, userId) as SleepRow[];
-  const cycles = !whoopDaily ? [] : db
+  const cycles = !whoopDaily && !appleDaily ? [] : db
     .prepare(
-      `SELECT date, strain,
+      dailySql(`SELECT date, strain,
               CASE WHEN json_valid(raw) THEN json_extract(raw, '$.start') END
                 AS period_start,
               CASE WHEN json_valid(raw) THEN json_extract(raw, '$.end') END
@@ -385,7 +391,7 @@ function selectMetrics(
                 AS source_updated_at
        FROM cycles
        WHERE date BETWEEN ? AND ? AND user_id = ?
-       ORDER BY date DESC`,
+       ORDER BY date DESC`),
     )
     .all(startDate, requestedDate, userId) as CycleRow[];
   const whoopSteps = !whoopDaily ? [] : db
@@ -418,7 +424,7 @@ function selectMetrics(
     return isBoundedNumber(hours, 0, 24)
       ? {
           value: hours,
-          source: "whoop",
+          source: dailyMetricSource,
           date: row.date,
           periodStart: row.period_start,
           periodEnd: row.period_end,
@@ -430,7 +436,7 @@ function selectMetrics(
     isBoundedNumber(row.performance, 0, 100)
       ? {
           value: row.performance,
-          source: "whoop",
+          source: dailyMetricSource,
           date: row.date,
           periodStart: row.period_start,
           periodEnd: row.period_end,
@@ -442,7 +448,7 @@ function selectMetrics(
     isBoundedNumber(row.recovery_score, 0, 100)
       ? {
           value: row.recovery_score,
-          source: "whoop",
+          source: dailyMetricSource,
           date: row.date,
           sourceUpdatedAt: row.source_updated_at,
         }
@@ -452,7 +458,7 @@ function selectMetrics(
     isBoundedNumber(row.hrv, 0, 1_000)
       ? {
           value: row.hrv,
-          source: "whoop",
+          source: dailyMetricSource,
           date: row.date,
           sourceUpdatedAt: row.source_updated_at,
         }
@@ -462,7 +468,7 @@ function selectMetrics(
     isBoundedNumber(row.rhr, 20, 250)
       ? {
           value: row.rhr,
-          source: "whoop",
+          source: dailyMetricSource,
           date: row.date,
           sourceUpdatedAt: row.source_updated_at,
         }
@@ -472,7 +478,7 @@ function selectMetrics(
     isBoundedNumber(row.strain, 0, 21)
       ? {
           value: row.strain,
-          source: "whoop",
+          source: dailyMetricSource,
           date: row.date,
           periodStart: row.period_start,
           periodEnd: row.period_end,
@@ -544,7 +550,9 @@ function snapshot(
   if (!timezone || !isIanaTimezone(timezone)) {
     return { ok: false, failure: "account_unavailable" };
   }
-  if (!integrationIsActive(db, userId)) {
+  // The active-Whoop-integration gate guards Whoop data. An Apple Health main
+  // device has no integrations row, so it is not gated on one.
+  if (getDailySourceWithDb(db, userId) !== "apple_health" && !integrationIsActive(db, userId)) {
     return { ok: false, failure: "integration_unavailable", timezone };
   }
   const requestedDate = dateInTimezone(now, timezone);

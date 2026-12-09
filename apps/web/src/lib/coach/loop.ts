@@ -13,6 +13,7 @@ import type {
   ToolUseBlock,
 } from "@anthropic-ai/sdk/resources/messages";
 import { getUserSettings, type ChatMessageInsert } from "@/lib/db";
+import { getDailySource } from "@/lib/db/daily-source";
 import { BadApiKeyError, type ApiKeyOrigin } from "./api-key";
 import { buildAnthropicConversation } from "./conversation";
 import {
@@ -461,6 +462,7 @@ export async function runAnthropicSdk(
     userSettings?.system_prompt ?? null,
     resolveDistanceUnit(userSettings?.distance_unit),
     userSettings?.tz ?? null,
+    getDailySource(userId),
   );
   const messagesToPersist: ChatMessageInsert[] = accumulator ?? [];
   messagesToPersist.push({
