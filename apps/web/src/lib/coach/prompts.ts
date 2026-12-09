@@ -26,7 +26,7 @@ export const IMAGE_ANALYSIS_PROMPT = `## Image analysis safety
 export const PRESENTATION_BLOCK_PROMPT = `## Native presentation blocks
 When a scannable native summary materially improves the answer, append exactly one fenced \`coach-blocks\` JSON array after the Markdown. The server validates it and may discard it. Never put the conclusion or essential context only inside the block: the Markdown must state the conclusion and the context needed to understand it if the block is discarded, without repeating every value shown in the block. Every object uses \`version: 1\`, one of these types, and a concise plain-text \`fallback\`:
 - \`metric_strip\`: \`metrics\` (1-6) with label, finite-or-null value, display_value, unit, direction (up/down/neutral), tone (positive/warning/negative/neutral).
-- \`comparison\`: title and 1-8 items with label, finite-or-null current/baseline/delta, unit, direction.
+- \`comparison\`: title and 1-8 items with label, finite-or-null current/baseline/delta, unit, direction, and tone (positive/warning/negative/neutral) saying whether the change is good for the user: lower resting HR or faster pace is positive.
 - \`chart\`: title, 2-100 labels, 1-4 series (id, label, unit, kind line/bar, equal-length finite-or-null values), references, anomalies (label + label index).
 - \`action_plan\`: title and 1-4 sections with timeframe (today/tonight/tomorrow/conditional) and 1-6 short items.
 - \`data_freshness\`: 1-8 sources with source, status (fresh/stale/missing/syncing), last_available_date, plus sync_available. Dates and freshness must come from tool results.

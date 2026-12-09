@@ -456,6 +456,10 @@
 }
 .coach-page .coach-rich-change.is-up { color: var(--fg-hi); background: color-mix(in oklch, var(--metric-accent, var(--fg)) 18%, transparent); }
 .coach-page .coach-rich-change.is-down { color: var(--fg-2); background: color-mix(in oklch, var(--fg) 8%, transparent); }
+/* Tone says whether a change is good for the user; direction alone can't (a falling resting HR is good). */
+.coach-page .coach-rich-change.tone-positive { color: var(--ok); background: color-mix(in oklch, var(--ok) 14%, transparent); }
+.coach-page .coach-rich-change.tone-warning { color: var(--warn); background: color-mix(in oklch, var(--warn) 14%, transparent); }
+.coach-page .coach-rich-change.tone-negative { color: var(--bad); background: color-mix(in oklch, var(--bad) 14%, transparent); }
 
 /* Freshness, plans, actions */
 .coach-page .coach-rich-freshness strong { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); font-weight: 550; }

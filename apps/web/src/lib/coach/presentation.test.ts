@@ -101,4 +101,18 @@ describe("Coach presentation contract", () => {
     ];
     expect(parseCoachPresentationBlocks(blocks)).toHaveLength(7);
   });
+
+  it("keeps a valid comparison tone and drops an unknown one without discarding the block", () => {
+    const block = (tone: unknown) => ({
+      version: 1,
+      type: "comparison",
+      fallback: "Resting HR fell.",
+      title: "This week",
+      items: [{ label: "Resting HR", current: 52, baseline: 55, delta: -3, unit: "bpm", direction: "down", tone }],
+    });
+    expect(parseCoachPresentationBlocks([block("positive")])[0]).toMatchObject({ items: [{ direction: "down", tone: "positive" }] });
+    const [dropped] = parseCoachPresentationBlocks([block("great")]);
+    expect(dropped).toBeDefined();
+    expect((dropped as { items: object[] }).items[0]).not.toHaveProperty("tone");
+  });
 });
