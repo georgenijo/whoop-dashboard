@@ -129,6 +129,15 @@ enum ChatTurnOutcome: Equatable {
     case reportedError
     case unauthorized
     case serverError(Int)
+    /// The server ran nothing: its saved model wasn't the one sent with the
+    /// message (409 `model_changed`).
+    case modelChanged
+    /// The server refused the turn (409 `model_changed`) and Stop was pressed
+    /// too. Nothing ran or was saved, so this is not a stopped turn: there is
+    /// nothing to re-read, and the message goes back quietly, unsent.
+    case refusedAfterStop
+    /// The server refused the request before streaming; nothing was stored.
+    case rejected(ChatRequestRejected)
     /// The task was cancelled (the view went away); the turn stays in flight.
     case cancelled
     /// The stream ended or broke without a terminal event: recover the reply.
@@ -139,6 +148,11 @@ enum ChatTurnOutcome: Equatable {
     case settled
 
     static func classify(stopped: ChatStopState.Plan?, thrown: Error?, sawDone: Bool, sawError: Bool) -> ChatTurnOutcome {
+        // A refusal is the server's word that nothing ran, whatever Stop did;
+        // a stopped turn that the server accepted is still re-read (#737).
+        if case APIError.conflict(let code)? = thrown, code == "model_changed" {
+            return stopped == nil ? .modelChanged : .refusedAfterStop
+        }
         if let stopped { return .stopped(stopped) }
         guard let thrown else {
             if sawDone { return .done }
@@ -147,6 +161,8 @@ enum ChatTurnOutcome: Equatable {
         switch thrown {
         case APIError.unauthorized: return .unauthorized
         case APIError.serverError(let code): return .serverError(code)
+        case APIError.conflict(let code): return code == "model_changed" ? .modelChanged : .serverError(409)
+        case let rejection as ChatRequestRejected: return .rejected(rejection)
         case is CancellationError: return .cancelled
         default:
             if ChatView.isTransportDrop(thrown) { return .dropped }

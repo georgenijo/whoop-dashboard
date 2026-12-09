@@ -23,14 +23,16 @@ export type PaletteItem = {
 export type Range = "7d" | "14d" | "30d" | "90d" | "all";
 const RANGES: readonly Range[] = ["7d", "14d", "30d", "90d", "all"];
 
-/** Pages whose server component honours `?range=` (mirrors TopBar's picker). */
+/**
+ * Pages whose server component honours `?range=`: the metric histories, which
+ * read 30d, 90d and 1y (a shorter range shows 30 days, `all` shows the year).
+ * Today is one day: no range.
+ */
 export const RANGE_PAGES: ReadonlySet<string> = new Set([
-  "/",
-  "/recovery",
-  "/sleep",
-  "/strain",
-  "/steps",
-  "/workouts",
+  "/history/recovery",
+  "/history/sleep",
+  "/history/strain",
+  "/history/steps",
 ]);
 
 type Destination = {
@@ -39,16 +41,16 @@ type Destination = {
   keywords: string[];
 };
 
-// Mirrors Sidebar.tsx (`nav` + `secondary`). There are no flag-gated pages on
-// main yet; when one lands, add it here behind its own flag check so the
-// palette never advertises a page that would 404.
+// Mirrors the rail (`components/chrome/nav-model.ts`). The flag-gated pages are
+// not listed here: the layout passes the ones whose flag is on as
+// `PaletteContext.extra`, so the palette never advertises a page that would 404.
 export const DESTINATIONS: readonly Destination[] = [
-  { href: "/", label: "Overview", keywords: ["home", "dashboard", "summary"] },
-  { href: "/recovery", label: "Recovery", keywords: ["hrv", "rhr", "resting heart rate", "readiness"] },
-  { href: "/sleep", label: "Sleep", keywords: ["stages", "rem", "deep", "efficiency", "bed"] },
-  { href: "/strain", label: "Strain", keywords: ["load", "kj", "calories", "effort"] },
-  { href: "/workouts", label: "Workouts", keywords: ["exercise", "training", "sessions", "activity"] },
-  { href: "/stats", label: "Stats", keywords: ["statistics", "sports", "totals"] },
+  { href: "/", label: "Today", keywords: ["home", "overview", "dashboard", "summary"] },
+  { href: "/activity", label: "Activity", keywords: ["workouts", "exercise", "training", "sessions", "runs", "stats", "records", "year", "weekly", "load"] },
+  { href: "/history/recovery", label: "Recovery", keywords: ["hrv", "rhr", "resting heart rate", "readiness", "history"] },
+  { href: "/history/sleep", label: "Sleep", keywords: ["stages", "rem", "deep", "efficiency", "bed", "history"] },
+  { href: "/history/strain", label: "Strain", keywords: ["load", "kj", "calories", "effort", "history"] },
+  { href: "/history/steps", label: "Steps", keywords: ["walking", "activity", "history"] },
   { href: "/coach", label: "Coach", keywords: ["chat", "ai", "ask", "assistant"] },
   { href: "/plans", label: "Plans", keywords: ["program", "schedule", "goals"] },
   { href: "/logs", label: "Logs", keywords: ["sync", "history", "errors"] },
@@ -56,7 +58,7 @@ export const DESTINATIONS: readonly Destination[] = [
   { href: "/settings", label: "Settings", keywords: ["preferences", "account", "whoop", "connect"] },
 ];
 
-/** Dashboard pages a typed date can open (all are range-aware). */
+/** Pages a typed date can open (the metric histories, all range-aware). */
 const DATE_TARGETS: readonly Destination[] = DESTINATIONS.filter(
   (d) => RANGE_PAGES.has(d.href),
 );
@@ -304,6 +306,8 @@ export function dateItems(query: string, today: string): PaletteItem[] {
 // ── Assembly ────────────────────────────────────────────────────────────────
 
 export type PaletteContext = {
+  /** Flag-gated pages that are on for this user, offered after the static ones. */
+  extra?: readonly { href: string; label: string; keywords?: string[] }[];
   pathname: string;
   /** Current `?range=` value, preserved on dashboard jumps like the sidebar. */
   range: string | null;
@@ -312,7 +316,11 @@ export type PaletteContext = {
 /** Static destinations + quick actions for the current page. */
 export function baseItems(ctx: PaletteContext): PaletteItem[] {
   const current = isRange(ctx.range) ? ctx.range : null;
-  const pages: PaletteItem[] = DESTINATIONS.map((d) => ({
+  const known = new Set(DESTINATIONS.map((d) => d.href));
+  const pages: PaletteItem[] = [
+    ...DESTINATIONS,
+    ...(ctx.extra ?? []).filter((d) => !known.has(d.href)).map((d) => ({ keywords: [], ...d })),
+  ].map((d) => ({
     id: `page:${d.href}`,
     label: d.label,
     href: withRange(d.href, current),
@@ -322,18 +330,10 @@ export function baseItems(ctx: PaletteContext): PaletteItem[] {
   }));
 
   // Range actions apply to the current page when it is range-aware, else to
-  // Overview, so they always do something visible.
-  const rangeTarget = RANGE_PAGES.has(ctx.pathname) ? ctx.pathname : "/";
-  const targetLabel = DESTINATIONS.find((d) => d.href === rangeTarget)?.label ?? "Overview";
+  // Recovery, so they always do something visible.
+  const rangeTarget = RANGE_PAGES.has(ctx.pathname) ? ctx.pathname : "/history/recovery";
+  const targetLabel = DESTINATIONS.find((d) => d.href === rangeTarget)?.label ?? "Recovery";
   const actions: PaletteItem[] = [
-    {
-      id: "action:today",
-      label: "Go to today",
-      href: "/?range=7d",
-      group: "Actions",
-      keywords: ["now", "latest", "this morning"],
-      hint: "Overview · last 7 days",
-    },
     ...RANGES.map((r) => ({
       id: `action:range:${r}`,
       label: `Show ${RANGE_LABEL[r]}`,

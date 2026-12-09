@@ -2,11 +2,10 @@ import type { Metadata, Viewport } from "next";
 import { after } from "next/server";
 import { headers } from "next/headers";
 import { Suspense } from "react";
-import { Geist, Geist_Mono } from "next/font/google";
-import Sidebar from "@/components/chrome/Sidebar";
+import Rail from "@/components/chrome/Rail";
 import TopBar from "@/components/chrome/TopBar";
-import { isTodayHomeEnabled } from "@/lib/today-home-flag";
-import BottomNav from "@/components/chrome/BottomNav";
+import TabBar from "@/components/chrome/TabBar";
+import { moreItems, type NavFlags } from "@/components/chrome/nav-model";
 import CommandPalette from "@/components/chrome/CommandPalette";
 import { isCommandPaletteEnabled } from "@/lib/ui/command-palette-flag";
 import ClientLogBootstrap from "@/components/ClientLogBootstrap";
@@ -14,31 +13,19 @@ import WebVitalsReporter from "@/components/WebVitalsReporter";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { addRouteLog } from "@/lib/db";
 import { requireAuthOrSignin } from "@/lib/auth";
-import { isWeeklyReviewEnabled } from "@/lib/weekly-flag";
 import { isPeriodCompareEnabled } from "@/lib/period-compare-flag";
-import { isRecordsPageEnabled } from "@/lib/records-flag";
 import { isHealthAlertsEnabled } from "@/lib/health-alerts-flag";
 import { loadHealthAlerts } from "@/lib/health-alerts";
 import { alertBadgeCount } from "@/lib/analytics/healthAlerts";
 import { isHealthReportEnabled } from "@/lib/health-report-flag";
-import { isTrainingLoadEnabled } from "@/lib/training-load-flag";
+import { isRecoveryDriversPageEnabled } from "@/lib/recovery-drivers-page-flag";
+import { isSleepRegularityEnabled } from "@/lib/sleep-regularity-flag";
 import { isDataHealthEnabled } from "@/lib/data-health-flag";
 import { isShareCardEnabled } from "@/lib/share-card-flag";
 import { isBaselinesPageEnabled } from "@/lib/baselines-flag";
 import "../globals.css";
 import "../../styles/quiet-instrument.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-  display: "swap",
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-  display: "swap",
-});
+import "../../styles/coach-shell.css";
 
 export const metadata: Metadata = {
   title: "Coach",
@@ -50,7 +37,10 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "oklch(20% 0.004 70)",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
+  ],
 };
 
 // Plain (non-component, non-hook) helper so the render-timing math lives
@@ -104,15 +94,13 @@ export default async function RootLayout({
     new Request("http://localhost", { headers: requestHeaders }),
   );
 
-  const showWeekly = isWeeklyReviewEnabled();
   const compareEnabled = isPeriodCompareEnabled();
-  const showRecords = isRecordsPageEnabled();
   const showReport = isHealthReportEnabled();
-  const showTrainingLoad = isTrainingLoadEnabled();
+  const showRecoveryDrivers = isRecoveryDriversPageEnabled();
+  const showSleepRegularity = isSleepRegularityEnabled();
   const showDataHealth = isDataHealthEnabled();
   const showShareCard = isShareCardEnabled();
   const showBaselines = isBaselinesPageEnabled();
-  const todayHome = isTodayHomeEnabled();
 
   const route = requestHeaders.get("x-whoop-route-log-route");
   const startedAt = requestHeaders.get("x-whoop-route-log-started-at");
@@ -145,38 +133,45 @@ export default async function RootLayout({
     }
   }
 
+  const navFlags: NavFlags = {
+    compareEnabled,
+    alerts: alertsNav,
+    showReport,
+    showRecoveryDrivers,
+    showSleepRegularity,
+    showDataHealth,
+    showShareCard,
+    showBaselines,
+  };
+
   return (
+    // Light and dark follow the system (`prefers-color-scheme`); an explicit
+    // `data-theme="light" | "dark"` on this element would override it.
     <html
       lang="en"
       data-design-system="quiet-instrument"
-      data-theme="dark"
       data-density="comfortable"
-      className={`${geistSans.variable} ${geistMono.variable}`}
-      style={{ colorScheme: "dark" }}
+      style={{ colorScheme: "light dark" }}
     >
       <body>
         <ClientLogBootstrap />
         <WebVitalsReporter />
         <div className="app">
           <Suspense fallback={null}>
-            <Sidebar
-              showWeekly={showWeekly}
-              compareEnabled={compareEnabled}
-              showRecords={showRecords}
-              alerts={alertsNav}
-              showReport={showReport}
-              showTrainingLoad={showTrainingLoad}
-              showDataHealth={showDataHealth}
-              showShareCard={showShareCard}
-              showBaselines={showBaselines}
-              todayHome={todayHome}
+            <Rail
+              {...navFlags}
+              palette={
+                isCommandPaletteEnabled() ? (
+                  // COMMAND_PALETTE=1 only: flag off never references the client
+                  // component, so no chunk, key listener or trigger button.
+                  <CommandPalette extra={moreItems(navFlags).map(({ href, label }) => ({ href, label }))} />
+                ) : null
+              }
             />
           </Suspense>
           <main className="main">
             <Suspense fallback={null}>
-              {/* COMMAND_PALETTE=1 only: flag off never references the client
-                  component, so no chunk, key listener or header button. */}
-              <TopBar trailing={isCommandPaletteEnabled() ? <CommandPalette /> : null} todayHome={todayHome} />
+              <TopBar />
             </Suspense>
             <div className="content">
               <ErrorBoundary>{children}</ErrorBoundary>
@@ -184,18 +179,7 @@ export default async function RootLayout({
           </main>
         </div>
         <Suspense fallback={null}>
-          <BottomNav
-            showWeekly={showWeekly}
-            compareEnabled={compareEnabled}
-            showRecords={showRecords}
-            showAlerts={alertsNav !== undefined}
-            showReport={showReport}
-            showTrainingLoad={showTrainingLoad}
-            showDataHealth={showDataHealth}
-            showShareCard={showShareCard}
-            showBaselines={showBaselines}
-            todayHome={todayHome}
-          />
+          <TabBar {...navFlags} />
         </Suspense>
       </body>
     </html>

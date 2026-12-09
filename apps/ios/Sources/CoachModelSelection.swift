@@ -110,6 +110,27 @@ enum CursorModelCatalogStatus: String, Decodable {
 struct CursorModelCatalogPayload: Decodable {
     let status: CursorModelCatalogStatus
     let models: [CursorCoachModel]
+    /// Why the latest Cursor turn failed, when the user has to act on it.
+    var recentFailure: ProviderTurnFailure? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case status, models
+        case recentFailure = "recent_failure"
+    }
+}
+
+/// `recent_failure` on the model catalogs: the latest turn on a provider
+/// failed for a reason the user must fix. The next successful turn clears it.
+struct ProviderTurnFailure: Decodable, Equatable {
+    enum Reason: String, Decodable {
+        /// Plan or credits out of usage.
+        case quota
+        /// The provider rejected the key mid-conversation.
+        case invalidKey = "invalid_key"
+    }
+
+    let reason: Reason
+    let at: String
 }
 
 struct CursorModelParameterSelection: Codable, Equatable {
@@ -244,6 +265,23 @@ struct CoachModelSelection: Equatable {
     var cursorModelParams: [String: [CursorModelParameterSelection]] = [:]
     var anthropicStatus: CursorModelCatalogStatus = .unavailable
     var anthropicModels: [AnthropicCoachModel] = []
+    var anthropicFailure: ProviderTurnFailure? = nil
+    var cursorFailure: ProviderTurnFailure? = nil
+
+    /// Whether `provider` can answer right now, and if not, why.
+    func health(_ provider: CoachModelProvider) -> CoachProviderHealth {
+        provider == .anthropic
+            ? CoachProviderHealth(catalog: anthropicStatus, failure: anthropicFailure)
+            : CoachProviderHealth(catalog: cursorStatus, failure: cursorFailure)
+    }
+
+    /// The selected model's reasoning, as the picker and Settings say it
+    /// ("High"), or nil when the model has no choice.
+    var reasoningLabel: String? {
+        selectedOption.provider == .anthropic
+            ? (supportedEfforts.isEmpty ? nil : effectiveEffort.label)
+            : selectedCursorReasoningLabel
+    }
 
     static let fallback = CoachModelSelection(
         modelPref: CoachModelOption.claude.id,
@@ -255,7 +293,8 @@ struct CoachModelSelection: Equatable {
     var options: [CoachModelOption] {
         var result = anthropicModels.map {
             CoachModelOption(id: "anthropic:\($0.id)", label: $0.displayName,
-                             detail: $0.thinking == "none" ? "Standard replies" : "Supports extended reasoning",
+                             // Said only when it is the exception; every other Claude reasons.
+                             detail: $0.thinking == "none" ? "No extended reasoning" : nil,
                              provider: .anthropic)
         }
         // A catalog failure must not invent an available paid model. Keep only
@@ -338,40 +377,136 @@ struct CoachModelSelection: Equatable {
     }
 }
 
-/// The last selection loaded from or saved to the server. Every conversation
-/// creates its own picker, so without this each new one would show the
-/// built-in fallback model until its own settings request returned.
-@MainActor
-enum CoachModelSelectionCache {
-    /// Only server-confirmed values: set after a load or a successful save,
-    /// never from an optimistic edit.
-    static var latest: CoachModelSelection?
-    /// Bumped when any save starts and again when it settles, so a load that
-    /// began before or during a save discards its result instead of
-    /// overwriting the newer choice.
-    private(set) static var revision = 0
+/// The part of the model choice the user sets: saved with POST /api/settings.
+struct CoachModelPreference: Equatable {
+    var modelPref: String
+    var effort: CoachEffort
+    var cursorModelParams: [String: [CursorModelParameterSelection]] = [:]
 
-    static func beginSave() { revision += 1 }
-    static func endSave() { revision += 1 }
+    static let fallback = CoachModelPreference(modelPref: CoachModelOption.claude.id, effort: .high)
+
+    init(modelPref: String, effort: CoachEffort, cursorModelParams: [String: [CursorModelParameterSelection]] = [:]) {
+        self.modelPref = modelPref
+        self.effort = effort
+        self.cursorModelParams = cursorModelParams
+    }
+
+    init(_ saved: CoachSettingsPayload) {
+        self.init(modelPref: saved.modelPref, effort: saved.coachEffort, cursorModelParams: saved.cursorModelParams)
+    }
+}
+
+/// `expected_model` on a chat send: the confirmed preference, as GET
+/// /api/settings reported it, for the server to compare with what it saved.
+struct CoachExpectedModel: Encodable, Equatable {
+    let modelPref: String
+    let coachEffort: CoachEffort
+    /// The chosen Cursor model's saved parameters (`[]` if none); nil for a
+    /// Claude model.
+    let cursorParams: [CursorModelParameterSelection]?
+
+    enum CodingKeys: String, CodingKey {
+        case modelPref = "model_pref"
+        case coachEffort = "coach_effort"
+        case cursorParams = "cursor_params"
+    }
+
+    init(_ preference: CoachModelPreference) {
+        modelPref = preference.modelPref
+        coachEffort = preference.effort
+        cursorParams = preference.modelPref.hasPrefix("cursor:")
+            ? preference.cursorModelParams[String(preference.modelPref.dropFirst("cursor:".count))] ?? []
+            : nil
+    }
+}
+
+/// The part the providers report: their model catalogs and health. Only a
+/// catalog fetch changes it; saving a preference never does.
+struct CoachProviderCatalogs: Equatable {
+    var cursorStatus: CursorModelCatalogStatus = .unavailable
+    var cursorModels: [CursorCoachModel] = []
+    var anthropicStatus: CursorModelCatalogStatus = .unavailable
+    var anthropicModels: [AnthropicCoachModel] = []
+    var anthropicFailure: ProviderTurnFailure?
+    var cursorFailure: ProviderTurnFailure?
+}
+
+extension CoachModelSelection {
+    init(preference: CoachModelPreference, catalogs: CoachProviderCatalogs) {
+        self.init(
+            modelPref: preference.modelPref,
+            effort: preference.effort,
+            cursorStatus: catalogs.cursorStatus,
+            cursorModels: catalogs.cursorModels,
+            cursorModelParams: preference.cursorModelParams,
+            anthropicStatus: catalogs.anthropicStatus,
+            anthropicModels: catalogs.anthropicModels,
+            anthropicFailure: catalogs.anthropicFailure,
+            cursorFailure: catalogs.cursorFailure
+        )
+    }
+
+    var preference: CoachModelPreference {
+        CoachModelPreference(modelPref: modelPref, effort: effort, cursorModelParams: cursorModelParams)
+    }
+
+    var catalogs: CoachProviderCatalogs {
+        CoachProviderCatalogs(cursorStatus: cursorStatus, cursorModels: cursorModels,
+                              anthropicStatus: anthropicStatus, anthropicModels: anthropicModels,
+                              anthropicFailure: anthropicFailure, cursorFailure: cursorFailure)
+    }
+}
+
+/// One change to the preference, as sent to the server: only the field it
+/// changes, so a save never writes back values it did not mean to change.
+enum CoachPreferenceChange: Equatable {
+    case model(String)
+    case effort(CoachEffort)
+    case cursorParameters(modelID: String, params: [CursorModelParameterSelection])
+
+    func apply(to preference: inout CoachModelPreference) {
+        switch self {
+        case .model(let modelPref): preference.modelPref = modelPref
+        case .effort(let effort): preference.effort = effort
+        case .cursorParameters(let modelID, let params): preference.cursorModelParams[modelID] = params
+        }
+    }
+
+    var failureMessage: String {
+        switch self {
+        case .model: return "Couldn’t switch models. Please try again."
+        case .effort, .cursorParameters: return "Couldn’t change reasoning. Please try again."
+        }
+    }
 }
 
 struct CoachModelSelectionService {
     let api: APIClient
 
-    func load() async throws -> CoachModelSelection {
+    /// The saved preference and the provider catalogs, fetched together.
+    func load() async throws -> (preference: CoachModelPreference, catalogs: CoachProviderCatalogs) {
         async let settings: CoachSettingsPayload = api.get("/api/settings")
         async let cursor = loadCatalog()
         async let anthropic = loadAnthropicCatalog()
         let (loadedSettings, loadedCatalog, loadedAnthropic) = try await (settings, cursor, anthropic)
-        return CoachModelSelection(
-            modelPref: loadedSettings.modelPref,
-            effort: loadedSettings.coachEffort,
+        let catalogs = CoachProviderCatalogs(
             cursorStatus: loadedCatalog.status,
             cursorModels: loadedCatalog.models,
-            cursorModelParams: loadedSettings.cursorModelParams,
             anthropicStatus: loadedAnthropic.status,
-            anthropicModels: loadedAnthropic.models
+            anthropicModels: loadedAnthropic.models,
+            anthropicFailure: loadedAnthropic.recentFailure,
+            cursorFailure: loadedCatalog.recentFailure
         )
+        return (CoachModelPreference(loadedSettings), catalogs)
+    }
+
+    func save(_ change: CoachPreferenceChange) async throws -> CoachSettingsPayload {
+        switch change {
+        case .model(let modelPref): return try await selectModel(modelPref)
+        case .effort(let effort): return try await selectEffort(effort)
+        case .cursorParameters(let modelID, let params):
+            return try await selectCursorParameters(modelID: modelID, params: params)
+        }
     }
 
     func selectModel(_ modelPref: String) async throws -> CoachSettingsPayload {
@@ -457,6 +592,12 @@ private struct CursorModelParamsUpdate: Encodable {
 struct AnthropicModelCatalogPayload: Decodable {
     let status: CursorModelCatalogStatus
     let models: [AnthropicCoachModel]
+    var recentFailure: ProviderTurnFailure? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case status, models
+        case recentFailure = "recent_failure"
+    }
 }
 
 struct AnthropicCoachModel: Decodable, Identifiable, Equatable {
@@ -468,5 +609,81 @@ struct AnthropicCoachModel: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, thinking, efforts
         case displayName = "display_name"
+    }
+}
+
+/// Whether a provider can answer right now, from its model catalog and the
+/// latest turn that used it. Settings and the model picker both say it.
+enum CoachProviderHealth: Equatable {
+    case ready
+    /// The plan or credits ran out on the latest turn.
+    case outOfUsage
+    /// The provider rejected the key (catalog check or the latest turn).
+    case keyRejected
+    case notConfigured
+    /// The catalog couldn't be reached; the key may still be fine.
+    case unavailable
+
+    init(catalog: CursorModelCatalogStatus, failure: ProviderTurnFailure?) {
+        switch (catalog, failure?.reason) {
+        case (.invalidKey, _), (.ready, .invalidKey?): self = .keyRejected
+        case (.notConfigured, _): self = .notConfigured
+        // Usage is known only from a turn; the catalog still lists models.
+        case (_, .quota?): self = .outOfUsage
+        case (.unavailable, _): self = .unavailable
+        case (.ready, _): self = .ready
+        }
+    }
+
+    var isWorking: Bool { self == .ready }
+
+    /// Two or three words for a trailing value: "Working", "Key rejected".
+    var title: String {
+        switch self {
+        case .ready: return "Working"
+        case .outOfUsage: return "Out of usage"
+        case .keyRejected: return "Key rejected"
+        case .notConfigured: return "Not set up"
+        case .unavailable: return "Can’t reach"
+        }
+    }
+
+    /// One sentence on what it means and what fixes it.
+    func detail(_ provider: CoachModelProvider) -> String {
+        let name = provider.rawValue
+        switch self {
+        case .ready:
+            return "\(name) models are available."
+        case .outOfUsage:
+            return provider == .cursor
+                ? "Your Cursor plan is out of usage. Pick another model, or add a key with usage left."
+                : "Anthropic credits ran out. Top up the account, or add another key."
+        case .keyRejected:
+            return "\(name) rejected the key. Update it to use \(name) models."
+        case .notConfigured:
+            return "Add a \(name) API key to use its models."
+        case .unavailable:
+            return "Couldn’t reach \(name) to list models. Your key may still work."
+        }
+    }
+
+    /// Whether the fix is in the provider's key page.
+    var keyActionLabel: String? {
+        switch self {
+        case .keyRejected: return "Update key"
+        case .notConfigured: return "Add key"
+        case .outOfUsage: return "Change key"
+        case .ready, .unavailable: return nil
+        }
+    }
+
+    /// SF Symbol for the state.
+    var symbol: String {
+        switch self {
+        case .ready: return "checkmark.circle.fill"
+        case .outOfUsage, .keyRejected: return "exclamationmark.triangle.fill"
+        case .notConfigured: return "key"
+        case .unavailable: return "wifi.exclamationmark"
+        }
     }
 }

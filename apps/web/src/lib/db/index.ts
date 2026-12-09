@@ -87,7 +87,7 @@ export { getPRStats, getRecordSeries } from "./prs";
 export type { JournalRow } from "./journal";
 export { getJournalRange } from "./journal";
 
-export type { StepsRow, StepsSource } from "./steps";
+export type { DailyMovement, StepsRow, StepsSource } from "./steps";
 export {
   resolveStepsSource,
   getLatestSteps,
@@ -95,6 +95,7 @@ export {
   getStepsPair,
   getStepsRange,
   getStepsTrend,
+  getDailyMovementRange,
 } from "./steps";
 
 export type {
@@ -148,11 +149,12 @@ export {
   getChatAttachmentForUser,
 } from "./coach";
 
-export type { ChatLog, ChatThreadInfo, SyncLog, RouteLog } from "./logs";
+export type { ChatLog, ChatThreadInfo, ProviderTurnFailure, SyncLog, RouteLog } from "./logs";
 export {
   addChatLog,
   getChatLogs,
   getChatThreadInfo,
+  latestProviderTurnFailure,
   clearChatLogs,
   addSyncLog,
   getSyncLogs,

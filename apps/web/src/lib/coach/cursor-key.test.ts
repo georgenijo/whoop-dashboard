@@ -73,7 +73,7 @@ describe("probeCursorKey", () => {
       },
     ]);
     await expect(probeCursorKey("crsr_candidate")).resolves.toBe("ok");
-    expect(listCursorModelsForKeyMock).toHaveBeenCalledWith("crsr_candidate");
+    expect(listCursorModelsForKeyMock).toHaveBeenCalledWith("crsr_candidate", undefined, { fresh: true });
   });
 
   it("classifies a catalog authentication failure", async () => {

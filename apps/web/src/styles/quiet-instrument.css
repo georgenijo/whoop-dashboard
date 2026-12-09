@@ -31,44 +31,10 @@ textarea { font: inherit; }
 }
 
 .app {
-  grid-template-columns: 196px minmax(0, 1fr);
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
   color: var(--fg);
   background: var(--bg);
 }
-
-.sidebar {
-  gap: var(--s5);
-  padding: var(--s6) var(--s4) var(--s4);
-  background: var(--bg);
-  border-right: var(--stroke) solid var(--rule-soft);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.sb-brand {
-  gap: var(--s2);
-  padding: 0 var(--s2) var(--s5);
-}
-
-.sb-brand .mark {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--r-full);
-  background: var(--brand);
-  box-shadow: none;
-}
-
-.sb-brand .wm {
-  color: var(--fg);
-  font-family: var(--font-text);
-  font-size: var(--t-sm);
-  font-weight: 550;
-  letter-spacing: -0.005em;
-}
-
-.sb-brand .plus { display: none; }
-
-.sb-nav { gap: 0; }
 
 .sb-group-label {
   margin-top: var(--s4);
@@ -79,54 +45,6 @@ textarea { font: inherit; }
   font-weight: 500;
   letter-spacing: 0.1em;
 }
-
-.sb-link {
-  min-height: 34px;
-  gap: var(--s3);
-  padding: var(--s2);
-  border-radius: var(--r-md);
-  color: var(--fg-3);
-  font-family: var(--font-text);
-  font-size: var(--t-sm);
-  font-weight: 450;
-  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
-}
-
-.sb-link svg { opacity: 0.62; }
-.sb-link:hover { color: var(--fg); background: var(--bg-lift); }
-.sb-link.active { color: var(--fg); background: transparent; box-shadow: none; font-weight: 550; }
-.sb-link.active::before {
-  left: -1px;
-  top: var(--s2);
-  bottom: var(--s2);
-  width: 1px;
-  background: var(--fg);
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.sb-profile {
-  gap: var(--s2);
-  padding: var(--s3) var(--s2) 0;
-  background: transparent;
-  border: 0;
-  border-top: var(--stroke) solid var(--rule-soft);
-  border-radius: 0;
-}
-
-.sb-profile .av {
-  width: 26px;
-  height: 26px;
-  background: var(--bg-lift);
-  color: var(--fg-2);
-  box-shadow: none;
-  font-family: var(--font-num);
-  font-size: var(--t-xs);
-  font-weight: 500;
-}
-
-.sb-profile .n { color: var(--fg-2); font-size: var(--t-xs); font-weight: 550; }
-.sb-profile .s { color: var(--fg-3); font-size: 9px; }
 
 .main { background: var(--bg); }
 
@@ -1177,10 +1095,6 @@ body:has(.coach-page) .bottom-nav { display: none; }
   .hero { grid-template-columns: 1fr; }
   .recovery-ring { align-items: flex-start; }
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .bottom-nav { background: var(--bg); border-top-color: var(--rule-soft); backdrop-filter: none; }
-  .bn-tab { color: var(--fg-3); }
-  .bn-tab.active { color: var(--fg); }
-  .bn-tab.active::before { background: var(--fg); box-shadow: none; }
 }
 
 /* Coach turn controls (#592): failed-reply notice + Retry, Jump to latest. */

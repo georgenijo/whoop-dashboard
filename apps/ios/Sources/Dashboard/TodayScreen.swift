@@ -214,7 +214,9 @@ struct TodayScreen: View {
 
     private var folded: some View {
         let compact = pane.size.height < 700
-        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
+        // Rows are clipped 12 pt above the ridge and its average label.
+        let clipTop = LandformShape.Layout.textFloor(
+            pane, averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil, gap: 12)
         let scrolled = max(foldedScroll, 0)
         // The ground sinks three times as fast as the page scrolls, and the
         // rows are clipped just above it: they appear from under the ridge's
@@ -241,7 +243,7 @@ struct TodayScreen: View {
                             let top = proxy.frame(in: .named("todayFoldedContent")).minY
                             Rectangle()
                                 .frame(width: proxy.size.width,
-                                       height: pinsActions ? max(0, ridgeTop - 12 + sunk + scrolled - top) : proxy.size.height)
+                                       height: pinsActions ? max(0, clipTop + sunk + scrolled - top) : proxy.size.height)
                         }
                     }
                     // Not a sliver of a row over the ground on the first screen:

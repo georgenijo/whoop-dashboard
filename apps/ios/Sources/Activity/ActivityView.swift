@@ -114,6 +114,7 @@ final class ActivityStore {
     private(set) var phase: Phase = .loading
     private(set) var weeks: [ActivityPayload.Week] = []
     private(set) var runDistanceByWeek: [ActivityPayload.WeekDistance] = []
+    private(set) var stepsByWeek: [ActivityPayload.WeekSteps] = []
     private(set) var records = ActivityPayload.Records()
     private(set) var year = ActivityPayload.Year(year: 0, sessions: 0, durationSec: 0, runDistanceM: 0, sports: [])
     private(set) var today = ""
@@ -136,6 +137,7 @@ final class ActivityStore {
             let page = try await ActivityService(api: api).load()
             weeks = page.weeks
             runDistanceByWeek = page.runDistanceByWeek
+            stepsByWeek = page.stepsByWeek
             records = page.records
             year = page.year
             today = page.today
@@ -184,7 +186,7 @@ final class ActivityStore {
 
     func model(lens: ActivityLens) -> ActivityLogModel {
         ActivityLogBuilder.build(
-            weeks: weeks, runDistanceByWeek: runDistanceByWeek, records: records, year: year, today: today,
+            weeks: weeks, runDistanceByWeek: runDistanceByWeek, stepsByWeek: stepsByWeek, records: records, year: year, today: today,
             lens: lens, context: .init(units: units, locale: .current))
     }
 

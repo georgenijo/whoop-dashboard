@@ -9,7 +9,7 @@
  * renderer that Next bundles — the same renderer App Router uses.
  *
  * What is rendered: the actual `(dashboard)/layout.tsx` wrapping the actual
- * `(dashboard)/page.tsx` (Overview), both calling the real `requireAuthOrSignin`
+ * `(dashboard)/page.tsx` (Today), both calling the real `requireAuthOrSignin`
  * from `@/lib/auth`, backed by a real temp SQLite DB and real signed session
  * JWTs. Only the leaves that are irrelevant to auth are stubbed: client
  * components (chrome, charts, cards — they need a client manifest), next/font,
@@ -62,6 +62,10 @@ vi.mock("next/server", () => ({
     spy.after.push({ render: spy.currentRender.fn(), fn: () => renderStore.run(ctx!, fn) });
   },
 }));
+// `next/link` is a client module too (createContext at import); a plain anchor stands in.
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children?: ReactNode }) => <a href={href}>{children}</a>,
+}));
 vi.mock("next/font/google", () => ({
   Geist: () => ({ variable: "geist-sans" }),
   Geist_Mono: () => ({ variable: "geist-mono" }),
@@ -93,31 +97,18 @@ vi.mock("@/lib/coach/api-key", () => ({
     throw new Error("no key");
   }),
 }));
-vi.mock("@/lib/insights", () => ({
-  scheduleInsightRegeneration: vi.fn(() => ({
-    status: { insight: null, isRegenerating: false, errorClass: null, today: "2026-01-01" },
-    refreshing: false,
-  })),
-}));
 const stub = (name: string) => ({ default: () => <span data-stub={name} /> });
-vi.mock("@/components/chrome/Sidebar", () => stub("Sidebar"));
+vi.mock("@/components/chrome/Rail", () => stub("Rail"));
 vi.mock("@/components/chrome/TopBar", () => stub("TopBar"));
-vi.mock("@/components/chrome/BottomNav", () => stub("BottomNav"));
+vi.mock("@/components/chrome/TabBar", () => stub("TabBar"));
 vi.mock("@/components/chrome/CommandPalette", () => stub("CommandPalette"));
 vi.mock("@/components/ClientLogBootstrap", () => stub("ClientLogBootstrap"));
 vi.mock("@/components/WebVitalsReporter", () => stub("WebVitalsReporter"));
 vi.mock("@/components/ErrorBoundary", () => ({
   default: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
-vi.mock("@/components/overview/RecoveryHero", () => stub("RecoveryHero"));
-vi.mock("@/components/overview/KPIStrip", () => stub("KPIStrip"));
-vi.mock("@/components/overview/RecoveryTrend", () => stub("RecoveryTrend"));
-vi.mock("@/components/overview/AIInsightCard", () => stub("AIInsightCard"));
-vi.mock("@/components/overview/PRsCard", () => stub("PRsCard"));
-vi.mock("@/components/overview/SetupCard", () => stub("SetupCard"));
-vi.mock("@/components/overview/NeedsReconnectBanner", () => stub("NeedsReconnectBanner"));
 vi.mock("@/components/onboarding/TzBackfill", () => stub("TzBackfill"));
-vi.mock("@/components/today/TodayHome", () => stub("TodayHome"));
+vi.mock("@/components/today/TodayGround", () => stub("TodayGround"));
 
 // --- env + DB -----------------------------------------------------------------
 const tmpRoot = mkdtempSync(path.join(tmpdir(), "auth-react-server-test-"));
@@ -136,7 +127,7 @@ type FlightServer = {
 
 let flight: FlightServer;
 let RootLayout: (props: { children: ReactNode }) => Promise<ReactNode>;
-let OverviewPage: (props: { searchParams: Promise<{ range?: string }> }) => Promise<ReactNode>;
+let TodayPage: () => Promise<ReactNode>;
 // Async Server Components; the JSX type checker only accepts them from TS 5.1+
 // with @types/react 18.2.8+, so keep their JSX usage typed via these aliases.
 let signSessionToken: typeof import("@/lib/auth/jwt").signSessionToken;
@@ -154,12 +145,12 @@ beforeAll(async () => {
     userIds.push(Number(lastInsertRowid));
   }
   db.close();
-  // Overview redirects to /welcome until onboarded; both users must reach the page body.
+  // Today redirects to /welcome until onboarded; both users must reach the page body.
   for (const id of userIds) markOnboarded(id);
 
   ({ signSessionToken } = await import("@/lib/auth/jwt"));
   RootLayout = (await import("@/app/(dashboard)/layout")).default as typeof RootLayout;
-  OverviewPage = (await import("@/app/(dashboard)/page")).default as typeof OverviewPage;
+  TodayPage = (await import("@/app/(dashboard)/page")).default as typeof TodayPage;
 
   // Load the Flight server through plain Node resolution so it shares the one
   // `react` instance (the `react-server` build) that auth.ts's `cache` came from.
@@ -198,7 +189,7 @@ async function renderRequest(name: string, headers: Record<string, string>): Pro
     // that its request-scoped cache dispatcher is installed while they run.
     const tree = (
       <RootLayout>
-        <OverviewPage searchParams={Promise.resolve({})} />
+        <TodayPage />
       </RootLayout>
     );
     return new Promise<string>((resolve, reject) => {
@@ -266,7 +257,7 @@ describe("one request performs one user lookup (real React cache in a real serve
     const [headersA, headersB] = [await cookieFor(a), await cookieFor(b)];
     // B starts one macrotask after A (vitest's per-call dynamic-import mocking of
     // `next/navigation` in auth.ts is unreliable when two imports start in the
-    // same tick) but well before A finishes: the Overview page yields to the
+    // same tick) but well before A finishes: the Today page yields to the
     // stream, so the renders genuinely overlap. Asserted below.
     const events: string[] = [];
     const renderA = renderRequest("render-a", headersA).then(() => events.push("done-a"));

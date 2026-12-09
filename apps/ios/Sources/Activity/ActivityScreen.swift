@@ -283,10 +283,10 @@ struct ActivityHeadingView: View {
     var interactive = true
 
     var body: some View {
-        if interactive, heading.opensRecovery {
-            NavigationLink(value: ActivityRoute.metric(.recovery)) { content }
+        if interactive, let metric = heading.opens {
+            NavigationLink(value: ActivityRoute.metric(metric)) { content }
                 .buttonStyle(.plain)
-                .accessibilityHint("Opens recovery history")
+                .accessibilityHint("Opens \(metric.title.lowercased()) history")
         } else {
             content
         }
@@ -331,9 +331,6 @@ struct ActivityScreen: View {
     /// The log of any lens, for the folded pose's pages beside the one in
     /// `model`. Nil shows `model` on every page (previews).
     var modelFor: ((ActivityLens) -> ActivityLogModel)?
-
-    /// The folded pose's page, kept in step with `lens`.
-    @State private var pagedLens: ActivityLens?
 
     /// Keeps the landscape log's scroll view off the rail's safe area.
     private static let railClearance: CGFloat = 1
@@ -481,74 +478,72 @@ struct ActivityScreen: View {
     // MARK: Folded
 
     /// One page per lens, swiped sideways and kept in step with the lens words
-    /// at the top (which stay put). A page is one screen: the hero, then a
-    /// window of rows that scrolls and ends above the ridge, and the ground
-    /// fixed to the pane bottom. The ground never scrolls into the middle of
-    /// the list; earlier weeks continue inside the window, under their headings.
+    /// at the top (which stay put). A page is one screen: a window that
+    /// scrolls the hero and then the rows, ending above the ridge, and the
+    /// ground fixed to the pane bottom. The hero scrolls away with the rows, so
+    /// the window runs from under the lens words to the ridge instead of
+    /// starting below a 136 pt figure. Earlier weeks continue inside the
+    /// window, under their headings.
+    ///
+    /// The pages move sideways only (`HorizontalPager`): a finger's vertical
+    /// travel never reaches them. A paging `ScrollView` let a slow held drag
+    /// carry the whole page, ground and all, up, down and diagonally.
     private var folded: some View {
         let compact = pane.size.height < 700
-        return GeometryReader { viewport in
-            ZStack(alignment: .topLeading) {
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 0) {
-                        ForEach(ActivityLens.allCases, id: \.self) { page in
-                            foldedPage(page)
-                                .frame(width: viewport.size.width, height: pane.size.height, alignment: .topLeading)
-                                .id(page)
-                        }
-                    }
-                    .scrollTargetLayout()
+        return ZStack(alignment: .topLeading) {
+            GeometryReader { proxy in
+                HorizontalPager(pages: ActivityLens.allCases, selection: $lens, size: proxy.size,
+                                isEnabled: interactive) { page in
+                    foldedPage(page)
                 }
-                .scrollTargetBehavior(.paging)
-                // Before the first swipe the page is the lens, so a log opened on Runs starts there.
-                .scrollPosition(id: Binding(get: { pagedLens ?? lens }, set: { pagedLens = $0 }))
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
-                titleBlock
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.top, compact ? 20 : pane.titleTop)
             }
+            // The ground runs under the rail to the display's edges.
+            .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+            titleBlock
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.top, compact ? 20 : pane.titleTop)
         }
-        // The ground runs under the rail to the display's edge.
-        .ignoresSafeArea(.container, edges: .horizontal)
-        .onChange(of: pagedLens) { _, page in
-            if let page, page != lens { lens = page }
-        }
-        .onChange(of: lens) { _, new in
-            if pagedLens != new { withAnimation(.snappy) { pagedLens = new } }
-        }
+        .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
+    }
+
+    /// Where the folded window starts: just under the lens words.
+    private var foldedWindowTop: CGFloat {
+        let compact = pane.size.height < 700
+        return (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + 2
     }
 
     private func foldedPage(_ page: ActivityLens) -> some View {
         let compact = pane.size.height < 700
         let pageModel = page == lens ? model : (modelFor?(page) ?? model)
         let hasGround = pageModel.landform != nil
-        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
-        // The window ends above the ridge (or near the foot when there is no ground).
-        let bottom = hasGround ? ridgeTop - 8 : pane.size.height - 16
-        let heroTop = (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + (compact ? 8 : 20)
-        return VStack(alignment: .leading, spacing: 0) {
-            heroBlock(for: pageModel).padding(.top, heroTop)
-            foldedRows(pageModel)
-                .padding(.top, compact ? 8 : 12)
-                .frame(maxHeight: .infinity)
-        }
-        .frame(width: pane.leftWidth, height: bottom, alignment: .topLeading)
-        .padding(.leading, pane.leftPage.lowerBound)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(alignment: .topLeading) {
-            if hasGround {
-                GeometryReader { proxy in landform(size: proxy.size, of: pageModel) }
-                    .allowsHitTesting(false)
+        // The window ends above the ridge and its average label (or near the
+        // foot when there is no ground).
+        let bottom = hasGround
+            ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil, gap: 8)
+            : pane.size.height - 16
+        let windowTop = foldedWindowTop
+        let heroInset = (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + (compact ? 8 : 20) - windowTop
+        return foldedWindow(pageModel, heroInset: max(0, heroInset), compact: compact)
+            .frame(width: pane.leftWidth, height: max(0, bottom - windowTop), alignment: .topLeading)
+            .padding(.top, windowTop)
+            .padding(.leading, pane.leftPage.lowerBound)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(alignment: .topLeading) {
+                if hasGround {
+                    GeometryReader { proxy in landform(size: proxy.size, of: pageModel) }
+                        .allowsHitTesting(false)
+                }
             }
-        }
     }
 
-    /// The rows window: this week's sessions, then earlier weeks, cut by a
-    /// 20 pt fade at its foot rather than mid-letter.
-    private func foldedRows(_ page: ActivityLogModel) -> some View {
+    /// The window: the hero, this week's rows, then earlier weeks, scrolling
+    /// together and cut by a short fade at each end rather than mid-letter.
+    private func foldedWindow(_ page: ActivityLogModel, heroInset: CGFloat, compact: Bool) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                heroBlock(for: page)
+                    .padding(.top, heroInset)
+                    .padding(.bottom, compact ? 8 : 12)
                 rows(page.heroRows)
                 ForEach(Array(page.history.enumerated()), id: \.element.id) { i, week in
                     weekPage(week, index: i, of: page.history.count).padding(.top, 36)
@@ -558,7 +553,7 @@ struct ActivityScreen: View {
             .padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Rows slide under the hero, not through it: a short fade at the top too.
+        .scrollIndicators(.hidden)
         .mask {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
@@ -638,11 +633,13 @@ extension PaneGeometry {
     /// Portrait: space kept clear under the rows for the ridge and its labels.
     static let portraitGroundReserve: CGFloat = 190
 
-    /// The Activity pages' hero size for `figure`. Landscape and folded use
-    /// the pane's. Portrait shares Today's anchor: 168 for up to three
+    /// The Activity pages' hero size for `figure`. Landscape uses the pane's;
+    /// folded too, at 80% for six characters or more. Portrait shares Today's anchor: 168 for up to three
     /// characters ("140", "55"), 140 for four or five ("16.4", "8,000"), and
     /// 112 past that, so the figure never crowds its caption off the page.
     func activityHeroSize(for figure: String) -> CGFloat {
+        // Folded: a six-character figure ("11,486") steps down so it stays on the page.
+        if pose == .folded { return figure.count >= 6 ? (heroFigureSize * 0.8).rounded() : heroFigureSize }
         guard pose == .portrait else { return heroFigureSize }
         switch figure.count {
         case ...3: return heroFigureSize
@@ -667,5 +664,193 @@ extension PaneGeometry {
         if let unit { total += size * 0.04 + width(unit, size * 0.42) }
         // A little air before the caption's column.
         return max(minimum, ceil(total) + 8)
+    }
+}
+
+/// Pages side by side that a finger moves left and right and nothing else.
+///
+/// The pages sit in one row offset by the selection; a drag that starts
+/// sideways moves the row by its horizontal travel only, then settles on the
+/// nearest page (or the next one, for a flick). A drag that starts vertically
+/// is left to the page's own scroll view and never moves the row. At the first
+/// and last page the row gives a little and springs back, and it can never be
+/// left between pages. The drag is read by `HorizontalPanSurface`, a UIKit pan
+/// that only begins sideways and then cancels the touch for the rows under it,
+/// so a swipe that ends on a row never opens it.
+struct HorizontalPager<Page: Hashable, Content: View>: View {
+    let pages: [Page]
+    @Binding var selection: Page
+    let size: CGSize
+    var isEnabled = true
+    @ViewBuilder let content: (Page) -> Content
+
+    /// The finger's horizontal travel while a sideways drag is on.
+    @State private var dragX: CGFloat = 0
+
+    private var index: Int { pages.firstIndex(of: selection) ?? 0 }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(pages, id: \.self) { page in
+                content(page).frame(width: size.width, height: size.height, alignment: .topLeading)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .offset(x: -CGFloat(index) * size.width + dragX)
+        .animation(.snappy, value: index)
+        .clipped()
+        .background {
+            if isEnabled {
+                HorizontalPanSurface(
+                    onChange: { dx in
+                        dragX = Self.resisted(dx, index: index, count: pages.count, width: size.width)
+                    },
+                    onEnd: { dx, velocity in
+                        let target = Self.settle(index: index, count: pages.count, width: size.width,
+                                                 translation: dx, predicted: dx + velocity * 0.25)
+                        withAnimation(.snappy) {
+                            dragX = 0
+                            if target != index { selection = pages[target] }
+                        }
+                    })
+            }
+        }
+    }
+
+    /// Past the first or last page the row moves a third as far as the finger.
+    static func resisted(_ x: CGFloat, index: Int, count: Int, width: CGFloat) -> CGFloat {
+        let pastEdge = (index == 0 && x > 0) || (index == count - 1 && x < 0)
+        return pastEdge ? x / 3 : x
+    }
+
+    /// The page a drag ends on: the next one past half a page of travel or a
+    /// flick that would carry it there, else the one it started on.
+    static func settle(index: Int, count: Int, width: CGFloat, translation: CGFloat, predicted: CGFloat) -> Int {
+        let reach = abs(predicted) > abs(translation) ? predicted : translation
+        guard abs(reach) > width / 2 else { return index }
+        return min(max(index + (reach < 0 ? 1 : -1), 0), count - 1)
+    }
+}
+
+/// Hangs one sideways-only pan on the window for the pager it sits behind
+/// (the same arrangement as `LandformScrubSurface`: the pages' own views take
+/// the touches, so a gesture on the pager itself would never see them).
+struct HorizontalPanSurface: UIViewRepresentable {
+    /// Horizontal travel so far.
+    var onChange: (CGFloat) -> Void
+    /// Horizontal travel and velocity (points per second) when the finger lifts.
+    var onEnd: (CGFloat, CGFloat) -> Void
+
+    func makeUIView(context: Context) -> HorizontalPanAnchor {
+        let view = HorizontalPanAnchor()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onChange = onChange
+        view.onEnd = onEnd
+        return view
+    }
+
+    func updateUIView(_ view: HorizontalPanAnchor, context: Context) {
+        view.onChange = onChange
+        view.onEnd = onEnd
+    }
+
+    static func dismantleUIView(_ view: HorizontalPanAnchor, coordinator: ()) { view.detach() }
+}
+
+final class HorizontalPanAnchor: UIView {
+    var onChange: (CGFloat) -> Void = { _ in }
+    var onEnd: (CGFloat, CGFloat) -> Void = { _, _ in }
+
+    private var recognizer: UIPanGestureRecognizer?
+    private lazy var rules = HorizontalPanRules(anchor: self)
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        detach()
+        guard let window else { return }
+        let recognizer = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        recognizer.delegate = rules
+        recognizer.maximumNumberOfTouches = 1
+        // Once a sideways drag begins, the row under the finger loses the touch.
+        recognizer.cancelsTouchesInView = true
+        recognizer.delaysTouchesBegan = false
+        recognizer.delaysTouchesEnded = false
+        window.addGestureRecognizer(recognizer)
+        self.recognizer = recognizer
+    }
+
+    func detach() {
+        if let recognizer {
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            self.recognizer = nil
+        }
+    }
+
+    deinit { detach() }
+
+    @objc private func pan(_ recognizer: UIPanGestureRecognizer) {
+        let dx = recognizer.translation(in: self).x
+        switch recognizer.state {
+        case .began, .changed: onChange(dx)
+        case .ended: onEnd(dx, recognizer.velocity(in: self).x)
+        case .cancelled, .failed: onEnd(0, 0)
+        default: break
+        }
+    }
+
+    var isShowing: Bool {
+        guard window != nil else { return false }
+        var view: UIView? = self
+        while let current = view {
+            if current.isHidden || current.alpha < 0.01 { return false }
+            view = current.superview
+        }
+        return true
+    }
+
+    /// The outermost view under the window that holds this one.
+    var pageRoot: UIView? {
+        var view: UIView? = self
+        while let parent = view?.superview, !(parent is UIWindow) { view = parent }
+        return view
+    }
+}
+
+/// The pager pan's rules, kept off the anchor view (whose own
+/// `gestureRecognizerShouldBegin` is a different, UIView method).
+final class HorizontalPanRules: NSObject, UIGestureRecognizerDelegate {
+    private weak var anchor: HorizontalPanAnchor?
+
+    init(anchor: HorizontalPanAnchor) { self.anchor = anchor }
+
+    /// Only a drag that starts inside this pager, on screen, mostly sideways,
+    /// and not while the ground is being scrubbed.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let anchor, let pan = gestureRecognizer as? UIPanGestureRecognizer, anchor.isShowing else { return false }
+        let start = pan.location(in: anchor)
+        guard anchor.bounds.contains(start) else { return false }
+        let v = pan.velocity(in: anchor)
+        let t = pan.translation(in: anchor)
+        let sideways = abs(v.x) > abs(v.y) * 1.2 || abs(t.x) > abs(t.y) * 1.2
+        guard sideways else { return false }
+        let scrubbing = anchor.window?.gestureRecognizers?.contains {
+            $0 is LandformScrubRecognizer && ($0.state == .began || $0.state == .changed)
+        } ?? false
+        return !scrubbing
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        guard let hit = touch.view, let root = anchor?.pageRoot else { return false }
+        return hit.isDescendant(of: root)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // A vertical list keeps its own pan. Anything else, a row's tap included,
+        // is cancelled once the page turns, so a swipe never opens what it ends on;
+        // a scrub never runs with a page turn.
+        other is UIPanGestureRecognizer && !(other is LandformScrubRecognizer)
     }
 }

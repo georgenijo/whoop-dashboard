@@ -249,10 +249,15 @@ code, .mono, .num {
 }
 
 /* Link */
+/* Only bare prose links carry the rule. Component links (the rail, a
+   hero figure, a MarginRow, the InkCapsule) set a class and draw no line:
+   the Coach design system has no hairlines under navigation. */
 a {
   color: var(--fg-0);
   text-decoration: none;
+}
+a:not([class]) {
   border-bottom: 1px solid var(--border-strong);
   transition: border-color var(--dur-fast) var(--ease-out);
 }
-a:hover { border-bottom-color: var(--brand-strain); }
+a:not([class]):hover { border-bottom-color: var(--brand-strain); }

@@ -15,6 +15,9 @@ struct ChatSendQueue<Payload> {
     /// Bumped whenever the queue is halted or cleared, so an asynchronous
     /// Resume that started earlier can tell its queue was replaced.
     private(set) var epoch = 0
+    /// The epoch the last Resume released. Equal to `epoch` when nothing has
+    /// halted, paused or cleared the queue since that Resume.
+    private(set) var resumedEpoch = 0
 
     var isEmpty: Bool { items.isEmpty }
     var count: Int { items.count }
@@ -57,6 +60,15 @@ struct ChatSendQueue<Payload> {
 
     mutating func resume() {
         isHalted = false
+        resumedEpoch = epoch
+    }
+
+    /// True when the queue was halted, paused or cleared after `start` and no
+    /// Resume has released it since. Lets a slow asynchronous action that
+    /// began at `start` tell a Stop or failure that still stands from one the
+    /// person already resumed past.
+    func wasInterrupted(since start: Int) -> Bool {
+        epoch != start && resumedEpoch != epoch
     }
 
     mutating func clear() {

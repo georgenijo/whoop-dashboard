@@ -88,14 +88,18 @@ struct ChatService {
         try await api.get("/api/threads/\(id)")
     }
 
+    /// `expectedModel`: the model the person saw when they sent. The server
+    /// refuses the turn (409 `model_changed`) if its saved model differs.
     func send(
         threadId: Int?,
         content: String,
-        images: [PendingChatImage] = []
+        images: [PendingChatImage] = [],
+        expectedModel: CoachExpectedModel? = nil
     ) -> AsyncThrowingStream<ChatStreamEvent, Error> {
         struct Body: Encodable {
             let messages: [Message]
             let threadId: Int?
+            let expectedModel: CoachExpectedModel?
 
             struct Message: Encodable {
                 let role: String
@@ -105,6 +109,7 @@ struct ChatService {
             enum CodingKeys: String, CodingKey {
                 case messages
                 case threadId = "thread_id"
+                case expectedModel = "expected_model"
             }
 
             // Explicit `encode(to:)` so a nil threadId emits `"thread_id": null`
@@ -113,12 +118,14 @@ struct ChatService {
                 var container = encoder.container(keyedBy: CodingKeys.self)
                 try container.encode(messages, forKey: .messages)
                 try container.encode(threadId, forKey: .threadId)
+                try container.encodeIfPresent(expectedModel, forKey: .expectedModel)
             }
         }
 
         let body = Body(
             messages: [.init(role: "user", content: content)],
-            threadId: threadId
+            threadId: threadId,
+            expectedModel: expectedModel
         )
         let api = self.api
 
@@ -140,6 +147,10 @@ struct ChatService {
                         ]
                         if let threadId {
                             fields["thread_id"] = String(threadId)
+                        }
+                        if let expectedModel,
+                           let json = try? String(decoding: JSONEncoder().encode(expectedModel), as: UTF8.self) {
+                            fields["expected_model"] = json
                         }
                         let files = images.enumerated().map { index, image in
                             MultipartFile(
@@ -233,7 +244,8 @@ struct ChatService {
             return .done(reply: d.reply, workLog: d.workLog, presentationBlocks: d.presentationBlocks)
         case "error":
             let d = try decoder.decode(SSEError.self, from: payload)
-            return .error(kind: d.kind, message: d.message, origin: d.origin)
+            return .error(kind: d.kind, message: d.message, origin: d.origin, reason: d.reason, provider: d.provider,
+                          status: d.status)
         default:
             return nil
         }

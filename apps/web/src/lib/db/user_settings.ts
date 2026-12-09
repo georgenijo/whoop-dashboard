@@ -436,6 +436,7 @@ export function upsertUserSettings(input: UserSettingsInput): void {
         ? existing?.primary_device ?? null
         : input.primary_device;
 
+    const now = new Date().toISOString();
     db.prepare(
       `
       INSERT INTO user_settings (
@@ -479,8 +480,16 @@ export function upsertUserSettings(input: UserSettingsInput): void {
       nextSystemPrompt,
       nextDistanceUnit,
       nextPrimaryDevice,
-      new Date().toISOString()
+      now
     );
+    // A key saved or removed starts a new record for that provider: Coach
+    // turns that failed on the previous key no longer describe this one.
+    if (input.anthropic_key !== undefined) {
+      db.prepare("UPDATE user_settings SET anthropic_key_set_at = ? WHERE user_id = ?").run(now, input.user_id);
+    }
+    if (input.cursor_key !== undefined) {
+      db.prepare("UPDATE user_settings SET cursor_key_set_at = ? WHERE user_id = ?").run(now, input.user_id);
+    }
   } finally {
     db.close();
   }

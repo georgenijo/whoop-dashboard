@@ -145,9 +145,12 @@ struct ThreadListView: View {
     private var content: some View {
         switch phase {
         case .loading where threads.isEmpty:
-            // The rows are on their way: the title and nothing shaped like a row.
-            Color.clear
-                .accessibilityLabel("Loading conversations")
+            // The rows are on their way: one quiet line if the load is slow.
+            CoachLoadingNote(text: "Loading conversations…")
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case .error(let message) where threads.isEmpty:
             VStack(alignment: .leading, spacing: 4) {
                 Text("Couldn’t load conversations.")
@@ -332,6 +335,28 @@ struct ThreadListView: View {
 
 /// Pure list logic, kept apart from the view so it can be unit tested.
 enum ThreadListLogic {
+    /// Words of the preview VoiceOver reads; the full answer stays in the conversation.
+    static let accessibilityPreviewWords = 18
+
+    /// "Good to day to run?, December 9, 4:27 PM. How much faster am I…":
+    /// the title, when, and the start of the preview, never a whole report.
+    static func accessibilityLabel(title: String, updatedAt: Date, preview: String?, now: Date = .now) -> String {
+        let when = updatedAt.formatted(Calendar.current.isDate(updatedAt, equalTo: now, toGranularity: .year)
+            ? .dateTime.month(.wide).day().hour().minute()
+            : .dateTime.month(.wide).day().year().hour().minute())
+        var label = "\(title), \(when)."
+        if let short = shortPreview(preview) { label += " \(short)" }
+        return label
+    }
+
+    /// The first words of a preview on one line, with an ellipsis when cut.
+    static func shortPreview(_ preview: String?, words limit: Int = accessibilityPreviewWords) -> String? {
+        let words = (preview ?? "").split(whereSeparator: { $0.isWhitespace })
+        guard !words.isEmpty else { return nil }
+        let head = words.prefix(limit).joined(separator: " ")
+        return words.count > limit ? head + "…" : head
+    }
+
     enum RowState: Equatable {
         case idle
         /// A reply is in flight; `question` is the pending message, if known.
@@ -501,7 +526,17 @@ private struct ThreadRow: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(.bottom, 16)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        // Combined children would read the whole last answer, which can be
+        // thousands of words; the row says its title, date and a short preview.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        let preview: String?
+        if case .replying = state { preview = note } else { preview = thread.lastPreview.map(MarkdownView.plain) }
+        return ThreadListLogic.accessibilityLabel(title: thread.displayTitle, updatedAt: thread.updatedAt,
+                                                  preview: preview, now: now)
     }
 
     /// The day number, its cap height level with the title's, and the

@@ -3,6 +3,7 @@ import {
   createChatThread,
   getChatThreadById,
   getChatThreadConversation,
+  getUserSettings,
   setChatThreadTitle,
 } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
@@ -26,6 +27,11 @@ import {
   normalizeImageFiles,
 } from "@/lib/coach/images";
 import type { CoachUserTurn } from "@/lib/coach/image-types";
+import {
+  type ExpectedModel,
+  parseExpectedModel,
+  savedModelMatches,
+} from "@/lib/coach/expected-model";
 import {
   assertVaultKeyConfigured,
   VaultMissingKeyError,
@@ -72,6 +78,8 @@ async function parseChatRequest(req: Request): Promise<{
   turn: CoachUserTurn;
   requestedThreadId: number | null;
   days: number | null;
+  /** The model the client showed; `undefined` when it didn't say. */
+  expectedModel: ExpectedModel | undefined;
 }> {
   if (req.headers.get("content-type")?.toLowerCase().startsWith("multipart/form-data")) {
     const contentLength = Number(req.headers.get("content-length"));
@@ -138,6 +146,10 @@ async function parseChatRequest(req: Request): Promise<{
     if (Number.isNaN(days)) {
       throw new ChatImageError("invalid_request", 400, "days must be an integer.");
     }
+    const expectedModel = parseExpectedModel(form.get("expected_model"));
+    if (expectedModel === null) {
+      throw new ChatImageError("invalid_request", 400, "expected_model is malformed.");
+    }
 
     if (files.length > 0) {
       try {
@@ -164,6 +176,7 @@ async function parseChatRequest(req: Request): Promise<{
       },
       requestedThreadId,
       days,
+      expectedModel,
     };
   }
 
@@ -171,6 +184,7 @@ async function parseChatRequest(req: Request): Promise<{
     messages: ChatMessageInput[];
     days?: number | null;
     thread_id?: number | string | null;
+    expected_model?: unknown;
   };
   try {
     body = await req.json();
@@ -196,6 +210,10 @@ async function parseChatRequest(req: Request): Promise<{
   if (Number.isNaN(requestedThreadId as number)) {
     throw new Response("Error: thread_id must be a positive integer", { status: 400 });
   }
+  const expectedModel = parseExpectedModel(body.expected_model);
+  if (expectedModel === null) {
+    throw new Response("Error: expected_model is malformed", { status: 400 });
+  }
 
   return {
     turn: {
@@ -205,6 +223,7 @@ async function parseChatRequest(req: Request): Promise<{
     },
     requestedThreadId,
     days: body.days ?? null,
+    expectedModel,
   };
 }
 
@@ -282,7 +301,7 @@ export async function POST(req: Request) {
     // needs an Anthropic key opportunistically, for auto-titling.
     const selection = resolveCoachProvider(user.id);
     if (selection.provider === "cursor" && !cursorProviderEnabled(user.id)) {
-      return Response.json({ error: "No Cursor API key configured. Add a key in Settings or choose another provider.", reason: "missing_key" }, { status: 503 });
+      return Response.json({ error: "No Cursor API key configured. Add a key in Settings or choose another provider.", reason: "missing_key", provider: "cursor" }, { status: 503 });
     }
     let apiKey: string | null = null;
     let apiKeyOrigin: ApiKeyOrigin = "env";
@@ -298,6 +317,7 @@ export async function POST(req: Request) {
               error:
                 "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
               reason: "missing_key",
+              provider: "anthropic",
             },
             { status: 503 },
           );
@@ -308,7 +328,21 @@ export async function POST(req: Request) {
       }
     }
 
-    const { turn, requestedThreadId, days } = await parseChatRequest(req);
+    const { turn, requestedThreadId, days, expectedModel } = await parseChatRequest(req);
+
+    // The client said which model it showed. If the saved model is no longer
+    // that one (a change landed while the message was on its way), run
+    // nothing: no thread, no turn, no provider call. The client resends on
+    // the model it now shows, or hands the message back to the person.
+    if (expectedModel && !savedModelMatches(expectedModel, getUserSettings(user.id))) {
+      return Response.json(
+        {
+          error: "Your model changed while sending; check it and send again.",
+          code: "model_changed",
+        },
+        { status: 409 },
+      );
+    }
 
     const thread =
       requestedThreadId == null
@@ -373,9 +407,12 @@ export async function POST(req: Request) {
         }
         // The failed turn is stored in history, so a new thread needs its title.
         if (shouldAutoTitle) persistDeterministicTitle(thread.id, titleSeed);
+        // `provider` lets a client name which provider failed (issue: the
+        // iOS banner had Anthropic hardcoded for a Cursor quota error).
         const payload: Record<string, unknown> = {
           error: classified.message,
           kind: classified.kind,
+          provider: selection.provider,
         };
         if (classified.origin) payload.origin = classified.origin;
         if (classified.reason) payload.reason = classified.reason;
@@ -513,6 +550,11 @@ export async function POST(req: Request) {
               const payload: Record<string, unknown> = {
                 kind: classified.kind,
                 message: classified.message,
+                provider: selection.provider,
+                // The status the same failure gets outside a stream, so a
+                // client can tell a transient model-catalog outage (503) from
+                // a model that is really unavailable (422).
+                status: classified.status,
               };
               if (classified.origin) payload.origin = classified.origin;
               if (classified.reason) payload.reason = classified.reason;

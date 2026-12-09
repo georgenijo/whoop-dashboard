@@ -15,6 +15,8 @@ describe("classifyCoachFailure", () => {
     [{ status: 401 }, "session_expired"],
     [{ reason: "model_unavailable", status: 422 }, "model_unavailable"],
     [{ status: 422 }, "model_unavailable"],
+    // 503 + model_unavailable is a model-catalog outage: transient, not a dead model.
+    [{ reason: "model_unavailable", status: 503 }, "overloaded"],
     [{ kind: "overloaded", status: 503 }, "overloaded"],
     [{ kind: "rate_limited", status: 429 }, "overloaded"],
     [{ reason: "timeout", status: 504 }, "timeout"],

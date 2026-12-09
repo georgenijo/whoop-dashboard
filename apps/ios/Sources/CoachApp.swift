@@ -121,6 +121,14 @@ struct CoachApp: App {
                         PushService.shared.requestAuthorizationIfNeeded()
                         Task { await HealthKitService.shared.bootstrap() }
                     }
+                    if isSignedIn { prefetchCoachModels() }
+                }
+                .onChange(of: isSignedIn) { _, signedIn in
+                    if signedIn {
+                        prefetchCoachModels()
+                    } else {
+                        CoachModelStore.shared.reset()
+                    }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
@@ -134,6 +142,7 @@ struct CoachApp: App {
                             if isSignedIn && !isDebugSession {
                                 Task { await HealthKitService.shared.sync() }
                             }
+                            if isSignedIn { prefetchCoachModels() }
                         }
                     case .background:
                         wasBackgrounded = true
@@ -143,6 +152,13 @@ struct CoachApp: App {
                     }
                 }
         }
+    }
+
+    /// Warm the Coach model list before anyone opens the picker, so it shows
+    /// at once instead of waiting on the provider catalogs.
+    private func prefetchCoachModels() {
+        let client = api
+        Task { await CoachModelStore.shared.load(api: client, maxAge: 300) }
     }
 
     @ViewBuilder

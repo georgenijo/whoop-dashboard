@@ -1,0 +1,230 @@
+/* The run page: the plate on the left page and the numbers on the right when
+   the pane is wide; one column that scrolls (plate first) when it is not.
+   Without a route the page is the shared two-page screen (see Screen.tsx), with
+   the heart-rate ground or the sport's weeks under the left page. */
+
+/* .run is the container the queries below measure, so the layout lives one level in, on .pages. */
+.run {
+  container-type: inline-size;
+  container-name: run;
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+@media (max-width: 768px) {
+  .run {
+    height: calc(100dvh - 53px - env(safe-area-inset-bottom));
+  }
+}
+
+.pages {
+  --run-inset: 24px;
+  height: 100%;
+  overflow-y: auto;
+}
+
+@container run (min-width: 600px) {
+  .pages {
+    --run-inset: 32px;
+  }
+}
+
+/* ---------- The plate ---------- */
+
+.plateColumn {
+  position: relative;
+  height: 520px;
+}
+
+.plate {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--ground);
+}
+
+.mapFrame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  /* The map dissolves into the plate at the top (under the title) and at the bottom (above the charts). */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+}
+
+.map {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* The wash mutes the map: the plate's own color over it, so the line above stays the loudest thing. */
+.mapWash {
+  position: absolute;
+  inset: 0;
+  background: var(--ground);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.plateSvg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  pointer-events: none;
+}
+
+.chartLabel {
+  font: var(--type-chart-label);
+}
+
+.plateTitle {
+  position: absolute;
+  top: 22px;
+  left: var(--run-inset);
+  right: var(--run-inset);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.plateTitle a {
+  pointer-events: auto;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 0 4px -2px;
+  color: var(--ink-2);
+  font: var(--type-link);
+  text-decoration: none;
+}
+
+.back:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: 3px;
+}
+
+.title {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-page-title);
+}
+
+.date {
+  margin: 1px 0 0;
+  color: var(--ink-2);
+  font: var(--type-date);
+}
+
+/* ---------- The numbers ---------- */
+
+.info {
+  padding: 4px var(--run-inset) 40px;
+}
+
+.rows {
+  margin-top: 20px;
+}
+
+.zones {
+  margin-top: 22px;
+}
+
+.zoneLine {
+  display: grid;
+  grid-template-columns: var(--figure-column) 28px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  min-height: 30px;
+}
+
+.zoneMinutes {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  color: var(--ink);
+  font: var(--type-row-figure);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+}
+
+.zoneMinutes span {
+  color: var(--ink-2);
+  font: var(--type-row-unit);
+  letter-spacing: 0;
+}
+
+/* A piece of the route's own line, in the zone's color. */
+.zoneSwatch {
+  width: 28px;
+  height: 4.5px;
+  border-radius: 999px;
+}
+
+.zoneName {
+  color: var(--ink);
+  font: var(--type-row-label);
+}
+
+.actions {
+  margin-top: 28px;
+}
+
+/* ---------- Two pages ---------- */
+
+@container run (min-width: 900px) {
+  .pages {
+    --run-inset: 48px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .plateColumn {
+    height: 100%;
+  }
+
+  /* The right page: the figure, the rows and the zones scroll in a window that ends above the capsule. */
+  .info {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 28px var(--run-inset) 0 var(--run-inset);
+  }
+
+  .infoScroll {
+    flex: 1;
+    min-height: 0;
+    padding-bottom: 16px;
+    overflow-y: auto;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  }
+
+  .actions {
+    flex: none;
+    margin-top: 0;
+    padding: 12px 0 32px;
+  }
+}
+
+/* ---------- A session with no route ---------- */
+
+.heartRateGround {
+  position: relative;
+  z-index: 0;
+  flex: none;
+  height: 100%;
+}
+
+.groundSvg {
+  display: block;
+  overflow: visible;
+}

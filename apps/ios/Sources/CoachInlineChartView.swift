@@ -290,6 +290,88 @@ enum CoachLandformData {
     }
 }
 
+/// How a Coach chart is drawn. Pure, so "no series is lost" is testable.
+enum CoachChartPlan {
+    /// The series drawn as ridges, the first line series (else the first
+    /// series) on top and the rest in order, each on its own plot so no
+    /// comparison is dropped. Nil when any series with readings has too few
+    /// to draw: then the chart is a table, which shows every series.
+    static func ridges(_ block: ChartBlock) -> [ChartBlock.Series]? {
+        let present = block.series.filter { $0.values.contains { $0 != nil } }
+        guard let primaryIndex = present.firstIndex(where: { $0.kind != "bar" }) ?? present.indices.first else {
+            return nil
+        }
+        var ordered = present
+        ordered.insert(ordered.remove(at: primaryIndex), at: 0)
+        let drawable = ordered.allSatisfy {
+            CoachLandformData.samples($0.values).count >= LandformShape.minimumSamples
+        }
+        return drawable ? ordered : nil
+    }
+
+    /// "Pace, min/km"; just "WHOOP steps" when the label already says the unit.
+    static func caption(_ series: ChartBlock.Series) -> String {
+        let unit = series.unit.trimmingCharacters(in: .whitespaces)
+        guard !unit.isEmpty, !series.label.lowercased().contains(unit.lowercased()) else { return series.label }
+        return "\(series.label), \(unit)"
+    }
+
+    /// The dotted line of one ridge: a reference in the series' unit (the
+    /// top ridge also takes a reference with no matching unit), else its mean.
+    static func average(_ block: ChartBlock, series: ChartBlock.Series, isPrimary: Bool) -> (value: Double, label: String)? {
+        let reference = block.references.first { $0.unit == series.unit }
+            ?? (isPrimary ? block.references.first : nil)
+        let scoped = ChartBlock(fallback: block.fallback, title: block.title, labels: block.labels, series: [series],
+                                references: reference.map { [$0] } ?? [], anomalies: [])
+        return CoachLandformData.average(scoped, series: series)
+    }
+
+    /// How VoiceOver reaches the chart. Ridges have no readable values, so
+    /// they speak one summary built from the data; a table keeps every cell
+    /// reachable, since a summary of first, last and range would hide the
+    /// readings in between.
+    enum Accessibility: Equatable {
+        case summary(String)
+        case cells
+    }
+
+    static func accessibility(_ block: ChartBlock) -> Accessibility {
+        ridges(block) == nil ? .cells : .summary(accessibilityLabel(block))
+    }
+
+    /// What VoiceOver reads for the chart, built from its data rather than
+    /// the model's own description (which could call a ridge a bar chart):
+    /// the title, then each series' unit, first and last readings and range,
+    /// then any reference.
+    static func accessibilityLabel(_ block: ChartBlock) -> String {
+        var parts = [block.title]
+        for series in block.series {
+            let readings = series.values.enumerated().compactMap { index, value in
+                value.map { (index: index, value: $0) }
+            }
+            guard let first = readings.first, let last = readings.last else { continue }
+            let unit = series.unit.isEmpty ? "" : " \(series.unit)"
+            func at(_ index: Int) -> String {
+                block.labels.indices.contains(index) ? " on \(block.labels[index])" : ""
+            }
+            var text = "\(series.label): \(CoachNumber.format(first.value))\(unit)\(at(first.index))"
+            if readings.count > 1 {
+                text += " to \(CoachNumber.format(last.value))\(unit)\(at(last.index))"
+                let values = readings.map(\.value)
+                if let low = values.min(), let high = values.max(), low < high {
+                    text += ", low \(CoachNumber.format(low)), high \(CoachNumber.format(high))"
+                }
+            }
+            parts.append(text)
+        }
+        for reference in block.references {
+            let unit = reference.unit.isEmpty ? "" : " \(reference.unit)"
+            parts.append("\(reference.label): \(CoachNumber.format(reference.value))\(unit)")
+        }
+        return parts.joined(separator: ". ") + "."
+    }
+}
+
 /// A Coach chart as a landform: recovery in its state color, anything else on
 /// `ground`. A caption row sits 6 pt above a 112 pt plot: what the chart is on
 /// the left, the dotted key and the average on the right. The plot bleeds to
@@ -320,25 +402,32 @@ struct CoachChartCard: View {
     static let band: CGFloat = 101
     static let floor: CGFloat = 50
 
-    private var primary: ChartBlock.Series? {
-        block.series.first { $0.kind != "bar" } ?? block.series.first
-    }
-
-    private var samples: [LandformShape.Sample] { CoachLandformData.samples(primary?.values ?? []) }
-    private var drawsLandform: Bool { samples.count >= LandformShape.minimumSamples }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if drawsLandform {
-                caption
-                landform.padding(.top, 6)
+            // The whole title, wrapped: the subject and its window come first.
+            Text(block.title)
+                .typeRole(.chartLabel)
+                .foregroundStyle(Theme.Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(CoachChartPlan.accessibility(block) != .cells)
+                .accessibilityAddTraits(.isHeader)
+            if let ridges = CoachChartPlan.ridges(block) {
+                // Ridges carry no readable values, so they speak one summary
+                // built from the data.
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(ridges.enumerated()), id: \.offset) { index, series in
+                        caption(series, isPrimary: index == 0)
+                            .padding(.top, index == 0 ? 6 : 16)
+                        landform(series, isPrimary: index == 0).padding(.top, 6)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(CoachChartPlan.accessibilityLabel(block))
+                .accessibilityIdentifier("coach-chart-summary")
             } else {
-                Text(block.title)
-                    .typeRole(.chartLabel)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 8)
-                table
+                // The table keeps every cell reachable: a summary of first,
+                // last and range would hide the readings in between.
+                table.padding(.top, 8)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -353,23 +442,29 @@ struct CoachChartCard: View {
         }
         .background { WindowWidthReader { windowWidth = $0 } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(block.fallback)
     }
 
-    /// "Recovery, last 14 days" on the text edge; the dotted key and the
-    /// average, right-aligned.
-    private var caption: some View {
-        let average = CoachLandformData.average(block, series: primary)
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(block.title)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if let average {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    DottedKey()
-                    Text(average.label).lineLimit(1)
-                }
-                .layoutPriority(1)
+    /// The series and its unit ("Pace, min/km") on the text edge; the dotted
+    /// key and the average right-aligned beside it, or under it when the two
+    /// don't fit on one line.
+    private func caption(_ series: ChartBlock.Series, isPrimary: Bool) -> some View {
+        let average = CoachChartPlan.average(block, series: series, isPrimary: isPrimary)
+        let name = Text(CoachChartPlan.caption(series)).foregroundStyle(Theme.Palette.ink)
+        let key = average.map { average in
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                DottedKey()
+                Text(average.label)
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                name.fixedSize()
+                Spacer(minLength: 0)
+                key.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                name.fixedSize(horizontal: false, vertical: true)
+                key
             }
         }
         .typeRole(.chartLabel)
@@ -377,18 +472,21 @@ struct CoachChartCard: View {
         .frame(minHeight: 18)
     }
 
-    private var landform: some View {
+    private func landform(_ series: ChartBlock.Series, isPrimary: Bool) -> some View {
         let full = width + insets.leading + insets.trailing + rail
-        let average = CoachLandformData.average(block, series: primary)
+        let samples = CoachLandformData.samples(series.values)
+        let average = CoachChartPlan.average(block, series: series, isPrimary: isPrimary)
         let ends = CoachLandformData.ends(block.labels)
         let layout = LandformShape.Layout(
             size: CGSize(width: max(full, 1), height: Self.plotHeight), startX: -24,
             nowX: insets.leading + width - 7, band: Self.band, floor: Self.floor)
         let shape = LandformShape.make(
-            samples: samples, days: max(primary?.values.count ?? 0, 2),
+            samples: samples, days: max(series.values.count, 2),
             average: average?.value, layout: layout, sigma: LandformShape.Sigma.exact)
         return Landform(
-            shape: shape, fill: CoachLandformData.fill(title: block.title, series: primary),
+            // Recovery's state color belongs to the top ridge; a second
+            // series in a recovery chart (HRV, sleep) stands on ground.
+            shape: shape, fill: isPrimary ? CoachLandformData.fill(title: block.title, series: series) : .ground,
             averageLabel: nil, startLabel: ends.start, endLabel: ends.end,
             leadingEdge: insets.leading, trailingEdge: insets.leading + width, labelInset: 27)
             .frame(width: max(full, 1), height: Self.plotHeight, alignment: .topLeading)

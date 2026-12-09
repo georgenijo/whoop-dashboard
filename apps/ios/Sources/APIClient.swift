@@ -5,6 +5,8 @@ enum APIError: Error {
     case network(Error)
     case unauthorized
     case serverError(Int)
+    /// 409, with the body's `code` (for a chat send, "model_changed").
+    case conflict(code: String?)
     case decode(Error)
     case badResponse
 }
@@ -316,22 +318,31 @@ final class APIClient {
             }
             throw APIError.unauthorized
         default:
-            var preview = ""
+            var body = ""
             var count = 0
             for try await line in bytes.lines {
-                preview += line + "\n"
+                body += line + "\n"
                 count += 1
-                if preview.count > 500 || count > 20 { break }
+                if body.count > 4_000 || count > 20 { break }
             }
             ClientLogger.shared.warn(
                 "api_non2xx",
                 details: [
                     "endpoint": path,
                     "status": http.statusCode,
-                    "body_preview": String(preview.prefix(500)),
+                    "body_preview": String(body.prefix(500)),
                 ]
             )
-            throw APIError.serverError(http.statusCode)
+            if http.statusCode == 409 {
+                // 409 `model_changed`: the server's saved model wasn't the one
+                // sent; ChatSendFlow resends once with the new one.
+                let payload = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+                throw APIError.conflict(code: payload?["code"] as? String)
+            }
+            // Anything else: the JSON body says why (`reason`, `provider`,
+            // `code`), so the caller can name what went wrong instead of
+            // guessing from the status.
+            throw ChatRequestRejected(status: http.statusCode, payload: ChatErrorPayload.decode(Data(body.utf8)))
         }
     }
 
