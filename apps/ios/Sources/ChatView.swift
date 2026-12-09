@@ -57,19 +57,16 @@ struct ChatView: View {
     @State private var sendTask: Task<Void, Never>?
     /// The turn whose reply is streaming now; Stop is offered while it is set.
     @State private var stoppableTurn: UUID?
-    /// The turn the person stopped. A cancelled stream for it is a stop, not a drop.
-    @State private var stoppedTurn: UUID?
     /// Bumped when a turn starts. A stopped turn's history re-read applies
     /// only while this still has the value it started with, so it can never
     /// replace a newer turn with an older snapshot.
     @State private var turnGeneration = 0
-    /// Turns this view stopped. Only these get a stopped placeholder when
-    /// history shows their question with no visible answer: an unanswered
-    /// question alone does not prove a stop (a truncated reply whose row is a
-    /// hidden tool call looks the same), so it is never inferred.
-    @State private var stoppedTurns: [StoppedTurn] = []
-
-    private var stoppedHere: [StoppedTurn] { stoppedTurns.filter { $0.threadId == threadId } }
+    /// Stop's decision for the reply in flight, and the turns stopped here.
+    /// Only those get a stopped placeholder when history shows their question
+    /// with no visible answer: an unanswered question alone does not prove a
+    /// stop (a truncated reply whose row is a hidden tool call looks the
+    /// same), so it is never inferred.
+    @State private var stopState = ChatStopState()
     @State private var recoveryStatus: RecoveryStatus?
     @State private var showAbandonRecoveryConfirmation = false
     @State private var photoPickerItems: [PhotosPickerItem] = []
@@ -809,8 +806,9 @@ struct ChatView: View {
     /// is cancelled, which aborts the turn on the server.
     @MainActor
     private func stopReply() {
-        guard let turn = stoppableTurn else { return }
-        stoppedTurn = turn
+        // Decided now, from the thread id known now, with the queue paused;
+        // events the stream already delivered cannot change it.
+        guard stoppableTurn != nil, stopState.stop(queue: &queue) != nil else { return }
         sendTask?.cancel()
     }
 
@@ -963,7 +961,7 @@ struct ChatView: View {
         loadError = nil
         do {
             let detail = try await ChatService(api: api).threadDetail(id: threadId)
-            rows = Self.historyRows(detail.messages, stopped: stoppedHere)
+            rows = Self.historyRows(detail.messages, placeholders: stopState.placeholders(in: detail.messages))
             // A turn still running server-side is not persisted yet; keep the
             // user's own message visible until history catches up.
             if !isSending,
@@ -1033,6 +1031,7 @@ struct ChatView: View {
         activeTools = []
         stoppableTurn = optimisticId
         turnGeneration &+= 1
+        stopState.turnStarted(optimisticId, threadId: threadId, baselineMessageId: baselineMessageId)
         defer {
             streamFlushTask?.cancel()
             streamFlushTask = nil
@@ -1042,10 +1041,9 @@ struct ChatView: View {
             streamingAssistant = nil
             streamText = CoachStreamText()
             stoppableTurn = nil
-            stoppedTurn = nil
+            stopState.turnEnded(optimisticId)
             sendTask = nil
         }
-        let wasStopped = { stoppedTurn == optimisticId }
 
         // Strong local handle to the app-scoped store (a class held by the
         // environment). The thread stays marked in-flight until a `done`/`error`
@@ -1074,7 +1072,10 @@ struct ChatView: View {
                 content: trimmed,
                 images: sentDraft.images
             )
-            for try await event in stream {
+            for try await delivered in stream {
+                // After Stop nothing more applies, including an event the
+                // stream had already delivered when Stop was pressed.
+                guard let event = stopState.admit(delivered) else { continue }
                 switch event {
                 case .threadId(let id):
                     adoptThread(id)
@@ -1131,13 +1132,13 @@ struct ChatView: View {
                     clearInFlight()
                 }
             }
-            if sawDone {
+            if let plan = stopState.plan(for: optimisticId) {
+                finishStoppedTurn(plan, optimisticId: optimisticId, draft: sentDraft, content: trimmed,
+                                  fromQueue: fromQueue, clearInFlight: clearInFlight)
+            } else if sawDone {
                 // The completed turn already contains its full answer and blocks.
                 // History refresh only reconciles server IDs and title metadata.
                 await loadHistory()
-            } else if wasStopped() && !sawError {
-                finishStoppedTurn(optimisticId: optimisticId, draft: sentDraft, content: trimmed, fromQueue: fromQueue,
-                                  baselineMessageId: baselineMessageId, clearInFlight: clearInFlight)
             } else if !sawError {
                 flushStreamingText()
                 // Stream ended without `done` or an SSE `error`: a transport drop.
@@ -1160,6 +1161,12 @@ struct ChatView: View {
                     )
                 }
             }
+        } catch where stopState.plan(for: optimisticId) != nil {
+            // A stop wins over whatever the cancelled request threw.
+            if let plan = stopState.plan(for: optimisticId) {
+                finishStoppedTurn(plan, optimisticId: optimisticId, draft: sentDraft, content: trimmed,
+                                  fromQueue: fromQueue, clearInFlight: clearInFlight)
+            }
         } catch APIError.unauthorized {
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
@@ -1167,9 +1174,6 @@ struct ChatView: View {
             sendError = ChatView.friendlySendError(forStatus: code)
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
-        } catch where wasStopped() && !sawDone && !sawError {
-            finishStoppedTurn(optimisticId: optimisticId, draft: sentDraft, content: trimmed, fromQueue: fromQueue,
-                              baselineMessageId: baselineMessageId, clearInFlight: clearInFlight)
         } catch is CancellationError {
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
             rows.removeAll { if case .typing = $0 { return true }; return false }
@@ -1258,7 +1262,7 @@ struct ChatView: View {
                     detail.messages,
                     afterMessageId: baselineMessageId
                 ) {
-                    rows = Self.historyRows(detail.messages, stopped: stoppedHere)
+                    rows = Self.historyRows(detail.messages, placeholders: stopState.placeholders(in: detail.messages))
                     chatInFlight.inFlight.removeValue(forKey: threadId)
                     recoveryStatus = nil
                     loadError = nil
@@ -1367,38 +1371,18 @@ struct ChatView: View {
         NotificationCenter.default.post(name: .chatThreadListChanged, object: id)
     }
 
-    /// A turn this view stopped, by thread and the history it followed.
-    struct StoppedTurn: Equatable {
-        let threadId: Int
-        let baselineMessageId: Int?
-    }
-
-    /// What a Stop does next.
-    enum StopPlan: Equatable {
-        /// The thread id never arrived. The message goes back to the composer;
-        /// no thread is looked for (matching one by its text could adopt an
-        /// unrelated thread).
-        case restoreDraft
-        /// Re-read this thread's history to match what the server kept.
-        case reread(threadId: Int)
-    }
-
-    nonisolated static func stopPlan(threadId: Int?) -> StopPlan {
-        threadId.map { .reread(threadId: $0) } ?? .restoreDraft
-    }
-
-    /// The person stopped the reply. The question and whatever answer had
-    /// arrived stay on screen, marked stopped, with no error banner. History
-    /// then replaces them once it has what the server kept (the question and
-    /// any partial answer, stored as `aborted`).
+    /// The person stopped the reply, with the plan fixed when Stop was pressed.
+    /// With a thread, the question and whatever answer had arrived stay on
+    /// screen, marked stopped, with no error banner, and history replaces
+    /// them once it has what the server kept (the question and any partial
+    /// answer, stored as `aborted`).
     @MainActor
-    private func finishStoppedTurn(optimisticId: UUID, draft: ChatDraft, content: String, fromQueue: Bool,
-                                   baselineMessageId: Int?, clearInFlight: () -> Void) {
+    private func finishStoppedTurn(_ plan: ChatStopState.Plan, optimisticId: UUID, draft: ChatDraft,
+                                   content: String, fromQueue: Bool, clearInFlight: () -> Void) {
         clearInFlight()
-        switch Self.stopPlan(threadId: threadId) {
+        switch plan {
         case .restoreDraft:
             activeTools = []
-            // Pauses the queue as well.
             rollbackOptimistic(optimisticId: optimisticId, restore: draft, fromQueue: fromQueue)
         case .reread(let threadId):
             flushStreamingText()
@@ -1406,10 +1390,6 @@ struct ChatView: View {
                                     partial: streamText.text, streamingId: streamingAssistant?.id)
             streamingAssistant = nil
             activeTools = []
-            // Queued messages wait for a Resume rather than sending straight after a stop.
-            queue.halt()
-            let stopped = StoppedTurn(threadId: threadId, baselineMessageId: baselineMessageId)
-            stoppedTurns.append(stopped)
             let generation = turnGeneration
             NotificationCenter.default.post(name: .chatThreadListChanged, object: threadId)
             // The send task is cancelled, so the re-read runs in its own task.
@@ -1417,7 +1397,7 @@ struct ChatView: View {
             reloadsInFlight += 1
             Task { @MainActor in
                 defer { reloadsInFlight -= 1 }
-                await reconcileStoppedTurn(stopped, generation: generation)
+                await reconcileStoppedTurn(optimisticId, threadId: threadId, generation: generation)
             }
         }
     }
@@ -1426,15 +1406,16 @@ struct ChatView: View {
     /// stores it when it sees the request end, a moment after this side
     /// cancels. Applies only while no newer turn has started.
     @MainActor
-    private func reconcileStoppedTurn(_ stopped: StoppedTurn, generation: Int) async {
-        let owns = { generation == turnGeneration && self.threadId == stopped.threadId && !isSending }
+    private func reconcileStoppedTurn(_ turn: UUID, threadId: Int, generation: Int) async {
+        let owns = { generation == turnGeneration && self.threadId == threadId && !isSending }
+        defer { stopState.rereadsFinished(turn: turn) }
         for delay in Self.stopRereadDelays {
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             guard owns() else { return }
-            guard let detail = try? await ChatService(api: api).threadDetail(id: stopped.threadId) else { continue }
+            guard let detail = try? await ChatService(api: api).threadDetail(id: threadId) else { continue }
             guard owns() else { return }
-            if let applied = Self.stopRereadRows(detail.messages, stopped: stopped, alsoStopped: stoppedHere) {
-                rows = applied
+            if stopState.resolve(turn: turn, history: detail.messages) {
+                rows = Self.historyRows(detail.messages, placeholders: stopState.placeholders(in: detail.messages))
                 currentTitle = detail.thread.title
                 loadError = nil
                 needsHistoryRefresh = false
@@ -1446,28 +1427,15 @@ struct ChatView: View {
     /// Seconds after a stop at which the server's copy is read.
     static let stopRereadDelays: [Double] = [0, 0.5, 1.5]
 
-    /// The transcript one re-read after a stop applies, or nil while history
-    /// does not have the stopped question yet (the local stopped turn stays).
-    nonisolated static func stopRereadRows(_ history: [ChatMessage], stopped: StoppedTurn,
-                                           alsoStopped: [StoppedTurn] = []) -> [ChatRow]? {
-        guard ChatRecovery.hasUserMessage(history, afterMessageId: stopped.baselineMessageId) else { return nil }
-        return historyRows(history, stopped: alsoStopped.contains(stopped) ? alsoStopped : alsoStopped + [stopped])
-    }
-
-    /// History as transcript rows. A turn this view stopped whose question has
-    /// no visible answer (stopped during a tool read, its aborted row is the
-    /// hidden tool call) gets a stopped placeholder with a negative id, so it
-    /// is never taken for a server row. Nothing is inferred for other turns.
-    nonisolated static func historyRows(_ messages: [ChatMessage], stopped: [StoppedTurn] = []) -> [ChatRow] {
-        let questions: Set<Int> = Set(stopped.compactMap { turn in
-            messages.first { message in
-                message.role == .user && (turn.baselineMessageId.map { message.id > $0 } ?? true)
-            }?.id
-        })
+    /// History as transcript rows. A question in `placeholders` (a turn
+    /// stopped here, matched by a re-read) with no visible answer after it
+    /// gets a stopped placeholder with a negative id, so it is never taken
+    /// for a server row. Nothing is inferred for other questions.
+    nonisolated static func historyRows(_ messages: [ChatMessage], placeholders: Set<Int> = []) -> [ChatRow] {
         var result: [ChatRow] = []
         for (index, message) in messages.enumerated() {
             result.append(.persisted(message))
-            guard questions.contains(message.id) else { continue }
+            guard message.role == .user, placeholders.contains(message.id) else { continue }
             let next = index + 1 < messages.count ? messages[index + 1] : nil
             if next == nil || next?.role == .user {
                 result.append(.persisted(stoppedPlaceholder(after: message)))

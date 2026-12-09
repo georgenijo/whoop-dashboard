@@ -324,51 +324,149 @@ final class CoachStreamFixesTests: XCTestCase {
         // no blocks, leaves the question alone in history: not proof of a stop.
         let hidden = [message(1, .user), message(2, .assistant), message(3, .user)]
         XCTAssertEqual(ChatView.historyRows(hidden), hidden.map { .persisted($0) })
-        let twoQuestions = [message(1, .user), message(3, .user), message(4, .assistant)]
-        XCTAssertEqual(ChatView.historyRows(twoQuestions), twoQuestions.map { .persisted($0) })
+        var state = ChatStopState()
+        XCTAssertEqual(state.placeholders(in: hidden), [])
     }
 
-    func testStoppedTurnsFromHistoryAreUnchangedWhenTheirAnswerIsVisible() {
-        let stopped = ChatView.StoppedTurn(threadId: 7, baselineMessageId: 2)
-        let messages = [message(1, .user), message(2, .assistant),
-                        message(3, .user), message(4, .assistant, "Partial", status: .aborted)]
-        XCTAssertEqual(ChatView.historyRows(messages, stopped: [stopped]), messages.map { .persisted($0) })
-        guard case .persisted(let partial) = ChatView.historyRows(messages, stopped: [stopped])[3] else {
-            return XCTFail("partial answer")
-        }
-        XCTAssertEqual(CoachWorkLogView.sentence(for: partial.workLog, stopped: partial.status == .aborted),
-                       "Stopped early.")
+    // MARK: Stop: decision and markers
+
+    private let done = ChatStreamEvent.done(reply: "Answer", workLog: nil, presentationBlocks: [])
+
+    /// Feeds events the way ChatView's stream loop does: only admitted ones apply.
+    private func deliver(_ events: [ChatStreamEvent], to state: inout ChatStopState) -> [ChatStreamEvent] {
+        events.compactMap { state.admit($0) }
     }
 
-    func testALocallyStoppedTurnKeepsItsPlaceholderThroughEveryReread() {
+    func testEventsDeliveredAfterStopCannotChangeARestoreDraftDecision() {
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        queue.enqueue("And tomorrow?")
+        let turn = UUID()
+        state.turnStarted(turn, threadId: nil, baselineMessageId: nil)
+
+        // Stop runs after the stream resumed with the header but before its body.
+        XCTAssertEqual(state.stop(queue: &queue), .restoreDraft)
+        XCTAssertTrue(queue.isHalted, "queued messages pause the moment Stop is pressed")
+
+        let applied = deliver([.threadId(42), .textDelta("More"), done], to: &state)
+        XCTAssertTrue(applied.isEmpty, "the thread id, text and done of a stopped turn are all dropped")
+        XCTAssertEqual(state.plan(for: turn), .restoreDraft)
+        XCTAssertEqual(state.stop(queue: &queue), .restoreDraft, "pressing again keeps the first decision")
+        XCTAssertTrue(state.markers.isEmpty, "no thread, so nothing to re-read or label")
+        XCTAssertFalse(queue.shouldDrain(isSending: false, isRecovering: false, isPreparingImages: false),
+                       "a dropped done cannot let the queue send")
+    }
+
+    func testAThreadIdAppliedBeforeStopMeansARereadOfThatThread() {
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let turn = UUID()
+        state.turnStarted(turn, threadId: nil, baselineMessageId: nil)
+        XCTAssertEqual(deliver([.threadId(42), .textDelta("Part")], to: &state).count, 2)
+        XCTAssertEqual(state.stop(queue: &queue), .reread(threadId: 42))
+        XCTAssertTrue(deliver([done], to: &state).isEmpty)
+        XCTAssertEqual(state.plan(for: turn), .reread(threadId: 42))
+        state.turnEnded(turn)
+        XCTAssertNil(state.plan(for: turn))
+        XCTAssertNotNil(state.admit(.textDelta("next turn")), "a new turn's events apply again")
+    }
+
+    func testALocallyStoppedTurnKeepsItsPlaceholderThroughTheRereads() {
         // Stopped during a tool read: the server's aborted row is the hidden
         // tool call, so history gains only the question.
-        let stopped = ChatView.StoppedTurn(threadId: 7, baselineMessageId: 2)
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let turn = UUID()
+        state.turnStarted(turn, threadId: 7, baselineMessageId: 2)
+        XCTAssertEqual(state.stop(queue: &queue), .reread(threadId: 7))
         let before = [message(1, .user), message(2, .assistant)]
         let stored = before + [message(3, .user, "Why?")]
 
-        // 0 s: the server has not stored it yet, so the local turn stays.
-        XCTAssertNil(ChatView.stopRereadRows(before, stopped: stopped, alsoStopped: [stopped]))
-        // 0.5 s and 1.5 s: history has the question; the placeholder follows it.
-        for _ in 0..<2 {
-            let rows = try? XCTUnwrap(ChatView.stopRereadRows(stored, stopped: stopped, alsoStopped: [stopped]))
-            XCTAssertEqual(rows?.count, 4)
-            guard case .persisted(let placeholder)? = rows?.last else { return XCTFail("placeholder") }
+        XCTAssertFalse(state.resolve(turn: turn, history: before), "0 s: not stored yet; the local turn stays")
+        XCTAssertTrue(state.resolve(turn: turn, history: stored), "0.5 s: history has the question")
+        state.turnEnded(turn)
+        state.rereadsFinished(turn: turn)
+        for _ in 0..<2 { // the applied re-read, then a later history load
+            let placeholders = state.placeholders(in: stored)
+            XCTAssertEqual(placeholders, [3])
+            let rows = ChatView.historyRows(stored, placeholders: placeholders)
+            guard case .persisted(let placeholder)? = rows.last else { return XCTFail("placeholder") }
+            XCTAssertEqual(rows.count, 4)
             XCTAssertEqual(placeholder.status, .aborted)
             XCTAssertLessThan(placeholder.id, 0, "never mistaken for a server row")
             XCTAssertEqual(CoachWorkLogView.sentence(for: placeholder.workLog, stopped: true), "Stopped early.")
         }
-        // A later history load in the same session keeps it; another turn's
-        // unanswered question does not get one.
-        let later = stored + [message(4, .user, "And now?"), message(5, .assistant)]
-        let rows = ChatView.historyRows([message(0, .user)] + later, stopped: [stopped])
-        XCTAssertEqual(rows.filter { if case .persisted(let m) = $0 { return m.id < 0 }; return false }.count, 1)
-        XCTAssertEqual(rows.map(\.id).firstIndex(of: "p--3"), rows.map(\.id).firstIndex(of: "p-3").map { $0 + 1 })
+        // Another turn's unanswered question never gets one.
+        let later = stored + [message(4, .user, "And now?")]
+        XCTAssertEqual(state.placeholders(in: later), [3])
     }
 
-    func testAStopBeforeTheThreadIdRestoresTheDraftWithoutLookingForAThread() {
-        XCTAssertEqual(ChatView.stopPlan(threadId: nil), .restoreDraft)
-        XCTAssertEqual(ChatView.stopPlan(threadId: 12), .reread(threadId: 12))
+    func testAnUnmatchedStopNeverLabelsALaterQuestion() {
+        // Stopped before the request reached the server: no re-read finds it.
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let stopped = UUID()
+        state.turnStarted(stopped, threadId: 7, baselineMessageId: 2)
+        state.stop(queue: &queue)
+        let history = [message(1, .user), message(2, .assistant)]
+        for _ in ChatView.stopRereadDelays { XCTAssertFalse(state.resolve(turn: stopped, history: history)) }
+        state.turnEnded(stopped)
+        state.rereadsFinished(turn: stopped)
+        XCTAssertTrue(state.markers.isEmpty, "retired when its re-reads end without a match")
+
+        // The next question's answer is hidden (a max_tokens reply with tool_use blocks).
+        let next = history + [message(3, .user, "Next?")]
+        XCTAssertEqual(state.placeholders(in: next), [])
+        XCTAssertEqual(ChatView.historyRows(next, placeholders: state.placeholders(in: next)), next.map { .persisted($0) })
+    }
+
+    func testAnUnmatchedStopIsRetiredWhenTheNextTurnStarts() {
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let stopped = UUID()
+        state.turnStarted(stopped, threadId: 7, baselineMessageId: 2)
+        state.stop(queue: &queue)
+        state.turnEnded(stopped)
+        // A new turn starts while the old re-reads are still pending.
+        state.turnStarted(UUID(), threadId: 7, baselineMessageId: 2)
+        XCTAssertTrue(state.markers.isEmpty)
+        XCTAssertFalse(state.resolve(turn: stopped, history: [message(3, .user)]),
+                       "a late re-read cannot claim the new turn's question")
+    }
+
+    func testStopRecordsEndWhenTheServerRowIsVisibleAndStayBounded() {
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let turn = UUID()
+        state.turnStarted(turn, threadId: 7, baselineMessageId: 2)
+        state.stop(queue: &queue)
+        let stored = [message(3, .user), message(4, .assistant, "Partial", status: .aborted)]
+        XCTAssertTrue(state.resolve(turn: turn, history: stored))
+        XCTAssertEqual(state.placeholders(in: stored), [])
+        XCTAssertTrue(state.markers.isEmpty, "the aborted row says it now; the record is dropped")
+        XCTAssertEqual(ChatView.historyRows(stored), stored.map { .persisted($0) })
+        guard case .persisted(let partial) = ChatView.historyRows(stored)[1] else { return XCTFail("partial") }
+        XCTAssertEqual(CoachWorkLogView.sentence(for: partial.workLog, stopped: partial.status == .aborted),
+                       "Stopped early.")
+
+        for index in 0..<(ChatStopState.markerLimit + 4) {
+            let next = UUID()
+            state.turnStarted(next, threadId: 100 + index, baselineMessageId: nil)
+            state.stop(queue: &queue)
+            state.turnEnded(next)
+        }
+        XCTAssertEqual(state.markers.count, ChatStopState.markerLimit)
+
+        // Two stops that resolve to one question keep one record.
+        var twice = ChatStopState()
+        for _ in 0..<2 {
+            let next = UUID()
+            twice.turnStarted(next, threadId: 9, baselineMessageId: 2)
+            twice.stop(queue: &queue)
+            XCTAssertTrue(twice.resolve(turn: next, history: [message(3, .user)]))
+            twice.turnEnded(next)
+        }
+        XCTAssertEqual(twice.markers.count, 1)
     }
 
     // MARK: The waiting question
