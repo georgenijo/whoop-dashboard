@@ -96,8 +96,6 @@ final class CoachModelSelectionTests: XCTestCase {
 
     @MainActor
     func testChatGPTCatalogUsesServerModelNamesAndSavesNamespacedPreference() async throws {
-        let previousCache = CoachModelSelectionCache.latest
-        defer { CoachModelSelectionCache.latest = previousCache }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [CoachCatalogURLProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -130,7 +128,9 @@ final class CoachModelSelectionTests: XCTestCase {
             baseURL: URL(string: "https://older-coach-test.invalid")!, session: session
         ))
 
-        let selection = try await service.load()
+        let loaded = try await service.load()
+        let selection = CoachModelSelection(preference: loaded.preference, catalogs: loaded.catalogs)
+        XCTAssertTrue(loaded.chatGPTChecked)
         XCTAssertNil(selection.chatGPTCatalog)
         XCTAssertEqual(selection.selectedOption.id, "chatgpt:saved-model")
         XCTAssertEqual(selection.triggerLabel, "saved-model")
@@ -157,24 +157,6 @@ final class CoachModelSelectionTests: XCTestCase {
             XCTAssertEqual(selection.health(.chatGPT), health, status)
             XCTAssertFalse(selection.options.contains(where: { $0.provider == .chatGPT }), status)
         }
-    }
-
-    @MainActor
-    func testSigningOutClearsAnOwnersCachedSelectionAndDiscardsAnInFlightSave() async {
-        let previous = CoachModelSelectionCache.latest
-        defer { CoachModelSelectionCache.latest = previous }
-
-        var selection = CoachModelSelection.fallback
-        selection.modelPref = "chatgpt:saved-model"
-        CoachModelSelectionCache.latest = selection
-        let session = CoachModelSelectionCache.beginSave()
-        CoachModelSelectionCache.clearSession()
-        XCTAssertNil(CoachModelSelectionCache.latest)
-
-        let nextSession = CoachModelSelectionCache.beginSave()
-        CoachModelSelectionCache.endSave(session: nextSession, selection: .fallback)
-        CoachModelSelectionCache.endSave(session: session, selection: selection)
-        XCTAssertEqual(CoachModelSelectionCache.latest, .fallback)
     }
 
     func testUnknownPreferenceFallsBackToClaude() {

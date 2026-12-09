@@ -59,6 +59,8 @@ For an iOS release, verify all of the following; a merged PR or green web build 
 - The uploaded TestFlight build finished processing and is ready for internal testing.
 - The build is assigned to the existing `Internal` group. Do not infer distribution from archive success alone.
 
+`scripts/ios-beta.py <merged-sha>` checks the second through fourth points in one step: it reuses the Beta run for that commit or, when Xcode Cloud did not start one on push, starts Beta on `main` (whose tip contains the merged commit), then waits until the run succeeds and its TestFlight build is `VALID`, and prints the build number. It exits 1 on a failed run, failed processing or timeout (`--timeout`, default 3600s), and 2 on a credential or configuration error. Run it with the same `--env-file` as `ios-cloud.py`; the key is on the Mac mini at `~/.appstoreconnect/asc.env`. Unlike `ios-cloud.py`, it starts builds. It does not check the `Internal` group assignment.
+
 If a run fails before starting, inspect the workflow's Xcode/macOS relationships and run `doctor` before retrying. Runs 42–44 in November 2026 failed with no actions and a null Xcode relationship after the old 26.4.1 pin disappeared from Apple's catalog.
 
 ## Identifiers and initial setup

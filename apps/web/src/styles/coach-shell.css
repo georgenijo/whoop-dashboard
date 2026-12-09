@@ -1,0 +1,76 @@
+/* =========================================================================
+   COACH SHELL: the page frame around every dashboard route.
+   Imported after quiet-instrument.css so it wins on equal specificity.
+   The rail and tab bar are styled in components/chrome/chrome.module.css;
+   Today in components/today/today.module.css. This file only reshapes what
+   legacy pages still render: the title bar, the alerts badge, and the
+   frame Today fills.
+   ========================================================================= */
+
+/* The legacy title bar, in the Coach type roles: no gradient, no blur, no hairline. */
+.topbar {
+  position: static;
+  padding: 28px var(--pane-inset) 8px;
+  background: transparent;
+  border-bottom: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.topbar .title-block h1 {
+  color: var(--ink);
+  font: var(--type-page-title);
+  letter-spacing: 0;
+}
+
+.topbar .title-block .date {
+  margin-top: 1px;
+  color: var(--ink-2);
+  font: var(--type-date);
+}
+
+.topbar .right {
+  align-items: center;
+  gap: 16px;
+}
+
+/* Alerts count: quiet figure, not a tinted pill. */
+.sb-badge {
+  min-width: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-2);
+  font: var(--type-row-unit);
+  line-height: inherit;
+}
+
+/* Today and the screens after it fill the frame edge to edge, scroll inside themselves, and have no title bar. */
+.main:has(.ds-today),
+.main:has(.ds-screen) {
+  overflow: hidden;
+}
+
+.main:has(.ds-today) .content,
+.main:has(.ds-screen) .content {
+  width: 100%;
+  max-width: none;
+  gap: 0;
+  padding: 0;
+}
+
+@media (max-width: 768px) {
+  .topbar {
+    padding: 22px var(--pane-inset) 6px;
+  }
+
+  .topbar .title-block h1 {
+    font-size: 28px;
+    line-height: 34px;
+  }
+
+  .main:has(.ds-today) .content,
+  .main:has(.ds-screen) .content {
+    padding: 0;
+  }
+}

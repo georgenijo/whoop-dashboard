@@ -494,7 +494,7 @@ async function postMessage(
     formData.set("message", userMessage.content);
     formData.set("thread_id", String(threadId));
     formData.set("days", "9999");
-    if (modelPref) formData.set("model_pref", modelPref);
+    if (modelPref) formData.set("expected_model", JSON.stringify({ model_pref: modelPref }));
     for (const image of images) {
       formData.append("images", image.file);
     }
@@ -511,7 +511,7 @@ async function postMessage(
     body: JSON.stringify({
       messages: [{ role: userMessage.role, content: userMessage.content }],
       thread_id: threadId,
-      model_pref: modelPref,
+      expected_model: modelPref ? { model_pref: modelPref } : undefined,
       days: 9999,
     }),
     signal,
@@ -728,7 +728,11 @@ async function readChatStream(
         typeof payload.message === "string"
           ? payload.message
           : "Coach stream failed",
-        { kind: payload.kind, reason: payload.reason },
+        {
+          kind: payload.kind,
+          reason: payload.reason,
+          status: typeof payload.status === "number" ? payload.status : undefined,
+        },
       );
     }
   };

@@ -163,16 +163,15 @@ describe("rangeCovering", () => {
 });
 
 describe("dateItems", () => {
-  it("offers each range-aware dashboard page with the covering range", () => {
+  it("offers each range-aware dashboard page with the covering range (not Today, which is one day)", () => {
     const items = dateItems("2026-11-02", TODAY);
     expect(items.map((i) => i.href)).toEqual([
-      "/?range=30d",
-      "/recovery?range=30d",
-      "/sleep?range=30d",
-      "/strain?range=30d",
-      "/workouts?range=30d",
+      "/history/recovery?range=30d",
+      "/history/sleep?range=30d",
+      "/history/strain?range=30d",
+      "/history/steps?range=30d",
     ]);
-    expect(items[0].label).toBe("Overview around Mon, Nov 2");
+    expect(items[0].label).toBe("Recovery around Mon, Nov 2");
     expect(items.every((i) => i.group === "Date")).toBe(true);
     expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
   });
@@ -191,24 +190,37 @@ describe("baseItems", () => {
     const items = baseItems(ctx);
     const pages = items.filter((i) => i.group === "Jump to");
     expect(pages.map((p) => p.label)).toEqual(DESTINATIONS.map((d) => d.label));
-    expect(items.find((i) => i.id === "action:today")?.href).toBe("/?range=7d");
+    expect(items.find((i) => i.id === "page:/")?.label).toBe("Today");
     expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
   });
   it("preserves a valid current range on range-aware pages only", () => {
-    const items = baseItems({ pathname: "/sleep", range: "90d" });
-    expect(items.find((i) => i.id === "page:/recovery")?.href).toBe("/recovery?range=90d");
+    const items = baseItems({ pathname: "/history/sleep", range: "90d" });
+    expect(items.find((i) => i.id === "page:/history/recovery")?.href).toBe("/history/recovery?range=90d");
     expect(items.find((i) => i.id === "page:/coach")?.href).toBe("/coach");
-    expect(items.find((i) => i.id === "page:/sleep")?.hint).toBe("Current page");
+    expect(items.find((i) => i.id === "page:/activity")?.href).toBe("/activity");
+    expect(items.find((i) => i.id === "page:/history/sleep")?.hint).toBe("Current page");
   });
   it("ignores a bogus range param", () => {
     const items = baseItems({ pathname: "/", range: "999d" });
-    expect(items.find((i) => i.id === "page:/sleep")?.href).toBe("/sleep");
+    expect(items.find((i) => i.id === "page:/history/sleep")?.href).toBe("/history/sleep");
   });
-  it("range actions target the current page, or Overview off range pages", () => {
-    const onSleep = baseItems({ pathname: "/sleep", range: null });
-    expect(onSleep.find((i) => i.id === "action:range:14d")?.href).toBe("/sleep?range=14d");
+  it("range actions target the current page, or Recovery off range pages", () => {
+    const onSleep = baseItems({ pathname: "/history/sleep", range: null });
+    expect(onSleep.find((i) => i.id === "action:range:14d")?.href).toBe("/history/sleep?range=14d");
     const onCoach = baseItems({ pathname: "/coach", range: null });
-    expect(onCoach.find((i) => i.id === "action:range:14d")?.href).toBe("/?range=14d");
+    expect(onCoach.find((i) => i.id === "action:range:14d")?.href).toBe("/history/recovery?range=14d");
+  });
+  it("adds the flag-gated pages the layout passes, once, after the static ones", () => {
+    const items = baseItems({
+      ...ctx,
+      extra: [
+        { href: "/compare", label: "Compare", keywords: ["period"] },
+        { href: "/history/sleep", label: "Sleep again" },
+      ],
+    });
+    const pages = items.filter((i) => i.group === "Jump to");
+    expect(pages.map((p) => p.label)).toEqual([...DESTINATIONS.map((d) => d.label), "Compare"]);
+    expect(pages[pages.length - 1].href).toBe("/compare");
   });
 });
 
@@ -216,7 +228,7 @@ describe("paletteResults", () => {
   it("puts date jumps first, then fuzzy matches", () => {
     const r = paletteResults("yesterday", ctx, TODAY);
     expect(r[0].group).toBe("Date");
-    expect(r[0].href).toBe("/?range=7d");
+    expect(r[0].href).toBe("/history/recovery?range=7d");
   });
   it("caps the list", () => {
     expect(paletteResults("", ctx, TODAY).length).toBeLessThanOrEqual(MAX_RESULTS);
@@ -224,7 +236,7 @@ describe("paletteResults", () => {
   it("still works with no today (date rows simply absent)", () => {
     const r = paletteResults("today", ctx, "");
     expect(r.every((i) => i.group !== "Date")).toBe(true);
-    expect(r[0].label).toBe("Go to today");
+    expect(r[0].label).toBe("Today");
   });
 });
 

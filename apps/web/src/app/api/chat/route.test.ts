@@ -6,6 +6,7 @@ import { runAndPersistCoachTurn } from "@/lib/coach/persistence";
 import { ChatGptAuthError, getChatGptAccessToken } from "@/lib/coach/chatgpt-auth";
 import { resolveApiKeyForUser } from "@/lib/coach/api-key";
 import sharp from "sharp";
+import { AnthropicModelCatalogError } from "@/lib/coach/anthropic-models";
 
 vi.mock("server-only", () => ({}));
 
@@ -59,7 +60,9 @@ vi.mock("@/lib/coach/api-key", () => ({
   },
 }));
 
-vi.mock("@/lib/coach/provider", () => ({
+vi.mock("@/lib/coach/provider", async (importOriginal) => ({
+  // The real parsers, so the expected-model check compares as in production.
+  ...(await importOriginal<typeof import("@/lib/coach/provider")>()),
   cursorProviderEnabled: vi.fn(() => true),
   modelPrefForSelection: ({ provider, model }: { provider: string; model: string }) => `${provider}:${model}`,
   resolveCoachProvider: vi.fn(() => ({
@@ -144,7 +147,7 @@ vi.mock("@/lib/coach/persistence", () => ({
   titleChatThread: vi.fn(async () => undefined),
 }));
 
-import { setChatThreadTitle } from "@/lib/db";
+import { getUserSettings, setChatThreadTitle } from "@/lib/db";
 import { titleChatThread } from "@/lib/coach/persistence";
 import { POST } from "./route";
 
@@ -222,7 +225,7 @@ describe("POST /api/chat — SSE wiring", () => {
     testState.provider = "chatgpt";
     testState.thread.title = null;
     vi.mocked(getChatGptAccessToken).mockResolvedValueOnce("authorized-bearer");
-    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], model_pref: "chatgpt:gpt-example" }, "stream=false"));
+    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }, "stream=false"));
     expect(res.status).toBe(200);
     expect(getChatGptAccessToken).toHaveBeenCalledWith(1);
     expect(resolveApiKeyForUser).not.toHaveBeenCalled();
@@ -236,7 +239,7 @@ describe("POST /api/chat — SSE wiring", () => {
   it("requires reconnecting an expired ChatGPT grant before creating a thread", async () => {
     testState.provider = "chatgpt";
     vi.mocked(getChatGptAccessToken).mockRejectedValueOnce(new ChatGptAuthError("reauthorization_required"));
-    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], model_pref: "chatgpt:gpt-example" }));
+    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }));
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ reason: "provider_reauthorization_required" });
     expect(createChatThread).not.toHaveBeenCalled();
@@ -245,7 +248,7 @@ describe("POST /api/chat — SSE wiring", () => {
   });
 
   it("rejects a stale ChatGPT text turn after another client selected Anthropic", async () => {
-    const response = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], model_pref: "chatgpt:gpt-example" }));
+    const response = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }));
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ reason: "model_changed", model_pref: "anthropic:claude-sonnet-4-6" });
     expect(resolveApiKeyForUser).not.toHaveBeenCalled();
@@ -256,7 +259,7 @@ describe("POST /api/chat — SSE wiring", () => {
   it("rejects a stale Anthropic photo turn after another client selected ChatGPT", async () => {
     testState.provider = "chatgpt";
     const form = new FormData();
-    form.set("model_pref", "anthropic:claude-sonnet-4-6");
+    form.set("expected_model", JSON.stringify({ model_pref: "anthropic:claude-sonnet-4-6" }));
     form.append("images", new Blob([await makePng()], { type: "image/png" }), "fixture.png");
     const response = await POST(makeMultipartRequest(form));
     expect(response.status).toBe(409);
@@ -280,7 +283,7 @@ describe("POST /api/chat — SSE wiring", () => {
     const aborter = new AbortController();
     let finish!: (token: string) => void;
     vi.mocked(getChatGptAccessToken).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-    const request = new Request(makeRequest({ messages: [{ role: "user", content: "Hello" }], model_pref: "chatgpt:gpt-example" }), { signal: aborter.signal });
+    const request = new Request(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }), { signal: aborter.signal });
     const response = POST(request);
     await vi.waitFor(() => expect(getChatGptAccessToken).toHaveBeenCalledOnce());
     aborter.abort();
@@ -295,6 +298,8 @@ describe("POST /api/chat — SSE wiring", () => {
     vi.mocked(cursorProviderEnabled).mockReturnValueOnce(false);
     const res = await POST(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "Hello" }] }) }));
     expect(res.status).toBe(503);
+    // Clients name the provider from this field instead of guessing.
+    expect(await res.json()).toMatchObject({ reason: "missing_key", provider: "cursor" });
     expect(createChatThread).not.toHaveBeenCalled();
     expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
   });
@@ -447,10 +452,26 @@ describe("POST /api/chat — SSE wiring", () => {
     expect(titledBeforeFailure).toBe(false);
     expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
     expect(text).toContain("event: error");
+    expect(text).toContain('"provider":"anthropic"');
     // Failed turns never get the LLM-refined title.
     expect(titleChatThread).not.toHaveBeenCalled();
     for (const callback of testState.afterCallbacks) await callback();
     expect(titleChatThread).not.toHaveBeenCalled();
+  });
+
+  it("carries the classified status on an SSE error so a catalog outage reads as transient", async () => {
+    runAndPersistImpl = async () => {
+      throw new AnthropicModelCatalogError("unavailable");
+    };
+
+    const res = await POST(
+      makeRequest({ messages: [{ role: "user", content: "How did I sleep?" }], thread_id: 42 }),
+    );
+    const text = await readEntireStream(res.body as ReadableStream<Uint8Array>);
+
+    expect(text).toContain("event: error");
+    expect(text).toContain('"reason":"model_unavailable"');
+    expect(text).toContain('"status":503');
   });
 
   it("titles a new thread when the non-stream turn fails", async () => {
@@ -464,6 +485,7 @@ describe("POST /api/chat — SSE wiring", () => {
     );
 
     expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ kind: "server_error", provider: "anthropic" });
     expect(setChatThreadTitle).toHaveBeenCalledWith(42, "How did I sleep?");
   });
 
@@ -679,5 +701,78 @@ describe("POST /api/chat — multipart images", () => {
     text.set("thread_id", "42");
     text.set("message", "text still works");
     expect((await POST(makeMultipartRequest(text))).status).toBe(200);
+  });
+});
+
+describe("POST /api/chat — expected_model", () => {
+  const saved = {
+    model_pref: "cursor:composer-2.5",
+    coach_effort: "high",
+    cursor_model_params: { "composer-2.5": [{ id: "thinking", value: "true" }] },
+  };
+  const textRequest = (expected?: unknown) =>
+    makeRequest(
+      {
+        messages: [{ role: "user", content: "How was my week?" }],
+        ...(expected === undefined ? {} : { expected_model: expected }),
+      },
+      "stream=false",
+    );
+
+  beforeEach(() => {
+    vi.mocked(getUserSettings).mockReturnValue(saved as never);
+    testState.provider = "cursor";
+  });
+
+  it("runs the turn when the saved model is the one the client showed", async () => {
+    const res = await POST(
+      textRequest({
+        model_pref: "cursor:composer-2.5",
+        coach_effort: "low",
+        cursor_params: [{ id: "thinking", value: "true" }],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(runAndPersistCoachTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses with 409 model_changed, and runs and saves nothing, when the saved model differs", async () => {
+    const res = await POST(
+      textRequest({ model_pref: "anthropic:claude-sonnet-5-5", coach_effort: "high" }),
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_changed" });
+    expect(createChatThread).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+  });
+
+  it("refuses when only the chosen model's parameters differ", async () => {
+    const res = await POST(
+      textRequest({ model_pref: "cursor:composer-2.5", cursor_params: [{ id: "thinking", value: "false" }] }),
+    );
+    expect(res.status).toBe(409);
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+  });
+
+  it("keeps requests without the field unchanged (older iOS builds, the web app)", async () => {
+    const res = await POST(textRequest());
+    expect(res.status).toBe(200);
+    expect(runAndPersistCoachTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a malformed field", async () => {
+    const res = await POST(textRequest({ coach_effort: "high" }));
+    expect(res.status).toBe(400);
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+  });
+
+  it("checks multipart requests too", async () => {
+    const form = new FormData();
+    form.set("message", "What about this?");
+    form.set("expected_model", JSON.stringify({ model_pref: "anthropic:claude-sonnet-5-5", coach_effort: "high" }));
+    const res = await POST(makeMultipartRequest(form));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "model_changed" });
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
   });
 });

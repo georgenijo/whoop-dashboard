@@ -15,12 +15,14 @@ vi.mock("@/lib/coach/anthropic-models", async (importOriginal) => ({
 import { GET } from "./route";
 import { MissingApiKeyError } from "@/lib/coach/api-key";
 import { AnthropicModelCatalogError } from "@/lib/coach/anthropic-models";
+import { recordKeyAccepted, resetKeyAcceptance } from "@/lib/coach/key-acceptance";
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset());
   mocks.auth.mockResolvedValue({ user: { id: 7 } });
   mocks.resolve.mockReturnValue({ key: "personal", origin: "user" });
   mocks.failure.mockReturnValue(null);
+  resetKeyAcceptance();
 });
 
 describe("Anthropic catalog endpoint", () => {
@@ -49,6 +51,14 @@ describe("Anthropic catalog endpoint", () => {
       status: "ready", models: [], recent_failure: { reason: "quota", at: "2026-12-09T15:00:00.000Z" },
     });
     expect(mocks.failure).toHaveBeenCalledWith(7, "anthropic");
+  });
+  it("drops a key rejection once the same key has worked since", async () => {
+    mocks.list.mockResolvedValue([]);
+    const rejected = { reason: "invalid_key", at: "2026-12-06T20:08:37.136Z" };
+    mocks.failure.mockReturnValue(rejected);
+    expect((await (await GET(req())).json()).recent_failure).toEqual(rejected);
+    recordKeyAccepted("anthropic", "personal", Date.parse(rejected.at) + 1);
+    expect((await (await GET(req())).json()).recent_failure).toBeNull();
   });
   it("preserves authentication failures", async () => {
     mocks.auth.mockRejectedValue(new Response("Unauthorized", { status: 401 }));

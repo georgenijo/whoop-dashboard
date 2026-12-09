@@ -156,13 +156,14 @@ struct CoachApp: App {
         let client = api
         Task { @MainActor in
             guard isSignedIn else { return }
-            _ = try? await CoachModelSelectionCache.refresh(api: client, ifOlderThan: 300)
+            await CoachModelStore.shared.load(api: client, maxAge: 300)
         }
     }
 
     private func signOut() {
         guard isSignedIn else { return }
-        CoachModelSelectionCache.clearSession()
+        CoachModelStore.shared.reset()
+        chatInFlight.inFlight.removeAll()
         isSignedIn = false
     }
 

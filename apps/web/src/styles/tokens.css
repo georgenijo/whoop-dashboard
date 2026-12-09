@@ -1,39 +1,43 @@
 /* =========================================================================
-   QUIET INSTRUMENT — DESIGN TOKENS
+   QUIET INSTRUMENT TOKENS: LEGACY BRIDGE ONTO THE COACH DESIGN SYSTEM
 
-   This contract is activation-scoped while existing routes are migrated.
-   Apply data-design-system="quiet-instrument" to a route boundary (or the
-   document root once migration is complete) to consume it.
+   Pages that have not moved to the Coach primitives still read these names.
+   They now resolve onto the Coach tokens in coach-tokens.css: canvas
+   background, ink text, no tinted surfaces, no brand color, and the Coach type
+   stacks. Migrated pages use the Coach tokens directly; this file is deleted
+   with the last page that needs it.
+
+   Apply data-design-system="quiet-instrument" to a route boundary (the
+   document root) to consume it.
    ========================================================================= */
 [data-design-system="quiet-instrument"] {
-  /* Neutrals — barely-warm charcoal (hue 70), deliberately not max contrast. */
-  --bg: oklch(20% 0.004 70);
-  --bg-sunk: oklch(17.5% 0.004 70);
-  --bg-lift: oklch(24% 0.005 70);
-  --fg: oklch(90% 0.005 70);
-  --fg-hi: oklch(96% 0.005 70);
-  --fg-2: oklch(76% 0.005 70);
-  --fg-3: oklch(63% 0.006 70);
-  --rule: oklch(31% 0.005 70);
-  --rule-soft: oklch(25% 0.005 70);
+  /* Neutrals: the page is canvas, text is ink. Nothing is tinted. */
+  --bg: var(--canvas);
+  --bg-sunk: var(--canvas);
+  --bg-lift: var(--canvas);
+  --fg: var(--ink);
+  --fg-hi: var(--ink);
+  --fg-2: var(--ink-2);
+  --fg-3: var(--ink-2);
+  --rule: color-mix(in srgb, var(--ink) 18%, transparent);
+  --rule-soft: color-mix(in srgb, var(--ink) 10%, transparent);
 
-  /* Brand — reserved for the product mark and focus ring. */
-  --brand: oklch(66% 0.15 25);
+  /* No brand color: the focus ring and any leftover mark are ink. */
+  --brand: var(--ink);
 
-  /* State. */
-  --ok: oklch(74% 0.10 160);
-  --warn: oklch(80% 0.10 80);
-  --bad: oklch(70% 0.14 18);
+  /* State and data hues, for the charts of pages not yet migrated. Light. */
+  --ok: oklch(45% 0.12 160);
+  --warn: oklch(46% 0.11 70);
+  --bad: oklch(50% 0.17 20);
+  --d-recovery: oklch(46% 0.09 165);
+  --d-strain: oklch(46% 0.09 85);
+  --d-sleep: oklch(46% 0.09 255);
+  --d-hrv: oklch(46% 0.09 300);
+  --d-rhr: oklch(46% 0.09 340);
+  --d-spo2: oklch(46% 0.07 205);
 
-  /* Data — named by metric, with chroma capped at 0.09. */
-  --d-recovery: oklch(74% 0.09 165);
-  --d-strain: oklch(77% 0.09 85);
-  --d-sleep: oklch(72% 0.08 255);
-  --d-hrv: oklch(74% 0.08 300);
-  --d-rhr: oklch(72% 0.09 340);
-  --d-spo2: oklch(76% 0.06 205);
-
-  /* Type — sans prose, mono numerals. */
+  /* Type. Figures and titles are rounded, words are the system face. Mono is
+     for code only: numerals in legacy pages use the rounded face. */
   --t-hero: 40px;
   --t-xl: 24px;
   --t-lg: 17px;
@@ -41,8 +45,8 @@
   --t-sm: 13px;
   --t-xs: 11px;
 
-  --font-text: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-num: "SF Mono", "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --font-text: var(--font-words);
+  --font-num: var(--font-rounded);
 
   /* Space. */
   --s1: 4px;
@@ -54,7 +58,7 @@
   --s7: 56px;
   --s8: 88px;
 
-  /* Shape — one stroke width and no resting shadow. */
+  /* Shape: one stroke width and no resting shadow. */
   --r-sm: 3px;
   --r-md: 6px;
   --r-full: 999px;
@@ -74,7 +78,7 @@
   --spring-bouncy: linear(0, 0.0246, 0.0874, 0.1747, 0.2754, 0.3809, 0.4849, 0.5831, 0.6725, 0.7515, 0.8194, 0.8762, 0.9225, 0.9591, 0.9872, 1.0078, 1.0221, 1.0313, 1.0364, 1.0383, 1.0379, 1.0359, 1.0328, 1.029, 1.025, 1.0209, 1.0171, 1.0135, 1.0104, 1.0077, 1.0054, 1.0035, 1);
   --spring-bouncy-dur: 717ms;
 
-  /* Larger radii for conversational surfaces (bubbles, composer, cards). */
+  /* Larger radii for conversational surfaces (composer, menus). */
   --r-lg: 12px;
   --r-xl: 18px;
 
@@ -82,8 +86,7 @@
   --dm: 1;
 
   /* Legacy bridge. Existing routes consume these names until each one moves
-     onto the closed primitive vocabulary. Keeping the mapping here makes the
-     palette change immediate without forking the color system. */
+     onto the Coach tokens. */
   --bg-0: var(--bg);
   --bg-1: var(--bg-sunk);
   --bg-2: var(--bg-lift);
@@ -95,9 +98,9 @@
   --border-subtle: var(--rule-soft);
   --border-default: var(--rule);
   --border-strong: var(--fg-3);
-  --brand-strain: var(--brand);
+  --brand-strain: var(--d-strain);
   --brand-strain-dim: var(--bad);
-  --brand-strain-glow: color-mix(in oklch, var(--brand) 28%, transparent);
+  --brand-strain-glow: transparent;
   --metric-recovery: var(--d-recovery);
   --metric-hrv: var(--d-hrv);
   --metric-rhr: var(--d-rhr);
@@ -116,7 +119,7 @@
   --danger: var(--bad);
   --info: var(--d-spo2);
   --ai: var(--d-hrv);
-  --font-display: var(--font-text);
+  --font-display: var(--font-rounded);
   --font-sans: var(--font-text);
   --font-mono: var(--font-num);
   --font-numeric: var(--font-num);
@@ -127,25 +130,29 @@
   --dm: 0.66;
 }
 
-[data-design-system="quiet-instrument"][data-theme="light"],
-[data-theme="light"] [data-design-system="quiet-instrument"] {
-  --bg: oklch(97% 0.003 70);
-  --bg-sunk: oklch(94% 0.004 70);
-  --bg-lift: oklch(99% 0.002 70);
-  --fg: oklch(26% 0.006 70);
-  --fg-hi: oklch(18% 0.006 70);
-  --fg-2: oklch(40% 0.006 70);
-  --fg-3: oklch(44% 0.006 70);
-  --rule: oklch(88% 0.005 70);
-  --rule-soft: oklch(93% 0.004 70);
-  --brand: oklch(52% 0.17 25);
-  --ok: oklch(45% 0.12 160);
-  --warn: oklch(46% 0.11 70);
-  --bad: oklch(50% 0.17 20);
-  --d-recovery: oklch(46% 0.09 165);
-  --d-strain: oklch(46% 0.09 85);
-  --d-sleep: oklch(46% 0.09 255);
-  --d-hrv: oklch(46% 0.09 300);
-  --d-rhr: oklch(46% 0.09 340);
-  --d-spo2: oklch(46% 0.07 205);
+/* Dark: follows the system, unless the page says otherwise. */
+@media (prefers-color-scheme: dark) {
+  [data-design-system="quiet-instrument"]:not([data-theme="light"]) {
+    --ok: oklch(74% 0.1 160);
+    --warn: oklch(80% 0.1 80);
+    --bad: oklch(70% 0.14 18);
+    --d-recovery: oklch(74% 0.09 165);
+    --d-strain: oklch(77% 0.09 85);
+    --d-sleep: oklch(72% 0.08 255);
+    --d-hrv: oklch(74% 0.08 300);
+    --d-rhr: oklch(72% 0.09 340);
+    --d-spo2: oklch(76% 0.06 205);
+  }
+}
+
+[data-design-system="quiet-instrument"][data-theme="dark"] {
+  --ok: oklch(74% 0.1 160);
+  --warn: oklch(80% 0.1 80);
+  --bad: oklch(70% 0.14 18);
+  --d-recovery: oklch(74% 0.09 165);
+  --d-strain: oklch(77% 0.09 85);
+  --d-sleep: oklch(72% 0.08 255);
+  --d-hrv: oklch(74% 0.08 300);
+  --d-rhr: oklch(72% 0.09 340);
+  --d-spo2: oklch(76% 0.06 205);
 }

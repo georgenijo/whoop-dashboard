@@ -98,3 +98,29 @@ extension View {
         }
     }
 }
+
+/// A slow load's one quiet line: a small spinner and what is loading, in
+/// `ink2`. It appears only after a short delay, so a fast load never flashes
+/// it, and it never pretends to be content.
+struct CoachLoadingNote: View {
+    let text: String
+    var delay: Duration = .milliseconds(400)
+
+    @State private var visible = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(text)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+        }
+        .opacity(visible ? 1 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .task {
+            try? await Task.sleep(for: delay)
+            visible = true
+        }
+    }
+}

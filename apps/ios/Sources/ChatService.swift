@@ -88,16 +88,20 @@ struct ChatService {
         try await api.get("/api/threads/\(id)")
     }
 
+    /// `expectedModel`: the model the person saw when they sent. The server
+    /// refuses the turn (409 `model_changed`) if its saved model differs.
+    /// Capture authorization at the call site before handing the draft to the stream task.
     func send(
         threadId: Int?,
         content: String,
-        modelPref: String,
-        images: [PendingChatImage] = []
+        images: [PendingChatImage] = [],
+        expectedModel: CoachExpectedModel? = nil,
+        authorization: String? = APIClient.sessionAuthorization()
     ) -> AsyncThrowingStream<ChatStreamEvent, Error> {
         struct Body: Encodable {
             let messages: [Message]
             let threadId: Int?
-            let modelPref: String
+            let expectedModel: CoachExpectedModel?
 
             struct Message: Encodable {
                 let role: String
@@ -107,7 +111,7 @@ struct ChatService {
             enum CodingKeys: String, CodingKey {
                 case messages
                 case threadId = "thread_id"
-                case modelPref = "model_pref"
+                case expectedModel = "expected_model"
             }
 
             // Explicit `encode(to:)` so a nil threadId emits `"thread_id": null`
@@ -116,14 +120,14 @@ struct ChatService {
                 var container = encoder.container(keyedBy: CodingKeys.self)
                 try container.encode(messages, forKey: .messages)
                 try container.encode(threadId, forKey: .threadId)
-                try container.encode(modelPref, forKey: .modelPref)
+                try container.encodeIfPresent(expectedModel, forKey: .expectedModel)
             }
         }
 
         let body = Body(
             messages: [.init(role: "user", content: content)],
             threadId: threadId,
-            modelPref: modelPref
+            expectedModel: expectedModel
         )
         let api = self.api
 
@@ -136,16 +140,19 @@ struct ChatService {
                         (headers, lines) = try await api.openSSE(
                             "/api/chat",
                             query: [URLQueryItem(name: "stream", value: "true")],
-                            body: body
+                            body: body,
+                            authorization: authorization
                         )
                     } else {
                         var fields = [
                             "message": content,
                             "days": "9999",
-                            "model_pref": modelPref,
                         ]
                         if let threadId {
                             fields["thread_id"] = String(threadId)
+                        }
+                        if let expectedModel {
+                            fields["expected_model"] = try String(decoding: JSONEncoder().encode(expectedModel), as: UTF8.self)
                         }
                         let files = images.enumerated().map { index, image in
                             MultipartFile(
@@ -158,7 +165,8 @@ struct ChatService {
                             "/api/chat",
                             query: [URLQueryItem(name: "stream", value: "true")],
                             fields: fields,
-                            files: files
+                            files: files,
+                            authorization: authorization
                         )
                     }
                     if let raw = headers.value(forHTTPHeaderField: "x-thread-id"),
@@ -238,7 +246,9 @@ struct ChatService {
             let d = try decoder.decode(SSEDone.self, from: payload)
             return .done(reply: d.reply, workLog: d.workLog, presentationBlocks: d.presentationBlocks)
         case "error":
-            return .error(try decoder.decode(ChatFailurePayload.self, from: payload))
+            let d = try decoder.decode(SSEError.self, from: payload)
+            return .error(kind: d.kind, message: d.message, origin: d.origin, reason: d.reason, provider: d.provider,
+                          status: d.status)
         default:
             return nil
         }

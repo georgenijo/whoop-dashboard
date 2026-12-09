@@ -3,6 +3,7 @@ import {
   createChatThread,
   getChatThreadById,
   getChatThreadConversation,
+  getUserSettings,
   setChatThreadTitle,
 } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
@@ -27,6 +28,11 @@ import {
   normalizeImageFiles,
 } from "@/lib/coach/images";
 import type { CoachUserTurn } from "@/lib/coach/image-types";
+import {
+  type ExpectedModel,
+  parseExpectedModel,
+  savedModelMatches,
+} from "@/lib/coach/expected-model";
 import {
   assertVaultKeyConfigured,
   VaultMissingKeyError,
@@ -73,7 +79,8 @@ async function parseChatRequest(req: Request): Promise<{
   turn: CoachUserTurn;
   requestedThreadId: number | null;
   days: number | null;
-  modelPref: unknown;
+  /** The model the client showed; `undefined` when it didn't say. */
+  expectedModel: ExpectedModel | undefined;
 }> {
   if (req.headers.get("content-type")?.toLowerCase().startsWith("multipart/form-data")) {
     const contentLength = Number(req.headers.get("content-length"));
@@ -140,6 +147,10 @@ async function parseChatRequest(req: Request): Promise<{
     if (Number.isNaN(days)) {
       throw new ChatImageError("invalid_request", 400, "days must be an integer.");
     }
+    const expectedModel = parseExpectedModel(form.get("expected_model"));
+    if (expectedModel === null) {
+      throw new ChatImageError("invalid_request", 400, "expected_model is malformed.");
+    }
 
     if (files.length > 0) {
       try {
@@ -166,7 +177,7 @@ async function parseChatRequest(req: Request): Promise<{
       },
       requestedThreadId,
       days,
-      modelPref: form.get("model_pref") ?? undefined,
+      expectedModel,
     };
   }
 
@@ -174,7 +185,7 @@ async function parseChatRequest(req: Request): Promise<{
     messages: ChatMessageInput[];
     days?: number | null;
     thread_id?: number | string | null;
-    model_pref?: unknown;
+    expected_model?: unknown;
   };
   try {
     body = await req.json();
@@ -200,6 +211,10 @@ async function parseChatRequest(req: Request): Promise<{
   if (Number.isNaN(requestedThreadId as number)) {
     throw new Response("Error: thread_id must be a positive integer", { status: 400 });
   }
+  const expectedModel = parseExpectedModel(body.expected_model);
+  if (expectedModel === null) {
+    throw new Response("Error: expected_model is malformed", { status: 400 });
+  }
 
   return {
     turn: {
@@ -209,7 +224,7 @@ async function parseChatRequest(req: Request): Promise<{
     },
     requestedThreadId,
     days: body.days ?? null,
-    modelPref: body.model_pref,
+    expectedModel,
   };
 }
 
@@ -278,7 +293,7 @@ function registerTitleRefinement(
 export async function POST(req: Request) {
   try {
     const { user, source } = await requireAuth(req);
-    const { turn, requestedThreadId, days, modelPref } = await parseChatRequest(req);
+    const { turn, requestedThreadId, days, expectedModel } = await parseChatRequest(req);
     if (req.signal.aborted) return new Response(null, { status: 499 });
 
     // Provider selection drives which key is mandatory. Anthropic (the
@@ -287,20 +302,22 @@ export async function POST(req: Request) {
     // empty "ghost" threads. The Cursor provider uses a personal or shared
     // CURSOR_API_KEY and only
     // needs an Anthropic key opportunistically, for auto-titling.
-    const selection = resolveCoachProvider(user.id);
+    const settings = getUserSettings(user.id);
+    const selection = resolveCoachProvider(user.id, settings);
     const currentModelPref = modelPrefForSelection(selection);
     // Older clients know only the established providers. A ChatGPT plan turn
     // requires confirmation of the model the client is actually displaying.
-    if ((modelPref !== undefined || selection.provider === "chatgpt") && modelPref !== currentModelPref) {
+    if (expectedModel ? !savedModelMatches(expectedModel, { ...settings, model_pref: currentModelPref }) : selection.provider === "chatgpt") {
       return Response.json({
         error: "Your Coach model changed on another device. Choose a model and send again.",
         kind: "upstream_error",
+        code: "model_changed",
         reason: "model_changed",
         model_pref: currentModelPref,
       }, { status: 409 });
     }
     if (selection.provider === "cursor" && !cursorProviderEnabled(user.id)) {
-      return Response.json({ error: "No Cursor API key configured. Add a key in Settings or choose another provider.", reason: "missing_key" }, { status: 503 });
+      return Response.json({ error: "No Cursor API key configured. Add a key in Settings or choose another provider.", reason: "missing_key", provider: "cursor" }, { status: 503 });
     }
     let apiKey: string | null = null;
     let apiKeyOrigin: ApiKeyOrigin = "env";
@@ -315,6 +332,7 @@ export async function POST(req: Request) {
           return Response.json({
             error: "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
             reason: "missing_key",
+            provider: "anthropic",
           }, { status: 503 });
         }
         // Cursor provider: Anthropic key is optional (used only for auto-title).
@@ -328,7 +346,7 @@ export async function POST(req: Request) {
         if (req.signal.aborted) return new Response(null, { status: 499 });
         if (!(error instanceof ChatGptAuthError)) throw error;
         const classified = classifyChatError(error);
-        return Response.json({ error: classified.message, kind: classified.kind, reason: classified.reason }, { status: classified.status });
+        return Response.json({ error: classified.message, kind: classified.kind, reason: classified.reason, provider: "chatgpt" }, { status: classified.status });
       }
     }
     if (req.signal.aborted) return new Response(null, { status: 499 });
@@ -396,9 +414,12 @@ export async function POST(req: Request) {
         }
         // The failed turn is stored in history, so a new thread needs its title.
         if (shouldAutoTitle) persistDeterministicTitle(thread.id, titleSeed);
+        // `provider` lets a client name which provider failed (issue: the
+        // iOS banner had Anthropic hardcoded for a Cursor quota error).
         const payload: Record<string, unknown> = {
           error: classified.message,
           kind: classified.kind,
+          provider: selection.provider,
         };
         if (classified.origin) payload.origin = classified.origin;
         if (classified.reason) payload.reason = classified.reason;
@@ -539,6 +560,11 @@ export async function POST(req: Request) {
               const payload: Record<string, unknown> = {
                 kind: classified.kind,
                 message: classified.message,
+                provider: selection.provider,
+                // The status the same failure gets outside a stream, so a
+                // client can tell a transient model-catalog outage (503) from
+                // a model that is really unavailable (422).
+                status: classified.status,
               };
               if (classified.origin) payload.origin = classified.origin;
               if (classified.reason) payload.reason = classified.reason;

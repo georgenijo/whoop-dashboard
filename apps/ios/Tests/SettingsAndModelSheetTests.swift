@@ -195,6 +195,26 @@ final class SettingsAndModelSheetTests: XCTestCase {
         XCTAssertEqual(readingHolds, 0, "Someone reading older messages is not moved")
     }
 
+    func testDraggingDuringAHoldLetsTheReaderGo() {
+        let state = ChatScrollState()
+        let clock = Date(timeIntervalSince1970: 0)
+        state.now = { clock }
+        var holds = 0
+        state.onHoldBottom = { holds += 1 }
+        state.viewportHeight = 500
+        state.update(bottomEdge: 480)
+        XCTAssertTrue(state.holdBottomIfPinned(for: 1.2))
+        // The keyboard shrinks the viewport, then the reader drags up into
+        // history while the hold is still open.
+        state.viewportHeight = 300
+        let holdsBeforeDrag = holds
+        state.userBeganScrolling()
+        XCTAssertFalse(state.isHoldingBottom, "pending settle jumps check this and stop")
+        state.update(bottomEdge: 1400)
+        XCTAssertEqual(holds, holdsBeforeDrag, "no jump back to the end")
+        XCTAssertFalse(state.isAtBottom, "the jump-to-latest control can appear")
+    }
+
     func testLoadingCueWaitsLongEnoughNotToFlashOnAQuickLoad() {
         XCTAssertGreaterThanOrEqual(ChatLoadingCue.delayMilliseconds, 300)
         XCTAssertLessThanOrEqual(ChatLoadingCue.delayMilliseconds, 1000)

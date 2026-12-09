@@ -110,8 +110,7 @@ export function anthropicProviderEnabled(userId: number): boolean {
 /** Preserve explicit provider choices, including when a credential disappears.
  * Missing credentials must never silently route a turn to another paid provider.
  */
-export function resolveCoachProvider(userId: number): CoachModelSelection {
-  const settings = getUserSettings(userId);
+export function resolveCoachProvider(userId: number, settings = getUserSettings(userId)): CoachModelSelection {
   const selection = parseModelPref(settings?.model_pref);
   if (selection.provider === "cursor") {
     return {

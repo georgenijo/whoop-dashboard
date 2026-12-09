@@ -6,13 +6,13 @@ let pathname = "/";
 let search = new URLSearchParams();
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, refresh: vi.fn() }),
   usePathname: () => pathname,
   useSearchParams: () => search,
 }));
 
 import CommandPalette, { isPaletteShortcut } from "./CommandPalette";
-import TopBar from "./TopBar";
+import Rail from "./Rail";
 
 const today = () => "2026-11-27";
 
@@ -71,7 +71,7 @@ describe("CommandPalette", () => {
     pressCmdK();
     const input = screen.getByRole("combobox");
     const options = screen.getAllByRole("option");
-    expect(options[0]).toHaveTextContent("Overview");
+    expect(options[0]).toHaveTextContent("Today");
     expect(options[0]).toHaveAttribute("aria-selected", "true");
     expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
 
@@ -91,7 +91,7 @@ describe("CommandPalette", () => {
     fireEvent.change(input, { target: { value: "sle" } });
     expect(screen.getAllByRole("option")[0]).toHaveTextContent("Sleep");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(push).toHaveBeenCalledWith("/sleep");
+    expect(push).toHaveBeenCalledWith("/history/sleep");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -101,21 +101,20 @@ describe("CommandPalette", () => {
     const input = screen.getByRole("combobox");
     fireEvent.change(input, { target: { value: "2026-11-02" } });
     const first = screen.getAllByRole("option")[0];
-    expect(first).toHaveTextContent("Overview around Mon, Nov 2");
+    expect(first).toHaveTextContent("Recovery around Mon, Nov 2");
     expect(first).toHaveTextContent("last 30 days");
-    fireEvent.keyDown(input, { key: "ArrowDown" }); // Recovery
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(push).toHaveBeenCalledWith("/recovery?range=30d");
+    expect(push).toHaveBeenCalledWith("/history/recovery?range=30d");
   });
 
   it("preserves the current range on dashboard jumps", () => {
-    pathname = "/sleep";
+    pathname = "/history/sleep";
     search = new URLSearchParams("range=90d");
     render(<CommandPalette today={today} />);
     pressCmdK();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "strain" } });
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
-    expect(push).toHaveBeenCalledWith("/strain?range=90d");
+    expect(push).toHaveBeenCalledWith("/history/strain?range=90d");
   });
 
   it("shows an empty state and Enter does nothing", () => {
@@ -183,17 +182,25 @@ describe("CommandPalette", () => {
   });
 });
 
-describe("TopBar trailing slot (flag wiring)", () => {
+describe("Rail palette slot (flag wiring)", () => {
   it("renders no palette trigger and ignores Cmd-K without the slot (flag off)", () => {
-    render(<TopBar />);
+    render(<Rail />);
     expect(screen.queryByRole("button", { name: "Quick jump" })).toBeNull();
     pressCmdK();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
   it("renders the palette trigger when passed (flag on)", () => {
-    render(<TopBar trailing={<CommandPalette today={today} />} />);
+    render(<Rail palette={<CommandPalette today={today} />} />);
     expect(screen.getByRole("button", { name: "Quick jump" })).toBeInTheDocument();
     pressCmdK();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+  it("offers the flag-gated pages it is given", () => {
+    render(<CommandPalette today={today} extra={[{ href: "/compare", label: "Compare periods" }]} />);
+    pressCmdK();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "compare" } });
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("Compare periods");
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(push).toHaveBeenCalledWith("/compare");
   });
 });

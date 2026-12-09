@@ -165,6 +165,19 @@ describe("GET /api/ios/activity", () => {
     expect(body.steps_by_week[0]).toEqual({ start: "2026-09-21", avg_steps: null });
   });
 
+  it("keeps the payload shape the iOS Steps lens decodes, with the web's shared loader behind it", async () => {
+    testDb.seedSteps("2026-12-08", 4000);
+    const body = await get();
+    expect(Object.keys(body).sort()).toEqual(
+      ["next_before", "records", "run_distance_by_week", "steps_by_week", "today", "week_start_day", "weeks", "year"].sort(),
+    );
+    expect(Object.keys(body.weeks[0]).sort()).toEqual(
+      ["end", "is_current", "recovery_avg", "sessions", "sleep_avg_hours", "start", "steps", "totals"].sort(),
+    );
+    expect(Object.keys(body.weeks[0].steps[0]).sort()).toEqual(["date", "distance_m", "steps"]);
+    expect(Object.keys(body.steps_by_week[0]).sort()).toEqual(["avg_steps", "start"]);
+  });
+
   it("returns the current week with zero sessions as an empty, current week", async () => {
     seed("old", "2026-11-25", "2026-11-25T14:00:00Z", 40 * MIN, { distance_m: 5000 });
     const body = await get();

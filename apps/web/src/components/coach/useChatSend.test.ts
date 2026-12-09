@@ -579,7 +579,7 @@ describe("useChatSend image attachments", () => {
     expect(body.get("message")).toBe("");
     expect(body.get("thread_id")).toBe("1");
     expect(body.get("days")).toBe("9999");
-    expect(body.get("model_pref")).toBe("chatgpt:gpt-example");
+    expect(JSON.parse(String(body.get("expected_model")))).toEqual({ model_pref: "chatgpt:gpt-example" });
     expect(body.getAll("images")).toEqual([file]);
     expect(result.current.pendingImages).toEqual([]);
     expect(result.current.input).toBe("");
@@ -820,11 +820,37 @@ describe("useChatSend stop and retry", () => {
     const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example", modelChanged);
     await act(async () => { await result.current.send("How did I sleep?"); });
     const payload = fetchMock.mock.calls[0]?.[1]?.body;
-    expect(JSON.parse(String(payload))).toMatchObject({ model_pref: "chatgpt:gpt-example" });
+    expect(JSON.parse(String(payload))).toMatchObject({ expected_model: { model_pref: "chatgpt:gpt-example" } });
     expect(modelChanged).toHaveBeenCalledExactlyOnceWith("anthropic:claude-example");
     expect(result.current.input).toBe("How did I sleep?");
     expect(result.current.messages.at(-1)?.error).toMatchObject({ errorClass: "model_changed", retryable: false });
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [503, "overloaded"],
+    [422, "model_unavailable"],
+  ])("tells a streamed model_unavailable %i apart by its status", async (status, errorClass) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        streamResponse([
+          sse("error", {
+            kind: "upstream_error",
+            reason: "model_unavailable",
+            status,
+            message: "Anthropic model discovery is unavailable. Try again shortly.",
+          }),
+        ]),
+      ),
+    );
+    const { result } = renderChat();
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(result.current.messages.at(-1)?.error?.errorClass).toBe(errorClass);
   });
 
   it("classifies a dropped stream as a lost connection", async () => {

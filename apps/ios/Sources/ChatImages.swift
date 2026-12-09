@@ -52,6 +52,12 @@ enum ChatLayoutRules {
 }
 
 enum ChatComposerRules {
+    /// Lines the composer grows to before it scrolls. Fewer at accessibility
+    /// text sizes, where six lines would fill the folded display.
+    static func lineLimit(_ size: DynamicTypeSize) -> ClosedRange<Int> {
+        size.isAccessibilitySize ? 1...4 : 1...6
+    }
+
     static func canSend(
         text: String,
         imageCount: Int,

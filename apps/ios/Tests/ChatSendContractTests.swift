@@ -6,50 +6,71 @@ final class ChatSendContractTests: XCTestCase {
     private static let claude = CoachModelOption.claude.id
     private static let image = PendingChatImage(id: UUID(), jpegData: Data([0xff, 0xd8, 0xff]), width: 1, height: 1)
 
+    private static func expected(_ pref: String) -> CoachExpectedModel {
+        CoachExpectedModel(CoachModelPreference(modelPref: pref, effort: .high))
+    }
+
     func testTextAndMultipartCarryTheSubmittedModel() async throws {
-        let text = makeService("text").send(threadId: nil, content: "Draft", modelPref: Self.chatGPT)
+        let authorization = "Bearer submitting-account"
+        let text = makeService("text").send(threadId: nil, content: "Draft", expectedModel: Self.expected(Self.chatGPT),
+                                            authorization: authorization)
         var textEvents = text.makeAsyncIterator()
         let textEvent = try await textEvents.next()
         guard case .done(let textReply, _, _) = textEvent else { return XCTFail("Missing text reply") }
         XCTAssertEqual(textReply, "Accepted text model")
 
-        let multipart = makeService("multipart").send(threadId: 12, content: "Draft", modelPref: Self.claude, images: [Self.image])
+        let multipart = makeService("multipart").send(threadId: 12, content: "Draft", images: [Self.image],
+                                                      expectedModel: Self.expected(Self.claude), authorization: authorization)
         var multipartEvents = multipart.makeAsyncIterator()
         let multipartEvent = try await multipartEvents.next()
         guard case .done(let multipartReply, _, _) = multipartEvent else { return XCTFail("Missing multipart reply") }
         XCTAssertEqual(multipartReply, "Accepted multipart model")
     }
 
-    func testHTTPAndSSEExposeTheSameProviderAndModelFailures() async throws {
+    func testHTTPAndSSEExposeTheSameChatGPTProviderFailures() async throws {
         let expectations: [(Int, String, ChatSendFailure)] = [
-            (422, "provider_reauthorization_required", .init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.", action: .reconnectChatGPT)),
-            (429, "chatgpt_usage_limit", .init(message: "Usage limit", action: .viewUsage(URL(string: "https://chatgpt.com/settings/usage")!))),
-            (409, "model_changed", .init(message: "Your Coach model changed on another device. Choose a model and send again.", action: .refreshModel)),
+            (422, "provider_reauthorization_required", .init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.", actions: [.reconnectChatGPT])),
+            (429, "chatgpt_usage_limit", .init(message: "Usage limit", actions: [.viewUsage(URL(string: "https://chatgpt.com/settings/usage")!)])),
         ]
         for (status, reason, expected) in expectations {
-            let http = makeService("http-\(status)").send(threadId: nil, content: "Draft", modelPref: Self.chatGPT)
+            let http = makeService("http-\(status)").send(threadId: nil, content: "Draft", expectedModel: Self.expected(Self.chatGPT))
             var httpEvents = http.makeAsyncIterator()
             do {
                 _ = try await httpEvents.next()
                 XCTFail("Expected HTTP \(status)")
-            } catch APIError.chatServerError(let decodedStatus, let payload) {
-                XCTAssertEqual(decodedStatus, status)
-                XCTAssertEqual(payload.reason, reason)
-                XCTAssertEqual(ChatSendFailure(status: decodedStatus, payload: payload), expected)
-                XCTAssertEqual(
-                    ChatTurnOutcome.classify(stopped: nil, thrown: APIError.chatServerError(status: decodedStatus, payload: payload),
-                                             sawDone: false, sawError: false),
-                    .chatServerError(status: status, payload: payload)
-                )
+            } catch let rejection as ChatRequestRejected {
+                XCTAssertEqual(rejection.status, status)
+                XCTAssertEqual(rejection.payload?.reason, reason)
+                XCTAssertEqual(ChatSendErrors.rejected(status: rejection.status, payload: rejection.payload), expected)
+                XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: rejection, sawDone: false, sawError: false),
+                               .rejected(rejection))
             }
 
-            let sse = makeService("sse-\(status)").send(threadId: nil, content: "Draft", modelPref: Self.chatGPT)
+            let sse = makeService("sse-\(status)").send(threadId: nil, content: "Draft", expectedModel: Self.expected(Self.chatGPT))
             var sseEvents = sse.makeAsyncIterator()
             let sseEvent = try await sseEvents.next()
-            guard case .error(let payload) = sseEvent else { return XCTFail("Missing SSE error for \(reason)") }
-            XCTAssertEqual(payload.reason, reason)
-            XCTAssertEqual(payload.origin, "user")
-            XCTAssertEqual(ChatSendFailure(payload: payload), expected)
+            guard case .error(let kind, let message, let origin, let decodedReason, let provider, let decodedStatus) = sseEvent else {
+                return XCTFail("Missing SSE error for \(reason)")
+            }
+            XCTAssertEqual(decodedReason, reason)
+            XCTAssertEqual(origin, "user")
+            XCTAssertEqual(ChatSendErrors.streamed(kind: kind, message: message, reason: decodedReason,
+                                                   origin: origin, provider: provider, status: decodedStatus), expected)
+        }
+    }
+
+    func testMainAndLegacyConflictPayloadsBothRefuseTheTurn() async throws {
+        for mode in ["http-409", "legacy-409"] {
+            let stream = makeService(mode).send(threadId: nil, content: "Draft", expectedModel: Self.expected(Self.chatGPT))
+            var events = stream.makeAsyncIterator()
+            do {
+                _ = try await events.next()
+                XCTFail("Expected 409")
+            } catch APIError.conflict(let code) {
+                XCTAssertEqual(code, "model_changed")
+                XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: APIError.conflict(code: code),
+                                                        sawDone: false, sawError: false), .modelChanged)
+            }
         }
     }
 
@@ -63,39 +84,71 @@ final class ChatSendContractTests: XCTestCase {
     }
 
     func testGenuineImage422KeepsTheImageError() async throws {
-        let stream = makeService("invalid-image").send(threadId: 12, content: "Draft", modelPref: Self.claude, images: [Self.image])
+        let stream = makeService("invalid-image").send(threadId: 12, content: "Draft", images: [Self.image], expectedModel: Self.expected(Self.claude))
         var events = stream.makeAsyncIterator()
         do {
             _ = try await events.next()
             XCTFail("Expected an image error")
-        } catch APIError.chatServerError(let status, let payload) {
-            XCTAssertEqual(status, 422)
-            XCTAssertNil(payload.reason)
-            XCTAssertEqual(ChatSendFailure(status: status, payload: payload),
+        } catch let rejection as ChatRequestRejected {
+            XCTAssertEqual(rejection.status, 422)
+            XCTAssertNil(rejection.payload?.reason)
+            XCTAssertEqual(ChatSendErrors.rejected(status: rejection.status, payload: rejection.payload),
                            .init(message: "One of the selected images could not be read."))
         }
     }
 
     @MainActor
-    func testConfirmationBelongsToTheVisiblePickerAndRequiresRefreshAfterConflict() async {
-        let previousCache = CoachModelSelectionCache.latest
-        defer { CoachModelSelectionCache.latest = previousCache }
-        let api = makeAPI("settings")
-        let firstChat = CoachModelStore(cache: .fallback)
-        let secondChat = CoachModelStore(cache: nil)
-        XCTAssertNil(secondChat.confirmedOption)
+    func testSharedConfirmationRequiresRefreshAfterConflict() async {
+        let store = CoachModelStore()
+        XCTAssertNil(store.confirmedOption)
 
-        await secondChat.load(api: api)
-        XCTAssertEqual(CoachModelSelectionCache.latest?.modelPref, Self.chatGPT)
-        XCTAssertEqual(firstChat.confirmedOption?.id, Self.claude)
-        XCTAssertEqual(secondChat.confirmedOption, secondChat.selection.selectedOption)
-        XCTAssertEqual(secondChat.confirmedOption?.id, Self.chatGPT)
+        await store.load(api: makeAPI("settings"))
+        XCTAssertEqual(store.confirmedOption, store.selection.selectedOption)
+        XCTAssertEqual(store.confirmedOption?.id, Self.chatGPT)
 
-        firstChat.requireRefresh()
-        XCTAssertNil(firstChat.confirmedOption)
-        XCTAssertFalse(firstChat.canChoose)
-        await firstChat.refreshForPresentation(api: makeAPI("updated-settings"))
-        XCTAssertEqual(firstChat.confirmedOption?.id, "chatgpt:replacement-model")
+        store.requireRefresh()
+        XCTAssertNil(store.confirmedOption)
+        XCTAssertFalse(store.canChoose)
+        await store.load(api: makeAPI("updated-settings"), maxAge: 30)
+        XCTAssertEqual(store.confirmedOption?.id, "chatgpt:replacement-model")
+        XCTAssertFalse(store.canSelectModel(CoachModelOption(id: Self.chatGPT, label: "Old model",
+                                                            detail: nil, provider: .chatGPT)))
+    }
+
+    @MainActor
+    func testRefusedQueuedSendNeverRetriesOnADifferentModel() async {
+        let store = CoachModelStore()
+        await store.load(api: makeAPI("settings"))
+        var attempts: [String] = []
+        let result = await ChatSendFlow.run(store: store, submittedModelPref: Self.chatGPT, fromQueue: true) { expected in
+            attempts.append(expected?.modelPref ?? "")
+            await store.load(api: self.makeAPI("updated-settings"), force: true)
+            return .modelChanged
+        }
+
+        XCTAssertEqual(result, .modelChanged)
+        XCTAssertEqual(attempts, [Self.chatGPT])
+        XCTAssertEqual(store.confirmedOption?.id, "chatgpt:replacement-model")
+    }
+
+    @MainActor
+    func testDirectSendDoesNotRetryAcrossTheChatGPTProviderBoundary() async {
+        for (initial, updated, submitted) in [
+            ("settings", "claude-settings", Self.chatGPT),
+            ("claude-settings", "settings", Self.claude),
+        ] {
+            let store = CoachModelStore()
+            await store.load(api: makeAPI(initial))
+            var attempts: [String] = []
+            let result = await ChatSendFlow.run(store: store, submittedModelPref: submitted) { expected in
+                attempts.append(expected?.modelPref ?? "")
+                await store.load(api: self.makeAPI(updated), force: true)
+                return .modelChanged
+            }
+            XCTAssertNotEqual(store.confirmedOption?.id, submitted)
+            XCTAssertEqual(result, .modelChanged)
+            XCTAssertEqual(attempts, [submitted])
+        }
     }
 
     func testFailedDraftKeepsAttachmentsAndQueueRequiresExplicitModelConfirmation() {
@@ -138,12 +191,14 @@ private final class ChatSendContractProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        if let host = request.url?.host, ["settings.coach.test", "updated-settings.coach.test"].contains(host),
+        if let host = request.url?.host,
+           ["settings.coach.test", "updated-settings.coach.test", "claude-settings.coach.test"].contains(host),
            request.httpMethod == "GET" {
-            let model = host == "settings.coach.test" ? "chosen-model" : "replacement-model"
+            let model = host == "updated-settings.coach.test" ? "replacement-model" : "chosen-model"
+            let pref = host == "claude-settings.coach.test" ? CoachModelOption.claude.id : "chatgpt:\(model)"
             switch request.url?.path {
             case "/api/settings":
-                return respond(status: 200, body: #"{"model_pref":"chatgpt:\#(model)","coach_effort":"high","cursor_available":false}"#)
+                return respond(status: 200, body: #"{"model_pref":"\#(pref)","coach_effort":"high","cursor_available":false}"#)
             case "/api/me/chatgpt-models":
                 return respond(status: 200, body: #"{"status":"ready","models":[{"id":"\#(model)","display_name":"ChatGPT Model"}]}"#)
             case "/api/me/anthropic-models", "/api/me/cursor-models":
@@ -156,16 +211,22 @@ private final class ChatSendContractProtocol: URLProtocol {
         else { return rejectRequest() }
 
         switch mode {
-        case "text", "http-409", "http-422", "http-429", "sse-409", "sse-422", "sse-429":
+        case "text", "http-409", "legacy-409", "http-422", "http-429", "sse-422", "sse-429":
             guard request.value(forHTTPHeaderField: "Content-Type") == "application/json",
                   let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-                  json["model_pref"] as? String == "chatgpt:chosen-model", json["thread_id"] is NSNull,
+                  let expected = json["expected_model"] as? [String: String],
+                  expected == ["model_pref": "chatgpt:chosen-model", "coach_effort": "high"],
+                  json["model_pref"] == nil, json["thread_id"] is NSNull,
                   json["messages"] as? [[String: String]] == [["role": "user", "content": "Draft"]]
             else { return rejectRequest() }
         case "multipart", "invalid-image":
             let form = String(decoding: body, as: UTF8.self)
             guard request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true,
-                  form.contains("name=\"model_pref\"\r\n\r\n\(CoachModelOption.claude.id)\r\n"),
+                  let expectedField = form.components(separatedBy: "name=\"expected_model\"\r\n\r\n").last,
+                  let expectedData = expectedField.components(separatedBy: "\r\n").first?.data(using: .utf8),
+                  let expected = (try? JSONSerialization.jsonObject(with: expectedData)) as? [String: String],
+                  expected == ["model_pref": CoachModelOption.claude.id, "coach_effort": "high"],
+                  !form.contains("name=\"model_pref\""),
                   form.contains("name=\"thread_id\"\r\n\r\n12\r\n"),
                   form.contains("name=\"message\"\r\n\r\nDraft\r\n"),
                   form.contains("name=\"images\"; filename=\"image-1.jpg\""),
@@ -177,7 +238,12 @@ private final class ChatSendContractProtocol: URLProtocol {
 
         switch mode {
         case "text", "multipart":
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer submitting-account" else {
+                return rejectRequest()
+            }
             respond(status: 200, body: "event: done\ndata: {\"reply\":\"Accepted \(mode) model\"}\n\n")
+        case "http-409":
+            respond(status: 409, body: #"{"code":"model_changed"}"#)
         case "invalid-image":
             respond(status: 422, body: #"{"error":"Invalid JPEG","code":"invalid_image"}"#)
         default:

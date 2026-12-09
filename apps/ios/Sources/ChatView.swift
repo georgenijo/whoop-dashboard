@@ -14,6 +14,7 @@ struct ChatView: View {
     @Environment(\.chatInFlight) private var chatInFlight
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.openURL) private var openURL
     @Environment(\.paneGeometry) private var pane
@@ -45,13 +46,20 @@ struct ChatView: View {
     /// Messages sent while a reply was running. Per ChatView instance; each
     /// thread gets its own view, so leaving the thread discards the queue.
     @State private var queue = ChatSendQueue<ChatSubmission>()
-    /// Seed the visible picker once. Sending reads this conversation's selection.
-    @State private var chatModel = CoachModelStore()
+    private let chatModel = CoachModelStore.shared
     @State private var showModelPicker = false
     @State private var queuedModelConfirmation: QueuedModelConfirmation?
     @State private var showQueuedModelConfirmation = false
     @State private var loadError: String?
-    @State private var sendError: ChatSendFailure?
+    @State private var sendError: String?
+    /// What the current send error offers (Retry, Provider keys). Its actions
+    /// show only while `sendError` still says its message.
+    @State private var sendFailure: ChatSendFailure?
+    @State private var showProviderKeys = false
+    /// Stored failed turns whose question was sent again from here, and the
+    /// one being sent again now; see `retryFailedTurn`.
+    @State private var retriedFailedTurns: Set<Int> = []
+    @State private var retryingFailedTurn: Int?
     @State private var didLoadInitial = false
     /// The first history load. Not tied to the view's `.task`: the split view
     /// can re-host this view as it collapses, cancelling that task mid-request,
@@ -100,6 +108,8 @@ struct ChatView: View {
     @State private var openingHeaderHeight: CGFloat = 0
     @State private var transcriptHeight: CGFloat = 0
     @State private var followUpsHeight: CGFloat = 0
+    /// A message is waiting for a model change to finish saving.
+    @State private var savingModelBeforeSend = false
     /// The opening's heading: rounded semibold 26, scaled like a title.
     @ScaledMetric(relativeTo: .title) private var openingHeadingSize: CGFloat = 26
     @FocusState private var isComposerFocused: Bool
@@ -211,6 +221,12 @@ struct ChatView: View {
 
     var body: some View {
         messagesList
+            .environment(\.failedTurnRetry, FailedTurnRetryContext(
+                retried: retriedFailedTurns,
+                retrying: retryingFailedTurn,
+                busy: isBusy || hasUnresolvedTurn || isPreparingImages,
+                perform: { retryFailedTurn($0) }
+            ))
             .onChange(of: isComposerFocused) { _, focused in
                 if focused { onComposerInteraction?() }
             }
@@ -228,7 +244,11 @@ struct ChatView: View {
                         sendErrorBanner("History couldn’t refresh. Your current reply is still shown. \(loadError)", onDismiss: { self.loadError = nil })
                     }
                     if let sendError {
-                        sendFailureBanner(sendError)
+                        sendErrorBanner(sendError)
+                    }
+                    if savingModelBeforeSend {
+                        notice("Saving model…") { EmptyView() }
+                            .accessibilityIdentifier("chat-saving-model")
                     }
                     if queuePaused && !queue.isEmpty {
                         queuePausedBar
@@ -314,6 +334,12 @@ struct ChatView: View {
                   recoveryStatus == nil, !isSending else { return }
             Task { await reconcileDroppedTurn(baselineMessageId: recoveryBaselineMessageId) }
         }
+        .onDisappear {
+            // A message waiting on a model save must not go out later from a
+            // conversation no longer on screen. A reply already running keeps
+            // going (it is recovered when the conversation reopens).
+            if savingModelBeforeSend { sendTask?.cancel() }
+        }
         .onChange(of: drainReady) { _, ready in
             if ready { Task { await sendNextQueued() } }
         }
@@ -321,6 +347,16 @@ struct ChatView: View {
             guard !items.isEmpty else { return }
             onComposerInteraction?()
             Task { await prepareSelectedPhotos(items) }
+        }
+        .sheet(isPresented: $showProviderKeys) {
+            NavigationStack {
+                ProviderKeysView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showProviderKeys = false }
+                        }
+                    }
+            }
         }
         .sheet(item: $selectedAttachment) { attachment in
             ChatAttachmentViewer(
@@ -401,24 +437,36 @@ struct ChatView: View {
         }
     }
 
-    private func sendErrorBanner(_ text: String, onDismiss: @escaping () -> Void) -> some View {
-        notice(text) {
-            InkTextButton("Dismiss", action: onDismiss).accessibilityLabel("Dismiss error")
-        }
-    }
-
-    private func sendFailureBanner(_ failure: ChatSendFailure) -> some View {
-        notice(failure.message) {
-            switch failure.action {
-            case .viewUsage(let url):
-                InkTextButton("View ChatGPT usage") { openURL(url) }
-            case .refreshModel, .reconnectChatGPT:
-                InkTextButton(failure.action == .refreshModel ? "Choose a model" : "Check connection") { showModelPicker = true }
-                    .disabled(isSending || chatModel.isSaving)
-            case nil:
-                EmptyView()
+    private func sendErrorBanner(_ text: String, onDismiss: (() -> Void)? = nil) -> some View {
+        let actions = onDismiss == nil && sendFailure?.message == text ? sendFailure?.actions ?? [] : []
+        return notice(text) {
+            if actions.contains(.retry) {
+                InkTextButton("Retry") { Task { await retryFailedSend() } }
+                    .disabled(bannerRetryTarget == nil)
+                    .accessibilityHint("Sends your message again")
+                    .accessibilityIdentifier("chat-send-retry")
             }
-            InkTextButton("Dismiss") { sendError = nil }.accessibilityLabel("Dismiss error")
+            if actions.contains(.providerKeys) {
+                InkTextButton("Provider keys") { showProviderKeys = true }
+                    .accessibilityHint("Opens your model provider keys")
+                    .accessibilityIdentifier("chat-send-provider-keys")
+            }
+            if actions.contains(.refreshModel) || actions.contains(.reconnectChatGPT) {
+                InkTextButton(actions.contains(.refreshModel) ? "Choose a model" : "Check connection") {
+                    showModelPicker = true
+                }
+                .disabled(isSending || chatModel.isSaving)
+            }
+            ForEach(actions.compactMap { action -> URL? in
+                if case .viewUsage(let url) = action { return url }
+                return nil
+            }, id: \.self) { url in
+                InkTextButton("View ChatGPT usage") { openURL(url) }
+            }
+            InkTextButton("Dismiss") {
+                if let onDismiss { onDismiss() } else { sendError = nil }
+            }
+            .accessibilityLabel("Dismiss error")
         }
     }
 
@@ -554,6 +602,7 @@ struct ChatView: View {
                     }
                 }
                 .modifier(InitialBottomAnchor())
+                .modifier(UserScrollSignal { scrollState.userBeganScrolling() })
                 .onAppear {
                     // Lazy rows are estimated until drawn; if the transcript
                     // ever ends above the viewport, go back to its end.
@@ -794,7 +843,9 @@ struct ChatView: View {
                     .padding(.horizontal, 16)
                 }
 
-                HStack(alignment: .center, spacing: 0) {
+                // Bottom-aligned, so Attach and Send stay beside the last line
+                // when a long draft or large text grows the field.
+                HStack(alignment: .bottom, spacing: 0) {
                     PhotosPicker(
                         selection: $photoPickerItems,
                         maxSelectionCount: max(1, 3 - pendingImages.count),
@@ -812,19 +863,27 @@ struct ChatView: View {
                     .accessibilityValue("\(pendingImages.count) of 3 selected")
 
                     TextField("Message Coach", text: $input,
-                              prompt: Text(rows.isEmpty ? "Ask about your day" : "Ask a follow-up")
+                              prompt: Text("Ask Coach")
                                   .foregroundColor(Theme.Palette.ink2),
                               axis: .vertical)
-                        .font(.system(size: 17))
+                        // The draft scales with the text-size setting like the
+                        // transcript; past the limit the field scrolls.
+                        .font(Theme.TypeRole.heroCaption.font(dynamicTypeSize))
                         .foregroundStyle(Theme.Palette.ink)
                         .tint(Theme.Palette.ink)
-                        .lineLimit(1...6)
+                        .lineLimit(ChatComposerRules.lineLimit(dynamicTypeSize))
                         .textFieldStyle(.plain)
                         .focused($isComposerFocused)
                         .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 8)
                         .accessibilityIdentifier("chat-message-input")
+
+                    // The model, as its maker's mark, between the field and
+                    // Send: one line of chrome instead of a second line below.
+                    CoachModelPicker(disabled: isSending, compact: !input.isEmpty,
+                                     store: chatModel, presenting: $showModelPicker)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: input.isEmpty)
 
                     composerAction
                         .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
@@ -840,9 +899,6 @@ struct ChatView: View {
                 composerFieldWidth = width
                 if hadFocus { Task { @MainActor in isComposerFocused = true } }
             }
-
-            CoachModelPicker(disabled: isSending, store: chatModel, presenting: $showModelPicker)
-                .padding(.top, 14)
         }
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
@@ -857,7 +913,8 @@ struct ChatView: View {
     /// Send, Queue, or Stop while a reply streams and there is nothing to queue.
     @ViewBuilder
     private var composerAction: some View {
-        switch ChatComposerRules.action(canSubmit: canSend, isBusy: isBusy, canStop: stoppableTurn != nil) {
+        switch ChatComposerRules.action(canSubmit: canSend, isBusy: isBusy,
+                                        canStop: stoppableTurn != nil || savingModelBeforeSend) {
         case .stop:
             Button {
                 stopReply()
@@ -901,13 +958,21 @@ struct ChatView: View {
     /// is cancelled, which aborts the turn on the server.
     @MainActor
     private func stopReply() {
+        // Still waiting for a model change to save: nothing has gone out, so
+        // Stop ends only the wait (the save carries on) and the message comes
+        // back to the composer with the queue paused.
+        if savingModelBeforeSend {
+            queue.pause()
+            sendTask?.cancel()
+            return
+        }
         // Decided now, from the thread id known now, with the queue paused;
         // events the stream already delivered cannot change it.
         guard stoppableTurn != nil, stopState.stop(queue: &queue) != nil else { return }
         sendTask?.cancel()
     }
 
-    /// The model line ends 32 pt above the pane bottom beside the rail (24
+    /// The message box ends 32 pt above the pane bottom beside the rail (24
     /// folded), or 16 above the tab bar when it is along the bottom edge.
     private var composerBottomInset: CGFloat {
         if hasSideRail { return pane?.pose == .folded ? PaneGeometry.foldedInset : PaneGeometry.capsuleBottomInset }
@@ -915,7 +980,7 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        chatModel.confirmedOption != nil && ChatComposerRules.canSubmit(
+        chatModel.visibleOption != nil && ChatComposerRules.canSubmit(
             text: input,
             imageCount: pendingImages.count,
             isPreparingImages: isPreparingImages
@@ -936,12 +1001,13 @@ struct ChatView: View {
     @MainActor
     private func resumeQueue() async {
         let epoch = queue.epoch
+        let account = chatModel.account
         if needsHistoryRefresh {
             guard await loadHistory() else { return }
         }
         // Cleared or halted again while the reload ran: that is a different
         // queue now, and it needs its own Resume.
-        guard queue.epoch == epoch, let model = chatModel.confirmedOption else { return }
+        guard account == chatModel.account, queue.epoch == epoch, let model = chatModel.confirmedOption else { return }
         if let first = queue.items.first, queue.firstNeedsModelConfirmation(currentModelPref: model.id) {
             queuedModelConfirmation = .init(id: first.id, epoch: epoch, model: model)
             showQueuedModelConfirmation = true
@@ -974,7 +1040,7 @@ struct ChatView: View {
     /// composer is freed for the next one.
     @MainActor
     private func submit() {
-        guard canSend, let model = chatModel.confirmedOption else { return }
+        guard canSend, let model = chatModel.visibleOption else { return }
         let draft = ChatDraft(text: input, images: pendingImages)
         let submission = ChatSubmission(draft: draft, modelPref: model.id)
         input = ""
@@ -993,7 +1059,8 @@ struct ChatView: View {
             // Sending directly ends a Stop's pause of the (empty) queue, so
             // follow-ups typed during this reply queue and send as usual.
             if queue.isEmpty { queue.resume() }
-            sendTask = Task { await send(submission, fromQueue: false) }
+            let account = chatModel.account
+            sendTask = Task { _ = await send(submission, fromQueue: false, account: account) }
         }
     }
 
@@ -1002,7 +1069,8 @@ struct ChatView: View {
         guard drainReady, let next = queue.popNext() else { return }
         // Its own task, so Stop cancels the send and nothing else.
         isSending = true
-        let task = Task { await send(next.payload, fromQueue: true) }
+        let account = chatModel.account
+        let task = Task { _ = await send(next.payload, fromQueue: true, account: account) }
         sendTask = task
         await task.value
     }
@@ -1027,7 +1095,7 @@ struct ChatView: View {
             }
             try Task.checkCancellation()
             guard pendingImages.count + additions.count <= 3 else {
-                sendError = .init(message: "You can attach up to 3 images.")
+                sendError = "You can attach up to 3 images."
                 return
             }
             pendingImages.append(contentsOf: additions)
@@ -1035,8 +1103,7 @@ struct ChatView: View {
         } catch is CancellationError {
             return
         } catch {
-            sendError = .init(message: (error as? LocalizedError)?.errorDescription
-                ?? "That photo could not be prepared.")
+            sendError = (error as? LocalizedError)?.errorDescription ?? "That photo could not be prepared."
         }
     }
 
@@ -1102,25 +1169,84 @@ struct ChatView: View {
         return false
     }
 
+    /// Returns how the send flow ended, or nil when it never started (history
+    /// couldn't refresh first).
     @MainActor
-    private func send(_ submission: ChatSubmission, fromQueue: Bool) async {
-        let draft = submission.draft
-        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    @discardableResult
+    private func send(_ submission: ChatSubmission, fromQueue: Bool, account: Int) async -> ChatSendFlow.Result? {
+        guard account == chatModel.account else { return .cancelled }
         // A previous done event can be complete locally while its history
         // reconciliation failed. Establish fresh server IDs before another
         // turn so dropped-stream recovery cannot mistake that older reply for
         // the new turn's response.
         isSending = true
+        // The handle Stop and leaving cancel covers the whole send: the wait
+        // for a save, and a resend after a refusal, not only the first try.
+        defer { sendTask = nil }
         if rows.contains(where: { if case .completed = $0 { return true }; return false }) {
             await loadHistory()
+            guard account == chatModel.account else { return .cancelled }
             guard !rows.contains(where: { if case .completed = $0 { return true }; return false }) else {
-                sendError = .init(message: "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept.")
+                showSendFailure(ChatSendFailure(message: "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept."))
                 isSending = false
                 placeFailedDraft(submission, fromQueue: fromQueue)
-                return
+                return nil
             }
         }
 
+        // The reply must run on the model shown. A model change still saving
+        // lands first ("Saving model…", which Stop or leaving cancels), and
+        // the request names the model, so the server refuses it if a change
+        // slipped in after all. A queued message keeps the model named when
+        // it was queued or last confirmed.
+        let result = await ChatSendFlow.run(
+            store: chatModel,
+            submittedModelPref: submission.modelPref,
+            fromQueue: fromQueue,
+            waiting: { savingModelBeforeSend = $0 }
+        ) { expected in
+            guard let expected, chatModel.confirmedOption?.id == expected.modelPref else { return .modelChanged }
+            let attemptSubmission = ChatSubmission(draft: submission.draft, modelPref: expected.modelPref)
+            let attempt = await sendAttempt(attemptSubmission, fromQueue: fromQueue, expectedModel: expected,
+                                            account: account)
+            // Still sending between the two tries: nothing drains or jumps in.
+            if attempt == .modelChanged { isSending = true }
+            return attempt
+        }
+        guard account == chatModel.account else { return .cancelled }
+        switch result {
+        case .sent:
+            return result
+        case .cancelled:
+            break
+        case .modelNotSaved:
+            // No Retry on these: the flow already made its one resend, and the
+            // message is back for the person to send on the model shown.
+            showSendFailure(ChatSendFailure(message: ChatSendGate.modelNotSaved))
+        case .modelChanged:
+            showSendFailure(ChatSendFailure(message: ChatSendGate.modelChangedWhileSending, actions: [.refreshModel]))
+        }
+        // Not sent: the message goes back, with its photos, and the queue
+        // pauses, so the person decides.
+        isSending = false
+        placeFailedDraft(submission, fromQueue: fromQueue)
+        return result
+    }
+
+    /// One request for `draft`, through to its reply or error. Returns
+    /// `.modelChanged` when the server refused it for naming a model it no
+    /// longer has saved; nothing ran then, and the draft is left to the caller.
+    @MainActor
+    private func sendAttempt(_ submission: ChatSubmission, fromQueue: Bool,
+                             expectedModel: CoachExpectedModel, account: Int) async -> ChatSendFlow.Attempt {
+        guard account == chatModel.account else { return .stopped }
+        let draft = submission.draft
+        let selectedProvider = CoachModelProvider.allCases.first {
+            expectedModel.modelPref.hasPrefix($0.preferencePrefix)
+        }
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var attemptResult = ChatSendFlow.Attempt.sent
+        isSending = true
         sendError = nil
         endRecovery()
         let baselineMessageId = latestPersistedMessageId
@@ -1152,7 +1278,6 @@ struct ChatView: View {
             streamText = CoachStreamText()
             stoppableTurn = nil
             stopState.turnEnded(optimisticId)
-            sendTask = nil
         }
 
         // Strong local handle to the app-scoped store (a class held by the
@@ -1181,10 +1306,11 @@ struct ChatView: View {
             let stream = ChatService(api: api).send(
                 threadId: threadId,
                 content: trimmed,
-                modelPref: submission.modelPref,
-                images: draft.images
+                images: draft.images,
+                expectedModel: expectedModel
             )
             events: for try await delivered in stream {
+                guard account == chatModel.account else { return .stopped }
                 // After Stop nothing more applies, including an event the
                 // stream had already delivered when Stop was pressed.
                 guard let event = stopState.admit(delivered) else { continue }
@@ -1235,11 +1361,13 @@ struct ChatView: View {
                     clearInFlight()
                     photoPickerItems = []
 
-                case .error(let payload):
+                case .error(let kind, let message, let origin, let reason, let provider, let status):
                     sawError = true
                     stoppableTurn = nil
                     activeTools = []
-                    showSendFailure(.init(payload: payload))
+                    showSendFailure(ChatSendErrors.streamed(
+                        kind: kind, message: message, reason: reason, origin: origin,
+                        provider: provider, status: status, selected: selectedProvider))
                     rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
                     clearInFlight()
                     break events
@@ -1249,6 +1377,7 @@ struct ChatView: View {
             thrown = error
         }
 
+        guard account == chatModel.account else { return .stopped }
         switch ChatTurnOutcome.classify(stopped: stopState.plan(for: optimisticId), thrown: thrown,
                                         sawDone: sawDone, sawError: sawError) {
         case .stopped(let plan):
@@ -1264,13 +1393,38 @@ struct ChatView: View {
             rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
             clearInFlight()
         case .serverError(let code):
-            showSendFailure(.init(status: code))
+            showSendFailure(ChatSendErrors.rejected(
+                status: code, payload: nil, selected: selectedProvider))
             rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
             clearInFlight()
-        case .chatServerError(let status, let payload):
-            showSendFailure(.init(status: status, payload: payload))
+        case .rejected(let rejection):
+            showSendFailure(ChatSendErrors.rejected(
+                status: rejection.status, payload: rejection.payload,
+                selected: selectedProvider))
             rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
             clearInFlight()
+        case .modelChanged:
+            // Nothing ran on the server. Take the message back off the
+            // transcript; the caller resends it or hands it back.
+            rows.removeAll { row in
+                if case .typing = row { return true }
+                if case .optimistic(let id, _, _) = row, id == optimisticId { return true }
+                return false
+            }
+            clearInFlight()
+            attemptResult = .modelChanged
+        case .refusedAfterStop:
+            // Stop was pressed as the server refused the turn: nothing ran or
+            // was kept, so there is nothing to re-read. The message goes back
+            // quietly (the caller restores it) and the queue stays paused.
+            rows.removeAll { row in
+                if case .typing = row { return true }
+                if case .optimistic(let id, _, _) = row, id == optimisticId { return true }
+                return false
+            }
+            clearInFlight()
+            stopState.rereadsFinished(turn: optimisticId)
+            attemptResult = .stopped
         case .cancelled:
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
             rows.removeAll { if case .typing = $0 { return true }; return false }
@@ -1297,12 +1451,14 @@ struct ChatView: View {
                 )
             }
         case .failed:
-            // Open succeeded but no event resolved the turn and the error is
-            // not a recognized transport drop: surface a generic banner.
-            sendError = .init(message: "Could not send. Please try again.")
+            // No event resolved the turn and the error is not a recognized
+            // transport drop: the message was not sent. Say whether the server
+            // was unreachable, and offer Retry.
+            showSendFailure(ChatSendErrors.notSent(thrown ?? APIError.badResponse))
             rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
             clearInFlight()
         }
+        return attemptResult
     }
 
     /// Seconds after a dropped stream at which the thread is re-read. A normal
@@ -1394,14 +1550,14 @@ struct ChatView: View {
             chatInFlight.inFlight.removeValue(forKey: threadId)
         }
         endRecovery()
-        sendError = .init(message: "Stopped checking. The reply may still appear in thread history.")
+        sendError = "Stopped checking. The reply may still appear in thread history."
         queue.halt()
     }
 
     @MainActor
     private func handleUnconfirmedThreadDrop(optimisticId: UUID, submission: ChatSubmission, fromQueue: Bool) {
         rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
-        sendError = .init(message: "Connection lost before the new thread could be confirmed. Check your threads before retrying.")
+        sendError = "Connection lost before the new thread could be confirmed. Check your threads before retrying."
     }
 
     private func appendStreamingDelta(_ delta: String) {
@@ -1611,9 +1767,89 @@ struct ChatView: View {
     }
 
     private func showSendFailure(_ failure: ChatSendFailure) {
-        sendError = failure
-        if failure.action == .refreshModel { chatModel.requireRefresh() }
-        if failure.action == .reconnectChatGPT { chatModel.markChatGPTReconnect() }
+        sendFailure = failure
+        sendError = failure.message
+        if failure.actions.contains(.refreshModel) { chatModel.requireRefresh() }
+        if failure.actions.contains(.reconnectChatGPT) { chatModel.markChatGPTReconnect(account: chatModel.account) }
+    }
+
+    /// Retry on the send banner: a failed queued message waits at the front
+    /// of the paused queue (resume it); otherwise the kept message is back in
+    /// the composer (send it). Nil while a reply or recovery is running.
+    private var bannerRetryTarget: ChatSendErrors.RetryTarget? {
+        ChatSendErrors.retryTarget(isSending: isSending, isRecovering: recoveryStatus != nil,
+                                   hasUnresolvedTurn: hasUnresolvedTurn, queueIsEmpty: queue.isEmpty,
+                                   composerCanSubmit: canSend)
+    }
+
+    @MainActor
+    private func retryFailedSend() async {
+        guard let target = bannerRetryTarget else { return }
+        sendError = nil
+        sendFailure = nil
+        switch target {
+        case .resumeQueue: await resumeQueue()
+        case .submitComposer: submit()
+        }
+    }
+
+    /// Sends a stored failed turn's question again, with its photos, as a new
+    /// turn. One at a time: every failed turn's Retry is disabled while one
+    /// loads or any reply runs, so a double tap cannot send twice. What
+    /// happens after the photos load is `FailedTurnRetryRun`'s decision: a
+    /// Stop or failure meanwhile leaves the question in a paused queue.
+    @MainActor
+    private func retryFailedTurn(_ failedId: Int) {
+        guard retryingFailedTurn == nil, !isSending, !isBusy, !hasUnresolvedTurn,
+              let model = chatModel.visibleOption,
+              let question = ChatFailedTurnRetry.question(forFailed: failedId, in: rows) else { return }
+        let account = chatModel.account
+        retryingFailedTurn = failedId
+        let epochAtStart = queue.epoch
+        Task { @MainActor in
+            let outcome = await FailedTurnRetryRun.run(
+                question: question,
+                loadImages: {
+                    var images: [PendingChatImage] = []
+                    for attachment in question.attachments {
+                        images.append(try ChatImageNormalizer.normalize(
+                            try await attachmentCache.data(for: attachment, api: api)))
+                    }
+                    return images
+                },
+                interrupted: { queue.wasInterrupted(since: epochAtStart) },
+                canSendNow: { !isBusy && !hasUnresolvedTurn && chatModel.visibleOption?.id == model.id },
+                send: { draft in
+                    guard account == chatModel.account else { return }
+                    let submission = ChatSubmission(draft: draft, modelPref: model.id)
+                    sendError = nil
+                    sendFailure = nil
+                    isSending = true
+                    if queue.isEmpty { queue.resume() }
+                    sendTask = Task {
+                        let result = await send(submission, fromQueue: false, account: account)
+                        // Stopped, refused or failed: the question went back
+                        // to the composer or queue, so this turn keeps its
+                        // Retry and nothing resends it by itself.
+                        if !ChatFailedTurnRetry.sentAgain(result, sendError: sendError) {
+                            retriedFailedTurns.remove(failedId)
+                        }
+                    }
+                },
+                enqueue: { draft, paused in
+                    guard account == chatModel.account else { return }
+                    queue.enqueue(ChatSubmission(draft: draft, modelPref: model.id))
+                    if paused { queue.pause() }
+                }
+            )
+            retryingFailedTurn = nil
+            guard account == chatModel.account else { return }
+            if outcome == .photosFailed {
+                showSendFailure(ChatSendFailure(message: "Couldn’t load the photos from that question, so it wasn’t sent again. Try again."))
+            } else {
+                retriedFailedTurns.insert(failedId)
+            }
+        }
     }
 
     private func rollbackOptimistic(optimisticId: UUID, restore submission: ChatSubmission, fromQueue: Bool) {
@@ -1758,7 +1994,7 @@ private struct MessageBubble: View {
         switch row {
         case .persisted(let message), .completed(_, let message):
             if message.role == .assistant && message.status == .error {
-                if part == .whole || part == .answer { failedTurnNotice(message.content) }
+                if part == .whole || part == .answer { FailedTurnNotice(message: message) }
             } else {
                 bubble(
                     role: message.role,
@@ -1790,16 +2026,6 @@ private struct MessageBubble: View {
         case .typing:
             if part == .whole || part == .margin { LiveCoachWorkView(tools: activeTools, notes: liveNotes) }
         }
-    }
-
-    /// A stored failed-turn notice: the server's explanation, not a Coach answer.
-    private func failedTurnNotice(_ content: String) -> some View {
-        Text(content)
-            .typeRole(.rowNote)
-            .foregroundStyle(Theme.Palette.ink2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -2056,6 +2282,15 @@ final class ChatScrollState {
     /// Within the window `holdBottomIfPinned` opened.
     var isHoldingBottom: Bool { holdBottomUntil.map { now() < $0 } ?? false }
 
+    /// The reader took hold of the transcript: whatever it does next is
+    /// theirs. Ends a hold (and the settle jumps waiting on it) and reports
+    /// the real position.
+    func userBeganScrolling() {
+        guard holdBottomUntil != nil else { return }
+        holdBottomUntil = nil
+        refreshPosition()
+    }
+
     /// Gaps between the re-jumps after a fold, about one split-view animation.
     static let settleDelaysMilliseconds = [120, 250, 400]
 
@@ -2139,6 +2374,22 @@ private struct JumpToLatestButton: View {
 /// How long the first load runs before the conversation says it is loading.
 enum ChatLoadingCue {
     static let delayMilliseconds = 450
+}
+
+/// Calls `action` when the reader starts scrolling the transcript by hand
+/// (a drag, or a fling still under the finger), never for a programmatic jump.
+private struct UserScrollSignal: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .interacting || phase == .tracking { action() }
+            }
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in action() })
+        }
+    }
 }
 
 /// Opens a conversation at its end before the first frame (iOS 18), as well

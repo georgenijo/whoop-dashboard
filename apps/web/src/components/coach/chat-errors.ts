@@ -133,6 +133,11 @@ const REASONS = new Set<CoachErrorClass>([
 ]);
 
 function classFromInfo(info: FailureInfo): CoachErrorClass {
+  // A 503 `model_unavailable` is the model catalog being unreachable, not the
+  // model being gone: it passes, so it reads as a busy provider with Retry.
+  if (info.reason === "model_unavailable" && typeof info.status === "number" && info.status >= 500) {
+    return "overloaded";
+  }
   if (typeof info.reason === "string" && REASONS.has(info.reason as CoachErrorClass)) {
     return info.reason as CoachErrorClass;
   }

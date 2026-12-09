@@ -5,7 +5,8 @@ enum APIError: Error {
     case network(Error)
     case unauthorized
     case serverError(Int)
-    case chatServerError(status: Int, payload: ChatFailurePayload)
+    /// 409, with the body's `code` (for a chat send, "model_changed").
+    case conflict(code: String?)
     case decode(Error)
     case badResponse
 }
@@ -185,7 +186,8 @@ final class APIClient {
     func openSSE<U: Encodable>(
         _ path: String,
         query: [URLQueryItem]? = nil,
-        body: U
+        body: U,
+        authorization: String?
     ) async throws -> (headers: HTTPURLResponse, lines: SSELineSequence<URLSession.AsyncBytes>) {
         let bodyData: Data
         do {
@@ -197,7 +199,8 @@ final class APIClient {
             )
             throw APIError.decode(error)
         }
-        var request = makeRequest(path: path, query: query, method: "POST", bodyData: bodyData)
+        var request = makeRequest(path: path, query: query, method: "POST", bodyData: bodyData,
+                                  authorization: authorization)
         request.timeoutInterval = 130
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         return try await openSSERequest(request, path: path)
@@ -207,7 +210,8 @@ final class APIClient {
         _ path: String,
         query: [URLQueryItem]? = nil,
         fields: [String: String],
-        files: [MultipartFile]
+        files: [MultipartFile],
+        authorization: String?
     ) async throws -> (
         headers: HTTPURLResponse,
         lines: SSELineSequence<URLSession.AsyncBytes>
@@ -218,7 +222,8 @@ final class APIClient {
             files: files,
             boundary: boundary
         )
-        var request = makeRequest(path: path, query: query, method: "POST", bodyData: body)
+        var request = makeRequest(path: path, query: query, method: "POST", bodyData: body,
+                                  authorization: authorization)
         request.timeoutInterval = 130
         request.setValue(
             MultipartFormData.contentType(boundary: boundary),
@@ -301,14 +306,16 @@ final class APIClient {
                     "status": http.statusCode,
                 ]
             )
-            if let payload = try await Self.readChatFailure(bytes) {
-                throw APIError.chatServerError(status: http.statusCode, payload: payload)
+            let payload = try await Self.readChatFailure(bytes)
+            if http.statusCode == 409 {
+                let code = payload?.code ?? payload?.reason
+                throw APIError.conflict(code: code)
             }
-            throw APIError.serverError(http.statusCode)
+            throw ChatRequestRejected(status: http.statusCode, payload: payload)
         }
     }
 
-    private static func readChatFailure(_ bytes: URLSession.AsyncBytes) async throws -> ChatFailurePayload? {
+    private static func readChatFailure(_ bytes: URLSession.AsyncBytes) async throws -> ChatErrorPayload? {
         var body = Data()
         do {
             for try await byte in bytes {
@@ -320,14 +327,15 @@ final class APIClient {
             // The HTTP status still resolves the turn if its body is truncated.
             return nil
         }
-        return try? JSONDecoder().decode(ChatFailurePayload.self, from: body)
+        return ChatErrorPayload.decode(body)
     }
 
     private func makeRequest(
         path: String,
         query: [URLQueryItem]?,
         method: String,
-        bodyData: Data?
+        bodyData: Data?,
+        authorization: String? = APIClient.sessionAuthorization()
     ) -> URLRequest {
         let pathURL = baseURL.appendingPathComponent(path)
         var components = URLComponents(url: pathURL, resolvingAgainstBaseURL: false)
@@ -339,7 +347,7 @@ final class APIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(Self.sessionAuthorization(), forHTTPHeaderField: "Authorization")
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
         request.httpBody = bodyData
         return request
     }
@@ -409,7 +417,7 @@ final class APIClient {
         }
     }
 
-    private static func sessionAuthorization() -> String? {
+    static func sessionAuthorization() -> String? {
         #if DEBUG
         // The injected token also works before a fresh simulator's first unlock.
         if let token = DebugSession.token { return "Bearer \(token)" }

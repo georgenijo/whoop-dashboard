@@ -341,7 +341,8 @@ struct CoachModelSelection: Equatable {
     var options: [CoachModelOption] {
         var result = anthropicModels.map {
             CoachModelOption(id: "anthropic:\($0.id)", label: $0.displayName,
-                             detail: $0.thinking == "none" ? "Standard replies" : "Supports extended reasoning",
+                             // Said only when it is the exception; every other Claude reasons.
+                             detail: $0.thinking == "none" ? "No extended reasoning" : nil,
                              provider: .anthropic)
         }
         // A catalog failure must not invent an available paid model. Keep only
@@ -436,129 +437,148 @@ struct CoachModelSelection: Equatable {
     }
 }
 
-/// The last selection loaded from or saved to the server. Every conversation
-/// creates its own selection, so without this each new one would show the
-/// built-in fallback model until its own settings request returned.
-@MainActor
-enum CoachModelSelectionCache {
-    /// Only server-confirmed values: set after a load or a successful save,
-    /// never from an optimistic edit.
-    static var latest: CoachModelSelection?
-    /// When `latest` was last confirmed by the server.
-    private(set) static var loadedAt: Date?
-    /// Bumped when any save starts and again when it settles, so a load that
-    /// began before or during a save discards its result instead of
-    /// overwriting the newer choice.
-    private(set) static var revision = 0
-    private(set) static var session = 0
-    /// Every presenter shares the same catalog request.
-    private static var inFlight: Task<CoachModelSelection?, Error>?
-    /// A forced refresh or sign-out supersedes an earlier request.
-    private static var generation = 0
+/// The part of the model choice the user sets: saved with POST /api/settings.
+struct CoachModelPreference: Equatable {
+    var modelPref: String
+    var effort: CoachEffort
+    var cursorModelParams: [String: [CursorModelParameterSelection]] = [:]
 
-    static func beginSave() -> Int {
-        revision += 1
-        return session
+    static let fallback = CoachModelPreference(modelPref: CoachModelOption.claude.id, effort: .high)
+
+    init(modelPref: String, effort: CoachEffort, cursorModelParams: [String: [CursorModelParameterSelection]] = [:]) {
+        self.modelPref = modelPref
+        self.effort = effort
+        self.cursorModelParams = cursorModelParams
     }
 
-    static func endSave(session: Int, selection: CoachModelSelection?) {
-        guard session == self.session else { return }
-        if let selection {
-            // This response confirms preferences, not the presenter's catalog.
-            var confirmed = latest ?? selection
-            confirmed.modelPref = selection.modelPref
-            confirmed.effort = selection.effort
-            confirmed.cursorModelParams = selection.cursorModelParams
-            latest = confirmed
+    init(_ saved: CoachSettingsPayload) {
+        self.init(modelPref: saved.modelPref, effort: saved.coachEffort, cursorModelParams: saved.cursorModelParams)
+    }
+}
+
+/// `expected_model` on a chat send: the confirmed preference, as GET
+/// /api/settings reported it, for the server to compare with what it saved.
+struct CoachExpectedModel: Encodable, Equatable {
+    let modelPref: String
+    let coachEffort: CoachEffort
+    /// The chosen Cursor model's saved parameters (`[]` if none); nil for a
+    /// Claude model.
+    let cursorParams: [CursorModelParameterSelection]?
+
+    enum CodingKeys: String, CodingKey {
+        case modelPref = "model_pref"
+        case coachEffort = "coach_effort"
+        case cursorParams = "cursor_params"
+    }
+
+    init(_ preference: CoachModelPreference) {
+        modelPref = preference.modelPref
+        coachEffort = preference.effort
+        cursorParams = preference.modelPref.hasPrefix("cursor:")
+            ? preference.cursorModelParams[String(preference.modelPref.dropFirst("cursor:".count))] ?? []
+            : nil
+    }
+}
+
+/// The part the providers report: their model catalogs and health. Only a
+/// catalog fetch changes it; saving a preference never does.
+struct CoachProviderCatalogs: Equatable {
+    var cursorStatus: CursorModelCatalogStatus = .unavailable
+    var cursorModels: [CursorCoachModel] = []
+    var anthropicStatus: CursorModelCatalogStatus = .unavailable
+    var anthropicModels: [AnthropicCoachModel] = []
+    var anthropicFailure: ProviderTurnFailure?
+    var cursorFailure: ProviderTurnFailure?
+    var chatGPTCatalog: ChatGPTModelCatalogPayload?
+}
+
+extension CoachModelSelection {
+    init(preference: CoachModelPreference, catalogs: CoachProviderCatalogs) {
+        self.init(
+            modelPref: preference.modelPref,
+            effort: preference.effort,
+            cursorStatus: catalogs.cursorStatus,
+            cursorModels: catalogs.cursorModels,
+            cursorModelParams: preference.cursorModelParams,
+            anthropicStatus: catalogs.anthropicStatus,
+            anthropicModels: catalogs.anthropicModels,
+            anthropicFailure: catalogs.anthropicFailure,
+            cursorFailure: catalogs.cursorFailure,
+            chatGPTCatalog: catalogs.chatGPTCatalog
+        )
+    }
+
+    var preference: CoachModelPreference {
+        CoachModelPreference(modelPref: modelPref, effort: effort, cursorModelParams: cursorModelParams)
+    }
+
+    var catalogs: CoachProviderCatalogs {
+        CoachProviderCatalogs(cursorStatus: cursorStatus, cursorModels: cursorModels,
+                              anthropicStatus: anthropicStatus, anthropicModels: anthropicModels,
+                              anthropicFailure: anthropicFailure, cursorFailure: cursorFailure,
+                               chatGPTCatalog: chatGPTCatalog)
+    }
+}
+
+/// One change to the preference, as sent to the server: only the field it
+/// changes, so a save never writes back values it did not mean to change.
+enum CoachPreferenceChange: Equatable {
+    case model(String)
+    case effort(CoachEffort)
+    case cursorParameters(modelID: String, params: [CursorModelParameterSelection])
+
+    func apply(to preference: inout CoachModelPreference) {
+        switch self {
+        case .model(let modelPref): preference.modelPref = modelPref
+        case .effort(let effort): preference.effort = effort
+        case .cursorParameters(let modelID, let params): preference.cursorModelParams[modelID] = params
         }
-        revision += 1
     }
 
-    static let chatGPTReconnect = ChatGPTModelCatalogPayload(status: .reauthorizationRequired, models: [])
-
-    static func markChatGPTReconnect(session: Int) -> Bool {
-        guard session == self.session else { return false }
-        generation += 1
-        inFlight?.cancel()
-        inFlight = nil
-        latest?.chatGPTCatalog = chatGPTReconnect
-        loadedAt = nil
-        return true
-    }
-
-    /// Sign-out: the next account must not see this one's choice.
-    static func clearSession() {
-        generation += 1
-        inFlight?.cancel()
-        inFlight = nil
-        latest = nil
-        loadedAt = nil
-        revision += 1
-        session += 1
-    }
-
-    /// The server's current selection, or `latest` if it was confirmed less
-    /// than `maxAge` seconds ago. Joins a request already running unless
-    /// `force` asks for one that starts now. Returns nil when a save,
-    /// sign-out or newer forced refresh supersedes the result.
-    static func refresh(
-        api: APIClient,
-        ifOlderThan maxAge: TimeInterval = 0,
-        force: Bool = false
-    ) async throws -> CoachModelSelection? {
-        if !force, inFlight == nil, let latest, let loadedAt, Date().timeIntervalSince(loadedAt) < maxAge {
-            return latest
+    var failureMessage: String {
+        switch self {
+        case .model: return "Couldn’t switch models. Please try again."
+        case .effort, .cursorParameters: return "Couldn’t change reasoning. Please try again."
         }
-        if force { generation += 1 }
-        let startGeneration = generation
-        let startRevision = revision
-        let task: Task<CoachModelSelection?, Error>
-        if !force, let inFlight {
-            task = inFlight
-        } else {
-            task = Task { @MainActor in
-                defer { if generation == startGeneration { inFlight = nil } }
-                guard generation == startGeneration, revision == startRevision else { return nil }
-                var loaded = try await CoachModelSelectionService(api: api).load()
-                guard generation == startGeneration, revision == startRevision else { return nil }
-                let reusedChatGPTCatalog = loaded.chatGPTCatalog == nil && latest?.chatGPTCatalog != nil
-                if reusedChatGPTCatalog {
-                    loaded.chatGPTCatalog = latest?.chatGPTCatalog
-                }
-                latest = loaded
-                loadedAt = reusedChatGPTCatalog ? nil : Date()
-                return loaded
-            }
-            inFlight = task
-        }
-        let result = await task.result
-        guard generation == startGeneration, revision == startRevision else { return nil }
-        return try result.get()
     }
 }
 
 struct CoachModelSelectionService {
     let api: APIClient
 
-    func load() async throws -> CoachModelSelection {
+    /// The saved preference and the provider catalogs, fetched together.
+    struct Loaded {
+        let preference: CoachModelPreference
+        let catalogs: CoachProviderCatalogs
+        let chatGPTChecked: Bool
+    }
+
+    func load() async throws -> Loaded {
         async let settings: CoachSettingsPayload = api.get("/api/settings")
         async let cursor = loadCatalog()
         async let anthropic = loadAnthropicCatalog()
         async let chatGPT = loadChatGPTCatalog()
         let (loadedSettings, loadedCatalog, loadedAnthropic, loadedChatGPT) = try await (settings, cursor, anthropic, chatGPT)
         try Task.checkCancellation()
-        return CoachModelSelection(
-            modelPref: loadedSettings.modelPref,
-            effort: loadedSettings.coachEffort,
+        let catalogs = CoachProviderCatalogs(
             cursorStatus: loadedCatalog.status,
             cursorModels: loadedCatalog.models,
-            cursorModelParams: loadedSettings.cursorModelParams,
             anthropicStatus: loadedAnthropic.status,
             anthropicModels: loadedAnthropic.models,
             anthropicFailure: loadedAnthropic.recentFailure,
             cursorFailure: loadedCatalog.recentFailure,
-            chatGPTCatalog: loadedChatGPT
+            chatGPTCatalog: loadedChatGPT.catalog
         )
+        return Loaded(preference: CoachModelPreference(loadedSettings), catalogs: catalogs, chatGPTChecked: loadedChatGPT.checked)
+    }
+
+    func save(_ change: CoachPreferenceChange) async throws -> CoachSettingsPayload {
+        switch change {
+        case .model(let modelPref): return try await selectModel(modelPref)
+        case .effort(let effort): return try await selectEffort(effort)
+        case .cursorParameters(let modelID, let params):
+            return try await selectCursorParameters(modelID: modelID, params: params)
+        }
     }
 
     func selectModel(_ modelPref: String) async throws -> CoachSettingsPayload {
@@ -608,10 +628,14 @@ struct CoachModelSelectionService {
         }
     }
 
-    private func loadChatGPTCatalog() async -> ChatGPTModelCatalogPayload? {
-        // An older server has no catalog route. A transport failure also tells
-        // us nothing about whether the signed-in account can use ChatGPT.
-        try? await api.get("/api/me/chatgpt-models", quietStatuses: [404])
+    private func loadChatGPTCatalog() async -> (catalog: ChatGPTModelCatalogPayload?, checked: Bool) {
+        do {
+            return (try await api.get("/api/me/chatgpt-models", quietStatuses: [404]), true)
+        } catch APIError.serverError(404) {
+            return (nil, true)
+        } catch {
+            return (nil, false)
+        }
     }
 }
 
