@@ -251,9 +251,7 @@ final class APIClient {
         case 200..<300:
             return data
         case 401:
-            if request.value(forHTTPHeaderField: "Authorization") != nil {
-                await handleUnauthorized()
-            }
+            await handleUnauthorized(for: request)
             throw APIError.unauthorized
         default:
             throw APIError.serverError(http.statusCode)
@@ -293,9 +291,7 @@ final class APIClient {
         case 200..<300:
             return (http, SSELineSequence(base: bytes))
         case 401:
-            if request.value(forHTTPHeaderField: "Authorization") != nil {
-                await handleUnauthorized()
-            }
+            await handleUnauthorized(for: request)
             throw APIError.unauthorized
         default:
             ClientLogger.shared.warn(
@@ -343,20 +339,7 @@ final class APIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        #if DEBUG
-        // Local-test bypass: prefer the launch-injected token so a fresh-sim
-        // Keychain (AfterFirstUnlock refuses writes pre-unlock) doesn't leave
-        // requests unauthenticated. DEBUG-only; never shipped.
-        if let dbg = DebugSession.token {
-            request.setValue("Bearer \(dbg)", forHTTPHeaderField: "Authorization")
-        } else if let token = KeychainStore.loadSessionToken() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        #else
-        if let token = KeychainStore.loadSessionToken() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        #endif
+        request.setValue(Self.sessionAuthorization(), forHTTPHeaderField: "Authorization")
         request.httpBody = bodyData
         return request
     }
@@ -408,9 +391,7 @@ final class APIClient {
                 throw APIError.decode(error)
             }
         case 401:
-            if request.value(forHTTPHeaderField: "Authorization") != nil {
-                await handleUnauthorized()
-            }
+            await handleUnauthorized(for: request)
             throw APIError.unauthorized
         default:
             if path != "/api/log/client", !quietStatuses.contains(http.statusCode) {
@@ -428,8 +409,23 @@ final class APIClient {
         }
     }
 
+    private static func sessionAuthorization() -> String? {
+        #if DEBUG
+        // The injected token also works before a fresh simulator's first unlock.
+        if let token = DebugSession.token { return "Bearer \(token)" }
+        #endif
+        return KeychainStore.loadSessionToken().map { "Bearer \($0)" }
+    }
+
+    static func matchesAuthorization(_ request: URLRequest, current: String?) -> Bool {
+        guard let current else { return false }
+        return request.value(forHTTPHeaderField: "Authorization") == current
+    }
+
     @MainActor
-    private func handleUnauthorized() {
+    private func handleUnauthorized(for request: URLRequest) {
+        // A request from a previous account can finish after another sign-in.
+        guard Self.matchesAuthorization(request, current: Self.sessionAuthorization()) else { return }
         KeychainStore.deleteSessionToken()
         NotificationCenter.default.post(name: .apiUnauthorized, object: nil)
     }

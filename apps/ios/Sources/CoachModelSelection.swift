@@ -443,9 +443,7 @@ struct CoachModelSelection: Equatable {
 enum CoachModelSelectionCache {
     /// Only server-confirmed values: set after a load or a successful save,
     /// never from an optimistic edit.
-    static var latest: CoachModelSelection? {
-        didSet { loadedAt = latest == nil ? nil : Date() }
-    }
+    static var latest: CoachModelSelection?
     /// When `latest` was last confirmed by the server.
     private(set) static var loadedAt: Date?
     /// Bumped when any save starts and again when it settles, so a load that
@@ -465,15 +463,34 @@ enum CoachModelSelectionCache {
 
     static func endSave(session: Int, selection: CoachModelSelection?) {
         guard session == self.session else { return }
-        if let selection { latest = selection }
+        if let selection {
+            // This response confirms preferences, not the presenter's catalog.
+            var confirmed = latest ?? selection
+            confirmed.modelPref = selection.modelPref
+            confirmed.effort = selection.effort
+            confirmed.cursorModelParams = selection.cursorModelParams
+            latest = confirmed
+        }
         revision += 1
+    }
+
+    static let chatGPTReconnect = ChatGPTModelCatalogPayload(status: .reauthorizationRequired, models: [])
+
+    static func markChatGPTReconnect() {
+        generation += 1
+        inFlight?.cancel()
+        inFlight = nil
+        latest?.chatGPTCatalog = chatGPTReconnect
+        loadedAt = nil
     }
 
     /// Sign-out: the next account must not see this one's choice.
     static func clearSession() {
         generation += 1
+        inFlight?.cancel()
         inFlight = nil
         latest = nil
+        loadedAt = nil
         revision += 1
         session += 1
     }
@@ -500,9 +517,13 @@ enum CoachModelSelectionCache {
             task = Task { @MainActor in
                 defer { if generation == startGeneration { inFlight = nil } }
                 guard generation == startGeneration, revision == startRevision else { return nil }
-                let loaded = try await CoachModelSelectionService(api: api).load()
+                var loaded = try await CoachModelSelectionService(api: api).load()
                 guard generation == startGeneration, revision == startRevision else { return nil }
+                if loaded.chatGPTCatalog == nil {
+                    loaded.chatGPTCatalog = latest?.chatGPTCatalog
+                }
                 latest = loaded
+                loadedAt = Date()
                 return loaded
             }
             inFlight = task

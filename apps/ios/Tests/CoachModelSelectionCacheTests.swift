@@ -57,6 +57,47 @@ final class CoachModelSelectionCacheTests: XCTestCase {
         XCTAssertEqual(CatalogStubProtocol.chatGPTRequests, 1)
     }
 
+    func testReconnectStatusSurvivesSettingsSaveAndCatalogTransportFailure() async {
+        let store = CoachModelStore(cache: nil)
+        await store.load(api: api)
+        XCTAssertEqual(store.selection.health(.chatGPT), .ready)
+        let earlier = store.selection
+
+        store.markChatGPTReconnect()
+        XCTAssertEqual(store.selection.health(.chatGPT), .reauthorizationRequired)
+        XCTAssertNil(CoachModelSelectionCache.loadedAt)
+        let session = CoachModelSelectionCache.beginSave()
+        CoachModelSelectionCache.endSave(session: session, selection: earlier)
+        XCTAssertNil(CoachModelSelectionCache.loadedAt)
+        XCTAssertEqual(CoachModelSelectionCache.latest?.health(.chatGPT), .reauthorizationRequired)
+
+        CatalogStubProtocol.failChatGPTCatalog()
+        await store.refreshForPresentation(api: api)
+        XCTAssertEqual(CatalogStubProtocol.chatGPTRequests, 2)
+        XCTAssertEqual(store.selection.health(.chatGPT), .reauthorizationRequired)
+    }
+
+    func testClosingPickerDuringInitialLoadStillHydratesThePresenter() async throws {
+        let store = CoachModelStore(cache: nil)
+        CatalogStubProtocol.hold()
+        let initial = Task { await store.load(api: api) }
+        while CatalogStubProtocol.settingsRequests == 0 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let started = expectation(description: "Presentation entered the shared refresh")
+        let presentation = Task {
+            started.fulfill()
+            await store.refreshForPresentation(api: api)
+        }
+        await fulfillment(of: [started], timeout: 1)
+        presentation.cancel()
+        CatalogStubProtocol.release()
+        await initial.value
+        await presentation.value
+        XCTAssertEqual(store.confirmedOption?.id, "anthropic:claude-sonnet-5-5")
+        XCTAssertEqual(CatalogStubProtocol.settingsRequests, 1)
+    }
+
     /// Starts a refresh and returns once the server has received it, with
     /// the response held back until `release` is called.
     private func refreshInFlight() async throws -> (Task<CoachModelSelection?, Error>, () -> Void) {
@@ -94,6 +135,7 @@ private final class CatalogStubProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var _settingsRequests = 0
     private static var _chatGPTRequests = 0
+    private static var _failChatGPT = false
 
     static var settingsRequests: Int {
         lock.lock(); defer { lock.unlock() }
@@ -111,7 +153,13 @@ private final class CatalogStubProtocol: URLProtocol {
         lock.lock(); defer { lock.unlock() }
         _settingsRequests = 0
         _chatGPTRequests = 0
+        _failChatGPT = false
         gate = nil
+    }
+
+    static func failChatGPTCatalog() {
+        lock.lock(); defer { lock.unlock() }
+        _failChatGPT = true
     }
 
     /// Hold the settings response until `release`.
@@ -131,7 +179,14 @@ private final class CatalogStubProtocol: URLProtocol {
     override func startLoading() {
         guard let path = request.url?.path else { return }
         if path == "/api/me/chatgpt-models" {
-            Self.lock.lock(); Self._chatGPTRequests += 1; Self.lock.unlock()
+            Self.lock.lock()
+            Self._chatGPTRequests += 1
+            let failure = Self._failChatGPT
+            Self.lock.unlock()
+            if failure {
+                client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+                return
+            }
         }
         if path == "/api/settings" {
             Self.lock.lock(); Self._settingsRequests += 1; let held = Self.gate; Self.lock.unlock()

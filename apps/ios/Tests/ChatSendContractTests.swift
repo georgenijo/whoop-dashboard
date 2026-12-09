@@ -22,7 +22,7 @@ final class ChatSendContractTests: XCTestCase {
 
     func testHTTPAndSSEExposeTheSameProviderAndModelFailures() async throws {
         let expectations: [(Int, String, ChatSendFailure)] = [
-            (422, "provider_reauthorization_required", .init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.")),
+            (422, "provider_reauthorization_required", .init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.", action: .reconnectChatGPT)),
             (429, "chatgpt_usage_limit", .init(message: "Usage limit", action: .viewUsage(URL(string: "https://chatgpt.com/settings/usage")!))),
             (409, "model_changed", .init(message: "Your Coach model changed on another device. Choose a model and send again.", action: .refreshModel)),
         ]
@@ -51,6 +51,15 @@ final class ChatSendContractTests: XCTestCase {
             XCTAssertEqual(payload.origin, "user")
             XCTAssertEqual(ChatSendFailure(payload: payload), expected)
         }
+    }
+
+    func testOldOrAnonymousUnauthorizedRequestCannotClearTheCurrentSession() {
+        var request = URLRequest(url: URL(string: "https://coach-test.invalid/api/settings")!)
+        XCTAssertFalse(APIClient.matchesAuthorization(request, current: "Bearer new-account"))
+        request.setValue("Bearer old-account", forHTTPHeaderField: "Authorization")
+        XCTAssertFalse(APIClient.matchesAuthorization(request, current: "Bearer new-account"))
+        XCTAssertFalse(APIClient.matchesAuthorization(request, current: nil))
+        XCTAssertTrue(APIClient.matchesAuthorization(request, current: "Bearer old-account"))
     }
 
     func testGenuineImage422KeepsTheImageError() async throws {

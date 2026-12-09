@@ -412,8 +412,8 @@ struct ChatView: View {
             switch failure.action {
             case .viewUsage(let url):
                 InkTextButton("View ChatGPT usage") { openURL(url) }
-            case .refreshModel:
-                InkTextButton("Choose a model") { showModelPicker = true }
+            case .refreshModel, .reconnectChatGPT:
+                InkTextButton(failure.action == .refreshModel ? "Choose a model" : "Check connection") { showModelPicker = true }
                     .disabled(isSending || chatModel.isSaving)
             case nil:
                 EmptyView()
@@ -1613,6 +1613,7 @@ struct ChatView: View {
     private func showSendFailure(_ failure: ChatSendFailure) {
         sendError = failure
         if failure.action == .refreshModel { chatModel.requireRefresh() }
+        if failure.action == .reconnectChatGPT { chatModel.markChatGPTReconnect() }
     }
 
     private func rollbackOptimistic(optimisticId: UUID, restore submission: ChatSubmission, fromQueue: Bool) {

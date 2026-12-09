@@ -297,6 +297,7 @@ struct ChatSendFailure: Equatable {
     enum Action: Equatable {
         case viewUsage(URL)
         case refreshModel
+        case reconnectChatGPT
     }
 
     let message: String
@@ -310,7 +311,7 @@ struct ChatSendFailure: Equatable {
     init(status: Int? = nil, payload: ChatFailurePayload? = nil) {
         switch payload?.reason {
         case "provider_reauthorization_required":
-            self.init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.")
+            self.init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.", action: .reconnectChatGPT)
         case "chatgpt_usage_limit":
             self.init(
                 message: payload?.message ?? "You’ve reached your ChatGPT plan usage limit.",

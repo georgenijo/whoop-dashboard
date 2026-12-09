@@ -44,6 +44,11 @@ final class CoachModelStore {
 
     func requireRefresh() { needsRefresh = true }
 
+    func markChatGPTReconnect() {
+        CoachModelSelectionCache.markChatGPTReconnect()
+        selection.chatGPTCatalog = CoachModelSelectionCache.chatGPTReconnect
+    }
+
     /// Reuses a recently confirmed selection and quietly refreshes a loaded
     /// list. A retry, provider key change, or model conflict goes to the server.
     func load(api: APIClient, maxAge: TimeInterval = 0, force: Bool = false) async {
@@ -59,7 +64,7 @@ final class CoachModelStore {
         do {
             guard
                 let loaded = try await CoachModelSelectionCache.refresh(api: api, ifOlderThan: maxAge, force: forceReload),
-                !Task.isCancelled, generation == loadGeneration, revision == CoachModelSelectionCache.revision,
+                generation == loadGeneration, revision == CoachModelSelectionCache.revision,
                 refreshing == needsRefresh, !isSaving
             else { return }
             if selection != loaded { selection = loaded }
@@ -154,7 +159,7 @@ enum CoachModelWording {
     /// "High reasoning, Cursor" under the model's name.
     static func detail(_ selection: CoachModelSelection) -> String {
         if selection.selectedOption.provider == .chatGPT {
-            return CoachProviderHealth.ready.detail(.chatGPT)
+            return selection.health(.chatGPT).detail(.chatGPT)
         }
         let provider = selection.selectedOption.provider.rawValue
         guard let reasoning = phrase(selection) else { return provider }
