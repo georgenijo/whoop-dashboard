@@ -192,13 +192,16 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
             Task { await loadFeatureFlags() }
         }
-        .confirmationDialog("Sign out of Coach?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+        // An alert, not a confirmation dialog: on iOS 26 a dialog attached to
+        // the whole page opens as a popover anchored mid-page, over the very
+        // row that asked for it and with no Cancel.
+        .alert("Sign out of Coach?", isPresented: $confirmingSignOut) {
+            Button("Cancel", role: .cancel) {}
             Button("Sign out", role: .destructive) {
                 ClientLogger.shared.lifecycle("signout")
                 KeychainStore.deleteSessionToken()
                 onSignOut()
             }
-            Button("Cancel", role: .cancel) {}
         } message: {
             Text("You’ll need to sign in with Apple again to use Coach.")
         }
