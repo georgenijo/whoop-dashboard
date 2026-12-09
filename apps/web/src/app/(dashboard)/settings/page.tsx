@@ -4,6 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./settings.module.css";
 import { SelectValue, SettingRow, Toggle } from "./controls";
 import type { AnthropicModelOption } from "@/lib/coach/anthropic-model-options";
+import {
+  CHATGPT_MODEL_STATUS_COPY,
+  INITIAL_CHATGPT_CATALOG,
+  fetchChatGPTModelCatalog,
+  showChatGPTProvider,
+} from "@/components/coach/chatgpt-model-catalog";
 
 type LocalSetting = {
   key: string;
@@ -106,6 +112,7 @@ function formatRelative(iso: string | null): string | null {
 }
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [localValues, setLocalValues] = useState<Record<string, boolean>>({});
   const [systemPrompt, setSystemPrompt] = useState("");
   const [savedSystemPrompt, setSavedSystemPrompt] = useState("");
@@ -173,6 +180,7 @@ export default function SettingsPage() {
   const [cursorModels, setCursorModels] = useState<CursorModel[]>([]);
   const [cursorModelsStatus, setCursorModelsStatus] =
     useState<ModelCatalogStatus>("loading");
+  const [chatGPTCatalog, setChatGPTCatalog] = useState(INITIAL_CHATGPT_CATALOG);
   const anthropicCatalogRequestRef = useRef(0);
   const cursorCatalogRequestRef = useRef(0);
   const [modelSaving, setModelSaving] = useState(false);
@@ -352,6 +360,14 @@ export default function SettingsPage() {
       void refreshAnthropicModels();
     });
   }, [refreshCursorModels, refreshAnthropicModels, loadSettings]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchChatGPTModelCatalog(controller.signal).then((catalog) => {
+      if (!controller.signal.aborted) setChatGPTCatalog(catalog);
+    });
+    return () => controller.abort();
+  }, []);
 
   function toggleLocal(key: string, value: boolean) {
     localStorage.setItem(key, value ? "1" : "0");
@@ -594,6 +610,8 @@ export default function SettingsPage() {
         const data = (await response.json()) as { model_pref?: string };
         if (data.model_pref) setModelPref(data.model_pref);
         setModelPrefLoaded(true);
+        // Coach seeds its picker from the cached route payload.
+        router.refresh();
       }
     } catch (error) {
       setModelPref(previous);
@@ -708,6 +726,7 @@ export default function SettingsPage() {
   const promptDirty = systemPrompt !== savedSystemPrompt;
   const whoopStatus = whoop?.status ?? "disconnected";
   const whoopCopy = CONNECTOR_STATUS_COPY[whoopStatus];
+  const showChatGPT = showChatGPTProvider(chatGPTCatalog.status, modelPref);
   const modelGroups = [
     {
       provider: "Anthropic",
@@ -721,10 +740,19 @@ export default function SettingsPage() {
       status: cursorModelsStatus,
       models: cursorModels,
     },
+    ...(showChatGPT ? [{
+      provider: "ChatGPT",
+      prefix: "chatgpt",
+      status: chatGPTCatalog.status,
+      models: chatGPTCatalog.models,
+    }] : []),
   ];
   const selectedModelMissing = !modelGroups.some((group) =>
     group.models.some((model) => `${group.prefix}:${model.id}` === modelPref),
   );
+  const chatGPTStatusCopy = chatGPTCatalog.status === "ready" && modelPref.startsWith("chatgpt:") && !selectedModelMissing
+    ? "Your selected model uses your ChatGPT plan limits."
+    : CHATGPT_MODEL_STATUS_COPY[chatGPTCatalog.status];
   const modelDescription = modelError ??
     "Choose a model from a connected provider. Availability is checked with each provider.";
   const anthropicSourceLabel = byokStatus === "loading" ? "Checking access"
@@ -875,6 +903,7 @@ export default function SettingsPage() {
                   value={modelPrefLoaded ? modelPref : ""}
                   disabled={modelSaving || !modelPrefLoaded}
                   aria-label="Coach model"
+                  aria-describedby={showChatGPT ? "chatgpt-model-status" : undefined}
                   onChange={(event) => saveModelPref(event.target.value)}
                 >
                   {!modelPrefLoaded ? (
@@ -906,12 +935,17 @@ export default function SettingsPage() {
                   ))}
                   {modelPrefLoaded && selectedModelMissing ? (
                     <option value={modelPref} disabled>
-                      {modelPref.replace(/^(anthropic|cursor):/, "")} (saved, unavailable)
+                      {modelPref.replace(/^chatgpt:/, "ChatGPT ").replace(/^(anthropic|cursor):/, "")} (saved, unavailable)
                     </option>
                   ) : null}
                 </select>
               </SelectValue>
             </SettingRow>
+            {showChatGPT ? (
+              <p id="chatgpt-model-status" className={styles.catalogStatus} role="status">
+                {chatGPTStatusCopy}
+              </p>
+            ) : null}
             {modelPrefLoadFailed ? (
               <div className={styles.inlineControl} data-testid="model-load-error">
                 <p className={styles.catalogStatus} role="alert">

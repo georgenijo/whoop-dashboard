@@ -12,6 +12,9 @@ import {
 import { resolveCursorKey } from "@/lib/coach/cursor-key";
 import { resolveApiKeyForUser } from "@/lib/coach/api-key";
 import { AnthropicModelCatalogError, listAnthropicModelsForKey } from "@/lib/coach/anthropic-models";
+import { ChatGptAuthError } from "@/lib/coach/chatgpt-auth";
+import { ChatGptRequestError, listChatGptModels } from "@/lib/coach/chatgpt-client";
+import { classifyChatError } from "@/lib/coach/error-mapping";
 import type { CursorModelParameterSelection } from "@/lib/coach/cursor-model-params";
 import {
   anthropicProviderEnabled,
@@ -194,6 +197,19 @@ export async function POST(req: Request) {
         writes.push(() =>
           upsertUserSettings({ user_id: user.id, model_pref: anthropicPref }),
         );
+      } else if (selection.provider === "chatgpt") {
+        try {
+          const models = await listChatGptModels(user.id);
+          if (!models.some((model) => model.id === selection.model)) {
+            return Response.json({ error: "ChatGPT model is not available for this account" }, { status: 400 });
+          }
+        } catch (error) {
+          if (!(error instanceof ChatGptAuthError || error instanceof ChatGptRequestError)) throw error;
+          const classified = classifyChatError(error);
+          return Response.json({ error: classified.message }, { status: classified.status });
+        }
+        const chatGptPref = body.model_pref;
+        writes.push(() => upsertUserSettings({ user_id: user.id, model_pref: chatGptPref }));
       } else {
         const cursorModel = cursorModelFromPref(body.model_pref);
         if (!cursorModel) {

@@ -19,6 +19,11 @@ const db = vi.hoisted(() => ({
 const resolveCursorKeyMock = vi.fn();
 const listCursorModelsForKeyMock = vi.fn();
 const listAnthropicModelsForKeyMock = vi.fn();
+const listChatGptModelsMock = vi.fn();
+vi.mock("@/lib/coach/chatgpt-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/coach/chatgpt-client")>(),
+  listChatGptModels: (...args: unknown[]) => listChatGptModelsMock(...args),
+}));
 vi.mock("@/lib/coach/anthropic-models", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/coach/anthropic-models")>(),
   listAnthropicModelsForKey: (...args: unknown[]) => listAnthropicModelsForKeyMock(...args),
@@ -60,10 +65,25 @@ beforeEach(() => {
   resolveCursorKeyMock.mockReset();
   listCursorModelsForKeyMock.mockReset();
   listAnthropicModelsForKeyMock.mockReset();
+  listChatGptModelsMock.mockReset();
   db.getSetting.mockReturnValue(null);
 });
 
 describe("/api/settings model preferences", () => {
+  it("persists an account-discovered ChatGPT model and retains it when the catalog changes", async () => {
+    const modelPref = "chatgpt:gpt-example";
+    listChatGptModelsMock.mockResolvedValueOnce([{ id: "gpt-example" }]).mockResolvedValueOnce([]);
+    const response = await POST(post({ model_pref: modelPref }));
+    expect(response.status).toBe(200);
+    expect(listChatGptModelsMock).toHaveBeenCalledWith(7);
+    expect(db.upsertUserSettings).toHaveBeenCalledExactlyOnceWith({ user_id: 7, model_pref: modelPref });
+    expect((await POST(post({ model_pref: "chatgpt:missing" }))).status).toBe(400);
+    db.getUserSettings.mockReturnValue({ model_pref: modelPref });
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json()).toMatchObject({ model_pref: modelPref });
+    expect(db.upsertUserSettings).toHaveBeenCalledTimes(1);
+    expect(resolveCursorKeyMock).not.toHaveBeenCalled();
+  });
+
   it("returns a dynamic Anthropic preference and provider availability", async () => {
     db.getUserSettings.mockReturnValue({ anthropic_key: "personal", model_pref: "anthropic:claude-opus-4-6" });
     expect(await (await GET(new Request("http://localhost/api/settings"))).json())

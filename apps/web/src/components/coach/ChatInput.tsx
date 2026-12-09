@@ -25,6 +25,8 @@ type Props = {
   modelPicker: ReactNode;
   preparingImages: boolean;
   pendingImages: PendingChatImage[];
+  savedDraftCount?: number;
+  onRestoreSavedDraft?: () => void;
   attachmentError?: string | null;
   progressLabel?: string | null;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -46,6 +48,8 @@ export default function ChatInput({
   modelPicker,
   preparingImages,
   pendingImages,
+  savedDraftCount = 0,
+  onRestoreSavedDraft,
   attachmentError,
   progressLabel,
   inputRef,
@@ -157,6 +161,16 @@ export default function ChatInput({
         <p className="coach-attachment-error" role="alert">
           {attachmentError}
         </p>
+      ) : null}
+      {savedDraftCount > 0 ? (
+        <button
+          type="button"
+          className="coach-message-retry"
+          onClick={onRestoreSavedDraft}
+          disabled={busy || Boolean(input) || pendingImages.length > 0}
+        >
+          Restore unsent draft{savedDraftCount > 1 ? ` (${savedDraftCount})` : ""}
+        </button>
       ) : null}
       <div className="coach-input-shell">
         <input

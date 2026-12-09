@@ -90,11 +90,13 @@ struct ChatService {
 
     /// `expectedModel`: the model the person saw when they sent. The server
     /// refuses the turn (409 `model_changed`) if its saved model differs.
+    /// Capture authorization at the call site before handing the draft to the stream task.
     func send(
         threadId: Int?,
         content: String,
         images: [PendingChatImage] = [],
-        expectedModel: CoachExpectedModel? = nil
+        expectedModel: CoachExpectedModel? = nil,
+        authorization: String? = APIClient.sessionAuthorization()
     ) -> AsyncThrowingStream<ChatStreamEvent, Error> {
         struct Body: Encodable {
             let messages: [Message]
@@ -138,7 +140,8 @@ struct ChatService {
                         (headers, lines) = try await api.openSSE(
                             "/api/chat",
                             query: [URLQueryItem(name: "stream", value: "true")],
-                            body: body
+                            body: body,
+                            authorization: authorization
                         )
                     } else {
                         var fields = [
@@ -148,9 +151,8 @@ struct ChatService {
                         if let threadId {
                             fields["thread_id"] = String(threadId)
                         }
-                        if let expectedModel,
-                           let json = try? String(decoding: JSONEncoder().encode(expectedModel), as: UTF8.self) {
-                            fields["expected_model"] = json
+                        if let expectedModel {
+                            fields["expected_model"] = try String(decoding: JSONEncoder().encode(expectedModel), as: UTF8.self)
                         }
                         let files = images.enumerated().map { index, image in
                             MultipartFile(
@@ -163,7 +165,8 @@ struct ChatService {
                             "/api/chat",
                             query: [URLQueryItem(name: "stream", value: "true")],
                             fields: fields,
-                            files: files
+                            files: files,
+                            authorization: authorization
                         )
                     }
                     if let raw = headers.value(forHTTPHeaderField: "x-thread-id"),

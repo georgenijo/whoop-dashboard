@@ -665,6 +665,8 @@ private final class ModelServer: URLProtocol {
                 }
                 Self._chatSentWithModels.append(Self._state.modelPref)
                 return (200, "", gate)
+            case "GET /api/me/chatgpt-models":
+                return (404, "{}", gate)
             case "GET /api/me/cursor-models":
                 let failure = Self._state.cursorFailure.map { #","recent_failure":{"reason":"\#($0)","at":"2026-12-09T12:00:00Z"}"# } ?? ""
                 return (200, #"{"status":"ready","models":[{"id":"composer-2.5","display_name":"Composer 2.5","description":null}]\#(failure)}"#, gate)

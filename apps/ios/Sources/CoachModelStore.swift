@@ -30,6 +30,7 @@ final class CoachModelStore {
     private(set) var catalogs: CoachProviderCatalogs
     /// When the catalogs and provider health were last fetched.
     private(set) var catalogsCheckedAt: Date?
+    private(set) var chatGPTCheckedAt: Date?
     var errorMessage: String?
 
     private var blockingLoads = 0
@@ -56,7 +57,9 @@ final class CoachModelStore {
     /// reply ends, so a fetch that started before then doesn't count.
     private var healthNeededFrom = 0
     /// Bumped by `reset` (sign-out): nothing started before lands after.
-    private var account = 0
+    private(set) var account = 0
+    private var preferenceNeededFrom: Int?
+    private var chatGPTNeededFrom = 0
 
     convenience init() {
         self.init(cache: nil)
@@ -91,7 +94,40 @@ final class CoachModelStore {
 
     /// Whether a choice can be made now. A save in progress doesn't block
     /// another: it waits its turn.
-    var canChoose: Bool { hasLoadedSettings && !isLoading }
+    var canChoose: Bool { hasLoadedSettings && !isLoading && !needsRefresh }
+
+    var needsRefresh: Bool { preferenceNeededFrom != nil }
+
+    /// The named model shown by the picker, including an optimistic save.
+    var visibleOption: CoachModelOption? {
+        guard hasLoadedSettings, !needsRefresh else { return nil }
+        let shown = selection
+        return shown.selectedOption.id == shown.modelPref ? shown.selectedOption : nil
+    }
+
+    var confirmedOption: CoachModelOption? {
+        isSaving ? nil : visibleOption
+    }
+
+    func canSelectModel(_ option: CoachModelOption) -> Bool {
+        guard canChoose else { return false }
+        guard option.provider == .chatGPT else { return true }
+        return catalogs.chatGPTCatalog?.status == .ready
+            && catalogs.chatGPTCatalog?.models.contains {
+                CoachModelProvider.chatGPT.preferencePrefix + $0.id == option.id
+            } == true
+    }
+
+    func requireRefresh() {
+        preferenceNeededFrom = fetchSeq + 1
+    }
+
+    func markChatGPTReconnect(account startAccount: Int) {
+        guard startAccount == account else { return }
+        chatGPTNeededFrom = fetchSeq + 1
+        chatGPTCheckedAt = nil
+        catalogs.chatGPTCatalog = ChatGPTModelCatalogPayload(status: .reauthorizationRequired, models: [])
+    }
 
     // MARK: Loading
 
@@ -107,10 +143,11 @@ final class CoachModelStore {
         defer { if blocking, startAccount == account { blockingLoads -= 1 } }
         if force { firstLoadFailed = false }
         if force { errorMessage = nil }
-        let needed = force ? fetchSeq + 1 : healthNeededFrom
+        let needed = force ? fetchSeq + 1 : max(healthNeededFrom, preferenceNeededFrom ?? 0, chatGPTNeededFrom)
         while startAccount == account {
             if !force, confirmed != nil, appliedFetchSeq >= needed, let checked = catalogsCheckedAt,
-               Date().timeIntervalSince(checked) < maxAge {
+               Date().timeIntervalSince(checked) < maxAge,
+               let chatGPTCheckedAt, Date().timeIntervalSince(chatGPTCheckedAt) < maxAge {
                 return
             }
             if let running = inFlight, running.seq >= needed {
@@ -154,17 +191,26 @@ final class CoachModelStore {
     }
 
     private func land(seq: Int, epoch: Int, account startAccount: Int,
-                      loaded: (preference: CoachModelPreference, catalogs: CoachProviderCatalogs)) {
+                      loaded: CoachModelSelectionService.Loaded) {
         if inFlight?.seq == seq { inFlight = nil }
         // Signed out since, or a newer fetch already answered.
         guard startAccount == account, seq > appliedFetchSeq else { return }
         appliedFetchSeq = seq
-        if catalogs != loaded.catalogs { catalogs = loaded.catalogs }
-        catalogsCheckedAt = Date()
+        var updated = loaded.catalogs
+        let now = Date()
+        if seq >= chatGPTNeededFrom, loaded.chatGPTChecked {
+            chatGPTCheckedAt = now
+        } else {
+            updated.chatGPTCatalog = catalogs.chatGPTCatalog
+            if seq >= chatGPTNeededFrom { chatGPTCheckedAt = nil }
+        }
+        if catalogs != updated { catalogs = updated }
+        catalogsCheckedAt = now
         // A save that started or settled while this ran is newer than the
         // preference it read.
-        if epoch == preferenceEpoch, pending.isEmpty, confirmed != loaded.preference {
-            confirmed = loaded.preference
+        if epoch == preferenceEpoch, pending.isEmpty {
+            if confirmed != loaded.preference { confirmed = loaded.preference }
+            if let needed = preferenceNeededFrom, seq >= needed { preferenceNeededFrom = nil }
         }
         firstLoadFailed = false
         errorMessage = nil
@@ -198,6 +244,9 @@ final class CoachModelStore {
         confirmedSeq = 0
         catalogs = CoachProviderCatalogs()
         catalogsCheckedAt = nil
+        chatGPTCheckedAt = nil
+        preferenceNeededFrom = nil
+        chatGPTNeededFrom = 0
         appliedFetchSeq = 0
         healthNeededFrom = 0
         firstLoadFailed = false
@@ -258,7 +307,7 @@ final class CoachModelStore {
     }
 
     func selectModel(_ option: CoachModelOption, api: APIClient) async {
-        guard option.id != selection.modelPref else { return }
+        guard canSelectModel(option), option.id != selection.modelPref else { return }
         await save(.model(option.id), api: api)
     }
 
@@ -363,8 +412,8 @@ enum ChatSendGate {
 
 /// Sending one chat message so its reply runs on the model shown: wait for
 /// model saves, send with that model named, and if the server's saved model
-/// differed when it arrived (a change landed in between), resend once on the
-/// model shown then. A second refusal goes back to the person; never a loop.
+/// differed when it arrived (a change landed in between), allow one resend.
+/// Queued and ChatGPT sends keep the original model until confirmed again.
 enum ChatSendFlow {
     enum Attempt: Equatable {
         /// The request went out and its outcome (reply or error) is handled.
@@ -390,10 +439,13 @@ enum ChatSendFlow {
     @MainActor
     static func run(
         store: CoachModelStore,
+        submittedModelPref: String? = nil,
+        fromQueue: Bool = false,
         timeout: TimeInterval = ChatSendGate.timeout,
         waiting: (Bool) -> Void = { _ in },
         attempt: (CoachExpectedModel?) async -> Attempt
     ) async -> Result {
+        let account = store.account
         for _ in 0..<2 {
             let saving = store.isSaving
             if saving { waiting(true) }
@@ -404,7 +456,15 @@ enum ChatSendFlow {
             case .failed, .timedOut: return .modelNotSaved
             case .ready(let expected):
                 // Stopped or gone before this try went out.
-                if Task.isCancelled { return .cancelled }
+                if Task.isCancelled || account != store.account { return .cancelled }
+                if let submittedModelPref {
+                    let chatGPTPrefix = CoachModelProvider.chatGPT.preferencePrefix
+                    let requiresSameModel = fromQueue || submittedModelPref.hasPrefix(chatGPTPrefix)
+                        || expected?.modelPref.hasPrefix(chatGPTPrefix) == true
+                    if requiresSameModel && (store.needsRefresh || expected?.modelPref != submittedModelPref) {
+                        return .modelChanged
+                    }
+                }
                 switch await attempt(expected) {
                 case .sent: return .sent
                 case .stopped: return .cancelled
@@ -426,7 +486,9 @@ enum CoachModelWording {
 
     /// "High reasoning, Cursor" under the model's name.
     static func detail(_ selection: CoachModelSelection) -> String {
-        let provider = selection.selectedOption.provider.rawValue
+        let selectedProvider = selection.selectedOption.provider
+        if selectedProvider == .chatGPT { return selection.health(.chatGPT).detail(.chatGPT) }
+        let provider = selectedProvider.rawValue
         guard let reasoning = phrase(selection) else { return provider }
         return "\(reasoning), \(provider)"
     }

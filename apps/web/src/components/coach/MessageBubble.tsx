@@ -209,7 +209,12 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
                 <p className="coach-message-error-detail">
                   {msg.error.detail ?? COACH_ERROR_COPY[msg.error.errorClass].hint}
                 </p>
-                {onRetry ? (
+                {msg.error.errorClass === "chatgpt_usage_limit" ? (
+                  <a className="coach-message-retry" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">
+                    Manage ChatGPT usage
+                  </a>
+                ) : null}
+                {onRetry && msg.error.retryable !== false ? (
                   <button
                     type="button"
                     className="coach-message-retry"
