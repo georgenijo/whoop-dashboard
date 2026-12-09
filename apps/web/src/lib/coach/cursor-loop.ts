@@ -1419,7 +1419,7 @@ export async function runCursorTurn(
     }
 
     const reply = visibleText.value().trim();
-    if (toolCalls === 0 && isCursorPlanLimitReply(reply)) {
+    if (isCursorPlanLimitReply(reply)) {
       throw new CursorAgentError("quota", `Cursor plan limit: ${reply.slice(0, 120)}`, keyOrigin);
     }
     messages.push({

@@ -44,8 +44,9 @@ export function describeCursorExit(exit: CursorExitInfo): string {
 
 // When the Cursor account is out of usage, cursor-agent ends the turn
 // normally with this as the whole reply (seen live: "Upgrade your plan to
-// continue", ~0.6 s, no thinking or tools). Saving it as the Coach's answer
-// hides the real problem, so it is raised as a quota error instead.
+// continue", either ~0.6 s into a turn or as the answer after several tool
+// calls). Saving it as the Coach's answer hides the real problem, so it is
+// raised as a quota error instead.
 const PLAN_LIMIT_REPLY =
   /^(?:upgrade your plan to continue|you(?:'ve| have) (?:hit|reached) your (?:usage|plan) limit)\b[^\n]{0,160}$/i;
 

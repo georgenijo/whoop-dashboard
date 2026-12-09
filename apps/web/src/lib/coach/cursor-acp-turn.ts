@@ -822,7 +822,9 @@ export async function runCursorAcpTurn(
     throw new Error("Cursor refused the request");
   }
   const reply = result.reply;
-  if (completedToolCalls === 0 && isCursorPlanLimitReply(reply)) {
+  // Also after tool calls: the plan can run out mid-turn (bench thread 213
+  // read seven times, then replied with only the notice).
+  if (isCursorPlanLimitReply(reply)) {
     cursorDetail.terminal_subtype = "plan_limit";
     cursorDetail.terminal_seen = true;
     throw new CursorAgentError("quota", `Cursor plan limit: ${reply.trim().slice(0, 120)}`, keyOrigin);
