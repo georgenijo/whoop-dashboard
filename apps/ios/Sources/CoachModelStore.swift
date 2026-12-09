@@ -41,6 +41,9 @@ final class CoachModelStore {
     private var confirmedSeq = 0
     /// The newest change whose save failed (and was rolled back).
     private var lastFailedSeq = 0
+    /// Senders waiting for saves to settle; woken when none is left, when
+    /// their task is cancelled, or when their time runs out.
+    private var settleWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// Bumped when a save starts and when it settles: a fetch that saw
     /// another value began before a change the server may not have shown it.
     private var preferenceEpoch = 0
@@ -188,6 +191,7 @@ final class CoachModelStore {
         inFlight = nil
         blockingLoads = 0
         lastFailedSeq = 0
+        wakeAllWaiters()
         saveQueue = nil
         pending = []
         confirmed = nil
@@ -202,17 +206,55 @@ final class CoachModelStore {
 
     // MARK: Saving
 
+    enum SettleOutcome: Equatable {
+        /// Every change that was waiting, and any made meanwhile, saved.
+        case saved
+        /// One failed and was rolled back, or the account changed.
+        case failed
+        /// The waiting task was cancelled (Stop, or the view went away). The
+        /// saves carry on; only the wait ends.
+        case cancelled
+        /// Still saving after `timeout` seconds.
+        case timedOut
+    }
+
     /// Waits until no model change is saving, so a message sent now uses the
-    /// model on screen (the server reads the saved one). True when every
-    /// change waiting at the call, and any made meanwhile, saved; false when
-    /// one failed and was rolled back, or the account changed.
-    func settled() async -> Bool {
-        guard let first = pending.first?.seq else { return true }
+    /// model on screen (the server reads the saved one). Ends at once when
+    /// the calling task is cancelled, without touching the saves.
+    func settled(timeout: TimeInterval = 30) async -> SettleOutcome {
+        guard let first = pending.first?.seq else { return .saved }
         let startAccount = account
-        while isSaving, startAccount == account, let tail = saveQueue {
-            await tail.value
+        let id = UUID()
+        let timer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            if !Task.isCancelled { self?.wake(id) }
         }
-        return startAccount == account && lastFailedSeq < first
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled || !isSaving {
+                    continuation.resume()
+                } else {
+                    settleWaiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.wake(id) }
+        }
+        timer.cancel()
+        if Task.isCancelled { return .cancelled }
+        guard startAccount == account else { return .failed }
+        if isSaving { return .timedOut }
+        return lastFailedSeq < first ? .saved : .failed
+    }
+
+    private func wake(_ id: UUID) {
+        settleWaiters.removeValue(forKey: id)?.resume()
+    }
+
+    private func wakeAllWaiters() {
+        let waiters = settleWaiters.values
+        settleWaiters = [:]
+        waiters.forEach { $0.resume() }
     }
 
     func selectModel(_ option: CoachModelOption, api: APIClient) async {
@@ -264,6 +306,7 @@ final class CoachModelStore {
         guard startAccount == account else { return }
         pending.removeAll { $0.seq == seq }
         preferenceEpoch += 1
+        defer { if pending.isEmpty { wakeAllWaiters() } }
         switch outcome {
         case .success(let saved):
             // Saves settle in order, so this is the newest; the check keeps
@@ -287,13 +330,79 @@ final class CoachModelStore {
 enum ChatSendGate {
     static let modelNotSaved =
         "Your model change didn’t save, so this wasn’t sent. Your message is kept: choose the model again, or send it as it is."
+    static let modelChangedWhileSending =
+        "Your model changed while sending; check it and send again."
+    /// How long a message waits for a model change to save.
+    static let timeout: TimeInterval = 30
 
-    /// Waits for any model change still saving. True when the send may go:
-    /// every change saved and none is waiting.
+    enum Outcome: Equatable {
+        /// Send now, telling the server this model (nil before settings
+        /// ever loaded: the server checks nothing).
+        case ready(CoachExpectedModel?)
+        case failed
+        case cancelled
+        case timedOut
+    }
+
+    /// Waits for any model change still saving, then names the model the
+    /// screen shows, which is now the one the server saved.
     @MainActor
-    static func modelReady(_ store: CoachModelStore) async -> Bool {
-        guard store.isSaving else { return true }
-        return await store.settled() && !store.isSaving
+    static func wait(_ store: CoachModelStore, timeout: TimeInterval = timeout) async -> Outcome {
+        if store.isSaving {
+            switch await store.settled(timeout: timeout) {
+            case .saved: break
+            case .failed: return .failed
+            case .cancelled: return .cancelled
+            case .timedOut: return .timedOut
+            }
+        }
+        guard !store.isSaving else { return .failed }
+        return .ready(store.confirmed.map(CoachExpectedModel.init))
+    }
+}
+
+/// Sending one chat message so its reply runs on the model shown: wait for
+/// model saves, send with that model named, and if the server's saved model
+/// differed when it arrived (a change landed in between), resend once on the
+/// model shown then. A second refusal goes back to the person; never a loop.
+enum ChatSendFlow {
+    enum Attempt: Equatable {
+        /// The request went out and its outcome (reply or error) is handled.
+        case sent
+        /// The server ran nothing: 409 `model_changed`.
+        case modelChanged
+    }
+
+    enum Result: Equatable {
+        case sent
+        /// Stopped, or the view went away, while waiting for a save.
+        case cancelled
+        /// A model change failed to save, or took longer than the limit.
+        case modelNotSaved
+        /// The model changed under both tries.
+        case modelChanged
+    }
+
+    @MainActor
+    static func run(
+        store: CoachModelStore,
+        timeout: TimeInterval = ChatSendGate.timeout,
+        waiting: (Bool) -> Void = { _ in },
+        attempt: (CoachExpectedModel?) async -> Attempt
+    ) async -> Result {
+        for _ in 0..<2 {
+            let saving = store.isSaving
+            if saving { waiting(true) }
+            let gate = await ChatSendGate.wait(store, timeout: timeout)
+            if saving { waiting(false) }
+            switch gate {
+            case .cancelled: return .cancelled
+            case .failed, .timedOut: return .modelNotSaved
+            case .ready(let expected):
+                if await attempt(expected) == .sent { return .sent }
+            }
+        }
+        return .modelChanged
     }
 }
 

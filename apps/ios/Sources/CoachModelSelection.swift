@@ -396,6 +396,30 @@ struct CoachModelPreference: Equatable {
     }
 }
 
+/// `expected_model` on a chat send: the confirmed preference, as GET
+/// /api/settings reported it, for the server to compare with what it saved.
+struct CoachExpectedModel: Encodable, Equatable {
+    let modelPref: String
+    let coachEffort: CoachEffort
+    /// The chosen Cursor model's saved parameters (`[]` if none); nil for a
+    /// Claude model.
+    let cursorParams: [CursorModelParameterSelection]?
+
+    enum CodingKeys: String, CodingKey {
+        case modelPref = "model_pref"
+        case coachEffort = "coach_effort"
+        case cursorParams = "cursor_params"
+    }
+
+    init(_ preference: CoachModelPreference) {
+        modelPref = preference.modelPref
+        coachEffort = preference.effort
+        cursorParams = preference.modelPref.hasPrefix("cursor:")
+            ? preference.cursorModelParams[String(preference.modelPref.dropFirst("cursor:".count))] ?? []
+            : nil
+    }
+}
+
 /// The part the providers report: their model catalogs and health. Only a
 /// catalog fetch changes it; saving a preference never does.
 struct CoachProviderCatalogs: Equatable {

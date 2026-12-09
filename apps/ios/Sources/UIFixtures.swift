@@ -152,6 +152,12 @@ enum UIFixtures {
 
     static var savedModel: String { savedChoice.value.0 }
 
+    static var slowSettingsSave: TimeInterval? {
+        let raw = ProcessInfo.processInfo.environment["COACH_UI_SLOW_SETTINGS_SAVE"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_SLOW_SETTINGS_SAVE")
+        return raw.flatMap(TimeInterval.init)
+    }
+
     /// POST /api/settings: remember a new model or reasoning for this run, so
     /// a choice made in one screen is what the server answers everywhere.
     static func save(settings body: Data?) {
@@ -319,7 +325,8 @@ final class FixtureProtocol: URLProtocol {
         if request.httpMethod == "POST" {
             // What a check can read back from the simulator's log: each write,
             // and the saved model a chat request would run on.
-            NSLog("CoachFixture POST %@ saved_model=%@", path, UIFixtures.savedModel)
+            let sent = Self.bodyData(of: request).map { String(decoding: $0.prefix(160), as: UTF8.self) } ?? ""
+            NSLog("CoachFixture POST %@ saved_model=%@ body=%@", path, UIFixtures.savedModel, sent)
         }
         let body = UIFixtures.body(for: path, query: query)
         let url = request.url ?? URL(string: "https://fixture.invalid")!
@@ -332,7 +339,11 @@ final class FixtureProtocol: URLProtocol {
             self.client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
             self.client?.urlProtocolDidFinishLoading(self)
         }
-        if DeviceCheckFixtures.isOn {
+        if request.httpMethod == "POST", path == "/api/settings", let delay = UIFixtures.slowSettingsSave {
+            // `-COACH_UI_SLOW_SETTINGS_SAVE <seconds>`: a model change that
+            // takes a while to save, to see a message wait for it.
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
+        } else if DeviceCheckFixtures.isOn {
             DispatchQueue.global().asyncAfter(deadline: .now() + DeviceCheckFixtures.latency, execute: answer)
         } else {
             answer()

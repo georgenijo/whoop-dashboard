@@ -111,13 +111,30 @@ final class CoachModelStoreTests: XCTestCase {
 
     // MARK: Sending waits for the shown model
 
-    /// What ChatView's send does: wait on the gate, then post /api/chat.
-    private func sendLikeTheChat(_ store: CoachModelStore) async -> Bool {
-        guard await ChatSendGate.modelReady(store) else { return false }
-        do {
-            for try await _ in ChatService(api: api).send(threadId: nil, content: "How was my week?", images: []) {}
-        } catch {}
-        return true
+    /// What ChatView's send does: `ChatSendFlow` with a real `ChatService`
+    /// request per try. `beforeFirstRequest` runs after the gate passed and
+    /// before the first request goes out.
+    private func sendLikeTheChat(
+        _ store: CoachModelStore,
+        images: [PendingChatImage] = [],
+        timeout: TimeInterval = ChatSendGate.timeout,
+        beforeFirstRequest: (() async throws -> Void)? = nil
+    ) async -> ChatSendFlow.Result {
+        var tries = 0
+        return await ChatSendFlow.run(store: store, timeout: timeout) { expected in
+            tries += 1
+            if tries == 1, let beforeFirstRequest { try? await beforeFirstRequest() }
+            do {
+                let stream = ChatService(api: api).send(threadId: nil, content: "How was my week?",
+                                                        images: images, expectedModel: expected)
+                for try await _ in stream {}
+            } catch {
+                if ChatTurnOutcome.classify(stopped: nil, thrown: error, sawDone: false, sawError: false) == .modelChanged {
+                    return .modelChanged
+                }
+            }
+            return .sent
+        }
     }
 
     func testASendRightAfterAModelChangeGoesOnTheNewModel() async throws {
@@ -136,10 +153,10 @@ final class CoachModelStoreTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(ModelServer.count("POST /api/chat"), 0, "the message waits for the saves")
         ModelServer.releaseAll()
-        let didSend = await sent
+        let result = await sent
         _ = await (reasoning, switchModel)
 
-        XCTAssertTrue(didSend)
+        XCTAssertEqual(result, .sent)
         XCTAssertEqual(ModelServer.requestLog.filter { $0.hasPrefix("POST") },
                        ["POST /api/settings", "POST /api/settings", "POST /api/chat"])
         XCTAssertEqual(ModelServer.chatSentWithModels, [cursor], "the reply ran on the model shown")
@@ -155,22 +172,113 @@ final class CoachModelStoreTests: XCTestCase {
         async let sent = sendLikeTheChat(store)
         try await Task.sleep(for: .milliseconds(30))
         ModelServer.releaseAll()
-        let didSend = await sent
+        let result = await sent
         _ = await switchModel
 
-        XCTAssertFalse(didSend, "not sent on the old model")
+        XCTAssertEqual(result, .modelNotSaved, "not sent on the old model")
         XCTAssertEqual(ModelServer.count("POST /api/chat"), 0)
         XCTAssertEqual(store.selection.modelPref, claude, "the mark is back on the saved model")
         XCTAssertNotNil(store.errorMessage)
         XCTAssertTrue(ChatSendGate.modelNotSaved.contains("wasn’t sent"))
     }
 
-    func testASendWithNothingSavingGoesAtOnce() async throws {
+    func testASendWithNothingSavingGoesAtOnceNamingTheModel() async throws {
         let store = await loadedStore()
-        let didSend = await sendLikeTheChat(store)
-        XCTAssertTrue(didSend)
+        let result = await sendLikeTheChat(store)
+        XCTAssertEqual(result, .sent)
         XCTAssertEqual(ModelServer.count("POST /api/settings"), 0)
         XCTAssertEqual(ModelServer.chatSentWithModels, [claude])
+        XCTAssertEqual(ModelServer.chatExpectedModels, [claude])
+    }
+
+    /// The re-check's interleaving: the gate passes on Claude, then a switch
+    /// to Cursor reaches the server before the chat request does.
+    func testAChangeAfterTheGateIsRefusedAndResentOnceOnTheShownModel() async throws {
+        let store = await loadedStore()
+        let cursorOption = try option(cursor, in: store)
+        ModelServer.hold("POST /api/settings")
+        var switching: Task<Void, Never>?
+        let result = await sendLikeTheChat(store) { [self] in
+            switching = Task { await store.selectModel(cursorOption, api: self.api) }
+            try await waitForRequests("POST /api/settings", count: 1)
+            XCTAssertTrue(store.isSaving)
+            // The save's answer arrives once the refused request is back.
+            Task {
+                while ModelServer.count("POST /api/chat") < 1 { try? await Task.sleep(for: .milliseconds(5)) }
+                ModelServer.releaseAll()
+            }
+        }
+        await switching?.value
+
+        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(ModelServer.chatExpectedModels, [claude, cursor])
+        XCTAssertEqual(ModelServer.chatSentWithModels, [cursor], "no turn ran on the wrong model")
+        XCTAssertEqual(store.selection.modelPref, cursor)
+    }
+
+    func testAModelChangedElsewhereIsHandedBackNotResentInALoop() async throws {
+        let store = await loadedStore()
+        // Another device saved Cursor; this phone still shows Claude.
+        ModelServer.state.modelPref = cursor
+        let result = await sendLikeTheChat(store)
+        XCTAssertEqual(result, .modelChanged)
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 2, "one automatic resend, then it stops")
+        XCTAssertEqual(ModelServer.chatSentWithModels, [])
+    }
+
+    func testAServerWithoutTheCheckGetsOneRequest() async throws {
+        let store = await loadedStore()
+        ModelServer.ignoresExpectedModel = true
+        let result = await sendLikeTheChat(store)
+        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 1)
+    }
+
+    func testAPhotoMessageNamesTheModelToo() async throws {
+        let store = await loadedStore()
+        ModelServer.state.modelPref = cursor
+        let photo = PendingChatImage(id: UUID(), jpegData: Data([0xFF, 0xD8, 0xFF, 0xD9]), width: 1, height: 1)
+        let result = await sendLikeTheChat(store, images: [photo])
+        XCTAssertEqual(result, .modelChanged, "the multipart request carried the model and was refused")
+        XCTAssertEqual(ModelServer.chatExpectedModels, [claude, claude])
+    }
+
+    // MARK: The wait can be stopped
+
+    func testStoppingTheWaitEndsItAtOnceAndTheSaveCarriesOn() async throws {
+        let store = await loadedStore()
+        let cursorOption = try option(cursor, in: store)
+        ModelServer.hold("POST /api/settings")
+        async let switchModel: Void = store.selectModel(cursorOption, api: api)
+        try await waitForRequests("POST /api/settings", count: 1)
+        let sending = Task { await sendLikeTheChat(store) }
+        try await Task.sleep(for: .milliseconds(30))
+        // Stop (or leaving the conversation) cancels the sending task.
+        sending.cancel()
+        let result = await sending.value
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertTrue(store.isSaving, "ended while the save is still held")
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 0)
+
+        ModelServer.releaseAll()
+        _ = await switchModel
+        XCTAssertEqual(ModelServer.state.modelPref, cursor, "the save itself wasn't cancelled")
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 0, "and the message never went out")
+    }
+
+    func testAWaitThatRunsTooLongIsHandledLikeAFailedSave() async throws {
+        let store = await loadedStore()
+        let cursorOption = try option(cursor, in: store)
+        ModelServer.hold("POST /api/settings")
+        async let switchModel: Void = store.selectModel(cursorOption, api: api)
+        try await waitForRequests("POST /api/settings", count: 1)
+        let started = Date()
+        let result = await sendLikeTheChat(store, timeout: 0.2)
+        XCTAssertEqual(result, .modelNotSaved)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5, "ended by its own limit, not the save's")
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 0)
+        ModelServer.releaseAll()
+        _ = await switchModel
     }
 
     // MARK: Preference and health are separate
@@ -324,6 +432,9 @@ private final class ModelServer: URLProtocol {
     nonisolated(unsafe) private static var _lastPostKeys: [String] = []
     nonisolated(unsafe) private static var _requestLog: [String] = []
     nonisolated(unsafe) private static var _chatSentWithModels: [String] = []
+    nonisolated(unsafe) private static var _chatExpectedModels: [String] = []
+    /// An older server: takes `expected_model` and ignores it.
+    nonisolated(unsafe) static var ignoresExpectedModel = false
 
     static var state: State {
         get { lock.withLock { _state } }
@@ -335,6 +446,8 @@ private final class ModelServer: URLProtocol {
     static var requestLog: [String] { lock.withLock { _requestLog } }
     /// The saved model when each /api/chat arrived: what the reply runs on.
     static var chatSentWithModels: [String] { lock.withLock { _chatSentWithModels } }
+    /// `expected_model.model_pref` of each /api/chat, refused or not.
+    static var chatExpectedModels: [String] { lock.withLock { _chatExpectedModels } }
     static func count(_ key: String) -> Int { lock.withLock { counts[key, default: 0] } }
     static func hold(_ key: String) { lock.withLock { _ = holds.insert(key) } }
     static func failNextPost() { lock.withLock { failPosts += 1 } }
@@ -350,6 +463,8 @@ private final class ModelServer: URLProtocol {
             _lastPostKeys = []
             _requestLog = []
             _chatSentWithModels = []
+            _chatExpectedModels = []
+            ignoresExpectedModel = false
         }
     }
 
@@ -366,7 +481,8 @@ private final class ModelServer: URLProtocol {
 
     override func startLoading() {
         let key = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
-        let sent = Self.bodyData(of: request).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let rawBody = Self.bodyData(of: request)
+        let sent = rawBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let (status, body, gate) = Self.lock.withLock { () -> (Int, String, DispatchSemaphore?) in
             Self.counts[key, default: 0] += 1
             Self._requestLog.append(key)
@@ -391,6 +507,16 @@ private final class ModelServer: URLProtocol {
             case "GET /api/settings":
                 return (200, Self.settingsBody(Self._state), gate)
             case "POST /api/chat":
+                // As the server does: refuse a turn naming a model it hasn't saved.
+                if let expected = Self.expectedModel(in: self.request, body: rawBody) {
+                    Self._chatExpectedModels.append(expected["model_pref"] as? String ?? "")
+                    let matches = expected["model_pref"] as? String == Self._state.modelPref
+                        && (expected["cursor_params"] != nil
+                            || expected["coach_effort"] as? String == Self._state.effort.rawValue)
+                    if !matches && !Self.ignoresExpectedModel {
+                        return (409, #"{"error":"Your model changed while sending.","code":"model_changed"}"#, gate)
+                    }
+                }
                 Self._chatSentWithModels.append(Self._state.modelPref)
                 return (200, "", gate)
             case "GET /api/me/cursor-models":
@@ -418,6 +544,20 @@ private final class ModelServer: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    /// `expected_model` from a JSON body or a multipart field.
+    private static func expectedModel(in request: URLRequest, body: Data?) -> [String: Any]? {
+        guard let body else { return nil }
+        if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+            return json["expected_model"] as? [String: Any]
+        }
+        let text = String(decoding: body, as: UTF8.self)
+        guard let name = text.range(of: "name=\"expected_model\"\r\n\r\n"),
+              let end = text.range(of: "\r\n", range: name.upperBound..<text.endIndex)
+        else { return nil }
+        let field = Data(text[name.upperBound..<end.lowerBound].utf8)
+        return try? JSONSerialization.jsonObject(with: field) as? [String: Any]
+    }
 
     private static func settingsBody(_ state: State) -> String {
         #"{"model_pref":"\#(state.modelPref)","coach_effort":"\#(state.effort.rawValue)","cursor_model_params":{},"cursor_available":true}"#

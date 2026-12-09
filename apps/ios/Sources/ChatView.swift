@@ -308,6 +308,12 @@ struct ChatView: View {
                   recoveryStatus == nil, !isSending else { return }
             Task { await reconcileDroppedTurn(baselineMessageId: recoveryBaselineMessageId) }
         }
+        .onDisappear {
+            // A message waiting on a model save must not go out later from a
+            // conversation no longer on screen. A reply already running keeps
+            // going (it is recovered when the conversation reopens).
+            if savingModelBeforeSend { sendTask?.cancel() }
+        }
         .onChange(of: drainReady) { _, ready in
             if ready { Task { await sendNextQueued() } }
         }
@@ -824,7 +830,8 @@ struct ChatView: View {
     /// Send, Queue, or Stop while a reply streams and there is nothing to queue.
     @ViewBuilder
     private var composerAction: some View {
-        switch ChatComposerRules.action(canSubmit: canSend, isBusy: isBusy, canStop: stoppableTurn != nil) {
+        switch ChatComposerRules.action(canSubmit: canSend, isBusy: isBusy,
+                                        canStop: stoppableTurn != nil || savingModelBeforeSend) {
         case .stop:
             Button {
                 stopReply()
@@ -868,6 +875,13 @@ struct ChatView: View {
     /// is cancelled, which aborts the turn on the server.
     @MainActor
     private func stopReply() {
+        // Still waiting for a model change to save: nothing has gone out, so
+        // Stop ends only the wait (the save carries on) and the message comes
+        // back to the composer with the queue paused.
+        if savingModelBeforeSend {
+            sendTask?.cancel()
+            return
+        }
         // Decided now, from the thread id known now, with the queue paused;
         // events the stream already delivered cannot change it.
         guard stoppableTurn != nil, stopState.stop(queue: &queue) != nil else { return }
@@ -1059,7 +1073,6 @@ struct ChatView: View {
 
     @MainActor
     private func send(_ draft: ChatDraft, fromQueue: Bool) async {
-        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A previous done event can be complete locally while its history
         // reconciliation failed. Establish fresh server IDs before another
         // turn so dropped-stream recovery cannot mistake that older reply for
@@ -1075,22 +1088,44 @@ struct ChatView: View {
             }
         }
 
-        // The server answers with the saved model, so a model change still
-        // saving lands first and the reply uses the model on screen. Nothing
-        // is awaited between this check and the request below.
-        if CoachModelStore.shared.isSaving {
-            savingModelBeforeSend = true
-            let ready = await ChatSendGate.modelReady(CoachModelStore.shared)
-            savingModelBeforeSend = false
-            guard ready, !Task.isCancelled else {
-                // Not sent on the old model: the person decides.
-                sendError = ChatSendGate.modelNotSaved
-                isSending = false
-                placeFailedDraft(draft, fromQueue: fromQueue)
-                return
-            }
+        // The reply must run on the model shown. A model change still saving
+        // lands first ("Saving model…", which Stop or leaving cancels), and
+        // the request names the model, so the server refuses it if a change
+        // slipped in after all; then it is resent once on the model shown.
+        let result = await ChatSendFlow.run(
+            store: CoachModelStore.shared,
+            waiting: { savingModelBeforeSend = $0 }
+        ) { expected in
+            let attempt = await sendAttempt(draft, fromQueue: fromQueue, expectedModel: expected)
+            // Still sending between the two tries: nothing drains or jumps in.
+            if attempt == .modelChanged { isSending = true }
+            return attempt
         }
+        switch result {
+        case .sent:
+            return
+        case .cancelled:
+            break
+        case .modelNotSaved:
+            sendError = ChatSendGate.modelNotSaved
+        case .modelChanged:
+            sendError = ChatSendGate.modelChangedWhileSending
+        }
+        // Not sent: the message goes back, with its photos, and the queue
+        // pauses, so the person decides.
+        isSending = false
+        placeFailedDraft(draft, fromQueue: fromQueue)
+    }
 
+    /// One request for `draft`, through to its reply or error. Returns
+    /// `.modelChanged` when the server refused it for naming a model it no
+    /// longer has saved; nothing ran then, and the draft is left to the caller.
+    @MainActor
+    private func sendAttempt(_ draft: ChatDraft, fromQueue: Bool,
+                             expectedModel: CoachExpectedModel?) async -> ChatSendFlow.Attempt {
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var attemptResult = ChatSendFlow.Attempt.sent
+        isSending = true
         sendError = nil
         endRecovery()
         let sentDraft = draft
@@ -1152,7 +1187,8 @@ struct ChatView: View {
             let stream = ChatService(api: api).send(
                 threadId: threadId,
                 content: trimmed,
-                images: sentDraft.images
+                images: sentDraft.images,
+                expectedModel: expectedModel
             )
             for try await delivered in stream {
                 // After Stop nothing more applies, including an event the
@@ -1236,6 +1272,16 @@ struct ChatView: View {
             sendError = ChatView.friendlySendError(forStatus: code)
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
+        case .modelChanged:
+            // Nothing ran on the server. Take the message back off the
+            // transcript; the caller resends it or hands it back.
+            rows.removeAll { row in
+                if case .typing = row { return true }
+                if case .optimistic(let id, _, _) = row, id == optimisticId { return true }
+                return false
+            }
+            clearInFlight()
+            attemptResult = .modelChanged
         case .cancelled:
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
             rows.removeAll { if case .typing = $0 { return true }; return false }
@@ -1268,6 +1314,7 @@ struct ChatView: View {
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
         }
+        return attemptResult
     }
 
     /// Seconds after a dropped stream at which the thread is re-read. A normal

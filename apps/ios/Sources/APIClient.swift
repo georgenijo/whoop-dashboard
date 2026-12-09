@@ -5,6 +5,8 @@ enum APIError: Error {
     case network(Error)
     case unauthorized
     case serverError(Int)
+    /// 409, with the body's `code` (for a chat send, "model_changed").
+    case conflict(code: String?)
     case decode(Error)
     case badResponse
 }
@@ -312,6 +314,10 @@ final class APIClient {
                     "body_preview": String(preview.prefix(500)),
                 ]
             )
+            if http.statusCode == 409 {
+                let body = try? JSONSerialization.jsonObject(with: Data(preview.utf8)) as? [String: Any]
+                throw APIError.conflict(code: body?["code"] as? String)
+            }
             throw APIError.serverError(http.statusCode)
         }
     }

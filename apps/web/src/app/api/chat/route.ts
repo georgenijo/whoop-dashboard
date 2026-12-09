@@ -3,6 +3,7 @@ import {
   createChatThread,
   getChatThreadById,
   getChatThreadConversation,
+  getUserSettings,
   setChatThreadTitle,
 } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
@@ -26,6 +27,11 @@ import {
   normalizeImageFiles,
 } from "@/lib/coach/images";
 import type { CoachUserTurn } from "@/lib/coach/image-types";
+import {
+  type ExpectedModel,
+  parseExpectedModel,
+  savedModelMatches,
+} from "@/lib/coach/expected-model";
 import {
   assertVaultKeyConfigured,
   VaultMissingKeyError,
@@ -72,6 +78,8 @@ async function parseChatRequest(req: Request): Promise<{
   turn: CoachUserTurn;
   requestedThreadId: number | null;
   days: number | null;
+  /** The model the client showed; `undefined` when it didn't say. */
+  expectedModel: ExpectedModel | undefined;
 }> {
   if (req.headers.get("content-type")?.toLowerCase().startsWith("multipart/form-data")) {
     const contentLength = Number(req.headers.get("content-length"));
@@ -138,6 +146,10 @@ async function parseChatRequest(req: Request): Promise<{
     if (Number.isNaN(days)) {
       throw new ChatImageError("invalid_request", 400, "days must be an integer.");
     }
+    const expectedModel = parseExpectedModel(form.get("expected_model"));
+    if (expectedModel === null) {
+      throw new ChatImageError("invalid_request", 400, "expected_model is malformed.");
+    }
 
     if (files.length > 0) {
       try {
@@ -164,6 +176,7 @@ async function parseChatRequest(req: Request): Promise<{
       },
       requestedThreadId,
       days,
+      expectedModel,
     };
   }
 
@@ -171,6 +184,7 @@ async function parseChatRequest(req: Request): Promise<{
     messages: ChatMessageInput[];
     days?: number | null;
     thread_id?: number | string | null;
+    expected_model?: unknown;
   };
   try {
     body = await req.json();
@@ -196,6 +210,10 @@ async function parseChatRequest(req: Request): Promise<{
   if (Number.isNaN(requestedThreadId as number)) {
     throw new Response("Error: thread_id must be a positive integer", { status: 400 });
   }
+  const expectedModel = parseExpectedModel(body.expected_model);
+  if (expectedModel === null) {
+    throw new Response("Error: expected_model is malformed", { status: 400 });
+  }
 
   return {
     turn: {
@@ -205,6 +223,7 @@ async function parseChatRequest(req: Request): Promise<{
     },
     requestedThreadId,
     days: body.days ?? null,
+    expectedModel,
   };
 }
 
@@ -308,7 +327,21 @@ export async function POST(req: Request) {
       }
     }
 
-    const { turn, requestedThreadId, days } = await parseChatRequest(req);
+    const { turn, requestedThreadId, days, expectedModel } = await parseChatRequest(req);
+
+    // The client said which model it showed. If the saved model is no longer
+    // that one (a change landed while the message was on its way), run
+    // nothing: no thread, no turn, no provider call. The client resends on
+    // the model it now shows, or hands the message back to the person.
+    if (expectedModel && !savedModelMatches(expectedModel, getUserSettings(user.id))) {
+      return Response.json(
+        {
+          error: "Your model changed while sending; check it and send again.",
+          code: "model_changed",
+        },
+        { status: 409 },
+      );
+    }
 
     const thread =
       requestedThreadId == null

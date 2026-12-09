@@ -129,6 +129,9 @@ enum ChatTurnOutcome: Equatable {
     case reportedError
     case unauthorized
     case serverError(Int)
+    /// The server ran nothing: its saved model wasn't the one sent with the
+    /// message (409 `model_changed`).
+    case modelChanged
     /// The task was cancelled (the view went away); the turn stays in flight.
     case cancelled
     /// The stream ended or broke without a terminal event: recover the reply.
@@ -147,6 +150,7 @@ enum ChatTurnOutcome: Equatable {
         switch thrown {
         case APIError.unauthorized: return .unauthorized
         case APIError.serverError(let code): return .serverError(code)
+        case APIError.conflict(let code): return code == "model_changed" ? .modelChanged : .serverError(409)
         case is CancellationError: return .cancelled
         default:
             if ChatView.isTransportDrop(thrown) { return .dropped }

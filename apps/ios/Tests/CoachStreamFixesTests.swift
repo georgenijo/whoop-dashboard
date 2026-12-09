@@ -409,6 +409,14 @@ final class CoachStreamFixesTests: XCTestCase {
                                                 sawDone: true, sawError: false), .done)
     }
 
+    func testA409ModelChangedIsItsOwnOutcome() {
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: APIError.conflict(code: "model_changed"),
+                                                sawDone: false, sawError: false), .modelChanged)
+        // Any other conflict stays a server error with its banner.
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: APIError.conflict(code: nil),
+                                                sawDone: false, sawError: false), .serverError(409))
+    }
+
     func testAStopBeforeTheThreadIdPutsTheDraftBack() {
         // Nothing queued: the draft returns to the composer, and a direct send works.
         var state = ChatStopState()
