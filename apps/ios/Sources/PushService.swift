@@ -30,6 +30,7 @@ final class PushService {
     /// alert prompt only fires the first time per install — subsequent
     /// calls are a cheap no-op when the user has already decided.
     func requestAuthorizationIfNeeded() {
+        guard BuildVariant.registersForRemoteNotifications() else { return }
         center.getNotificationSettings { [weak self] settings in
             switch settings.authorizationStatus {
             case .notDetermined:

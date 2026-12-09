@@ -426,6 +426,9 @@ struct SettingsContent: View {
                 .buttonStyle(MarginRowButtonStyle())
             }
             SettingsRow(title: "Version", value: summary.version)
+            if let lab = BuildVariant.label(build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String) {
+                SettingsRow(title: "App", value: lab)
+            }
         }
     }
 
