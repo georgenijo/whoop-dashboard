@@ -155,6 +155,12 @@ enum ScaleFixtures {
 
     /// `/api/ios/activity?weeks=N&before=YYYY-MM-DD`, as the server pages it:
     /// weeks start on Monday, newest first, `before` is exclusive.
+    /// A made-up but steady day of walking: 3,500 to 15,500 steps, about 0.75 m a step.
+    static func dailySteps(_ day: String) -> [String: Any] {
+        let steps = 3500 + stable(day + "steps") % 12_000
+        return ["date": day, "steps": steps, "distance_m": Double(steps) * 0.75]
+    }
+
     static func activity(weeks pageSize: Int, before: String?) -> String {
         let todayDate = date(today)
         let newest = before.map { shift(date($0), days: -7) } ?? monday(of: todayDate)
@@ -174,6 +180,11 @@ enum ScaleFixtures {
                 "totals": ["sessions": sessions.count, "duration_sec": sessions.map(\.durationSec).reduce(0, +),
                            "run_distance_m": runMeters],
             ]
+            week["steps"] = (0..<7).compactMap { offset -> [String: Any]? in
+                let day = shift(cursor, days: offset)
+                guard day <= todayDate else { return nil }
+                return dailySteps(key(day))
+            }
             if !sessions.isEmpty {
                 week["recovery_avg"] = 55 + Double(stable(start) % 20)
                 week["sleep_avg_hours"] = 6.2 + Double(stable(start + "s") % 14) / 10
@@ -189,6 +200,14 @@ enum ScaleFixtures {
             let start = shift(lastWeek, days: -7 * back)
             let meters = (byWeek[key(start)] ?? []).filter { $0.sport == "running" }.compactMap(\.distanceM).reduce(0, +)
             return ["start": key(start), "distance_m": meters]
+        }
+
+        let stepsByWeek: [[String: Any]] = (0..<12).reversed().map { back in
+            let start = shift(lastWeek, days: -7 * back)
+            let days = (0..<7).map { shift(start, days: $0) }.filter { $0 <= todayDate }
+            let counts = days.compactMap { dailySteps(key($0))["steps"] as? Int }
+            return ["start": key(start),
+                    "avg_steps": counts.isEmpty ? NSNull() : Double(counts.reduce(0, +) / counts.count) as Any]
         }
 
         let runs = workouts.filter { $0.sport == "running" && $0.distanceM != nil }
@@ -208,7 +227,8 @@ enum ScaleFixtures {
             records["biggest_run_week"] = ["start": best["start"] ?? "", "distance_m": meters]
         }
         let body: [String: Any] = [
-            "today": today, "weeks": weeks, "run_distance_by_week": distances, "records": records,
+            "today": today, "weeks": weeks, "run_distance_by_week": distances, "steps_by_week": stepsByWeek,
+            "records": records,
             "year": [
                 "year": 2026, "sessions": yearWorkouts.count,
                 "duration_sec": yearWorkouts.map(\.durationSec).reduce(0, +),
