@@ -110,7 +110,7 @@ describe("Coach using a ChatGPT plan", () => {
       { role: "user", contentBlocks: [{ type: "tool_result", tool_use_id: "paired", content: '{"hours":8}' }], images: [] },
     ] }));
     expect(JSON.parse(fetch.mock.calls[0][1].body).input).toEqual([
-      { role: "assistant", content: [{ type: "input_text", text: "Earlier reply" }] },
+      { role: "assistant", content: "Earlier reply" },
       { type: "function_call", call_id: "paired", name: "query_sleep", namespace: "whoop", arguments: "{}" },
       { type: "function_call_output", call_id: "paired", output: '{"hours":8}' },
       { role: "user", content: [{ type: "input_text", text: "How is my recovery?" }] },

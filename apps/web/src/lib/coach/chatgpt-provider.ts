@@ -44,7 +44,13 @@ function buildResponsesInput(input: CoachProviderTurnInput): InputItem[] {
     }
     let content: InputItem[] = [];
     const flushContent = () => {
-      if (content.length > 0) items.push({ role: message.role, content });
+      if (content.length > 0) {
+        // Saved assistant replies use the Responses API's text message form.
+        const messageContent = message.role === "assistant"
+          ? content.map((block) => block.text).join("")
+          : content;
+        items.push({ role: message.role, content: messageContent });
+      }
       content = [];
     };
     for (const block of message.content) {
