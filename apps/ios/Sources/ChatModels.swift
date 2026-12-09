@@ -298,6 +298,14 @@ enum ChatRecovery {
         return last.id > currentUser.id
     }
 
+    /// History holds a question newer than `baselineMessageId`: the server
+    /// stored the turn (a stopped turn is stored as `aborted`).
+    static func hasUserMessage(_ messages: [ChatMessage], afterMessageId baselineMessageId: Int?) -> Bool {
+        messages.contains { message in
+            message.role == .user && baselineMessageId.map { message.id > $0 } ?? true
+        }
+    }
+
     /// The question of a turn still running server-side that `history` does not
     /// contain yet. The server persists a turn's messages when it finishes, so
     /// a view rebuilt mid-turn would otherwise show no sign of the user's own

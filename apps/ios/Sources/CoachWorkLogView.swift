@@ -116,6 +116,8 @@ struct CoachReadLines: View {
 /// running as a line with an ink dot.
 struct LiveCoachWorkView: View {
     let tools: [LiveToolActivity]
+    /// What Coach said before its tools ran, folded out of the answer.
+    var notes: [String] = []
 
     /// Opened by default is not needed: the sentence is short and the running
     /// step is always visible. Opening shows one line per finished call.
@@ -147,7 +149,7 @@ struct LiveCoachWorkView: View {
                 .accessibilityLabel(sentence)
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 if expanded {
-                    CoachReadLines(calls: finished).padding(.vertical, 8)
+                    CoachReadLines(calls: finished, notes: notes).padding(.vertical, 8)
                 }
             }
             // The step still running, in ink on the text edge, with an 8 pt dot

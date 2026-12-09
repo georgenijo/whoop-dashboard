@@ -48,9 +48,17 @@ struct ChatView: View {
     @State private var sendError: String?
     @State private var didLoadInitial = false
     @State private var streamingAssistant: StreamingAssistant?
+    /// The live reply's answer text and the narration folded out of it.
+    @State private var streamText = CoachStreamText()
     @State private var streamBuffer = ChatStreamBuffer()
     @State private var streamFlushTask: Task<Void, Never>?
     @State private var activeTools: [LiveToolActivity] = []
+    /// The running send, so Stop can cancel it.
+    @State private var sendTask: Task<Void, Never>?
+    /// The turn whose reply is streaming now; Stop is offered while it is set.
+    @State private var stoppableTurn: UUID?
+    /// The turn the person stopped. A cancelled stream for it is a stop, not a drop.
+    @State private var stoppedTurn: UUID?
     @State private var recoveryStatus: RecoveryStatus?
     @State private var showAbandonRecoveryConfirmation = false
     @State private var photoPickerItems: [PhotosPickerItem] = []
@@ -82,6 +90,12 @@ struct ChatView: View {
         var messages: [ChatMessage] = []
         var sending = false
         var tools: [LiveToolActivity] = []
+        /// A question sent but not answered yet.
+        var pendingQuestion: String?
+        /// Narration already folded into the live work log.
+        var notes: [String] = []
+        /// Answer text streaming now.
+        var streaming: String?
     }
 
     init(threadId: Int?, initialTitle: String?, initialDraft: String? = nil, conversation: UUID? = nil,
@@ -93,10 +107,21 @@ struct ChatView: View {
         self._input = State(initialValue: initialDraft ?? "")
         if let seed {
             var seeded = seed.messages.map { ChatRow.persisted($0) }
+            if let question = seed.pendingQuestion {
+                seeded.append(.optimistic(id: UUID(), content: question, attachments: []))
+            }
             if seed.sending { seeded.append(.typing) }
+            if let streaming = seed.streaming { seeded.append(.streaming(id: UUID(), content: streaming)) }
             self._rows = State(initialValue: seeded)
             self._isSending = State(initialValue: seed.sending)
+            self._stoppableTurn = State(initialValue: seed.sending ? UUID() : nil)
             self._activeTools = State(initialValue: seed.tools)
+            var text = CoachStreamText()
+            if !seed.notes.isEmpty {
+                text.append(seed.notes.joined(separator: "\n\n"))
+                text.toolStarted()
+            }
+            self._streamText = State(initialValue: text)
             self._didLoadInitial = State(initialValue: true)
         }
     }
@@ -387,6 +412,7 @@ struct ChatView: View {
                                     portrait: pane?.pose == .portrait,
                                     thinking: index == lastTurnIndex && showsThinkingCue,
                                     activeTools: activeTools,
+                                    liveNotes: streamText.notes,
                                     api: api,
                                     cache: attachmentCache,
                                     onAttachmentTap: { selectedAttachment = $0 }
@@ -697,24 +723,8 @@ struct ChatView: View {
                         .padding(.vertical, 8)
                         .accessibilityIdentifier("chat-message-input")
 
-                    Button {
-                        submit()
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(canSend ? Theme.Palette.button : Theme.Palette.ground)
-                            Image(systemName: isBusy ? "text.append" : "arrow.up")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(canSend ? Theme.Palette.buttonInk : Theme.Palette.ink3)
-                        }
-                        .frame(width: 36, height: 36)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ChatPressStyle())
-                    .disabled(!canSend)
-                    .accessibilityLabel(isBusy ? "Queue message" : "Send message")
-                    .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
+                    composerAction
+                        .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
                 }
                 .padding(.horizontal, 4)
             }
@@ -739,6 +749,58 @@ struct ChatView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer")
+    }
+
+    /// Send, Queue, or Stop while a reply streams and there is nothing to queue.
+    @ViewBuilder
+    private var composerAction: some View {
+        switch ChatComposerRules.action(canSubmit: canSend, isBusy: isBusy, canStop: stoppableTurn != nil) {
+        case .stop:
+            Button {
+                stopReply()
+            } label: {
+                ZStack {
+                    Circle().fill(Theme.Palette.button)
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.Palette.buttonInk)
+                }
+                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ChatPressStyle())
+            .accessibilityLabel("Stop reply")
+            .accessibilityIdentifier("chat-stop-reply")
+        case .send, .queue:
+            let queues = isBusy
+            Button {
+                submit()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(canSend ? Theme.Palette.button : Theme.Palette.ground)
+                    Image(systemName: queues ? "text.append" : "arrow.up")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(canSend ? Theme.Palette.buttonInk : Theme.Palette.ink3)
+                }
+                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ChatPressStyle())
+            .disabled(!canSend)
+            .accessibilityLabel(queues ? "Queue message" : "Send message")
+        }
+    }
+
+    /// Stops the streaming reply, as the web client's Stop does: the request
+    /// is cancelled, which aborts the turn on the server.
+    @MainActor
+    private func stopReply() {
+        guard let turn = stoppableTurn else { return }
+        stoppedTurn = turn
+        sendTask?.cancel()
     }
 
     /// The model line ends 32 pt above the pane bottom beside the rail (24
@@ -812,14 +874,18 @@ struct ChatView: View {
         } else {
             sendError = nil
             isSending = true
-            Task { await send(draft, fromQueue: false) }
+            sendTask = Task { await send(draft, fromQueue: false) }
         }
     }
 
     @MainActor
     private func sendNextQueued() async {
         guard drainReady, let next = queue.popNext() else { return }
-        await send(next.payload, fromQueue: true)
+        // Its own task, so Stop cancels the send and nothing else.
+        isSending = true
+        let task = Task { await send(next.payload, fromQueue: true) }
+        sendTask = task
+        await task.value
     }
 
     @MainActor
@@ -951,7 +1017,9 @@ struct ChatView: View {
         // was reading older messages. Background updates keep their place.
         jumpRequest += 1
         streamingAssistant = nil
+        streamText = CoachStreamText()
         activeTools = []
+        stoppableTurn = optimisticId
         defer {
             streamFlushTask?.cancel()
             streamFlushTask = nil
@@ -959,7 +1027,12 @@ struct ChatView: View {
             isSending = false
             activeTools = []
             streamingAssistant = nil
+            streamText = CoachStreamText()
+            stoppableTurn = nil
+            stoppedTurn = nil
+            sendTask = nil
         }
+        let wasStopped = { stoppedTurn == optimisticId }
 
         // Strong local handle to the app-scoped store (a class held by the
         // environment). The thread stays marked in-flight until a `done`/`error`
@@ -1005,6 +1078,7 @@ struct ChatView: View {
                     appendStreamingDelta(delta)
 
                 case .toolUseStart(let id, let name):
+                    foldNarration()
                     activeTools.append(LiveToolActivity(id: id ?? UUID().uuidString, name: name, stage: nil))
 
                 case .toolProgress(let id, let tool, let stage, let message):
@@ -1025,6 +1099,7 @@ struct ChatView: View {
 
                 case .done(let reply, let workLog, let blocks):
                     sawDone = true
+                    stoppableTurn = nil
                     NotificationCenter.default.post(name: .chatThreadListChanged, object: threadId)
                     // Any other view showing this thread (e.g. rebuilt by a
                     // layout change) reloads the finished turn; this view
@@ -1043,6 +1118,7 @@ struct ChatView: View {
 
                 case .error(_, let message, _):
                     sawError = true
+                    stoppableTurn = nil
                     activeTools = []
                     sendError = message
                     rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
@@ -1053,9 +1129,14 @@ struct ChatView: View {
                 // The completed turn already contains its full answer and blocks.
                 // History refresh only reconciles server IDs and title metadata.
                 await loadHistory()
+            } else if wasStopped() && !sawError {
+                finishStoppedTurn(optimisticId: optimisticId, draft: sentDraft, content: trimmed, fromQueue: fromQueue,
+                                  baselineMessageId: baselineMessageId, clearInFlight: clearInFlight)
             } else if !sawError {
                 flushStreamingText()
                 // Stream ended without `done` or an SSE `error`: a transport drop.
+                // Nothing is streaming to stop while the reply is recovered.
+                stoppableTurn = nil
                 activeTools = []
                 rows.removeAll { if case .typing = $0 { return true }; return false }
                 if let recoveryThreadId = threadId {
@@ -1080,12 +1161,16 @@ struct ChatView: View {
             sendError = ChatView.friendlySendError(forStatus: code)
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
+        } catch where wasStopped() && !sawDone && !sawError {
+            finishStoppedTurn(optimisticId: optimisticId, draft: sentDraft, content: trimmed, fromQueue: fromQueue,
+                              baselineMessageId: baselineMessageId, clearInFlight: clearInFlight)
         } catch is CancellationError {
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
             rows.removeAll { if case .typing = $0 { return true }; return false }
         } catch {
             if Self.isTransportDrop(error) {
                 flushStreamingText()
+                stoppableTurn = nil
                 activeTools = []
                 rows.removeAll { if case .typing = $0 { return true }; return false }
                 // Preserve the existing silent app-scoped recovery when the app
@@ -1229,8 +1314,11 @@ struct ChatView: View {
         let delta = streamBuffer.pending
         streamBuffer.pending = ""
         guard !delta.isEmpty else { return }
+        streamText.append(delta)
+        // Whitespace before an answer's first words draws nothing yet.
+        guard !streamText.text.isEmpty else { return }
         if var assistant = streamingAssistant {
-            assistant.text += delta
+            assistant.text = streamText.text
             streamingAssistant = assistant
             if let idx = rows.firstIndex(where: { row in
                 if case .streaming(let id, _) = row { return id == assistant.id }
@@ -1239,10 +1327,98 @@ struct ChatView: View {
                 rows[idx] = .streaming(id: assistant.id, content: assistant.text)
             }
         } else {
-            let assistant = StreamingAssistant(id: UUID(), text: delta)
+            let assistant = StreamingAssistant(id: UUID(), text: streamText.text)
             streamingAssistant = assistant
             rows.append(.streaming(id: assistant.id, content: assistant.text))
         }
+    }
+
+    /// A tool started, so what streamed before it was narration ("Checking
+    /// your runs."): it moves into the live work log's notes and the answer
+    /// streams fresh after the tools, as on the web.
+    private func foldNarration() {
+        flushStreamingText()
+        streamText.toolStarted()
+        if let assistant = streamingAssistant {
+            rows.removeAll { row in
+                if case .streaming(let id, _) = row { return id == assistant.id }
+                return false
+            }
+        }
+        streamingAssistant = nil
+    }
+
+    /// The person stopped the reply. What the server kept (the question and
+    /// any partial answer, stored as `aborted`) replaces the local rows once
+    /// history has it; if it kept nothing, the stopped turn stays as shown,
+    /// with no error banner.
+    @MainActor
+    private func finishStoppedTurn(optimisticId: UUID, draft: ChatDraft, content: String, fromQueue: Bool,
+                                   baselineMessageId: Int?, clearInFlight: () -> Void) {
+        clearInFlight()
+        guard let threadId else {
+            // Stopped before the server named a thread: nothing was created,
+            // so the message goes back to the composer (or the queue's front).
+            activeTools = []
+            rollbackOptimistic(optimisticId: optimisticId, restore: draft, fromQueue: fromQueue)
+            return
+        }
+        flushStreamingText()
+        rows = Self.stoppedRows(rows, optimisticId: optimisticId, content: content, images: draft.images,
+                                partial: streamText.text, streamingId: streamingAssistant?.id)
+        streamingAssistant = nil
+        activeTools = []
+        // Queued messages wait for a Resume rather than sending straight after a stop.
+        queue.halt()
+        NotificationCenter.default.post(name: .chatThreadListChanged, object: threadId)
+        // The send task is cancelled, so the reload runs in its own task.
+        // Counted now so the queue cannot start before it does.
+        reloadsInFlight += 1
+        Task { @MainActor in
+            defer { reloadsInFlight -= 1 }
+            await reconcileStoppedTurn(threadId: threadId, baselineMessageId: baselineMessageId)
+        }
+    }
+
+    /// The server stores the stopped turn when it sees the request end, which
+    /// can be a moment after this side cancels; a few short reads cover that.
+    @MainActor
+    private func reconcileStoppedTurn(threadId: Int, baselineMessageId: Int?) async {
+        for delay in [0.0, 0.5, 1.5] {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard self.threadId == threadId, !isSending else { return }
+            guard let detail = try? await ChatService(api: api).threadDetail(id: threadId) else { continue }
+            guard self.threadId == threadId, !isSending else { return }
+            if ChatRecovery.hasUserMessage(detail.messages, afterMessageId: baselineMessageId) {
+                rows = detail.messages.map { .persisted($0) }
+                currentTitle = detail.thread.title
+                loadError = nil
+                needsHistoryRefresh = false
+                return
+            }
+        }
+    }
+
+    /// The local transcript of a stopped turn: the question as sent, and
+    /// whatever answer had arrived, marked stopped.
+    nonisolated static func stoppedRows(_ rows: [ChatRow], optimisticId: UUID, content: String,
+                                        images: [PendingChatImage], partial: String,
+                                        streamingId: UUID?) -> [ChatRow] {
+        var result: [ChatRow] = rows.compactMap { row in
+            switch row {
+            case .typing: return nil
+            case .streaming(let id, _) where id == streamingId: return nil
+            case .optimistic(let id, _, _) where id == optimisticId:
+                return .sent(id: optimisticId, content: content, attachments: images)
+            default: return row
+            }
+        }
+        result.append(.completed(id: UUID(), message: ChatMessage(
+            id: 0, role: .assistant, content: partial, createdAt: .now,
+            workLog: CoachWorkLog(version: 1, status: .aborted, durationMs: nil, notes: [], tools: []),
+            status: .aborted
+        )))
+        return result
     }
 
     private func commitAssistant(reply: String, workLog: CoachWorkLog?, blocks: [CoachPresentationBlock]) {
@@ -1260,6 +1436,7 @@ struct ChatView: View {
             workLog: workLog, presentationBlocks: blocks
         )))
         streamingAssistant = nil
+        streamText = CoachStreamText()
     }
 
     nonisolated static func isTransportDrop(_ error: Error) -> Bool {
@@ -1325,6 +1502,7 @@ struct ChatView: View {
             return false
         }
         streamingAssistant = nil
+        streamText = CoachStreamText()
         placeFailedDraft(draft, fromQueue: fromQueue)
     }
 
@@ -1361,6 +1539,7 @@ private struct ChatTurnView: View {
     /// The question is still waiting on a reply that nothing else shows.
     var thinking = false
     let activeTools: [LiveToolActivity]
+    var liveNotes: [String] = []
     let api: APIClient
     let cache: ChatAttachmentCache
     let onAttachmentTap: (ChatAttachment) -> Void
@@ -1368,7 +1547,7 @@ private struct ChatTurnView: View {
     private func bubble(_ row: ChatView.ChatRow, _ part: MessageBubble.Part, first: Bool = false) -> MessageBubble {
         MessageBubble(row: row, part: part, first: first,
                       measure: portrait ? ChatTurnLayout.portraitMeasure : nil,
-                      activeTools: activeTools, api: api, cache: cache,
+                      activeTools: activeTools, liveNotes: liveNotes, api: api, cache: cache,
                       onAttachmentTap: onAttachmentTap)
     }
 
@@ -1437,6 +1616,7 @@ private struct MessageBubble: View {
     /// take the whole column.
     var measure: CGFloat?
     let activeTools: [LiveToolActivity]
+    var liveNotes: [String] = []
     let api: APIClient
     let cache: ChatAttachmentCache
     let onAttachmentTap: (ChatAttachment) -> Void
@@ -1463,25 +1643,16 @@ private struct MessageBubble: View {
                     attachments: message.attachments,
                     pendingAttachments: [],
                     workLog: message.workLog,
-                    presentationBlocks: message.presentationBlocks,
-                    dimmed: false
+                    presentationBlocks: message.presentationBlocks
                 )
             }
-        case .optimistic(_, let content, let attachments):
-            bubble(
-                role: .user,
-                content: content,
-                attachments: [],
-                pendingAttachments: attachments,
-                workLog: nil,
-                presentationBlocks: [],
-                dimmed: true
-            )
-        case .sent(_, let content, let attachments):
+        // A question waiting on its reply reads as sent: the reply can take a
+        // minute or two, and a grey question looked like a failed one.
+        case .optimistic(_, let content, let attachments), .sent(_, let content, let attachments):
             bubble(
                 role: .user, content: content, attachments: [],
                 pendingAttachments: attachments, workLog: nil,
-                presentationBlocks: [], dimmed: false
+                presentationBlocks: []
             )
         case .streaming(_, let content):
             bubble(
@@ -1490,11 +1661,10 @@ private struct MessageBubble: View {
                 attachments: [],
                 pendingAttachments: [],
                 workLog: nil,
-                presentationBlocks: [],
-                dimmed: false
+                presentationBlocks: []
             )
         case .typing:
-            if part == .whole || part == .margin { LiveCoachWorkView(tools: activeTools) }
+            if part == .whole || part == .margin { LiveCoachWorkView(tools: activeTools, notes: liveNotes) }
         }
     }
 
@@ -1515,16 +1685,14 @@ private struct MessageBubble: View {
         attachments: [ChatAttachment],
         pendingAttachments: [PendingChatImage],
         workLog: CoachWorkLog?,
-        presentationBlocks: [CoachPresentationBlock],
-        dimmed: Bool
+        presentationBlocks: [CoachPresentationBlock]
     ) -> some View {
         if role == .user {
             if part == .whole || part == .margin {
                 userMessage(
                     content: content,
                     attachments: attachments,
-                    pendingAttachments: pendingAttachments,
-                    dimmed: dimmed
+                    pendingAttachments: pendingAttachments
                 )
             }
         } else {
@@ -1535,8 +1703,7 @@ private struct MessageBubble: View {
     private func userMessage(
         content: String,
         attachments: [ChatAttachment],
-        pendingAttachments: [PendingChatImage],
-        dimmed: Bool
+        pendingAttachments: [PendingChatImage]
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if !attachments.isEmpty || !pendingAttachments.isEmpty {
@@ -1560,13 +1727,12 @@ private struct MessageBubble: View {
                     }
                     ChatThumbnails(images: pendingAttachments)
                 }
-                .opacity(dimmed ? 0.72 : 1)
             }
             if !content.isEmpty {
                 Text(content)
                     .typeRole(.heroCaption)
                     .fontWeight(.semibold)
-                    .foregroundStyle(Theme.Palette.ink.opacity(dimmed ? 0.6 : 1))
+                    .foregroundStyle(ChatRowStyle.questionInk(row))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: measure ?? .infinity, alignment: .leading)
@@ -1891,6 +2057,13 @@ enum ChatFollowUpRules {
         guard awaitingReply, let last = rows.last else { return false }
         return last.startsTurn
     }
+}
+
+/// How a question is inked. One waiting on its reply reads exactly like one
+/// that was answered: the reply can take a minute or two, and the grey it
+/// used to have read as a failed send.
+enum ChatRowStyle {
+    static func questionInk(_ row: ChatView.ChatRow) -> Color { Theme.Palette.ink }
 }
 
 /// How a turn is laid out held portrait.

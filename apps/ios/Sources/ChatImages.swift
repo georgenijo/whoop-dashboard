@@ -72,6 +72,20 @@ enum ChatComposerRules {
             )
     }
 
+    /// What the composer's round button does.
+    enum Action: Equatable {
+        case send
+        /// A reply is running; the draft waits its turn.
+        case queue
+        /// A reply is streaming and there is no draft: stop it.
+        case stop
+    }
+
+    static func action(canSubmit: Bool, isBusy: Bool, canStop: Bool) -> Action {
+        if canStop && !canSubmit { return .stop }
+        return isBusy ? .queue : .send
+    }
+
     /// Starter prompts are for an empty composer; once there is a draft they only crowd it.
     static func showsStarters(text: String, imageCount: Int) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageCount == 0
