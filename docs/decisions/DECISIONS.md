@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-09: Each Coach account brings its own inference
+
+**Decision:** Every account other than the operator uses its own credentials for Coach: a personal Anthropic or Cursor key, or its own ChatGPT plan connected from Settings on the web or iPhone. The shared `ANTHROPIC_API_KEY` and `CURSOR_API_KEY` serve only the `ADMIN_APPLE_SUB` account by default (`COACH_SHARED_KEYS=all` restores the old shared behavior for single-user installs and local dev). In-app ChatGPT grants are stored encrypted per user in `user_settings.chatgpt_connection`. The server starts the OAuth attempt and keeps the PKCE verifier. OpenAI's sign-in only redirects to `127.0.0.1`, so the iPhone app listens on loopback during the sign-in sheet and the web asks the person to paste the unreachable callback address. Sign-up stays open. Without the server keys, a new account can't spend the operator's money.
+
+**Rationale:** Family members should be able to sign up and use Coach on their own plan, and any server-key fallback for them would bill the operator. OpenAI binds each issued ChatGPT client to one user and documents only a loopback callback. The operator's own Mac-authorized server-file grant keeps working; an in-app connection takes precedence for the same account. OpenAI's docs cover open-source and locally hosted apps, and send paid or remotely hosted apps to an interest form. Serving family from this free, self-hosted, open-source install, with each person on their own plan, is the operator's call. Revisit it if the project is ever offered more widely.
+
+**Status:** active
+
+**References:** `apps/web/src/lib/coach/shared-keys.ts`, `apps/web/src/lib/coach/chatgpt-connections.ts`, `apps/web/src/app/api/me/chatgpt/`, `apps/ios/Sources/ChatGPTConnection.swift`, `docs/operations/environment-and-deploy.md`
+
+---
+
 ## 2026-12-09: Coach supports personal ChatGPT plan usage through Responses
 
 **Decision:** Add ChatGPT as an optional provider for the personal self-hosted installation. Authorize ChatGPT plan usage through OpenAI’s loopback flow on the operator’s Mac and import the grant into protected server storage bound to the configured Apple admin. The server owns token renewal, model discovery, and Responses streaming. Apple signs the operator into Coach and the existing provider picker selects a ChatGPT model from the connected account.

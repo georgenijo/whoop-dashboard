@@ -8,6 +8,7 @@ import { getUserSettings } from "@/lib/db";
 import type { CursorModelParameterSelection } from "./cursor-model-params";
 import { effectiveAnthropicEffort, type AnthropicModelOption } from "./anthropic-model-options";
 import { defaultChatModel } from "./model-defaults";
+import { sharedAnthropicKey, sharedCursorKey } from "./shared-keys";
 import type { MessageCreateParamsBase } from "@anthropic-ai/sdk/resources/messages";
 
 export type CoachProvider = "anthropic" | "cursor" | "chatgpt";
@@ -96,15 +97,15 @@ export function resolveCoachEffort(userId: number): CoachEffort {
   return parseCoachEffort(getUserSettings(userId)?.coach_effort);
 }
 
-/** Whether Cursor has either a personal key or the shared server fallback. */
+/** Whether Cursor has a personal key or a shared server key this user may use. */
 export function cursorProviderEnabled(userId: number): boolean {
   return Boolean(
-    getUserSettings(userId)?.cursor_key || process.env.CURSOR_API_KEY,
+    getUserSettings(userId)?.cursor_key || sharedCursorKey(userId),
   );
 }
 
 export function anthropicProviderEnabled(userId: number): boolean {
-  return Boolean(getUserSettings(userId)?.anthropic_key || process.env.ANTHROPIC_API_KEY);
+  return Boolean(getUserSettings(userId)?.anthropic_key || sharedAnthropicKey(userId));
 }
 
 /** Preserve explicit provider choices, including when a credential disappears.

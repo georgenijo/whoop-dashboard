@@ -5,6 +5,7 @@ import { getUserSettings, upsertUserSettings } from "@/lib/db";
 import { clearGenerationFailure } from "@/lib/db/ai-generation";
 import { maskAnthropicKey } from "@/lib/coach/key-mask";
 import { recordKeyAccepted } from "@/lib/coach/key-acceptance";
+import { sharedAnthropicKey } from "@/lib/coach/shared-keys";
 
 export const dynamic = "force-dynamic";
 
@@ -28,14 +29,14 @@ function maskedFor(userId: number) {
     return {
       present: true,
       masked: maskAnthropicKey(settings.anthropic_key),
-      ...keySource(true),
+      ...keySource(userId, true),
     };
   }
-  return { present: false, masked: null, ...keySource(false) };
+  return { present: false, masked: null, ...keySource(userId, false) };
 }
 
-function keySource(personal: boolean) {
-  const fallback = Boolean(process.env.ANTHROPIC_API_KEY);
+function keySource(userId: number, personal: boolean) {
+  const fallback = Boolean(sharedAnthropicKey(userId));
   return { fallback_available: fallback, source: personal ? "user" : fallback ? "env" : "none" };
 }
 
@@ -95,7 +96,7 @@ export async function POST(req: Request) {
     ok: true,
     present: true,
     masked: maskAnthropicKey(trimmed),
-    ...keySource(true),
+    ...keySource(user.id, true),
   });
 }
 
@@ -104,5 +105,5 @@ export async function DELETE(req: Request) {
   upsertUserSettings({ user_id: user.id, anthropic_key: null });
   clearGenerationFailure(user.id, "insight");
   clearGenerationFailure(user.id, "title");
-  return NextResponse.json({ ok: true, present: false, masked: null, ...keySource(false) });
+  return NextResponse.json({ ok: true, present: false, masked: null, ...keySource(user.id, false) });
 }

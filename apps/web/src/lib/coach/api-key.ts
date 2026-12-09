@@ -2,7 +2,9 @@ import "server-only";
 // Per-request resolver for the Anthropic API key used by the Coach loop and
 // the AI Insight regen. BYOK precedence:
 //   1. user_settings.anthropic_key (decrypted via vault) — personal/BYOK key
-//   2. process.env.ANTHROPIC_API_KEY                     — shared server key
+//   2. process.env.ANTHROPIC_API_KEY                     — shared server key,
+//                                                          only for users
+//                                                          COACH_SHARED_KEYS allows
 //   3. neither → MissingApiKeyError                      — caller surfaces 503
 //
 // `origin` is plumbed alongside the key so downstream error handling can
@@ -11,6 +13,7 @@ import "server-only";
 // log (origin === "env"). The Coach loop wraps the SDK call and rethrows
 // upstream 401s as `BadApiKeyError` carrying the origin.
 import { getUserSettings } from "@/lib/db";
+import { sharedAnthropicKey } from "./shared-keys";
 
 export type ApiKeyOrigin = "user" | "env";
 
@@ -41,7 +44,7 @@ export function resolveApiKeyForUser(userId: number): ResolvedApiKey {
   if (settings?.anthropic_key) {
     return { key: settings.anthropic_key, origin: "user" };
   }
-  const env = process.env.ANTHROPIC_API_KEY;
+  const env = sharedAnthropicKey(userId);
   if (env) return { key: env, origin: "env" };
   throw new MissingApiKeyError();
 }

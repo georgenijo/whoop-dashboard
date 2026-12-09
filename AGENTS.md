@@ -10,6 +10,7 @@ Most repo rules are tests, not prose. A failing one says what to do: `src/repo-i
 
 - Next.js is 16.2.4 and differs from what you know. Read the relevant guide in `apps/web/node_modules/next/dist/docs/` before using a Next API.
 - Production has several users. Scope every read and write of user data by `user_id`, including new tables.
+- Inference runs on the requesting account's own credentials: its Anthropic or Cursor key, or its own ChatGPT connection. The shared server keys serve only accounts `COACH_SHARED_KEYS` allows (default: the `ADMIN_APPLE_SUB` operator, `src/lib/coach/shared-keys.ts`). Never fall back to another account's key or grant.
 - The production database is never recreated. Schema changes must be additive and safe to replay on existing rows.
 - `streamlit/` is a legacy Python helper library used only by `scripts/` and `tests/`. Don't extend it, and don't add a Python sync path.
 - Whoop records count only when `score_state` is `SCORED`. Naps are excluded when querying (`nap = 0`), not when syncing.

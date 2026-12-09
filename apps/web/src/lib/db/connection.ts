@@ -458,7 +458,13 @@ function migrateSchema(db: DB): void {
         -- When each provider key was last saved or removed. A Coach turn that
         -- failed on an earlier key no longer describes the current one.
         anthropic_key_set_at TEXT,
-        cursor_key_set_at TEXT
+        cursor_key_set_at TEXT,
+        -- The user's own ChatGPT plan connection (OAuth registration + grant)
+        -- and an in-progress sign-in, each encrypted JSON. See
+        -- lib/coach/chatgpt-connections.ts.
+        chatgpt_connection TEXT,
+        chatgpt_connection_version INTEGER,
+        chatgpt_pending TEXT
       );
       -- APNs device tokens for push notifications. Composite PK on
       -- (user_id, token); UNIQUE INDEX on token alone so a token reappearing
@@ -873,6 +879,17 @@ function migrateSchema(db: DB): void {
     }
     if (!userSettingsCols.some((c) => c.name === "cursor_key_set_at")) {
       db.exec("ALTER TABLE user_settings ADD COLUMN cursor_key_set_at TEXT");
+    }
+    // Per-user ChatGPT plan connection, encrypted like the provider keys.
+    // NULL means the user has not connected ChatGPT from the app.
+    if (!userSettingsCols.some((c) => c.name === "chatgpt_connection")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN chatgpt_connection TEXT");
+    }
+    if (!userSettingsCols.some((c) => c.name === "chatgpt_connection_version")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN chatgpt_connection_version INTEGER");
+    }
+    if (!userSettingsCols.some((c) => c.name === "chatgpt_pending")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN chatgpt_pending TEXT");
     }
     // Issue #493 — system_prompt moves from a single app-global app_settings
     // row (writable by ANY authenticated user, for every user) to a per-user

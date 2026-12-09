@@ -132,6 +132,13 @@ private struct ProviderKeyResult: Decodable { let ok: Bool; let code: String? }
 struct ProviderKeysView: View {
     var body: some View {
         Form {
+            Section {
+                NavigationLink("ChatGPT") { ChatGPTConnectionSettings() }
+            } header: {
+                Text("Your ChatGPT plan")
+            } footer: {
+                Text("Sign in with your ChatGPT account to use your plan’s models.")
+            }
             Section("Provider keys") {
                 NavigationLink("Anthropic") { ProviderKeySettings(provider: .anthropic) }
                 NavigationLink("Cursor") { ProviderKeySettings(provider: .cursor) }

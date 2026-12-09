@@ -50,10 +50,10 @@ function isCreditBalanceError(err: APIError): boolean {
 export function classifyChatError(err: unknown): ClassifiedChatError {
   if (err instanceof ChatGptAuthError || err instanceof ChatGptRequestError) {
     if (err.reason === "not_configured") {
-      return { status: 503, kind: "server_error", reason: "provider_reauthorization_required", message: "Connect ChatGPT on your Mac to use your plan in Coach." };
+      return { status: 503, kind: "server_error", reason: "provider_reauthorization_required", message: "Connect ChatGPT in Settings to use your plan in Coach." };
     }
     if (err.reason === "reauthorization_required") {
-      return { status: 422, kind: "upstream_error", reason: "provider_reauthorization_required", message: "Reconnect ChatGPT on your Mac to use your plan in Coach." };
+      return { status: 422, kind: "upstream_error", reason: "provider_reauthorization_required", message: "Reconnect ChatGPT in Settings to use your plan in Coach." };
     }
     if (err.reason === "quota") {
       return { status: 429, kind: "quota_exceeded", reason: "chatgpt_usage_limit", message: err.message };

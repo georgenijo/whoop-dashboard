@@ -330,7 +330,7 @@ export async function POST(req: Request) {
         if (!(err instanceof MissingApiKeyError)) throw err;
         if (selection.provider === "anthropic") {
           return Response.json({
-            error: "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
+            error: "No Anthropic API key configured. Add your own key in Settings, connect ChatGPT, or choose another model.",
             reason: "missing_key",
             provider: "anthropic",
           }, { status: 503 });

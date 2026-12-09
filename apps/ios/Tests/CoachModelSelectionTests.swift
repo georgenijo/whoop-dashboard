@@ -153,10 +153,15 @@ final class CoachModelSelectionTests: XCTestCase {
             var selection = CoachModelSelection.fallback
             selection.chatGPTCatalog = catalog
             XCTAssertEqual(catalog.status.notice != nil, showsNotice, status)
-            XCTAssertEqual(selection.showsChatGPTSection, showsNotice, status)
+            // The section shows for every known status so anyone can connect.
+            XCTAssertTrue(selection.showsChatGPTSection, status)
             XCTAssertEqual(selection.health(.chatGPT), health, status)
             XCTAssertFalse(selection.options.contains(where: { $0.provider == .chatGPT }), status)
         }
+        XCTAssertFalse(CoachModelSelection.fallback.showsChatGPTSection)
+        XCTAssertEqual(CoachProviderHealth.notConfigured.chatGPTActionLabel, "Connect ChatGPT")
+        XCTAssertEqual(CoachProviderHealth.reauthorizationRequired.chatGPTActionLabel, "Reconnect ChatGPT")
+        XCTAssertNil(CoachProviderHealth.ready.chatGPTActionLabel)
     }
 
     func testUnknownPreferenceFallsBackToClaude() {
