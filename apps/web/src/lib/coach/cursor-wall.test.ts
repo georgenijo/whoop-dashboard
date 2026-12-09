@@ -33,7 +33,9 @@ describe("cursorWallMs", () => {
   );
 
   it("recognises the effort parameter under any reasoning id", () => {
-    for (const id of ["effort", "thought_level", "thinking"]) {
+    // Gemini and Grok on Cursor name it `reasoning_effort`; production turns
+    // at "high" were reaped at the 120 s default while still answering.
+    for (const id of ["effort", "thought_level", "thinking", "reasoning_effort", "Reasoning-Effort", "thinking_level"]) {
       expect(cursorWallMs([{ id, value: "high" }])).toBe(
         CURSOR_WALL_HIGH_EFFORT_MS,
       );

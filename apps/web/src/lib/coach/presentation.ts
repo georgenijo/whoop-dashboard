@@ -30,6 +30,8 @@ export type ComparisonBlock = BaseBlock & {
     delta: number | null;
     unit: string;
     direction: Direction;
+    /** Whether the change is good for the user (a lower resting HR is positive). Optional: older messages lack it. */
+    tone?: Tone;
   }>;
 };
 
@@ -207,8 +209,10 @@ function validateBlock(value: unknown): CoachPresentationBlock | null {
       const delta = finite(item?.delta, true);
       const unit = typeof item?.unit === "string" && item.unit.length <= 30 ? item.unit : null;
       const direction = oneOf(item?.direction, ["up", "down", "neutral"] as const);
+      // Optional; an unknown value is dropped rather than discarding the block.
+      const tone = oneOf(item?.tone, ["positive", "warning", "negative", "neutral"] as const);
       return label && current !== undefined && baseline !== undefined && delta !== undefined && unit !== null && direction
-        ? { label, current, baseline, delta, unit, direction }
+        ? { label, current, baseline, delta, unit, direction, ...(tone ? { tone } : {}) }
         : null;
     });
     return items.every((item): item is NonNullable<typeof item> => item !== null)

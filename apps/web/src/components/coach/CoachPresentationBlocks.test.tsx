@@ -93,6 +93,20 @@ describe("CoachPresentationBlocks", () => {
     expect(container).not.toHaveTextContent("Unchanged");
   });
 
+  it("colors a change by its tone, not its direction", () => {
+    const { container } = render(<CoachPresentationBlocks blocks={[{
+      version: 1, type: "comparison", title: "Resting HR", fallback: "Resting HR fell 3 bpm.",
+      items: [
+        { label: "Resting HR", current: 52, baseline: 55, delta: -3, unit: "bpm", direction: "down", tone: "positive" },
+        { label: "HRV", current: 40, baseline: 48, delta: -8, unit: "ms", direction: "down" },
+      ],
+    }]} />);
+    const chips = container.querySelectorAll(".coach-rich-change");
+    expect(chips[0].className).toContain("is-down");
+    expect(chips[0].className).toContain("tone-positive");
+    expect(chips[1].className).not.toContain("tone-");
+  });
+
   it("does not round a small difference into an unchanged value", () => {
     const { container } = render(<CoachPresentationBlocks blocks={[{
       version: 1, type: "comparison", title: "Small difference", fallback: "A small increase.",

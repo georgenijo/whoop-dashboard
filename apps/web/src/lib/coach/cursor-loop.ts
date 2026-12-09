@@ -22,7 +22,7 @@ import { dbPath } from "@/lib/db/connection";
 import { buildCursorSystemPrompt } from "./prompts";
 import { formatNowLine, localDate, resolveCoachTimeZone } from "./local-time";
 import { resolveDistanceUnit } from "./distance-unit";
-import { CursorAgentError, resolveCursorKey } from "./cursor-key";
+import { CursorAgentError, isCursorPlanLimitReply, resolveCursorKey } from "./cursor-key";
 import { describeCursorExit, type CursorExitInfo } from "./cursor-errors";
 import type { DetailState, RunAnthropicOptions, Usage } from "./loop";
 import {
@@ -53,8 +53,7 @@ import { cursorWallMs } from "./cursor-wall";
 // `cursor-wall.ts`: nothing else reaps a wedged cursor-agent process tree.
 const MAX_CURSOR_TOOL_CALLS = 12;
 const MAX_TRANSCRIPT_CHARS = 8_000;
-const RECENT_REFERENCE_PATTERN =
-  /\b(today|tonight|right now|currently|current|this morning|last night|how am i(?: doing)?)\b/i;
+// Plan requests go through query_workout_plans / save_workout_plan instead.
 const PLAN_INTENT_PATTERN = /\b(plan|program|split|routine)\b/i;
 // A result event is Cursor's protocol-level terminal marker. Normally the CLI
 // exits within a few milliseconds after it; cap an abnormal post-result tail
@@ -245,9 +244,21 @@ export type RunCursorTurnResult = {
   messages: ChatMessageInsert[];
 };
 
+// A finished sentence on the wire, followed by a new segment that starts like
+// a new sentence: the two were separate messages. Thinking can also interrupt
+// mid-sentence, so both sides are strict:
+// - the end is sentence punctuation after a letter (not "5." of "5.30"),
+//   optionally followed by closing emphasis, code or quotes ("**No.**"), and
+//   never an emphasis opener alone ("Your **");
+// - the start is a capital or digit, optionally bold ("**No"), or a heading.
+const SEGMENT_END = /[^\d\s.][.!?:]["'”’)\]*_`]*$/;
+const SEGMENT_START = /^(?:(?:\*\*|__)?[A-Z0-9]|#{1,6} )/;
+
 export class CursorVisibleTextAccumulator {
   private segment = "";
   private finalAnswer = "";
+  /** Tail of what the client was sent this turn, across tool boundaries. */
+  private lastSent = "";
 
   append(value: string): string {
     if (!value) return "";
@@ -255,11 +266,23 @@ export class CursorVisibleTextAccumulator {
       const suffix = value.slice(this.segment.length);
       this.segment = value;
       this.finalAnswer += suffix;
-      return suffix;
+      return this.sent(suffix);
     }
+    // Cursor streams each status sentence ("Checking…", "Loading…") as its
+    // own segment between thinking or tool calls, with no whitespace between
+    // them. Start a new paragraph there so clients never show "now.Loading".
+    // The persisted answer only gets the break when it already has text: a
+    // tool boundary clears it, and the reply must not start with a blank line.
+    const breaksParagraph =
+      this.segment === "" && SEGMENT_END.test(this.lastSent) && SEGMENT_START.test(value);
     this.segment += value;
-    this.finalAnswer += value;
-    return value;
+    this.finalAnswer += breaksParagraph && this.finalAnswer ? `\n\n${value}` : value;
+    return this.sent(breaksParagraph ? `\n\n${value}` : value);
+  }
+
+  private sent(delta: string): string {
+    if (delta) this.lastSent = (this.lastSent + delta).slice(-8);
+    return delta;
   }
 
   segmentBoundary(): void {
@@ -303,70 +326,186 @@ export type CursorPreloadedContext = {
   data: unknown;
 };
 
+// Read-ahead vocabulary, scored offline against real Coach history with
+// scripts/bench/prefetch-coverage.mts (recall/precision of the pick against the
+// tool the model actually called first). Words for how people talk about
+// their own data: "my run", "the walk", "slept", "good to run".
+const PREFETCH_DOMAINS = [
+  {
+    tool: "query_recovery" as const,
+    matches:
+      /\b(recovery|recovered|hrv|heart rate variability|rhr|resting (?:heart rate|hr)|readiness|spo2|skin temp(?:erature)?)\b/i,
+  },
+  {
+    tool: "query_sleep" as const,
+    matches:
+      /\b(sleep|slept|sleeping|asleep|bed ?time|woke|wake time|last ?night|insomnia)\b/i,
+  },
+  {
+    tool: "query_strain" as const,
+    matches: /\b(strain|exertion)\b/i,
+  },
+  {
+    tool: "query_workouts" as const,
+    matches:
+      /\b(workouts?|worked out|runs?|ran|running|jog(?:s|ged|ging)?|rides?|rode|cycling|bike|biked|biking|lift(?:s|ed|ing)?|gym|soccer|basketball|tennis|swim(?:s|ming)?|swam|walks?|walked|walking|hikes?|hiked|hiking|train|trained|training|exercise|exercised|activity|activities|pace|splits|marathon|[0-9]+k)\b/i,
+  },
+];
+
+// Broad "how am I / should I" questions read everything for the day.
+const PREFETCH_STATUS_PATTERN =
+  /\b(how am i(?: doing)?|how are we(?: doing| looking)?|how (?:was|is) (?:my |the )?(?:day|today)|what (?:happened|did i do) today|everything i(?:'|’)?ve done|overview|summary|status|metrics|check-?in|good to ?(?:day)? to|should i (?:run|train|work ?out|lift|rest|go)|am i (?:ready|good|improving|getting (?:faster|better|fitter))|making (?:any )?progress)\b/i;
+
+// "Good to run?", "should I lift today?": a readiness call reads recovery and
+// sleep as well as training, which the daily snapshot bundles.
+const PREFETCH_READINESS_PATTERN =
+  /\b(good to ?(?:day)? to|should i|can i|ready (?:to|for)|am i (?:going|ready)|what (?:should|can) i (?:do|hit|train)|when should (?:i|my))\b/i;
+
+// Questions about the Coach, its tools or devices, not about the user's data.
+const PREFETCH_META_PATTERN =
+  /\b(api|docs?|set ?up|how does .{0,40}\btool\b|data source|where (?:is|was|does) (?:that|this|the) data)\b/i;
+
 export function selectRecentPrefetchTool(
   newUserText: string,
 ): CursorPreloadedContext["toolName"] | null {
-  if (
-    !RECENT_REFERENCE_PATTERN.test(newUserText) ||
-    PLAN_INTENT_PATTERN.test(newUserText)
-  ) {
+  if (PLAN_INTENT_PATTERN.test(newUserText) || PREFETCH_META_PATTERN.test(newUserText)) {
     return null;
   }
-  const domains = [
-    {
-      tool: "query_recovery" as const,
-      matches: /\b(recovery|hrv|heart rate variability|rhr|resting heart rate|readiness)\b/i,
-    },
-    {
-      tool: "query_sleep" as const,
-      matches: /\b(sleep|slept|bedtime|wake time|last night)\b/i,
-    },
-    {
-      tool: "query_strain" as const,
-      matches: /\b(strain|exertion)\b/i,
-    },
-    {
-      tool: "query_workouts" as const,
-      matches: /\b(workout|workouts|train|trained|training|exercise|activity)\b/i,
-    },
-  ].filter(({ matches }) => matches.test(newUserText));
-
-  if (domains.length === 1) return domains[0].tool;
+  const domains = PREFETCH_DOMAINS.filter(({ matches }) =>
+    matches.test(newUserText),
+  );
   if (
-    domains.length > 1 ||
-    /\b(how am i(?: doing)?|how (?:was|is) today|overview|summary|status|metrics|daily check|check-?in)\b/i.test(
-      newUserText,
-    )
+    domains.length === 1 &&
+    domains[0].tool === "query_workouts" &&
+    PREFETCH_READINESS_PATTERN.test(newUserText)
   ) {
+    return "query_daily_snapshot";
+  }
+  if (domains.length === 1) return domains[0].tool;
+  if (domains.length > 1 || PREFETCH_STATUS_PATTERN.test(newUserText)) {
     return "query_daily_snapshot";
   }
   return null;
 }
 
-function previousIsoDate(isoDate: string): string {
+// How far back each read-ahead looks, ending today. Sized to cover what the
+// model asked for on ~3 of 4 real turns (production chat_logs, Dec 2026):
+// workouts p75 31 days, daily snapshot p75 14, recovery p75 8, sleep p75 7.
+const PREFETCH_DAYS: Record<CursorPreloadedContext["toolName"], number> = {
+  query_recovery: 14,
+  query_sleep: 7,
+  query_strain: 7,
+  query_workouts: 30,
+  query_daily_snapshot: 14,
+};
+
+function isoDateDaysBefore(isoDate: string, days: number): string {
   const [year, month, day] = isoDate.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - 1);
+  date.setUTCDate(date.getUTCDate() - days);
   return date.toISOString().slice(0, 10);
+}
+
+export function prefetchDateRange(
+  toolName: CursorPreloadedContext["toolName"],
+  newUserText: string,
+  today: string,
+): CursorPreloadedContext["dateRange"] {
+  const monthly = /\b(month|30 days|four weeks|4 weeks)\b/i.test(newUserText);
+  const days = monthly ? Math.max(PREFETCH_DAYS[toolName], 31) : PREFETCH_DAYS[toolName];
+  let start = isoDateDaysBefore(today, days - 1);
+  // "vs last month" needs the whole previous calendar month, which a 31-day
+  // window cuts short (production turn: the model re-read Nov 1-7).
+  if (/\b(?:last|previous|prior) month\b/i.test(newUserText)) {
+    const [year, month] = today.split("-").map(Number);
+    const previous = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+    if (previous < start) start = previous;
+  }
+  return { start_date: start, end_date: today };
+}
+
+/** The read-ahead for this turn, or null. */
+const MONTH_NAME =
+  "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const MONTH_INDEX = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const YEAR_SUFFIX = "(?:,?\\s+(20\\d{2}))?";
+const REFERENCED_DATE_PATTERNS: Array<{ pattern: RegExp; parts: (m: RegExpExecArray) => [number | null, number, number] }> = [
+  { pattern: /\b(20\d{2})-(\d{2})-(\d{2})\b/g, parts: (m) => [Number(m[1]), Number(m[2]), Number(m[3])] },
+  // "May 4", "Nov 28, 2025"
+  {
+    pattern: new RegExp(`\\b${MONTH_NAME}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b${YEAR_SUFFIX}`, "gi"),
+    parts: (m) => [m[3] ? Number(m[3]) : null, MONTH_INDEX.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2])],
+  },
+  // "4th of May", "28 November 2025"
+  {
+    pattern: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_NAME}\\b${YEAR_SUFFIX}`, "gi"),
+    parts: (m) => [m[3] ? Number(m[3]) : null, MONTH_INDEX.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, Number(m[1])],
+  },
+  // "in May", "since March 2025": the month's first day. The preposition keeps
+  // the modal "may" from reading as a month.
+  {
+    pattern: new RegExp(`\\b(?:in|during|since|from|back in|early|mid|late|start of|end of|beginning of)\\s+${MONTH_NAME}\\b${YEAR_SUFFIX}`, "gi"),
+    parts: (m) => [m[2] ? Number(m[2]) : null, MONTH_INDEX.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, 1],
+  },
+  // A year on its own: "since 2020", "in 2025".
+  { pattern: /\b(?:in|since|during|from|before|back in)\s+(20\d{2})\b/gi, parts: (m) => [Number(m[1]), 1, 1] },
+];
+const LONG_AGO_PATTERN = /\b(?:last|this past) (?:year|summer|winter|spring|fall|autumn)\b|\byears? ago\b/i;
+
+/**
+ * Earliest calendar date the question names, or null. A month and day with no
+ * year means the most recent one on or before today; a year on its own means
+ * its January 1.
+ */
+export function earliestReferencedDate(newUserText: string, today: string): string | null {
+  const [thisYear] = today.split("-").map(Number);
+  let earliest: string | null = null;
+  for (const { pattern, parts } of REFERENCED_DATE_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (let m = pattern.exec(newUserText); m; m = pattern.exec(newUserText)) {
+      const [explicitYear, month, day] = parts(m);
+      if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+      const iso = (year: number) =>
+        `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      let date = iso(explicitYear ?? thisYear);
+      if (explicitYear === null && date > today) date = iso(thisYear - 1);
+      if (!earliest || date < earliest) earliest = date;
+    }
+  }
+  return earliest;
+}
+
+export function planRecentPrefetch(
+  newUserText: string,
+  today: string,
+): Pick<CursorPreloadedContext, "toolName" | "dateRange"> | null {
+  // Skipping data an earlier turn of the thread already read was tried and
+  // measured: it cut held-out recall from 83% to 52% because the model
+  // usually re-reads anyway (its transcript of earlier turns is truncated).
+  const toolName = selectRecentPrefetchTool(newUserText);
+  if (!toolName) return null;
+  const dateRange = prefetchDateRange(toolName, newUserText, today);
+  // A question about an earlier date needs a read the recent window cannot
+  // cover, so preloading the last few weeks only adds context.
+  if (LONG_AGO_PATTERN.test(newUserText)) return null;
+  const earliest = earliestReferencedDate(newUserText, today);
+  if (earliest && earliest < dateRange.start_date) return null;
+  return { toolName, dateRange };
+}
+
+export function coachTodayForUser(userId: number, now: Date = new Date()): string {
+  return localDate(now, resolveCoachTimeZone(getUserSettings(userId)?.tz));
 }
 
 export async function preloadRecentContext(
   userId: number,
-  newUserText: string,
-): Promise<CursorPreloadedContext | null> {
-  const toolName = selectRecentPrefetchTool(newUserText);
-  if (!toolName) return null;
-  const today = localDate(new Date(), resolveCoachTimeZone(getUserSettings(userId)?.tz));
-  const needsPreviousDay = /\b(last night|this morning)\b/i.test(newUserText);
-  const dateRange = {
-    start_date: needsPreviousDay ? previousIsoDate(today) : today,
-    end_date: today,
-  };
-  const data = await executeTool(toolName, dateRange, {
+  plan: Pick<CursorPreloadedContext, "toolName" | "dateRange">,
+): Promise<CursorPreloadedContext> {
+  const data = await executeTool(plan.toolName, plan.dateRange, {
     userId,
     turnState: newToolTurnState(),
   });
-  return { toolName, dateRange, data };
+  return { ...plan, data };
 }
 
 export function buildCursorPrompt(
@@ -581,8 +720,10 @@ function eventCountKey(evt: StreamEvent): string {
 export function countCursorRows(parsed: unknown): number | null {
   if (Array.isArray(parsed)) return parsed.length;
   if (parsed && typeof parsed === "object") {
-    const rows = (parsed as { rows?: unknown }).rows;
+    const { rows, periods } = parsed as { rows?: unknown; periods?: unknown };
     if (Array.isArray(rows)) return rows.length;
+    // query_workouts with group_by.
+    if (Array.isArray(periods)) return periods.length;
   }
   return null;
 }
@@ -689,9 +830,11 @@ export async function runCursorTurn(
     attachments: turn.images,
   });
 
-  const selectedPrefetchTool = selectRecentPrefetchTool(turn.modelText);
+  const prefetchPlan = planRecentPrefetch(turn.modelText, coachTodayForUser(userId));
+  const selectedPrefetchTool = prefetchPlan?.toolName ?? null;
   const shouldPrefetch = selectedPrefetchTool != null;
-  const prefetchInput = { intent: "recent_context" };
+  // The dates make the work-log entry and chat_logs say what was read.
+  const prefetchInput = { intent: "recent_context", ...prefetchPlan?.dateRange };
   const prefetchCallId = `prefetch:${selectedPrefetchTool ?? "none"}:${turnStartedMs}`;
   if (selectedPrefetchTool) {
     options.onToolUseStart?.({
@@ -704,7 +847,9 @@ export async function runCursorTurn(
   let preloadedContext: CursorPreloadedContext | null = null;
   let prefetchError: string | null = null;
   try {
-    preloadedContext = await preloadRecentContext(userId, turn.modelText);
+    preloadedContext = prefetchPlan
+      ? await preloadRecentContext(userId, prefetchPlan)
+      : null;
   } catch (error) {
     // Fail open: Cursor still has its normal MCP tools, so a transient preload
     // problem should not take down the turn.
@@ -759,7 +904,7 @@ export async function runCursorTurn(
       tool_name: preloadedContext?.toolName ?? selectedPrefetchTool,
       date_range: preloadedContext?.dateRange ?? null,
       payload_chars:
-        preloadedContext == null ? 0 : JSON.stringify(preloadedContext.data).length,
+        preloadedContext == null ? 0 : (JSON.stringify(preloadedContext.data) ?? "").length,
       error: prefetchError,
     },
     event_counts: {} as Record<string, number>,
@@ -1274,6 +1419,9 @@ export async function runCursorTurn(
     }
 
     const reply = visibleText.value().trim();
+    if (isCursorPlanLimitReply(reply)) {
+      throw new CursorAgentError("quota", `Cursor plan limit: ${reply.slice(0, 120)}`, keyOrigin);
+    }
     messages.push({
       role: "assistant",
       content: reply,

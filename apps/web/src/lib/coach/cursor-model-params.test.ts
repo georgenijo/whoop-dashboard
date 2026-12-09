@@ -38,10 +38,15 @@ describe("Cursor model parameters", () => {
 
   it("recognizes Cursor's reasoning parameter vocabulary", () => {
     expect(
-      ["thinking", "reasoning", "effort", "thought_level"].every((id) =>
+      ["thinking", "reasoning", "effort", "thought_level", "reasoning_effort", "thinking-level"].every((id) =>
         isCursorReasoningParameter({ id, display_name: null }),
       ),
     ).toBe(true);
+    expect(
+      ["context", "fast", "max_mode", "efforts_extra"].some((id) =>
+        isCursorReasoningParameter({ id, display_name: null }),
+      ),
+    ).toBe(false);
   });
 
   it("drops unsafe stored parameter data", () => {

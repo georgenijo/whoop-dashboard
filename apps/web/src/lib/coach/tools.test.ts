@@ -17,6 +17,8 @@ vi.mock("@/lib/db", () => ({
   getStrainRange: vi.fn(),
   getUserSettings: vi.fn(),
   getWorkoutsRange: vi.fn(),
+  getWorkoutPeriodSummaries: vi.fn(),
+  getWorkoutSportsInRange: vi.fn(),
   getWorkoutPlans: vi.fn(),
   saveWorkoutPlan: vi.fn(),
 }));
@@ -40,7 +42,9 @@ import {
   getJournalRange,
   getLastSuccessfulSyncAt,
   getUserSettings,
+  getWorkoutPeriodSummaries,
   getWorkoutPlans,
+  getWorkoutSportsInRange,
   getWorkoutsRange,
   saveWorkoutPlan,
   type WorkoutPlan,
@@ -50,6 +54,7 @@ import { querySteps } from "./steps";
 import {
   captureToolInput,
   chatLogToolSummaries,
+  countToolRows,
   executeTool,
   newToolTurnState,
   TOOLS,
@@ -61,6 +66,8 @@ const getJournalRangeMock = vi.mocked(getJournalRange);
 const getLastSuccessfulSyncAtMock = vi.mocked(getLastSuccessfulSyncAt);
 const getUserSettingsMock = vi.mocked(getUserSettings);
 const getWorkoutsRangeMock = vi.mocked(getWorkoutsRange);
+const getWorkoutPeriodSummariesMock = vi.mocked(getWorkoutPeriodSummaries);
+const getWorkoutSportsInRangeMock = vi.mocked(getWorkoutSportsInRange);
 const getWorkoutPlansMock = vi.mocked(getWorkoutPlans);
 const saveWorkoutPlanMock = vi.mocked(saveWorkoutPlan);
 const runWhoopSyncMock = vi.mocked(runWhoopSync);
@@ -445,6 +452,139 @@ describe("query_workouts tool — timestamps", () => {
 
     expect(result.rows[0].start_local).toBeNull();
     expect(result.rows[0].end_local).toBeNull();
+  });
+});
+
+describe("query_workouts tool — sport filter and trend mode", () => {
+  const opts = () => ({ userId: 7, turnState: newToolTurnState() });
+  beforeEach(() => {
+    getUserSettingsMock.mockReset();
+    getWorkoutsRangeMock.mockReset();
+    getWorkoutPeriodSummariesMock.mockReset();
+    getWorkoutSportsInRangeMock.mockReset();
+    getUserSettingsMock.mockReturnValue({ tz: "UTC", distance_unit: "mi" } as unknown as ReturnType<typeof getUserSettings>);
+  });
+  afterEach(() => {
+    getUserSettingsMock.mockReset();
+  });
+
+  it("declares sport and group_by as required nullable inputs for strict tools", () => {
+    const tool = TOOLS.find((t) => t.name === "query_workouts")!;
+    const schema = tool.input_schema as { required: string[]; properties: Record<string, unknown> };
+    expect(schema.required).toEqual(["start_date", "end_date", "sport", "group_by"]);
+    expect(Object.keys(schema.properties)).toEqual(["start_date", "end_date", "sport", "group_by"]);
+    expect(tool.description).toMatch(/group_by/);
+  });
+
+  it("passes the sport filter through and names the sports in range when nothing matches", async () => {
+    getWorkoutsRangeMock.mockReturnValue({ rows: [], truncated: false, total_count: 0 });
+    getWorkoutSportsInRangeMock.mockReturnValue(["running", "walking"]);
+    const result = (await executeTool(
+      "query_workouts",
+      { start_date: "2026-01-01", end_date: "2026-12-08", sport: " biking ", group_by: null },
+      opts(),
+    )) as { _meta: Record<string, unknown> };
+    expect(getWorkoutsRangeMock).toHaveBeenCalledWith(7, "2026-01-01", "2026-12-08", "biking");
+    expect(result._meta.sport).toBe("biking");
+    expect(result._meta.sports_in_range).toEqual(["running", "walking"]);
+  });
+
+  it("keeps the old row shape when filters are omitted or null", async () => {
+    getWorkoutsRangeMock.mockReturnValue({ rows: [], truncated: false, total_count: 0 });
+    await executeTool("query_workouts", { start_date: "2026-01-01", end_date: "2026-01-02" }, opts());
+    expect(getWorkoutsRangeMock).toHaveBeenLastCalledWith(7, "2026-01-01", "2026-01-02", null);
+    expect(getWorkoutSportsInRangeMock).not.toHaveBeenCalled();
+    expect(getWorkoutPeriodSummariesMock).not.toHaveBeenCalled();
+  });
+
+  it("points a truncated row read at group_by", async () => {
+    getWorkoutsRangeMock.mockReturnValue({ rows: [], truncated: true, total_count: 944 });
+    const result = (await executeTool(
+      "query_workouts",
+      { start_date: "2020-01-01", end_date: "2026-12-08", sport: null, group_by: null },
+      opts(),
+    )) as { _meta: { note: string } };
+    expect(result._meta.note).toMatch(/group_by/);
+  });
+
+  it("returns per-period summaries with pace in the user's unit", async () => {
+    getWorkoutPeriodSummariesMock.mockReturnValue({
+      periods: [
+        {
+          period: "2026-11",
+          sport: "running",
+          workouts: 2,
+          duration_sec: 4800,
+          distance_m: 16093.44,
+          paced_duration_sec: 4800,
+          paced_distance_m: 16093.44,
+          best_pace_s_per_km: 300,
+          avg_hr: 154.6,
+          max_hr: 180,
+          avg_strain: 12.04,
+          kilojoule: 2100.4,
+          zone_2_ms: 1_200_000,
+          zone_4_5_ms: 0,
+        },
+        {
+          period: "2026-11",
+          sport: "weightlifting",
+          workouts: 1,
+          duration_sec: 2400,
+          distance_m: null,
+          paced_duration_sec: null,
+          paced_distance_m: null,
+          best_pace_s_per_km: null,
+          avg_hr: null,
+          max_hr: null,
+          avg_strain: null,
+          kilojoule: null,
+          zone_2_ms: null,
+          zone_4_5_ms: 0,
+        },
+      ],
+      total_workouts: 3,
+      truncated: false,
+    });
+    const result = (await executeTool(
+      "query_workouts",
+      { start_date: "2025-01-01", end_date: "2026-12-08", sport: null, group_by: "month" },
+      opts(),
+    )) as { periods: Array<Record<string, unknown>>; _meta: Record<string, unknown> };
+    expect(getWorkoutPeriodSummariesMock).toHaveBeenCalledWith(7, "2025-01-01", "2026-12-08", "month", null);
+    expect(getWorkoutsRangeMock).not.toHaveBeenCalled();
+    expect(result.periods[0]).toEqual({
+      period: "2026-11",
+      sport: "running",
+      workouts: 2,
+      duration_min: 80,
+      distance: 10,
+      // 4800 s over 10 mi = 8:00 /mi; 300 s/km = 8:03 /mi.
+      avg_pace: "8:00",
+      best_pace: "8:03",
+      avg_hr: 155,
+      max_hr: 180,
+      avg_strain: 12,
+      kilojoule: 2100,
+      zone_2_min: 20,
+      zone_4_5_min: 0,
+    });
+    expect(result.periods[1]).toMatchObject({ sport: "weightlifting", distance: null, avg_pace: null, best_pace: null });
+    expect(result._meta).toMatchObject({ group_by: "month", distance_unit: "mi", total_workouts: 3, periods: 2, truncated: false });
+    expect(result._meta).not.toHaveProperty("sport");
+  });
+
+  it("counts trend periods as rows for the logs", () => {
+    expect(countToolRows({ periods: [{}, {}, {}], _meta: {} })).toBe(3);
+  });
+
+  it("rejects an unknown group_by and a non-string sport", async () => {
+    await expect(
+      executeTool("query_workouts", { start_date: "2026-01-01", end_date: "2026-01-02", sport: null, group_by: "year" }, opts()),
+    ).rejects.toThrow("group_by");
+    await expect(
+      executeTool("query_workouts", { start_date: "2026-01-01", end_date: "2026-01-02", sport: 3, group_by: null }, opts()),
+    ).rejects.toThrow("sport");
   });
 });
 

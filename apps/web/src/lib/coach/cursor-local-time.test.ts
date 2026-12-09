@@ -14,7 +14,12 @@ vi.mock("./tools", async (importOriginal) => {
   return { ...actual, executeTool: executeToolMock };
 });
 
-import { buildCursorPrompt, preloadRecentContext } from "./cursor-loop";
+import {
+  buildCursorPrompt,
+  coachTodayForUser,
+  planRecentPrefetch,
+  preloadRecentContext,
+} from "./cursor-loop";
 import type { CoachUserTurn } from "./image-types";
 
 // Wednesday 23:37 in New York, already Thursday 13:37 in Tokyo.
@@ -71,15 +76,17 @@ describe("Cursor per-turn local clock", () => {
   it("prefetches 'today' in the user's zone, not New York's", async () => {
     vi.useFakeTimers({ now: NOW });
     try {
-      await preloadRecentContext(1, "how was my sleep last night");
+      const plan = planRecentPrefetch("how was my sleep last night", coachTodayForUser(1));
+      expect(plan).not.toBeNull();
+      await preloadRecentContext(1, plan!);
     } finally {
       vi.useRealTimers();
     }
 
-    // Tokyo is already on the 3rd; last night/this morning adds the day before.
+    // Tokyo is already on the 3rd; a sleep read-ahead covers the week to it.
     expect(executeToolMock).toHaveBeenCalledWith(
-      expect.any(String),
-      { start_date: "2026-12-02", end_date: "2026-12-03" },
+      "query_sleep",
+      { start_date: "2026-11-27", end_date: "2026-12-03" },
       expect.anything(),
     );
   });

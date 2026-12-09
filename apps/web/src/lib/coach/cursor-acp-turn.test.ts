@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachMcpAuditEvent } from "@/coach-mcp/audit-events";
+import { CursorAgentError } from "./cursor-errors";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({
@@ -239,6 +240,22 @@ describe("runCursorAcpTurn", () => {
     });
   });
 
+  it("names the read-ahead's dates in its work-log entry", async () => {
+    const detailState: DetailState = { iterations: 0 };
+    const onToolUseStart = vi.fn();
+    const toolDetails: Array<{ id: string; input: unknown }> = [];
+
+    await runCursorAcpTurn(baseArgs(detailState, { toolDetails: toolDetails as never[], options: { onToolUseStart } }));
+
+    const dates = { start_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), end_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) };
+    expect(onToolUseStart).toHaveBeenCalledWith({
+      id: expect.stringMatching(/^prefetch:query_recovery:/),
+      name: "query_recovery",
+      input: { intent: "recent_context", ...dates },
+    });
+    expect(toolDetails[0]).toMatchObject({ input: { intent: "recent_context", ...dates } });
+  });
+
   it("records every ACP phase timing on a successful turn", async () => {
     const detailState: DetailState = { iterations: 0 };
 
@@ -405,9 +422,11 @@ describe("runCursorAcpTurn", () => {
       options: { onTextDelta },
     });
 
+    // The answer after the tool starts a new paragraph on the wire, so a
+    // client that does not fold narration never shows "now.Recovery".
     expect(onTextDelta.mock.calls.flat()).toEqual([
       "Pulling your recovery now.",
-      "Recovery is 81%.",
+      "\n\nRecovery is 81%.",
     ]);
     expect(result.messages.map(({ role, content }) => ({ role, content }))).toEqual([
       { role: "user", content: "How is my recovery?" },
@@ -439,6 +458,26 @@ describe("runCursorAcpTurn", () => {
         options: {},
       }),
     ).rejects.toThrow("Cursor refused the request");
+  });
+
+  it("raises Cursor's plan-limit notice as a quota error instead of an answer", async () => {
+    runtime.prompt.mockImplementationOnce(async (_text, _signal, onUpdate) => {
+      onUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Upgrade your plan to continue" },
+        },
+      });
+      return { stopReason: "end_turn", usage: {} };
+    });
+    const detailState: DetailState = { iterations: 0 };
+
+    const error = await runCursorAcpTurn(baseArgs(detailState)).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(CursorAgentError);
+    expect(error).toMatchObject({ reason: "quota", origin: "user" });
+    expect(detailState.cursor?.terminal_subtype).toBe("plan_limit");
   });
 
   it("honors an already-aborted turn before invoking the runtime", async () => {
@@ -589,7 +628,7 @@ describe("runCursorAcpTurn", () => {
       userId: 7,
       threadId: 150,
       model: "gpt-5.6-luna",
-      turn: { displayText: "Recovery?", modelText: "Recovery?", images: [] },
+      turn: { displayText: "Check it", modelText: "Check it", images: [] },
       conversation: [],
       toolDetails,
       usage: {

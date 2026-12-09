@@ -1,5 +1,5 @@
 export type CursorKeyOrigin = "user" | "env";
-export type CursorFailureReason = "auth" | "timeout" | "agent";
+export type CursorFailureReason = "auth" | "timeout" | "agent" | "quota";
 
 /**
  * How the cursor-agent subprocess ended, as Node's `close` event reports it.
@@ -40,4 +40,17 @@ export function describeCursorExit(exit: CursorExitInfo): string {
       : `exited ${exit.code} (signal ${exit.signal})`;
   }
   return `exited ${exit.code}`;
+}
+
+// When the Cursor account is out of usage, cursor-agent ends the turn
+// normally with this as the whole reply (seen live: "Upgrade your plan to
+// continue", either ~0.6 s into a turn or as the answer after several tool
+// calls). Saving it as the Coach's answer hides the real problem, so it is
+// raised as a quota error instead.
+const PLAN_LIMIT_REPLY =
+  /^(?:upgrade your plan to continue|you(?:'ve| have) (?:hit|reached) your (?:usage|plan) limit)\b[^\n]{0,160}$/i;
+
+/** True when a finished Cursor turn's entire reply is the plan-limit notice. */
+export function isCursorPlanLimitReply(reply: string): boolean {
+  return PLAN_LIMIT_REPLY.test(reply.trim());
 }

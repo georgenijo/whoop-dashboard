@@ -110,7 +110,8 @@ function comparisonChange(item: ComparisonBlock["items"][number]): string {
 
 function changeClass(item: ComparisonBlock["items"][number]): string {
   if (item.current === null || item.baseline === null || item.current === item.baseline) return "is-flat";
-  return item.current > item.baseline ? "is-up" : "is-down";
+  const tone = item.tone && item.tone !== "neutral" ? ` tone-${item.tone}` : "";
+  return `${item.current > item.baseline ? "is-up" : "is-down"}${tone}`;
 }
 
 function Comparison({ block }: { block: ComparisonBlock }) {

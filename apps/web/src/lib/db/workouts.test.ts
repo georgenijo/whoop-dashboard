@@ -256,4 +256,122 @@ describe("getWorkoutsRange", () => {
     expect(result.rows[0].start_utc).toBeNull();
     expect(result.rows[0].end_utc).toBeNull();
   });
+  describe("Coach sport filter and period summaries", () => {
+    function insertTimed(
+      rows: Array<{ id: string; date: string; sport: string; duration_sec: number; distance_m: number | null; avg_hr?: number; strain?: number }>,
+    ): void {
+      const db = new Database(dbFile);
+      try {
+        const stmt = db.prepare(
+          "INSERT INTO workouts (user_id, id, date, sport, duration_sec, distance_m, avg_hr, max_hr, strain, zone_2_ms, zone_4_ms, zone_5_ms) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, 60000, 30000, NULL)",
+        );
+        for (const r of rows) {
+          stmt.run(r.id, r.date, r.sport, r.duration_sec, r.distance_m, r.avg_hr ?? null, r.avg_hr ? r.avg_hr + 20 : null, r.strain ?? null);
+        }
+      } finally {
+        db.close();
+      }
+    }
+
+    beforeEach(() => {
+      insertTimed([
+        // Week of Mon 2026-11-02: two runs, a walk and a lift.
+        { id: "r1", date: "2026-11-02", sport: "running", duration_sec: 1800, distance_m: 5000, avg_hr: 150, strain: 10 },
+        { id: "r2", date: "2026-11-08", sport: "running", duration_sec: 3000, distance_m: 10000, avg_hr: 160, strain: 14 },
+        { id: "w1", date: "2026-11-04", sport: "walking", duration_sec: 3600, distance_m: 5000 },
+        { id: "l1", date: "2026-11-05", sport: "weightlifting", duration_sec: 2400, distance_m: null },
+        // Next week (Sunday 2026-11-15 still belongs to the week of 11-09).
+        { id: "r3", date: "2026-11-15", sport: "trail-running", duration_sec: 1500, distance_m: 5000, avg_hr: 155 },
+        // December.
+        { id: "r4", date: "2026-12-01", sport: "running", duration_sec: 600, distance_m: 500 },
+      ]);
+    });
+
+    it("filters raw rows by partial, case-insensitive sport", () => {
+      const runs = workouts.getWorkoutsRange(1, "2026-11-01", "2026-12-31", "Run");
+      expect(runs.rows.map((r) => r.id).sort()).toEqual(["r1", "r2", "r3", "r4"]);
+      expect(runs.total_count).toBe(4);
+      expect(workouts.getWorkoutsRange(1, "2026-11-01", "2026-12-31", "trail running").rows.map((r) => r.id)).toEqual(["r3"]);
+      expect(workouts.getWorkoutsRange(1, "2026-11-01", "2026-12-31", "lifting").rows.map((r) => r.id)).toEqual(["l1"]);
+      expect(workouts.getWorkoutsRange(1, "2026-11-01", "2026-12-31", "%").rows).toEqual([]);
+      expect(workouts.getWorkoutsRange(1, "2026-11-01", "2026-12-31", null).rows).toHaveLength(6);
+      expect(workouts.getWorkoutsRange(1, "2026-11-01", "2026-12-31", "  ").rows).toHaveLength(6);
+    });
+
+    it("lists the sports in a range, most frequent first", () => {
+      expect(workouts.getWorkoutSportsInRange(1, "2026-11-01", "2026-12-31")[0]).toBe("running");
+      expect(workouts.getWorkoutSportsInRange(1, "2026-11-01", "2026-12-31")).toHaveLength(4);
+    });
+
+    it("groups by Monday-start week and sport, oldest first, with pace inputs", () => {
+      const result = workouts.getWorkoutPeriodSummaries(1, "2026-11-01", "2026-11-30", "week", "running");
+      expect(result.truncated).toBe(false);
+      expect(result.total_workouts).toBe(3);
+      expect(result.periods.map((p) => [p.period, p.sport, p.workouts])).toEqual([
+        ["2026-11-02", "running", 2],
+        ["2026-11-09", "trail-running", 1],
+      ]);
+      const first = result.periods[0];
+      expect(first.duration_sec).toBe(4800);
+      expect(first.distance_m).toBe(15000);
+      expect(first.paced_duration_sec).toBe(4800);
+      expect(first.paced_distance_m).toBe(15000);
+      // r2: 3000 s over 10 km = 300 s/km beats r1's 360 s/km.
+      expect(first.best_pace_s_per_km).toBe(300);
+      expect(first.avg_hr).toBe(155);
+      expect(first.max_hr).toBe(180);
+      expect(first.avg_strain).toBe(12);
+      expect(first.zone_2_ms).toBe(120000);
+      expect(first.zone_4_5_ms).toBe(60000);
+    });
+
+    it("groups by month across sports and leaves pace inputs null without distance", () => {
+      const result = workouts.getWorkoutPeriodSummaries(1, "2026-11-01", "2026-12-31", "month");
+      expect(result.total_workouts).toBe(6);
+      const nov = result.periods.filter((p) => p.period === "2026-11");
+      expect(nov.map((p) => [p.sport, p.workouts])).toEqual([
+        ["running", 2],
+        ["trail-running", 1],
+        ["walking", 1],
+        ["weightlifting", 1],
+      ]);
+      const lift = nov.find((p) => p.sport === "weightlifting")!;
+      expect(lift.paced_distance_m).toBeNull();
+      expect(lift.best_pace_s_per_km).toBeNull();
+      // A 500 m jog is too short to count as a best pace.
+      const dec = result.periods.find((p) => p.period === "2026-12")!;
+      expect(dec.best_pace_s_per_km).toBeNull();
+      expect(dec.paced_distance_m).toBe(500);
+      expect(result.periods.at(-1)!.period).toBe("2026-12");
+    });
+
+    it("reports unknown zone minutes as null, not zero", () => {
+      const db = new Database(dbFile);
+      try {
+        db.prepare(
+          "INSERT INTO workouts (user_id, id, date, sport, duration_sec, distance_m) VALUES (1, 'garmin:1', '2026-10-05', 'hiking', 3600, 8000)",
+        ).run();
+      } finally {
+        db.close();
+      }
+      const [october] = workouts.getWorkoutPeriodSummaries(1, "2026-10-01", "2026-10-31", "month").periods;
+      expect(october.zone_2_ms).toBeNull();
+      expect(october.zone_4_5_ms).toBeNull();
+    });
+
+    it("keeps only the most recent groups past the cap and counts every workout", () => {
+      clearWorkouts();
+      const rows = Array.from({ length: workouts.MAX_WORKOUT_PERIODS + 5 }, (_, i) => {
+        const d = new Date(Date.UTC(2020, 0, 6 + i * 7));
+        return { id: `x${i}`, date: d.toISOString().slice(0, 10), sport: "running", duration_sec: 1800, distance_m: 5000 };
+      });
+      insertTimed(rows);
+      const result = workouts.getWorkoutPeriodSummaries(1, "2020-01-01", "2026-12-31", "week");
+      expect(result.truncated).toBe(true);
+      expect(result.periods).toHaveLength(workouts.MAX_WORKOUT_PERIODS);
+      expect(result.total_workouts).toBe(workouts.MAX_WORKOUT_PERIODS + 5);
+      expect(result.periods.at(-1)!.period).toBe(rows.at(-1)!.date);
+      expect(result.periods[0].period).toBe(rows[5].date);
+    });
+  });
 });

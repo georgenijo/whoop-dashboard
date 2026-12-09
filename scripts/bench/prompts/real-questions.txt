@@ -1,0 +1,9 @@
+# Real Coach questions from production (Dec 2026), kept verbatim, typos and
+# all. Run with the clock pinned to 2026-12-08 23:27 America/New_York so
+# "today", "tonight" and "just now" mean what they meant when they were asked.
+Good to day to run?
+Go look at my run
+How was my run just now
+How did my running week compare to last month?
+How much faster am I getting, or how much faster was I
+How did I sleep last night?

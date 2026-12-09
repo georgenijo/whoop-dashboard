@@ -4,7 +4,7 @@
 // Every case drives the real CursorAcpRuntime against the deterministic fake
 // agent and asserts not only the rejected promise but also that the agent's
 // whole process group is reaped and its temporary workspace removed.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -146,7 +146,9 @@ describe("Cursor ACP runtime lifecycle", () => {
     expect(probe.argv.join(" ")).not.toContain(SECRET);
     expect(alive(probe.pid)).toBe(true);
     expect(alive(probe.grandchildPid)).toBe(true);
-    expect(probe.cwd).toBe(runtime.workspace.root);
+    // macOS tmpdir is a /var -> /private/var symlink; the child reports the
+    // resolved path.
+    expect(realpathSync(probe.cwd)).toBe(realpathSync(runtime.workspace.root));
 
     await runtime.dispose();
     await expectReaped(probeFile);

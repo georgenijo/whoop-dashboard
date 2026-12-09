@@ -8,6 +8,7 @@ import {
 import { MissingCursorKeyError, type CursorKeyOrigin } from "./cursor-errors";
 export {
   CursorAgentError,
+  isCursorPlanLimitReply,
   MissingCursorKeyError,
   type CursorFailureReason,
   type CursorKeyOrigin,

@@ -50,11 +50,14 @@ vi.mock("./cursor-key", async (importOriginal) => {
 });
 
 import {
+  countCursorRows,
+  earliestReferencedDate,
   CursorVisibleTextAccumulator,
   cursorAgentChildPath,
   parseCursorTerminalResult,
   prepareCursorShimBin,
   runCursorTurn,
+  planRecentPrefetch,
   selectRecentPrefetchTool,
   type RunCursorTurnArgs,
 } from "./cursor-loop";
@@ -169,6 +172,110 @@ describe("CursorVisibleTextAccumulator", () => {
     text.append("A direct ");
     text.append("answer.");
     expect(text.value()).toBe("A direct answer.");
+  });
+
+  // Production turn 201/1800 streamed "now.Loading your workout query
+  // tools.Pulling…": each status sentence is its own segment, split by
+  // thinking, and nothing separated them on the wire.
+  it("separates status sentences that arrive as separate segments", () => {
+    const text = new CursorVisibleTextAccumulator();
+    const sent = [
+      text.append("Checking your recent run data now."),
+      (text.segmentBoundary(), text.append("Loading your workout query tools.")),
+      (text.segmentBoundary(), text.append("Pulling your recent workouts.")),
+    ].join("");
+    expect(sent).toBe(
+      "Checking your recent run data now.\n\nLoading your workout query tools.\n\nPulling your recent workouts.",
+    );
+  });
+
+  it("starts the post-tool answer on a new paragraph without persisting the break", () => {
+    const text = new CursorVisibleTextAccumulator();
+    const narration = text.append("Checking your readiness.");
+    text.toolBoundary();
+    const answer = text.append("**Easy run only.**");
+    expect(narration + answer).toBe("Checking your readiness.\n\n**Easy run only.**");
+    expect(text.value()).toBe("**Easy run only.**");
+  });
+
+  it("never splits a sentence or number that thinking interrupts", () => {
+    const text = new CursorVisibleTextAccumulator();
+    const sent = [
+      text.append("That was a big"),
+      (text.segmentBoundary(), text.append(" effort at 47")),
+      (text.segmentBoundary(), text.append("% recovery.")),
+    ].join("");
+    expect(sent).toBe("That was a big effort at 47% recovery.");
+    expect(text.value()).toBe(sent);
+  });
+
+  it.each([
+    ["a decimal", ["Pace was 5.", "30 min/km."], "Pace was 5.30 min/km."],
+    ["an open emphasis marker", ["Your **", "recovery** improved."], "Your **recovery** improved."],
+    ["a lowercase continuation", ["Easy run.", "then rest."], "Easy run.then rest."],
+    ["an ellipsis", ["Loading...", "Done."], "Loading...Done."],
+  ])("does not break at %s that thinking interrupts", (_label, parts, expected) => {
+    const text = new CursorVisibleTextAccumulator();
+    const sent = parts.map((part, i) => (i > 0 && text.segmentBoundary(), text.append(part))).join("");
+    expect(sent).toBe(expected);
+    expect(text.value()).toBe(expected);
+  });
+
+  it.each([
+    ["closing bold", ["**No.**", "Skip the run."], "**No.**\n\nSkip the run."],
+    ["a bold opener", ["Checking your data.", "**Easy day.**"], "Checking your data.\n\n**Easy day.**"],
+    ["a number", ["Checking your data.", "81% recovery."], "Checking your data.\n\n81% recovery."],
+  ])("breaks after a finished sentence followed by %s", (_label, parts, expected) => {
+    const text = new CursorVisibleTextAccumulator();
+    const sent = parts.map((part, i) => (i > 0 && text.segmentBoundary(), text.append(part))).join("");
+    expect(sent).toBe(expected);
+  });
+});
+
+describe("countCursorRows", () => {
+  it("counts rows, trend periods and plain arrays", () => {
+    expect(countCursorRows([1, 2])).toBe(2);
+    expect(countCursorRows({ rows: [1], _meta: {} })).toBe(1);
+    expect(countCursorRows({ periods: [1, 2, 3], _meta: {} })).toBe(3);
+    expect(countCursorRows({ ok: true })).toBeNull();
+  });
+});
+
+describe("planRecentPrefetch with named dates", () => {
+  const today = "2026-12-09";
+  it.each([
+    ["Analyze my run on May 4, 2026", "2026-05-04"],
+    ["How was my sleep on the 3rd of November?", "2026-11-03"],
+    ["Compare my runs since 2020", "2020-01-01"],
+    ["What was my recovery on 2025-12-20?", "2025-12-20"],
+    ["How did I sleep in March?", "2026-03-01"],
+    ["My last run was Dec 28", "2025-12-28"],
+    ["Should I run? I may be tired", null],
+    ["Was that a decent 5k?", null],
+  ])("reads the earliest date in %j", (text, expected) => {
+    expect(earliestReferencedDate(text, today)).toBe(expected);
+  });
+
+  it("skips the read-ahead when the question names a date before its window", () => {
+    expect(planRecentPrefetch("Analyze my run on May 4, 2026", today)).toBeNull();
+    expect(planRecentPrefetch("How was my running last year?", today)).toBeNull();
+    expect(planRecentPrefetch("How did my sleep compare to 2 years ago", today)).toBeNull();
+  });
+
+  it("covers the whole previous month for a last-month comparison", () => {
+    expect(planRecentPrefetch("How did my running week compare to last month?", "2026-12-08")).toEqual({
+      toolName: "query_workouts",
+      dateRange: { start_date: "2026-11-01", end_date: "2026-12-08" },
+    });
+    expect(planRecentPrefetch("Sleep vs last month", "2026-01-31")?.dateRange.start_date).toBe("2025-12-01");
+  });
+
+  it("keeps the read-ahead for a named date inside its window", () => {
+    expect(planRecentPrefetch("My last run was November 28, are you sure?", today)).toMatchObject({
+      toolName: "query_workouts",
+      dateRange: { start_date: "2026-11-10", end_date: today },
+    });
+    expect(planRecentPrefetch("What was my recovery on December 1?", today)?.toolName).toBe("query_recovery");
   });
 });
 
@@ -361,10 +468,44 @@ describe("selectRecentPrefetchTool", () => {
     ["Give me a current check-in", "query_daily_snapshot"],
     ["Compare my recovery and sleep today", "query_daily_snapshot"],
     ["Show my current workout plan", null],
-    ["Analyze my recovery trend this month", null],
+    // Real production questions the old "today"-gated selector missed.
+    ["Go look at my run", "query_workouts"],
+    ["How was my run just now", "query_workouts"],
+    ["How did my running week compare to last month?", "query_workouts"],
+    ["Good to day to run?", "query_daily_snapshot"],
+    ["Analyze my recovery trend this month", "query_recovery"],
+    // No data needed: advice and small talk.
+    ["Why at zone 2?", null],
+    ["yo", null],
+    ["What's the data source?", null],
+    ["So how does the query sleep tool work then?", null],
   ])("routes %s to %s", (prompt, expected) => {
     expect(selectRecentPrefetchTool(prompt)).toBe(expected);
   });
+});
+
+describe("planRecentPrefetch", () => {
+  const today = "2026-12-08";
+
+  it("sizes each read-ahead to what the model usually asks for, ending today", () => {
+    expect(planRecentPrefetch("Go look at my run", today)?.dateRange).toEqual({
+      start_date: "2026-11-09",
+      end_date: today,
+    });
+    expect(planRecentPrefetch("Good to day to run?", today)?.dateRange).toEqual({
+      start_date: "2026-11-25",
+      end_date: today,
+    });
+    expect(planRecentPrefetch("How did I sleep last night?", today)?.dateRange).toEqual({
+      start_date: "2026-12-02",
+      end_date: today,
+    });
+    expect(planRecentPrefetch("my recovery this month", today)?.dateRange).toEqual({
+      start_date: "2026-11-08",
+      end_date: today,
+    });
+  });
+
 });
 
 // Issue #498 — the Cursor path must honour the user's stored Instructions
