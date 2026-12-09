@@ -175,7 +175,7 @@ export async function streamChatGptResponse(
             return { output: result.output.map(apiObject), usage: apiObject(result.usage) };
           }
           if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") {
-            const error = requestError(response, result.error ?? event);
+            const error = requestError(response, result.error ?? event.error ?? event);
             if (error.reason === "reauthorization_required") {
               // An accepted stream may already have emitted visible text.
               // Renew for the next turn without replaying this request.
