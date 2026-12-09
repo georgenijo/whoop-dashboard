@@ -39,7 +39,7 @@ export async function probeCursorKey(
   key: string,
 ): Promise<CursorKeyProbeResult> {
   try {
-    await listCursorModelsForKey(key);
+    await listCursorModelsForKey(key, undefined, { fresh: true });
     return "ok";
   } catch (error) {
     if (error instanceof CursorModelCatalogError) {

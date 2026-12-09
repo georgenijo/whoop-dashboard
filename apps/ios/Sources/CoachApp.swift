@@ -110,8 +110,7 @@ struct CoachApp: App {
                 .environment(\.api, api)
                 .environment(\.chatInFlight, chatInFlight)
                 .onReceive(NotificationCenter.default.publisher(for: .apiUnauthorized)) { _ in
-                    CoachModelSelectionCache.clearSession()
-                    isSignedIn = false
+                    signOut()
                 }
                 .onAppear {
                     // Browser-mirrored simulators cannot render or control
@@ -122,6 +121,10 @@ struct CoachApp: App {
                         PushService.shared.requestAuthorizationIfNeeded()
                         Task { await HealthKitService.shared.bootstrap() }
                     }
+                    if isSignedIn { prefetchCoachModels() }
+                }
+                .onChange(of: isSignedIn) { _, signedIn in
+                    if signedIn { prefetchCoachModels() }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
@@ -135,6 +138,7 @@ struct CoachApp: App {
                             if isSignedIn && !isDebugSession {
                                 Task { await HealthKitService.shared.sync() }
                             }
+                            if isSignedIn { prefetchCoachModels() }
                         }
                     case .background:
                         wasBackgrounded = true
@@ -146,13 +150,26 @@ struct CoachApp: App {
         }
     }
 
+    /// Warm the Coach model list before anyone opens the picker, so it shows
+    /// at once instead of waiting on the provider catalogs.
+    private func prefetchCoachModels() {
+        let client = api
+        Task { @MainActor in
+            guard isSignedIn else { return }
+            _ = try? await CoachModelSelectionCache.refresh(api: client, ifOlderThan: 300)
+        }
+    }
+
+    private func signOut() {
+        guard isSignedIn else { return }
+        CoachModelSelectionCache.clearSession()
+        isSignedIn = false
+    }
+
     @ViewBuilder
     private var content: some View {
         if isSignedIn {
-            RootView(onSignOut: {
-                CoachModelSelectionCache.clearSession()
-                isSignedIn = false
-            })
+            RootView(onSignOut: signOut)
         } else {
             AuthView(onSignedIn: {
                 isSignedIn = true

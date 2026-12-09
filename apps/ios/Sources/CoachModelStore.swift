@@ -9,7 +9,8 @@ import Observation
 @Observable
 final class CoachModelStore {
     private(set) var selection: CoachModelSelection
-    private(set) var isLoading = true
+    /// True during the initial load or a refresh that blocks model choices.
+    private(set) var isLoading: Bool
     /// False until settings loaded once in this app session.
     private(set) var hasLoadedSettings: Bool
     private(set) var isSaving = false
@@ -24,6 +25,7 @@ final class CoachModelStore {
     init(cache: CoachModelSelection?) {
         selection = cache ?? .fallback
         hasLoadedSettings = cache != nil
+        isLoading = cache == nil
     }
 
     /// Nothing loaded yet in this app session: show a placeholder rather than
@@ -42,28 +44,31 @@ final class CoachModelStore {
 
     func requireRefresh() { needsRefresh = true }
 
-    func load(api: APIClient) async {
+    /// Reuses a recently confirmed selection and quietly refreshes a loaded
+    /// list. A retry, provider key change, or model conflict goes to the server.
+    func load(api: APIClient, maxAge: TimeInterval = 0, force: Bool = false) async {
         guard !isSaving else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
         let refreshing = needsRefresh
-        isLoading = true
+        let forceReload = force || refreshing
+        if !hasLoadedSettings || forceReload { isLoading = true }
         errorMessage = nil
         defer { if generation == loadGeneration { isLoading = false } }
         let revision = CoachModelSelectionCache.revision
         do {
-            let loaded = try await CoachModelSelectionService(api: api).load()
-            // Keep a newer load, save, or model conflict.
-            guard generation == loadGeneration, revision == CoachModelSelectionCache.revision,
-                  refreshing == needsRefresh, !isSaving else { return }
-            selection = loaded
-            CoachModelSelectionCache.latest = loaded
+            guard
+                let loaded = try await CoachModelSelectionCache.refresh(api: api, ifOlderThan: maxAge, force: forceReload),
+                !Task.isCancelled, generation == loadGeneration, revision == CoachModelSelectionCache.revision,
+                refreshing == needsRefresh, !isSaving
+            else { return }
+            if selection != loaded { selection = loaded }
             hasLoadedSettings = true
             needsRefresh = false
         } catch is CancellationError {
             return
         } catch {
-            guard !APIError.isCancellation(error), generation == loadGeneration,
+            guard !Task.isCancelled, !APIError.isCancellation(error), generation == loadGeneration,
                   revision == CoachModelSelectionCache.revision, refreshing == needsRefresh else { return }
             // Settings already loaded in this session stay usable; only a
             // picker with nothing loaded is blocked until a retry succeeds.
@@ -74,18 +79,8 @@ final class CoachModelStore {
     }
 
     func refreshForPresentation(api: APIClient) async {
-        if needsRefresh || (!hasLoadedSettings && !isLoading) {
-            await load(api: api)
-            return
-        }
-        // ChatGPT may have been connected or reauthorized on the Mac.
-        guard !isLoading, !isSaving else { return }
-        let generation = loadGeneration
-        let revision = CoachModelSelectionCache.revision
-        guard let catalog = await CoachModelSelectionService(api: api).loadChatGPTCatalog(),
-              !Task.isCancelled, generation == loadGeneration, !needsRefresh,
-              revision == CoachModelSelectionCache.revision else { return }
-        selection.chatGPTCatalog = catalog
+        // The shared refresh also picks up ChatGPT changes made on the Mac.
+        await load(api: api, maxAge: 30)
     }
 
     func selectModel(_ option: CoachModelOption, api: APIClient) async {

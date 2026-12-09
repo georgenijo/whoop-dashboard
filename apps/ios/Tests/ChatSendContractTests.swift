@@ -85,8 +85,8 @@ final class ChatSendContractTests: XCTestCase {
         firstChat.requireRefresh()
         XCTAssertNil(firstChat.confirmedOption)
         XCTAssertFalse(firstChat.canChoose)
-        await firstChat.refreshForPresentation(api: api)
-        XCTAssertEqual(firstChat.confirmedOption?.id, Self.chatGPT)
+        await firstChat.refreshForPresentation(api: makeAPI("updated-settings"))
+        XCTAssertEqual(firstChat.confirmedOption?.id, "chatgpt:replacement-model")
     }
 
     func testFailedDraftKeepsAttachmentsAndQueueRequiresExplicitModelConfirmation() {
@@ -129,12 +129,14 @@ private final class ChatSendContractProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        if request.url?.host == "settings.coach.test", request.httpMethod == "GET" {
+        if let host = request.url?.host, ["settings.coach.test", "updated-settings.coach.test"].contains(host),
+           request.httpMethod == "GET" {
+            let model = host == "settings.coach.test" ? "chosen-model" : "replacement-model"
             switch request.url?.path {
             case "/api/settings":
-                return respond(status: 200, body: #"{"model_pref":"chatgpt:chosen-model","coach_effort":"high","cursor_available":false}"#)
+                return respond(status: 200, body: #"{"model_pref":"chatgpt:\#(model)","coach_effort":"high","cursor_available":false}"#)
             case "/api/me/chatgpt-models":
-                return respond(status: 200, body: #"{"status":"ready","models":[{"id":"chosen-model","display_name":"Chosen Model"}]}"#)
+                return respond(status: 200, body: #"{"status":"ready","models":[{"id":"\#(model)","display_name":"ChatGPT Model"}]}"#)
             case "/api/me/anthropic-models", "/api/me/cursor-models":
                 return respond(status: 200, body: #"{"status":"not_configured","models":[]}"#)
             default: return rejectRequest()

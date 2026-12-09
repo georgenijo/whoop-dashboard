@@ -443,12 +443,20 @@ struct CoachModelSelection: Equatable {
 enum CoachModelSelectionCache {
     /// Only server-confirmed values: set after a load or a successful save,
     /// never from an optimistic edit.
-    static var latest: CoachModelSelection?
+    static var latest: CoachModelSelection? {
+        didSet { loadedAt = latest == nil ? nil : Date() }
+    }
+    /// When `latest` was last confirmed by the server.
+    private(set) static var loadedAt: Date?
     /// Bumped when any save starts and again when it settles, so a load that
     /// began before or during a save discards its result instead of
     /// overwriting the newer choice.
     private(set) static var revision = 0
     private static var session = 0
+    /// Every presenter shares the same catalog request.
+    private static var inFlight: Task<CoachModelSelection?, Error>?
+    /// A forced refresh or sign-out supersedes an earlier request.
+    private static var generation = 0
 
     static func beginSave() -> Int {
         revision += 1
@@ -461,10 +469,47 @@ enum CoachModelSelectionCache {
         revision += 1
     }
 
+    /// Sign-out: the next account must not see this one's choice.
     static func clearSession() {
+        generation += 1
+        inFlight = nil
         latest = nil
         revision += 1
         session += 1
+    }
+
+    /// The server's current selection, or `latest` if it was confirmed less
+    /// than `maxAge` seconds ago. Joins a request already running unless
+    /// `force` asks for one that starts now. Returns nil when a save,
+    /// sign-out or newer forced refresh supersedes the result.
+    static func refresh(
+        api: APIClient,
+        ifOlderThan maxAge: TimeInterval = 0,
+        force: Bool = false
+    ) async throws -> CoachModelSelection? {
+        if !force, inFlight == nil, let latest, let loadedAt, Date().timeIntervalSince(loadedAt) < maxAge {
+            return latest
+        }
+        if force { generation += 1 }
+        let startGeneration = generation
+        let startRevision = revision
+        let task: Task<CoachModelSelection?, Error>
+        if !force, let inFlight {
+            task = inFlight
+        } else {
+            task = Task { @MainActor in
+                defer { if generation == startGeneration { inFlight = nil } }
+                guard generation == startGeneration, revision == startRevision else { return nil }
+                let loaded = try await CoachModelSelectionService(api: api).load()
+                guard generation == startGeneration, revision == startRevision else { return nil }
+                latest = loaded
+                return loaded
+            }
+            inFlight = task
+        }
+        let result = await task.result
+        guard generation == startGeneration, revision == startRevision else { return nil }
+        return try result.get()
     }
 }
 
@@ -539,7 +584,7 @@ struct CoachModelSelectionService {
         }
     }
 
-    func loadChatGPTCatalog() async -> ChatGPTModelCatalogPayload? {
+    private func loadChatGPTCatalog() async -> ChatGPTModelCatalogPayload? {
         // An older server has no catalog route. A transport failure also tells
         // us nothing about whether the signed-in account can use ChatGPT.
         try? await api.get("/api/me/chatgpt-models", quietStatuses: [404])
