@@ -39,6 +39,7 @@ enum UIFixtures {
         case "/api/threads": return threads
         case "/api/plans": return #"{"plans":[],"recovery":null}"#
         case "/api/feature-flags": return #"{"flags":[]}"#
+        case "/api/me/devices": return devices
         case "/api/settings": return settings
         case "/api/me/anthropic-models": return #"{"status":"invalid_key","models":[],"recent_failure":null}"#
         case "/api/me/cursor-models": return cursorModels
@@ -50,6 +51,33 @@ enum UIFixtures {
             if path.hasPrefix("/api/threads/") { return threadDetail }
             return nil
         }
+    }
+
+    /// `-COACH_UI_DEVICES whoop|both|none` turns Multiple devices on for the
+    /// fixtures: `whoop` (Whoop main, Apple Health not connected), `both` (both
+    /// connected, Whoop main) or `none` (nothing connected, no main device, so
+    /// "What do you wear?" and the Today setup prompt show). Unset, the route
+    /// 404s, which is Multiple devices off, as in every other UI test.
+    private static var devicesMode: String? {
+        ProcessInfo.processInfo.environment["COACH_UI_DEVICES"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_DEVICES")
+    }
+
+    private static var devices: String? {
+        func device(_ id: String, _ label: String, connected: Bool, canBeMain: Bool, main: Bool, last: String?) -> String {
+            let lastValue = last.map { "\"\($0)\"" } ?? "null"
+            return #"{"id":"\#(id)","label":"\#(label)","connected":\#(connected),"can_be_main":\#(canBeMain),"is_main":\#(main),"last_data_date":\#(lastValue)}"#
+        }
+        guard let mode = devicesMode, ["whoop", "both", "none"].contains(mode) else { return nil }
+        let whoopConnected = mode != "none"
+        let appleConnected = mode == "both"
+        let list = [
+            device("whoop", "Whoop", connected: whoopConnected, canBeMain: true, main: whoopConnected, last: whoopConnected ? "2026-12-07" : nil),
+            device("garmin", "Garmin", connected: false, canBeMain: false, main: false, last: nil),
+            device("apple_health", "Apple Health", connected: appleConnected, canBeMain: true, main: false, last: appleConnected ? "2026-12-06" : nil),
+            device("oura", "Oura", connected: false, canBeMain: true, main: false, last: nil),
+        ].joined(separator: ",")
+        return #"{"main_device":\#(whoopConnected ? "\"whoop\"" : "null"),"devices":[\#(list)]}"#
     }
 
     /// The routes whose payloads grow with an account's history.

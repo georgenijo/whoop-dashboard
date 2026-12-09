@@ -172,6 +172,25 @@ final class APIClient {
         return try await execute(request, path: path)
     }
 
+    func put<T: Decodable, U: Encodable>(
+        _ path: String,
+        body: U,
+        quietStatuses: Set<Int> = []
+    ) async throws -> T {
+        let bodyData: Data
+        do {
+            bodyData = try encoder.encode(body)
+        } catch {
+            ClientLogger.shared.error(
+                "api_failure",
+                details: ["endpoint": path, "stage": "encode", "error": String(describing: error)]
+            )
+            throw APIError.decode(error)
+        }
+        let request = makeRequest(path: path, query: nil, method: "PUT", bodyData: bodyData)
+        return try await execute(request, path: path, quietStatuses: quietStatuses)
+    }
+
     func delete<T: Decodable>(_ path: String) async throws -> T {
         let request = makeRequest(path: path, query: nil, method: "DELETE", bodyData: nil)
         return try await execute(request, path: path)

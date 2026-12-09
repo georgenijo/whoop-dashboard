@@ -35,6 +35,8 @@ export default async function TodayPage() {
   // Three states for the Whoop nudge: no integration row (finish setup), a row
   // that needs re-authorising (reconnect), or neither (no line at all).
   const whoop = getIntegrationStatus(user.id, "whoop");
+  // (With MULTI_DEVICE and no main device, Today shows its own "Choose your
+  // main device" prompt instead, so the Whoop line would only repeat it.)
   const nudge = !whoop.exists ? (
     <TodayNudge href="/welcome?stage=connect" action="Connect Whoop">
       Finish setup to start syncing your data.

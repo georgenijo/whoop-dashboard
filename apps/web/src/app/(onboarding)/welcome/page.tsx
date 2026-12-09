@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { getUserSettings } from "@/lib/db";
+import { isFeatureEnabled } from "@/lib/feature-flags";
 import WelcomeClient from "./WelcomeClient";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,7 @@ export default async function WelcomePage({ searchParams }: Props) {
     <WelcomeClient
       initialStage={initialStage}
       initialGoals={settings?.coach_goals ?? []}
+      multiDevice={isFeatureEnabled("MULTI_DEVICE")}
     />
   );
 }

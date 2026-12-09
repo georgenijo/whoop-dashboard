@@ -177,3 +177,45 @@ describe("insetFor", () => {
     expect([900, 1440].map(insetFor)).toEqual([48, 48]);
   });
 });
+
+describe("TodayScreen with MULTI_DEVICE", () => {
+  it("Apple Health main device with no score leads with HRV, then resting heart rate", () => {
+    render(
+      <TodayScreen
+        data={data({ facts: { score: null, scoreDate: null, hrv: 48.4, rhr: 55, vitalsHero: true } })}
+        dayDetailEnabled={false}
+      />,
+    );
+    const link = screen.getByRole("link", { name: /HRV 48 ms/ });
+    expect(link.getAttribute("href")).toBe("/history/hrv");
+    expect(link.textContent).toContain("ms");
+    const caption = screen.getByTestId("hero-caption").textContent ?? "";
+    expect(caption).toContain("Resting heart rate 55 bpm");
+    expect(caption).toContain("Apple Health doesn’t score recovery.");
+  });
+
+  it("without the flag a missing score keeps today's empty state", () => {
+    render(
+      <TodayScreen
+        data={data({ facts: { score: null, scoreDate: null, hrv: 48, rhr: 55 } })}
+        dayDetailEnabled={false}
+      />,
+    );
+    expect(screen.getByLabelText("Recovery, no reading yet")).toBeTruthy();
+    expect(screen.getByTestId("hero-caption").textContent).toContain("No reading yet.");
+  });
+
+  it("a score still wins over vitals", () => {
+    render(<TodayScreen data={data({ facts: { vitalsHero: true } })} dayDetailEnabled={false} />);
+    expect(screen.getByRole("link", { name: /Recovery, 52 percent/ })).toBeTruthy();
+  });
+
+  it("no main device shows the choose-device prompt linking to Settings → Devices, with no recovery content", () => {
+    render(<TodayScreen data={data({ needsMainDevice: true })} dayDetailEnabled={false} />);
+    expect(screen.getByTestId("today-choose-device")).toBeTruthy();
+    expect(screen.getByText("Choose your main device.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Choose your device/ }).getAttribute("href")).toBe("/settings#devices");
+    expect(screen.queryByTestId("hero-caption")).toBeNull();
+    expect(screen.queryByText("No workouts yet today")).toBeNull();
+  });
+});

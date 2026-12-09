@@ -4,11 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import styles from "@/components/entry/entry.module.css";
 import { COACH_GOAL_IDS, COACH_GOAL_LABELS } from "@/lib/coach/goals";
 
-type Stage = "welcome" | "connect" | "sync";
+type Stage = "welcome" | "device" | "apple" | "connect" | "sync";
 
 type WelcomeClientProps = {
   initialStage: Stage;
   initialGoals: string[];
+  /** MULTI_DEVICE: ask "What do you wear?" before the Whoop-specific steps. */
+  multiDevice?: boolean;
 };
 
 type GoalChip = { id: string; label: string };
@@ -29,6 +31,7 @@ const FEATURES: readonly { label: string; caption: string }[] = [
 export default function WelcomeClient({
   initialStage,
   initialGoals,
+  multiDevice = false,
 }: WelcomeClientProps) {
   const [stage, setStage] = useState<Stage>(initialStage);
   const [goals, setGoals] = useState<Set<string>>(new Set(initialGoals));
@@ -59,6 +62,15 @@ export default function WelcomeClient({
   const runSync = useCallback(async (): Promise<void> => {
     try {
       await fetch("/api/sync/onboarding", { method: "POST" });
+      if (multiDevice) {
+        // Whoop connected during onboarding: make it the main device.
+        // intentional: best-effort; an unset main device is inferred as Whoop.
+        await fetch("/api/me/devices", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ main_device: "whoop" }),
+        }).catch(() => {});
+      }
     } catch {
       // swallow — the redirect below is the user-visible end state.
     } finally {
@@ -67,7 +79,7 @@ export default function WelcomeClient({
       // Full reload required to cross out of the (onboarding) route group.
       window.location.href = "/";
     }
-  }, []);
+  }, [multiDevice]);
 
   // session-scoped guard so React-19 strict-mode double-mount doesn't
   // double-fire. Set before the fetch so the second mount sees the flag.
@@ -101,7 +113,7 @@ export default function WelcomeClient({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ goals: [...goals] }),
     }).catch(() => {});
-    setStage("connect");
+    setStage(multiDevice ? "device" : "connect");
   }
 
   async function handleSkipConnect(): Promise<void> {
@@ -147,6 +159,54 @@ export default function WelcomeClient({
         </div>
         <button type="button" className={styles.capsule} onClick={() => void handleContinueFromWelcome()}>
           Continue
+        </button>
+      </main>
+    );
+  }
+
+  if (stage === "device") {
+    return (
+      <main className={styles.screen}>
+        <h1 className={styles.title}>What do you wear?</h1>
+        <p className={styles.lead}>
+          Pick the device that supplies your sleep, recovery, HRV, resting heart rate and strain. You can add
+          more devices later in Settings; they add workouts.
+        </p>
+        <ul aria-label="What do you wear?" className={styles.features}>
+          <li>
+            <button type="button" className={styles.device} onClick={() => setStage("connect")}>
+              <span className={styles.featureName}>Whoop</span>
+              <span className={styles.featureNote}>Connect your Whoop account</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className={styles.device} onClick={() => setStage("apple")}>
+              <span className={styles.featureName}>Apple Watch / Apple Health</span>
+              <span className={styles.featureNote}>Connect from the iPhone app</span>
+            </button>
+          </li>
+        </ul>
+        <button type="button" className={styles.link} onClick={() => void handleSkipConnect()}>
+          I&apos;ll do this later &rarr;
+        </button>
+      </main>
+    );
+  }
+
+  if (stage === "apple") {
+    return (
+      <main className={styles.screen}>
+        <h1 className={styles.title}>Connect Apple Health on your iPhone</h1>
+        <p className={styles.lead}>
+          Apple Health can only be read from the iPhone, so the web can&apos;t connect it. Open the Coach app on
+          your iPhone, sign in, choose Apple Watch / Apple Health, and allow access. It becomes your main device
+          once it connects.
+        </p>
+        <button type="button" className={styles.capsule} onClick={() => void handleSkipConnect()}>
+          Continue to dashboard
+        </button>
+        <button type="button" className={styles.link} onClick={() => setStage("device")}>
+          &larr; Choose a different device
         </button>
       </main>
     );

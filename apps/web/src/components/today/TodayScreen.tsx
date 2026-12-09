@@ -47,6 +47,34 @@ export default function TodayScreen({
   const { facts, context, workouts, landform } = data;
   const hero = heroCopy(facts, context);
 
+  if (data.needsMainDevice) {
+    // MULTI_DEVICE, no main device: nothing to show yet, so say so and offer the one next step.
+    return (
+      <div className={`ds-today ${styles.today}`} data-testid="today-choose-device">
+        <div className={styles.pages}>
+          <section className={styles.left} aria-label="Choose your main device">
+            <h1 className={styles.title}>Today</h1>
+            <p className={styles.date}>{dateLine(data.today)}</p>
+            <div className={styles.hero}>
+              <div className={styles.caption}>
+                <p>
+                  <strong>Choose your main device.</strong> It supplies your sleep, recovery, HRV and resting
+                  heart rate. Connect Whoop here, or connect Apple Health from the Coach app on your iPhone.
+                </p>
+              </div>
+            </div>
+          </section>
+          <section className={styles.right} aria-label="Set up">
+            <div className={styles.actions}>
+              <InkCapsule title="Choose your device" href="/settings#devices" />
+            </div>
+          </section>
+        </div>
+        <div className={styles.ground} />
+      </div>
+    );
+  }
+
   return (
     <div className={`ds-today ${styles.today}`} data-testid="today">
       <div className={styles.pages}>
@@ -58,13 +86,17 @@ export default function TodayScreen({
           <div className={styles.hero}>
             {hero.hasReading ? (
               <Link
-                href="/history/recovery"
+                href={hero.isVitals ? "/history/hrv" : "/history/recovery"}
                 className={styles.heroFigure}
-                aria-label={`Recovery, ${hero.figure} percent. Opens recovery history`}
+                aria-label={
+                  hero.isVitals
+                    ? `${hero.lead} Opens history`
+                    : `Recovery, ${hero.figure} percent. Opens recovery history`
+                }
               >
                 <span className={styles.heroNumber}>{hero.figure}</span>
                 <span className={styles.heroUnit} aria-hidden="true">
-                  %
+                  {hero.unit ?? "%"}
                 </span>
               </Link>
             ) : (

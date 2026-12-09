@@ -61,6 +61,12 @@ export type TodayFacts = {
   /** Yesterday's workouts; null when unknown. */
   yesterdayWorkouts: TodayWorkoutFact[] | null;
   yesterday: string | null;
+
+  /**
+   * MULTI_DEVICE is on: with no recovery score (Apple Health has none) the
+   * hero leads with HRV or resting heart rate instead of an empty dash.
+   */
+  vitalsHero?: boolean;
 };
 
 export type CopyContext = { distanceUnit: DistanceUnit; tz: string };
@@ -88,6 +94,10 @@ export type Hero = {
   quiet: string | null;
   /** Whether a reading is on show (the "%" sign and landform need one). */
   hasReading: boolean;
+  /** The unit after the figure; "%" when omitted, "ms" or "bpm" for a vital. */
+  unit?: string;
+  /** The figure is a vital (HRV or resting heart rate), not a recovery score. */
+  isVitals?: boolean;
 };
 
 const dateOf = (day: string) => {
@@ -128,8 +138,42 @@ export function dateLine(day: string): string {
 
 // MARK: Hero
 
+/** No recovery score but HRV or resting heart rate exist (Apple Health as the main device). */
+export function vitalsHero(facts: TodayFacts): Hero | null {
+  const note = "Apple Health doesn’t score recovery.";
+  const hrv = facts.hrv !== null ? number(round(facts.hrv)) : null;
+  const rhr = facts.rhr !== null ? number(round(facts.rhr)) : null;
+  if (hrv !== null) {
+    return {
+      figure: hrv,
+      lead: `HRV ${hrv} ms.`,
+      rest: rhr !== null ? `Resting heart rate ${rhr} bpm. ${note}` : note,
+      quiet: null,
+      hasReading: true,
+      unit: "ms",
+      isVitals: true,
+    };
+  }
+  if (rhr !== null) {
+    return {
+      figure: rhr,
+      lead: `Resting heart rate ${rhr} bpm.`,
+      rest: note,
+      quiet: null,
+      hasReading: true,
+      unit: "bpm",
+      isVitals: true,
+    };
+  }
+  return null;
+}
+
 export function hero(facts: TodayFacts, context: CopyContext = DEFAULT_CONTEXT): Hero {
   if (facts.score === null) {
+    if (facts.vitalsHero) {
+      const vitals = vitalsHero(facts);
+      if (vitals) return vitals;
+    }
     return {
       figure: "—",
       lead: "No reading yet.",

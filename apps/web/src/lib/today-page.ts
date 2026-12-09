@@ -13,6 +13,8 @@ import {
 } from "@/lib/coach-ds/today-copy";
 import type { LandformReadings } from "@/lib/coach-ds/landform-readings";
 import type { Sample } from "@/lib/coach-ds/landform-shape";
+import { getConnectedDevices } from "@/lib/db/connected-devices";
+import { isFeatureEnabled } from "@/lib/feature-flags";
 import { getOverview, getRecoveryTrend, getTodayWorkouts, type RecoveryRow } from "@/lib/db";
 import { msToHoursNumber } from "@/lib/format";
 import { buildTodayBrief } from "@/lib/ios/today-brief";
@@ -35,6 +37,11 @@ export type TodayPageData = {
   landform: { samples: Sample[]; readings: LandformReadings };
   /** Today's workouts, newest first; empty when there are none. */
   workouts: WorkoutInput[];
+  /**
+   * MULTI_DEVICE is on and the user has no main device: the page shows a
+   * "Choose your main device" prompt instead of empty recovery content.
+   */
+  needsMainDevice?: boolean;
 };
 
 /** The change from the previous day's reading, only when the previous reading really is yesterday's. */
@@ -54,6 +61,9 @@ function changeSinceYesterday(
 export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown, now: Date = new Date()): TodayPageData {
   const today = todayInTz(now, tz);
   const unit = resolveDistanceUnit(distanceUnit);
+
+  // MULTI_DEVICE: undefined when off, so the page is exactly as before.
+  const mainDevice = isFeatureEnabled("MULTI_DEVICE") ? getConnectedDevices(userId).main_device : undefined;
 
   const overview = getOverview(userId, LANDFORM_DAYS, "apple_health");
   const trend30 = getRecoveryTrend(userId, LANDFORM_DAYS);
@@ -98,6 +108,7 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
       durationSec: w.duration_sec,
     })),
     yesterday: brief.yesterday.date,
+    ...(mainDevice === "apple_health" ? { vitalsHero: true } : {}),
   };
 
   const samples = landformSamples(trend30, today);
@@ -121,5 +132,6 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
     context: { distanceUnit: unit, tz },
     landform: { samples, readings: landformReadings(samples, today) },
     workouts,
+    ...(mainDevice === null ? { needsMainDevice: true } : {}),
   };
 }

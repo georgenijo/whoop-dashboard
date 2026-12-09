@@ -19,6 +19,12 @@ struct RootView: View {
     @State private var tab: Tab = .home
     @State private var showsSettings = false
     @State private var navigation = AppNavigation()
+    @Environment(\.api) private var api
+    /// "What do you wear?" for a new person (Multiple devices on, no main device).
+    @State private var showsDeviceOnboarding = false
+    /// Device onboarding is due but waits for the What's new sheet to close:
+    /// SwiftUI presents one modal at a time and drops the second.
+    @State private var deviceOnboardingPending = false
     /// This build's notes, shown once when it first opens.
     @State private var whatsNew: WhatsNew?
 
@@ -53,6 +59,14 @@ struct RootView: View {
         }
         #endif
         .environment(\.appNavigation, navigation)
+        .fullScreenCover(isPresented: $showsDeviceOnboarding) {
+            DeviceOnboardingView {
+                showsDeviceOnboarding = false
+                NotificationCenter.default.post(name: .coachDevicesDidChange, object: nil)
+            }
+            .environment(\.api, api)
+        }
+        .task { await checkDeviceOnboarding() }
         .tint(Theme.Palette.accent)
         .background(Theme.Palette.bg0)
         .onAppear {
@@ -64,6 +78,11 @@ struct RootView: View {
             WhatsNewSheet(whatsNew: notes)
                 .onAppear { if let bundled = BuildNotes.bundled { WhatsNewMemory().markSeen(bundled) } }
         }
+        .onChange(of: whatsNew == nil) { _, closed in
+            guard closed, deviceOnboardingPending else { return }
+            deviceOnboardingPending = false
+            showsDeviceOnboarding = true
+        }
         .onChange(of: tab) { _, new in ScreenTracker.shared.select(tab: new.telemetryName) }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
             applyPendingPushRoute()
@@ -71,6 +90,20 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachComposeRequested)) { note in
             navigation.composeRequest = CoachComposeRequest(draft: note.object as? String)
             tab = .coach
+        }
+    }
+
+    /// A 404 means Multiple devices is off, so nothing changes. Otherwise a
+    /// person with no main device is asked what they wear, once, unless they
+    /// chose "I’ll do this later".
+    @MainActor
+    private func checkDeviceOnboarding() async {
+        guard let devices = try? await DevicesService(api: api).load() else { return }
+        guard DevicesPresentation.needsOnboarding(devices, skipped: DeviceOnboardingState.skipped) else { return }
+        if whatsNew == nil {
+            showsDeviceOnboarding = true
+        } else {
+            deviceOnboardingPending = true
         }
     }
 
@@ -101,7 +134,7 @@ struct RootView: View {
     /// The changes in this build that haven't been shown yet, once per update.
     /// Builds without notes (local, Verify) and UI-test runs show nothing.
     private func showWhatsNewIfUpdated() {
-        guard whatsNew == nil, WhatsNewMemory.launchSheetAllowed else { return }
+        guard whatsNew == nil, !showsDeviceOnboarding, WhatsNewMemory.launchSheetAllowed else { return }
         whatsNew = WhatsNew.onLaunch(BuildNotes.bundled, lastSeen: WhatsNewMemory().lastSeen)
     }
 

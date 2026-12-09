@@ -90,6 +90,8 @@ struct SettingsSummary: Equatable {
     var whoop: WhoopConnectorStatus?
     /// Nil unless Garmin is known to be linked.
     var garmin: WhoopConnectorStatus?
+    /// "Main: Whoop". Nil hides the Devices row (Multiple devices off or not loaded).
+    var devices: String?
     var lastSync = "No sync yet"
     var instructions: String?
     /// The chosen model's name ("Gemini 4 Neon").
@@ -189,6 +191,9 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
             Task { await loadSummaries() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .coachDevicesDidChange)) { _ in
+            Task { await loadSummaries() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
             Task { await loadFeatureFlags() }
         }
@@ -281,6 +286,15 @@ struct SettingsView: View {
 
     // MARK: Summaries
 
+    /// Nil (the row hidden) when the server has Multiple devices off; a failed
+    /// refresh leaves the row as it was.
+    @MainActor
+    private func loadDevices() async {
+        do {
+            summary.devices = try await DevicesService(api: api).load().map(DevicesPresentation.summary)
+        } catch {}
+    }
+
     @MainActor
     private func loadSummaries() async {
         async let notificationsTask: Void = refreshNotifications()
@@ -309,6 +323,7 @@ struct SettingsView: View {
                 await saveUnit(unit, quiet: true)
             }
         }
+        await loadDevices()
         await modelTask
         if let key = await anthropicKey { keys[.anthropic] = key }
         if let key = await cursorKey { keys[.cursor] = key }
@@ -517,6 +532,14 @@ struct SettingsContent: View {
 
     @ViewBuilder
     private var connections: some View {
+        if let devices = summary.devices {
+            NavigationLink { DevicesView() } label: {
+                SettingsRow(title: "Devices", detail: "Choose which device supplies your sleep and recovery",
+                            value: devices, chevron: true)
+            }
+            .buttonStyle(MarginRowButtonStyle())
+            .accessibilityIdentifier("settings-devices")
+        }
         NavigationLink { WhoopConnectionPage() } label: {
             SettingsRow(title: "Whoop", detail: "Recovery, sleep, strain and workouts",
                         value: SettingsFormat.connectionLabel(summary.whoop), chevron: true)
