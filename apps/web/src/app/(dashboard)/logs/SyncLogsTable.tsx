@@ -86,10 +86,10 @@ function parseDetails(details?: string | null): ParsedSyncDetails | null {
 
 function fmtDuration(ms: number): { text: string; color: string } {
   const s = ms / 1000;
-  let color = "var(--fg-2)";
-  if (s < 5) color = "#00d4aa";
-  else if (s < 15) color = "#ffaa00";
-  else color = "#ff6b6b";
+  let color = "var(--ink-2)";
+  if (s < 5) color = "var(--ink-2)";
+  else if (s < 15) color = "var(--ink-2)";
+  else color = "var(--ink)";
   return { text: s < 1 ? `${ms}ms` : `${s.toFixed(1)}s`, color };
 }
 
@@ -117,20 +117,20 @@ function MetricPill({ label, value }: { label: string; value: string | number })
       minWidth: 110,
       padding: "8px 10px",
       borderRadius: 6,
-      background: "rgba(255,255,255,0.035)",
-      border: "1px solid rgba(255,255,255,0.05)",
+      background: "transparent",
+      border: "0",
     }}>
       <div style={{
-        color: "var(--fg-3)",
+        color: "var(--ink-3)",
         fontFamily: "var(--font-mono)",
         fontSize: 10,
-        textTransform: "uppercase",
+        
       }}>
         {label}
       </div>
       <div style={{
         marginTop: 4,
-        color: "var(--fg-1)",
+        color: "var(--ink)",
         fontFamily: "var(--font-mono)",
         fontSize: 12,
         fontVariantNumeric: "tabular-nums",
@@ -145,9 +145,9 @@ type BadgeStatus = SyncLogRow["status"] | "partial";
 
 function StatusBadge({ status }: { status: BadgeStatus }) {
   const palette: Record<BadgeStatus, { bg: string; fg: string }> = {
-    ok: { bg: "rgba(0,212,170,0.15)", fg: "#00d4aa" },
-    partial: { bg: "rgba(255,170,0,0.15)", fg: "#ffaa00" },
-    error: { bg: "rgba(255,107,107,0.15)", fg: "#ff6b6b" },
+    ok: { bg: "transparent", fg: "var(--ink-2)" },
+    partial: { bg: "transparent", fg: "var(--ink-2)" },
+    error: { bg: "transparent", fg: "var(--ink)" },
   };
   const { bg, fg } = palette[status];
   return (
@@ -168,7 +168,7 @@ function StatusBadge({ status }: { status: BadgeStatus }) {
 function TimingBars({ steps }: { steps: TimingStep[] }) {
   if (steps.length === 0) {
     return (
-      <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+      <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
         No timing data
       </div>
     );
@@ -191,7 +191,7 @@ function TimingBars({ steps }: { steps: TimingStep[] }) {
             }}
           >
             <div style={{
-              color: "var(--fg-2)",
+              color: "var(--ink-2)",
               fontFamily: "var(--font-mono)",
               fontSize: 12,
               textTransform: "capitalize",
@@ -201,14 +201,14 @@ function TimingBars({ steps }: { steps: TimingStep[] }) {
             <div style={{
               height: 8,
               borderRadius: 4,
-              background: "rgba(255,255,255,0.06)",
+              background: "var(--ground)",
               overflow: "hidden",
             }}>
               <div style={{
                 width: `${pct}%`,
                 height: "100%",
                 borderRadius: 4,
-                background: step.color,
+                background: "var(--ink-3)",
               }} />
             </div>
             <div style={{
@@ -235,7 +235,7 @@ function Chevron({ open }: { open: boolean }) {
       style={{
         width: 14,
         height: 14,
-        color: "var(--fg-3)",
+        color: "var(--ink-3)",
         transform: open ? "rotate(90deg)" : "rotate(0deg)",
         transition: "transform var(--dur-base)",
       }}
@@ -259,14 +259,14 @@ function LogRow({ log }: { log: SyncLogRow }) {
     textAlign: "center" as const,
     fontFamily: "var(--font-mono)",
     fontSize: 12,
-    color: "var(--fg-2)",
+    color: "var(--ink-2)",
     fontVariantNumeric: "tabular-nums" as const,
   };
   const rawSteps: Array<{ label: string; value: number | null; color: string }> = [
-    { label: "fetch", value: details?.fetch_ms ?? null, color: "#7b61ff" },
-    { label: "sync db", value: details?.sync_db_ms ?? null, color: "#00d4aa" },
-    { label: "summary", value: details?.summary_ms ?? null, color: "#ffaa00" },
-    { label: "insight", value: details?.insight_ms ?? null, color: "#ff6b6b" },
+    { label: "fetch", value: details?.fetch_ms ?? null, color: "var(--ink-2)" },
+    { label: "sync db", value: details?.sync_db_ms ?? null, color: "var(--ink-2)" },
+    { label: "summary", value: details?.summary_ms ?? null, color: "var(--ink-2)" },
+    { label: "insight", value: details?.insight_ms ?? null, color: "var(--ink)" },
   ];
   const mainSteps: TimingStep[] = rawSteps.flatMap((step) => (
     step.value === null
@@ -277,7 +277,7 @@ function LogRow({ log }: { log: SyncLogRow }) {
     ([label, value]) => ({
       label: labelFor(label),
       value,
-      color: "#a08aff",
+      color: "var(--ink-2)",
     })
   );
   const pageCounts = Object.entries(details?.page_counts ?? {});
@@ -294,11 +294,11 @@ function LogRow({ log }: { log: SyncLogRow }) {
         aria-expanded={expandable ? open : undefined}
         aria-controls={expandable ? detailsId : undefined}
         style={{
-          borderBottom: "1px solid rgba(255,255,255,0.04)",
+          borderBottom: "0",
           cursor: expandable ? "pointer" : "default",
         }}
       >
-        <td style={{ padding: "10px 16px", color: "var(--fg-2)", fontFamily: "var(--font-mono)", fontSize: 12, whiteSpace: "nowrap" }}>
+        <td style={{ padding: "10px 16px", color: "var(--ink-2)", fontFamily: "var(--font-mono)", fontSize: 12, whiteSpace: "nowrap" }}>
           {fmtTime(log.started_at)}
         </td>
         <td style={{ padding: "10px 16px", textAlign: "right", color: dur.color, fontFamily: "var(--font-mono)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
@@ -316,8 +316,8 @@ function LogRow({ log }: { log: SyncLogRow }) {
         </td>
       </tr>
       {open && expandable && (
-        <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-          <td id={detailsId} colSpan={8} style={{ padding: "14px 20px", background: "rgba(255,255,255,0.02)" }}>
+        <tr style={{ borderBottom: "0" }}>
+          <td id={detailsId} colSpan={8} style={{ padding: "14px 20px", background: "transparent" }}>
             {isPartial && (
               <div
                 role="note"
@@ -325,16 +325,16 @@ function LogRow({ log }: { log: SyncLogRow }) {
                   marginBottom: details ? 14 : 0,
                   padding: "10px 12px",
                   borderRadius: 6,
-                  background: "rgba(255,170,0,0.08)",
-                  border: "1px solid rgba(255,170,0,0.3)",
+                  background: "transparent",
+                  border: "0",
                   fontFamily: "var(--font-mono)",
                   fontSize: 12,
                 }}
               >
                 <div style={{
-                  color: "#ffaa00",
+                  color: "var(--ink-2)",
                   fontSize: 10,
-                  textTransform: "uppercase",
+                  
                   letterSpacing: 0.5,
                 }}>
                   Partial sync
@@ -342,13 +342,13 @@ function LogRow({ log }: { log: SyncLogRow }) {
                 {showPartialError && (
                   <div style={{
                     marginTop: 6,
-                    color: "var(--fg-1)",
+                    color: "var(--ink)",
                     wordBreak: "break-word",
                   }}>
                     {log.error_message}
                   </div>
                 )}
-                <div style={{ marginTop: 6, color: "var(--fg-3)" }}>
+                <div style={{ marginTop: 6, color: "var(--ink-3)" }}>
                   Rows committed; post-commit step did not complete.
                 </div>
               </div>
@@ -357,7 +357,7 @@ function LogRow({ log }: { log: SyncLogRow }) {
               <div style={{ display: "grid", gridTemplateColumns: "minmax(340px, 1.2fr) minmax(280px, 1fr)", gap: 18, minWidth: 720 }}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                   <div>
-                    <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase" }}>
+                    <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10 }}>
                       Step timings
                     </div>
                     <div style={{ marginTop: 8 }}>
@@ -366,7 +366,7 @@ function LogRow({ log }: { log: SyncLogRow }) {
                   </div>
 
                   <div>
-                    <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase" }}>
+                    <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10 }}>
                       Fetch breakdown
                     </div>
                     <div style={{ marginTop: 8 }}>
@@ -377,7 +377,7 @@ function LogRow({ log }: { log: SyncLogRow }) {
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                   <div>
-                    <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase" }}>
+                    <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10 }}>
                       Run window
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
@@ -386,11 +386,11 @@ function LogRow({ log }: { log: SyncLogRow }) {
                   </div>
 
                   <div>
-                    <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase" }}>
+                    <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10 }}>
                       Page counts
                     </div>
                     {pageCounts.length === 0 ? (
-                      <div style={{ marginTop: 8, color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                      <div style={{ marginTop: 8, color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
                         No page count data
                       </div>
                     ) : (
@@ -420,14 +420,14 @@ export default function SyncLogsTable({ logs }: { logs: SyncLogRow[] }) {
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-sans)", fontSize: 13 }}>
         <thead>
-          <tr style={{ background: "rgba(255,255,255,0.02)", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
-            <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Time</th>
-            <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Duration</th>
-            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Recovery</th>
-            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Sleep</th>
-            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Workouts</th>
-            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Source</th>
-            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", fontWeight: 500 }}>Status</th>
+          <tr style={{ background: "transparent", borderBottom: "0" }}>
+            <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Time</th>
+            <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Duration</th>
+            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Recovery</th>
+            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Sleep</th>
+            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Workouts</th>
+            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Source</th>
+            <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Status</th>
             <th style={{ padding: "10px 8px", width: 32 }} aria-hidden="true" />
           </tr>
         </thead>

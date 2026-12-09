@@ -78,10 +78,10 @@ type ThreadGroup = {
 
 function fmtDuration(ms: number): { text: string; color: string } {
   const s = ms / 1000;
-  let color = "var(--fg-2)";
-  if (s < 5) color = "#00d4aa";
-  else if (s < 15) color = "#ffaa00";
-  else color = "#ff6b6b";
+  let color = "var(--ink-2)";
+  if (s < 5) color = "var(--ink-2)";
+  else if (s < 15) color = "var(--ink-2)";
+  else color = "var(--ink)";
   return { text: s < 1 ? `${ms}ms` : `${s.toFixed(1)}s`, color };
 }
 
@@ -199,7 +199,7 @@ function buildGroups(
       const fallbackSnippet = snippet(info?.first_user_message ?? log.prompt_preview);
       const displayTitle = title && title.length > 0
         ? title
-        : fallbackSnippet || `Untitled · ${fmtDateShort(log.started_at)}`;
+        : fallbackSnippet || `Untitled, ${fmtDateShort(log.started_at)}`;
       const subtitle = tid != null ? `Thread #${tid}` : "Unthreaded";
       group = {
         key,
@@ -239,7 +239,7 @@ function Chevron({ open }: { open: boolean }) {
       style={{
         width: 14,
         height: 14,
-        color: "var(--fg-3)",
+        color: "var(--ink-3)",
         transform: open ? "rotate(90deg)" : "rotate(0deg)",
         transition: "transform var(--dur-base)",
       }}
@@ -251,12 +251,12 @@ function Chevron({ open }: { open: boolean }) {
 
 function SourceBadge({ source }: { source: ChatLogRow["source"] }) {
   if (!source) {
-    return <span style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>-</span>;
+    return <span style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>-</span>;
   }
   const styles = {
-    web: { background: "rgba(82,145,255,0.15)", color: "#7fb0ff" },
-    ios: { background: "rgba(123,97,255,0.15)", color: "#a08aff" },
-    dev: { background: "rgba(255,255,255,0.06)", color: "var(--fg-2)" },
+    web: { background: "transparent", color: "var(--ink-2)" },
+    ios: { background: "transparent", color: "var(--ink-2)" },
+    dev: { background: "transparent", color: "var(--ink-2)" },
   }[source];
 
   return (
@@ -268,7 +268,7 @@ function SourceBadge({ source }: { source: ChatLogRow["source"] }) {
       fontFamily: "var(--font-mono)",
       background: styles.background,
       color: styles.color,
-      textTransform: "uppercase",
+      
     }}>
       {source}
     </span>
@@ -281,21 +281,19 @@ function DetailMetric({ label, value }: { label: string; value: string | number 
       minWidth: 120,
       padding: "8px 10px",
       borderRadius: 6,
-      background: "rgba(255,255,255,0.035)",
-      border: "1px solid rgba(255,255,255,0.05)",
+      background: "transparent",
+      border: "0",
     }}>
       <div style={{
-        color: "var(--fg-3)",
+        color: "var(--ink-3)",
         fontFamily: "var(--font-mono)",
         fontSize: 10,
-        textTransform: "uppercase",
-        letterSpacing: "0.05em",
       }}>
         {label}
       </div>
       <div style={{
         marginTop: 4,
-        color: "var(--fg-1)",
+        color: "var(--ink)",
         fontFamily: "var(--font-mono)",
         fontSize: 12,
         fontVariantNumeric: "tabular-nums",
@@ -322,20 +320,20 @@ function LogRow({ log }: { log: ChatLogRow }) {
         aria-expanded={hasDetails ? open : undefined}
         aria-controls={hasDetails ? detailsId : undefined}
         style={{
-          borderBottom: "1px solid rgba(255,255,255,0.04)",
+          borderBottom: "0",
           cursor: hasDetails ? "pointer" : "default",
         }}
       >
-        <td style={{ padding: "10px 16px", color: "var(--fg-2)", fontFamily: "var(--font-mono)", fontSize: 12, whiteSpace: "nowrap" }}>
+        <td style={{ padding: "10px 16px", color: "var(--ink-2)", fontFamily: "var(--font-mono)", fontSize: 12, whiteSpace: "nowrap" }}>
           {fmtTime(log.started_at)}
         </td>
-        <td style={{ padding: "10px 16px", color: "var(--fg-1)", maxWidth: 480, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <td style={{ padding: "10px 16px", color: "var(--ink)", maxWidth: 480, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {log.prompt_preview}
         </td>
         <td style={{ padding: "10px 16px", textAlign: "right", color: dur.color, fontFamily: "var(--font-mono)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
           {dur.text}
         </td>
-        <td style={{ padding: "10px 16px", textAlign: "right", color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+        <td style={{ padding: "10px 16px", textAlign: "right", color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
           {log.response_length > 0 ? `${log.response_length}` : "-"}
         </td>
         <td style={{ padding: "10px 16px", textAlign: "center" }}>
@@ -349,17 +347,17 @@ function LogRow({ log }: { log: ChatLogRow }) {
               borderRadius: 4,
               fontSize: 11,
               fontFamily: "var(--font-mono)",
-              background: log.type === "api" ? "rgba(123,97,255,0.15)" : "rgba(255,255,255,0.06)",
-              color: log.type === "api" ? "#a08aff" : "var(--fg-2)",
-              textTransform: "uppercase",
+              background: log.type === "api" ? "transparent" : "transparent",
+              color: log.type === "api" ? "var(--ink-2)" : "var(--ink-2)",
+              
             }}>
               {log.type}
             </span>
           ) : (
-            <span style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>-</span>
+            <span style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>-</span>
           )}
         </td>
-        <td style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+        <td style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
           {log.days_context && log.days_context < 9999 ? `${log.days_context}d` : "all"}
         </td>
         <td style={{ padding: "10px 16px", textAlign: "center" }}>
@@ -369,8 +367,8 @@ function LogRow({ log }: { log: ChatLogRow }) {
             borderRadius: 4,
             fontSize: 11,
             fontFamily: "var(--font-mono)",
-            background: log.status === "ok" ? "rgba(0,212,170,0.15)" : "rgba(255,107,107,0.15)",
-            color: log.status === "ok" ? "#00d4aa" : "#ff6b6b",
+            background: log.status === "ok" ? "transparent" : "transparent",
+            color: log.status === "ok" ? "var(--ink-2)" : "var(--ink)",
           }}>
             {log.status}
           </span>
@@ -380,14 +378,14 @@ function LogRow({ log }: { log: ChatLogRow }) {
         </td>
       </tr>
       {open && hasDetails && (
-        <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-          <td id={detailsId} colSpan={9} style={{ padding: "14px 20px", background: "rgba(255,255,255,0.02)" }}>
+        <tr style={{ borderBottom: "0" }}>
+          <td id={detailsId} colSpan={9} style={{ padding: "14px 20px", background: "transparent" }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 620 }}>
               <div>
-                <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10, }}>
                   Full prompt
                 </div>
-                <div style={{ marginTop: 6, color: "var(--fg-1)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
+                <div style={{ marginTop: 6, color: "var(--ink)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>
                   {details?.full_prompt || log.prompt_preview}
                 </div>
               </div>
@@ -403,7 +401,7 @@ function LogRow({ log }: { log: ChatLogRow }) {
 
               {timings.length > 0 && (
                 <div>
-                  <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10, }}>
                     Timing
                   </div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
@@ -415,11 +413,11 @@ function LogRow({ log }: { log: ChatLogRow }) {
               )}
 
               <div>
-                <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10, }}>
                   Tools
                 </div>
                 {(details?.tools?.length ?? 0) === 0 ? (
-                  <div style={{ marginTop: 6, color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                  <div style={{ marginTop: 6, color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
                     No tool calls
                   </div>
                 ) : (
@@ -432,18 +430,18 @@ function LogRow({ log }: { log: ChatLogRow }) {
                           style={{
                             padding: 10,
                             borderRadius: 6,
-                            background: "rgba(0,0,0,0.18)",
-                            border: "1px solid rgba(255,255,255,0.05)",
+                            background: "transparent",
+                            border: "0",
                           }}
                         >
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <span style={{ color: "var(--fg-0)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                            <span style={{ color: "var(--ink)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
                               {tool.name}
                             </span>
                             <span style={{ color: toolDur.color, fontFamily: "var(--font-mono)", fontSize: 11 }}>
                               {toolDur.text}
                             </span>
-                            <span style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 11 }}>
+                            <span style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 11 }}>
                               rows {tool.rows ?? "-"}
                             </span>
                             <span style={{
@@ -451,8 +449,8 @@ function LogRow({ log }: { log: ChatLogRow }) {
                               borderRadius: 4,
                               fontFamily: "var(--font-mono)",
                               fontSize: 10,
-                              background: tool.status === "ok" ? "rgba(0,212,170,0.15)" : "rgba(255,107,107,0.15)",
-                              color: tool.status === "ok" ? "#00d4aa" : "#ff6b6b",
+                              background: tool.status === "ok" ? "transparent" : "transparent",
+                              color: tool.status === "ok" ? "var(--ink-2)" : "var(--ink)",
                             }}>
                               {tool.status}
                             </span>
@@ -462,8 +460,8 @@ function LogRow({ log }: { log: ChatLogRow }) {
                             padding: 10,
                             overflowX: "auto",
                             borderRadius: 4,
-                            background: "rgba(255,255,255,0.035)",
-                            color: "var(--fg-2)",
+                            background: "transparent",
+                            color: "var(--ink-2)",
                             fontFamily: "var(--font-mono)",
                             fontSize: 11,
                             lineHeight: 1.45,
@@ -471,12 +469,12 @@ function LogRow({ log }: { log: ChatLogRow }) {
                             {stringify(tool.input)}
                           </pre>
                           {tool.error ? (
-                            <div style={{ marginTop: 8, color: "#ff6b6b", fontFamily: "var(--font-mono)", fontSize: 11 }}>
+                            <div style={{ marginTop: 8, color: "var(--ink)", fontFamily: "var(--font-mono)", fontSize: 11 }}>
                               {tool.error}
                             </div>
                           ) : null}
                           <div style={{ marginTop: 10 }}>
-                            <div style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                            <div style={{ color: "var(--ink-3)", fontFamily: "var(--font-mono)", fontSize: 10, }}>
                               Response
                             </div>
                             <ToolResponseBlock toolName={tool.name} response={tool.response} />
@@ -503,10 +501,10 @@ function ThreadGroupCard({ group }: { group: ThreadGroup }) {
   return (
     <div
       style={{
-        border: "1px solid rgba(255,255,255,0.05)",
+        border: "0",
         borderRadius: 8,
         overflow: "hidden",
-        background: "rgba(255,255,255,0.015)",
+        background: "transparent",
       }}
     >
       <button
@@ -530,7 +528,7 @@ function ThreadGroupCard({ group }: { group: ThreadGroup }) {
         <Chevron open={open} />
         <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
           <div style={{
-            color: "var(--fg-0)",
+            color: "var(--ink)",
             fontSize: 14,
             fontWeight: 500,
             overflow: "hidden",
@@ -541,29 +539,29 @@ function ThreadGroupCard({ group }: { group: ThreadGroup }) {
           </div>
           <div style={{
             marginTop: 2,
-            color: "var(--fg-3)",
+            color: "var(--ink-3)",
             fontFamily: "var(--font-mono)",
             fontSize: 11,
           }}>
-            {group.subtitle} · {group.logs.length} call{group.logs.length === 1 ? "" : "s"}
-            {errorCount > 0 ? ` · ${errorCount} error${errorCount === 1 ? "" : "s"}` : ""}
-            {" · last "}{fmtTime(lastAt)}
+            {group.subtitle}, {group.logs.length} call{group.logs.length === 1 ? "" : "s"}
+            {errorCount > 0 ? `, ${errorCount} error${errorCount === 1 ? "" : "s"}` : ""}
+            {", last "}{fmtTime(lastAt)}
           </div>
         </div>
       </button>
       {open ? (
-        <div style={{ borderTop: "1px solid rgba(255,255,255,0.05)", overflowX: "auto" }}>
+        <div style={{ borderTop: "0", overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-sans)", fontSize: 13 }}>
             <thead>
-              <tr style={{ background: "rgba(255,255,255,0.02)", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
-                <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Time</th>
-                <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Prompt</th>
-                <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Duration</th>
-                <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Resp</th>
-                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Source</th>
-                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Type</th>
-                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Range</th>
-                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--fg-3)", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>Status</th>
+              <tr style={{ background: "transparent", borderBottom: "0" }}>
+                <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Time</th>
+                <th style={{ padding: "10px 16px", textAlign: "left", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Prompt</th>
+                <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Duration</th>
+                <th style={{ padding: "10px 16px", textAlign: "right", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Resp</th>
+                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Source</th>
+                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Type</th>
+                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Range</th>
+                <th style={{ padding: "10px 16px", textAlign: "center", color: "var(--ink-3)", fontSize: 11, fontWeight: 500 }}>Status</th>
                 <th style={{ padding: "10px 8px", width: 32 }} aria-hidden="true" />
               </tr>
             </thead>

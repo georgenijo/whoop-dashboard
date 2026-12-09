@@ -1,7 +1,6 @@
 "use client";
 
-import { type CSSProperties, memo, useState } from "react";
-import dynamic from "next/dynamic";
+import { memo, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import type {
@@ -9,88 +8,35 @@ import type {
   ComparisonBlock,
   MetricStripBlock,
 } from "@/lib/coach/presentation";
-import AnimatedNumber from "@/components/motion/AnimatedNumber";
-import { type MetricAccent, accentVar, baselinePosition, metricAccent } from "@/lib/motion";
+import MarginRow from "@/components/coach-ds/MarginRow";
+import CoachChartCard from "./CoachChartCard";
 import { formatBlockNumber as number } from "./CoachChartParts";
 
-// Recharts is fetched only when a reply carries a chart block; metrics,
-// comparisons and plans render without it.
-const RichChart = dynamic(() => import("./CoachRichChart"), {
-  loading: () => <div className="coach-inline-chart is-loading" aria-busy="true" />,
-});
-
-
-/** Recovery reads in Whoop's own zones; everything else in its data color. */
-function metricColor(accent: MetricAccent, value: number | null, unit: string): string {
-  if (accent === "recovery" && unit === "%" && value !== null) {
-    if (value >= 67) return "var(--ok)";
-    if (value >= 34) return "var(--warn)";
-    return "var(--bad)";
-  }
-  return accentVar(accent);
-}
-
-/**
- * The bar under each value. With a baseline it is a centred scale (the tick is
- * the baseline, the fill runs from it to today). A bare percentage fills to its
- * value. Anything else gets an empty track so the cards' rows stay aligned.
- */
-function MetricMeter({ value, unit, baseline }: { value: number | null; unit: string; baseline: number | null }) {
-  const position = baselinePosition(value, baseline);
-  if (position !== null) {
-    const start = Math.min(position, 0.5);
-    const width = Math.abs(position - 0.5);
-    return (
-      <span className="coach-rich-metric-meter is-baseline" aria-hidden="true">
-        <span className="coach-rich-metric-meter-fill" style={{ left: `${start * 100}%`, width: `${width * 100}%`, "--meter-origin": position >= 0.5 ? "left" : "right" } as CSSProperties} />
-        <span className="coach-rich-metric-meter-tick" />
-        <span className="coach-rich-metric-meter-marker" style={{ left: `${position * 100}%` }} />
-      </span>
-    );
-  }
-  if (unit === "%" && value !== null && value >= 0 && value <= 100) {
-    return (
-      <span className="coach-rich-metric-meter" aria-hidden="true">
-        <span className="coach-rich-metric-meter-fill" style={{ left: 0, width: `${value}%` }} />
-      </span>
-    );
-  }
-  return <span className="coach-rich-metric-meter is-empty" aria-hidden="true" />;
-}
-
-function MetricCards({ metrics, comparison, columns }: { metrics: MetricStripBlock["metrics"]; comparison?: ComparisonBlock; columns?: 1 | 2 | 3 }) {
+/** Key metrics as margin rows: the value in the margin, the label and what it is against beside it. */
+function MetricRows({ metrics, comparison }: { metrics: MetricStripBlock["metrics"]; comparison?: ComparisonBlock }) {
   return (
-    <div className="coach-rich-metrics" style={{ gridTemplateColumns: `repeat(${columns ?? Math.min(metrics.length, 3)}, minmax(0, 1fr))` }}>
-      {metrics.map((metric, index) => {
+    <div className="coach-rich-metrics">
+      {metrics.map((metric) => {
         const matches = metric.value === null ? [] : comparison?.items.filter((item) =>
           item.label === metric.label && item.unit === metric.unit && item.current === metric.value,
         ) ?? [];
         const match = matches.length === 1 ? matches[0] : undefined;
         const baseline = match?.baseline != null ? match : undefined;
-        const accent = metricAccent(metric.label, metric.unit);
-        const color = metricColor(accent, metric.value, metric.unit);
         const direction = baseline
           ? comparisonChange(baseline)
           : metric.value === null || metric.direction === "neutral"
             ? null
             : metric.direction === "up" ? "↑ Higher" : "↓ Lower";
+        const baselineText = baseline && baseline.baseline !== null ? `Baseline ${number(baseline.baseline, baseline.unit)}` : null;
+        const note = [direction, baselineText].filter(Boolean).join(", ") || (metric.value === null ? "Not available" : null);
+        const showsUnit = metric.value !== null && metric.unit && !metric.display_value.toLowerCase().includes(metric.unit.toLowerCase());
         return (
-        <div
-          className={`coach-rich-metric tone-${metric.tone}`}
-          key={metric.label}
-          style={{ "--metric-accent": color, "--stagger": index } as CSSProperties}
-        >
-          <span className="coach-rich-metric-label">{metric.label}</span>
-          <strong className="coach-rich-metric-value">
-            {metric.value === null ? <><span aria-hidden="true">—</span><span className="sr-only">Not available</span></> : <AnimatedNumber value={metric.display_value} delay={index * 70} />}
-            {metric.value !== null && metric.unit && !metric.display_value.toLowerCase().includes(metric.unit.toLowerCase()) ? <small>{metric.unit}</small> : null}
-          </strong>
-          <MetricMeter value={metric.value} unit={metric.unit} baseline={baseline?.baseline ?? null} />
-          <span className="coach-rich-metric-direction">
-            {direction}
-          </span>
-          <span className="coach-rich-metric-baseline">{baseline && baseline.baseline !== null ? `Baseline ${number(baseline.baseline, baseline.unit)}` : null}</span>
-        </div>
+          <MarginRow
+            key={metric.label}
+            figure={metric.value === null ? { value: "—" } : { value: metric.display_value, unit: showsUnit ? metric.unit : undefined }}
+            label={metric.label}
+            note={note}
+          />
         );
       })}
     </div>
@@ -123,11 +69,11 @@ function Comparison({ block }: { block: ComparisonBlock }) {
           <caption className="sr-only">{block.title}</caption>
           <thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Baseline</th><th scope="col">Change</th></tr></thead>
           <tbody>{block.items.map((item) => (
-            <tr key={item.label} style={{ "--metric-accent": accentVar(metricAccent(item.label, item.unit)) } as CSSProperties}>
+            <tr key={item.label}>
               <th scope="row">{item.label}</th>
               <td>{number(item.current, item.unit)}</td>
               <td>{number(item.baseline, item.unit)}</td>
-              <td><span className={`coach-rich-change ${changeClass(item)}`}>{comparisonChange(item)}</span></td>
+              <td className={`coach-rich-change ${changeClass(item)}`}>{comparisonChange(item)}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -161,13 +107,13 @@ function SyncButton() {
 }
 
 function RichBlock({ block, comparison }: { block: CoachPresentationBlock; comparison?: ComparisonBlock }) {
-  if (block.type === "chart") return <RichChart block={block} />;
+  if (block.type === "chart") return <CoachChartCard block={block} />;
   return (
     <section className={`coach-rich-block coach-rich-${block.type}`} aria-label={block.fallback}>
       {block.type === "metric_strip" ? (
         <>
-          <MetricCards metrics={block.metrics.slice(0, 3)} comparison={comparison} />
-          {block.metrics.length > 3 ? <details className="coach-rich-details coach-rich-extra-metrics"><summary><ChevronRight size={16} aria-hidden="true" /><span>View {block.metrics.length - 3} more {block.metrics.length === 4 ? "metric" : "metrics"}</span></summary><MetricCards metrics={block.metrics.slice(3)} comparison={comparison} columns={3} /></details> : null}
+          <MetricRows metrics={block.metrics.slice(0, 3)} comparison={comparison} />
+          {block.metrics.length > 3 ? <details className="coach-rich-details coach-rich-extra-metrics"><summary><ChevronRight size={16} aria-hidden="true" /><span>View {block.metrics.length - 3} more {block.metrics.length === 4 ? "metric" : "metrics"}</span></summary><MetricRows metrics={block.metrics.slice(3)} comparison={comparison} /></details> : null}
         </>
       ) : block.type === "comparison" ? (
         <Comparison block={block} />
@@ -178,7 +124,7 @@ function RichBlock({ block, comparison }: { block: CoachPresentationBlock; compa
       ) : block.type === "workout_plan" ? (
         <><h3>{block.title}</h3>{block.date ? <p>{block.date}</p> : null}<ol>{block.exercises.map((exercise) => <li key={`${exercise.name}:${exercise.prescription}`}><strong>{exercise.name}</strong> — {exercise.prescription}{exercise.notes ? <small>{exercise.notes}</small> : null}</li>)}</ol><Link href="/plans">Open Plans</Link></>
       ) : (
-        <details><summary>{block.title}</summary><p>{block.date_range} · {block.record_count} records · {block.missing_days} missing days</p><p>Sources: {block.sources.join(", ")}</p><ul>{block.points.map((point) => <li key={point}>{point}</li>)}</ul></details>
+        <details><summary>{block.title}</summary><p>{block.date_range}, {block.record_count} records, {block.missing_days} missing days</p><p>Sources: {block.sources.join(", ")}</p><ul>{block.points.map((point) => <li key={point}>{point}</li>)}</ul></details>
       )}
     </section>
   );
@@ -191,7 +137,7 @@ function CoachPresentationBlocks({ blocks }: { blocks: CoachPresentationBlock[] 
   return (
     <div className="coach-rich-blocks">
       {blocks.map((block, index) => (
-        <div className="coach-rich-enter" style={{ "--stagger": index } as CSSProperties} key={`${block.type}:${index}`}>
+        <div className="coach-rich-enter" key={`${block.type}:${index}`}>
           <RichBlock block={block} comparison={comparison} />
         </div>
       ))}

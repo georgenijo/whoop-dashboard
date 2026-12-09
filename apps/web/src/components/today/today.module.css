@@ -23,7 +23,7 @@
 }
 
 @container today (min-width: 600px) {
-  .today {
+  .today > * {
     --today-inset: 32px;
   }
 }
@@ -169,7 +169,7 @@ a.heroFigure:focus-visible {
 /* ---------- Two pages ---------- */
 
 @container today (min-width: 900px) {
-  .today {
+  .today > * {
     --today-inset: 48px;
   }
 

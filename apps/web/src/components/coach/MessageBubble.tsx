@@ -2,19 +2,15 @@
 
 import { renderMarkdownToSafeHtml } from "@/lib/render-markdown";
 import { parseCoachVisualizations } from "@/lib/coach/visualization";
-import dynamic from "next/dynamic";
 import { memo, useMemo, useState, useSyncExternalStore } from "react";
 import { useFrameThrottledValue } from "./useFrameThrottledValue";
+import CoachChartCard from "./CoachChartCard";
 import CoachWorkDisclosure from "./CoachWorkDisclosure";
 import CoachPresentationBlocks from "./CoachPresentationBlocks";
 import CoachMessageActions from "./CoachMessageActions";
 import { COACH_ERROR_COPY } from "./chat-errors";
+import { chartBlockOf } from "@/lib/coach/chart-landform";
 import type { BubbleMessage, ComposerAttachment } from "./useChatSend";
-
-// Recharts is fetched only once a reply actually contains an inline chart.
-const CoachInlineChart = dynamic(() => import("./CoachInlineChart"), {
-  loading: () => <div className="coach-inline-chart is-loading" aria-busy="true" />,
-});
 
 type Props = {
   msg: BubbleMessage;
@@ -129,7 +125,7 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
               </div>
             ) : null}
             {msg.content ? (
-              <div className="coach-user-message-text">{msg.content}</div>
+              <p className="coach-question">{msg.content}</p>
             ) : null}
           </>
         ) : isFailedTurn ? (
@@ -159,8 +155,8 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
                 >
                   {contentSegments.map((segment, index) =>
                     segment.type === "chart" ? (
-                      <CoachInlineChart
-                        chart={segment.chart}
+                      <CoachChartCard
+                        block={chartBlockOf(segment.chart)}
                         key={`chart:${index}:${segment.chart.title}`}
                       />
                     ) : (

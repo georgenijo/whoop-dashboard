@@ -41,7 +41,7 @@ describe("MessageBubble browser render", () => {
     expect(html).not.toContain("coach-markdown-fallback");
   });
 
-  it("renders a safe Mermaid xychart with a table alternative", async () => {
+  it("renders a safe Mermaid xychart as a landform with its average", async () => {
     const content = `**HRV trend**\n\n\`\`\`mermaid
 xychart-beta
   title "Morning HRV"
@@ -53,14 +53,25 @@ xychart-beta
       <MessageBubble msg={{ role: "assistant", content, status: "complete" }} />,
     );
 
-    // The chart (and Recharts) load lazily; the markdown around it doesn't wait.
     expect(await screen.findByRole("region", { name: "Morning HRV" })).toBeVisible();
-    expect(screen.getByRole("img", { name: "Morning HRV chart" })).toBeVisible();
+    // The dotted key names the average; no table switch, no legend, no icons.
+    expect(screen.getByText("Average, 43")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Table" })).not.toBeInTheDocument();
     expect(container).not.toHaveTextContent("xychart-beta");
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Table" }));
-    expect(screen.getByRole("table", { name: "Morning HRV" })).toBeVisible();
-    expect(screen.getByRole("cell", { name: "50 ms" })).toBeVisible();
+  it("falls back to a table for a chart with fewer than three readings", async () => {
+    const content = `\`\`\`mermaid
+xychart-beta
+  title "Morning HRV"
+  x-axis ["Aug 15","Aug 16"]
+  y-axis "ms" 25 --> 55
+  line [38,50]
+\`\`\``;
+    render(<MessageBubble msg={{ role: "assistant", content, status: "complete" }} />);
+
+    expect(await screen.findByRole("table", { name: "Morning HRV" })).toBeVisible();
+    expect(screen.getByRole("cell", { name: "50" })).toBeVisible();
   });
 
   it("keeps unsupported Mermaid as sanitized code", () => {

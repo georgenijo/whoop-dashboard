@@ -83,7 +83,7 @@ describe("/sleep/regularity page", () => {
     m.getSleepRange.mockReturnValue(steadyNights("2026-11-27", 14));
     const html = renderToString(await call("14"));
     expect(m.getSleepRange).toHaveBeenCalledWith(7, "2026-11-14", "2026-11-27");
-    expect(html).toContain("Last 14 days");
+    expect(html).toContain("last 14 days");
     expect((html.match(/data-night=/g) ?? []).length).toBe(14);
   });
 

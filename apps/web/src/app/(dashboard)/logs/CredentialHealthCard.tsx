@@ -1,4 +1,5 @@
 import type { CredentialHealthRow } from "@/lib/db/credential-health";
+import styles from "./logs.module.css";
 
 // Issue #525 — shared CURSOR_API_KEY health, written by the keepalive-driven
 // probe (lib/coach/shared-key-probe.ts). Server component: props only, no
@@ -11,10 +12,10 @@ type Props = {
 };
 
 const TONE = {
-  ok: { label: "OK", color: "#00d4aa" },
-  invalid: { label: "Invalid", color: "#ff6b6b" },
-  unreachable: { label: "Unreachable", color: "#f5a524" },
-  idle: { label: "Not checked", color: "#8a8f98" },
+  ok: { label: "OK" },
+  invalid: { label: "Invalid" },
+  unreachable: { label: "Unreachable" },
+  idle: { label: "Not checked" },
 } as const;
 
 function fmt(iso: string | null): string {
@@ -59,37 +60,23 @@ export default function CredentialHealthCard(props: Props) {
   const { tone, note } = credentialHealthSummary(props);
   const t = TONE[tone];
   return (
-    <div className="card" style={{ padding: "16px 20px" }} aria-label="Shared Cursor key health">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+    <section className={styles.credential} aria-label="Shared Cursor key health">
+      <div className={styles.credentialHead}>
         <div>
-          <div className="card-title">Shared Cursor key</div>
-          <span className="card-sub">{note}</span>
+          <h2 className={styles.credentialTitle}>Shared Cursor key</h2>
+          <p className={styles.credentialNote}>{note}</p>
         </div>
-        <span
-          data-status={tone}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 7,
-            padding: "6px 11px",
-            borderRadius: 9999,
-            border: `1px solid ${t.color}55`,
-            color: t.color,
-            fontSize: 12,
-            fontWeight: 600,
-          }}
-        >
-          <span style={{ width: 6, height: 6, borderRadius: "50%", background: "currentColor" }} />
+        <span data-status={tone} className={tone === "invalid" ? styles.stateStrong : styles.state}>
           {t.label}
         </span>
       </div>
       {row && (
-        <div className="card-sub" style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 10 }}>
-          <span>Last checked {fmt(row.last_checked)}</span>
-          <span>Last OK {fmt(row.last_ok)}</span>
-          {row.consecutive_invalid > 0 && <span>{row.consecutive_invalid} consecutive rejection{row.consecutive_invalid === 1 ? "" : "s"}</span>}
-        </div>
+        <p className={styles.credentialNote}>
+          Last checked {fmt(row.last_checked)}. Last OK {fmt(row.last_ok)}.
+          {row.consecutive_invalid > 0 &&
+            ` ${row.consecutive_invalid} consecutive rejection${row.consecutive_invalid === 1 ? "" : "s"}.`}
+        </p>
       )}
-    </div>
+    </section>
   );
 }

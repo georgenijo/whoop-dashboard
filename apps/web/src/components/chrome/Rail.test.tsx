@@ -147,7 +147,7 @@ describe("the top bar", () => {
   });
 
   it("is absent on Activity, a session and a metric history, which draw their own", () => {
-    for (const path of ["/activity", "/activity/year", "/workouts/abc", "/history/recovery"]) {
+    for (const path of ["/activity", "/activity/year", "/workouts/abc", "/history/recovery", "/plans"]) {
       pathname = path;
       const { container, unmount } = render(<TopBar />);
       expect(container.firstChild).toBeNull();

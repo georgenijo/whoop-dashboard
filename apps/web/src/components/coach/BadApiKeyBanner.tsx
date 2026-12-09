@@ -15,51 +15,12 @@ type Props = {
 
 export default function BadApiKeyBanner({ onDismiss }: Props) {
   return (
-    <div
-      role="alert"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-        background: "rgba(255,80,80,0.06)",
-        border: "1px solid rgba(255,80,80,0.22)",
-        borderRadius: 10,
-        padding: "10px 14px",
-        marginBottom: 12,
-      }}
-    >
-      <span
-        style={{
-          fontFamily: "var(--font-sans)",
-          fontSize: 13,
-          color: "var(--fg-1)",
-          lineHeight: 1.5,
-        }}
-      >
+    <div role="alert" className="coach-banner">
+      <span>
         Your Anthropic key was rejected. Update it in{" "}
-        <a
-          href="/settings#coach-byok"
-          style={{ color: "#ff8b8b", textDecoration: "underline" }}
-        >
-          Settings → Coach
-        </a>
-        .
+        <a href="/settings#coach-byok">Settings, Coach</a>.
       </span>
-      <button
-        type="button"
-        aria-label="Dismiss"
-        onClick={onDismiss}
-        style={{
-          background: "transparent",
-          border: "none",
-          color: "var(--fg-2)",
-          fontSize: 18,
-          lineHeight: 1,
-          cursor: "pointer",
-          padding: "0 4px",
-        }}
-      >
+      <button type="button" aria-label="Dismiss" onClick={onDismiss}>
         ×
       </button>
     </div>

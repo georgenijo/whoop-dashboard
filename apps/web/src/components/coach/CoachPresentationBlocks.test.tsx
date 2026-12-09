@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CoachPresentationBlocks from "./CoachPresentationBlocks";
 import type { CoachPresentationBlock } from "@/lib/coach/presentation";
@@ -25,23 +25,21 @@ describe("CoachPresentationBlocks", () => {
     render(<CoachPresentationBlocks blocks={blocks} />);
     expect(screen.getByText("78%")).toBeInTheDocument();
     expect(screen.getByText("This week", { selector: "summary span" })).toBeInTheDocument();
-    // The chart block arrives in its own lazily loaded (Recharts) chunk.
-    expect(await screen.findByText("HRV trend")).toBeInTheDocument();
+    // Two readings are too few for a landform, so the chart block is its table.
+    expect(screen.getByRole("heading", { name: "HRV trend" })).toBeInTheDocument();
     expect(screen.getByText("Easy aerobic work")).toBeInTheDocument();
     expect(screen.getByText("Whoop")).toBeInTheDocument();
     expect(screen.getByText("30 min zone 2", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("Evidence")).toBeInTheDocument();
   });
 
-  it("switches a chart to its accessible table and copies tabular data", async () => {
+  it("gives a chart with too few readings its accessible table, with no switch or copy action", () => {
     const { container } = render(<CoachPresentationBlocks blocks={[blocks[2]]} />);
     const view = within(container);
-    fireEvent.click(await view.findByRole("button", { name: "Table" }));
     expect(view.getByRole("table", { name: "HRV trend" })).toBeInTheDocument();
-    fireEvent.click(view.getByRole("button", { name: "Copy table" }));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      "Period\tHRV (ms)\tNote\nMon\t60\t\nTue\t62\tHigh",
-    );
+    expect(view.getByRole("cell", { name: "62" })).toBeInTheDocument();
+    expect(view.queryByRole("button", { name: "Table" })).not.toBeInTheDocument();
+    expect(view.queryByRole("button", { name: "Copy table" })).not.toBeInTheDocument();
   });
 
   it("keeps a full comparison closed until requested and shows arrows with percentage points", () => {
@@ -93,7 +91,7 @@ describe("CoachPresentationBlocks", () => {
     expect(container).not.toHaveTextContent("Unchanged");
   });
 
-  it("colors a change by its tone, not its direction", () => {
+  it("marks a change by its direction and tone, never by a chip", () => {
     const { container } = render(<CoachPresentationBlocks blocks={[{
       version: 1, type: "comparison", title: "Resting HR", fallback: "Resting HR fell 3 bpm.",
       items: [
@@ -142,11 +140,10 @@ describe("CoachPresentationBlocks", () => {
     const metric: CoachPresentationBlock = { version: 1, type: "metric_strip", fallback: "Recovery is 66%.", metrics: [{ label: "Recovery", value: 66, display_value: "66%", unit: "%", direction: "down", tone: "neutral" }] };
     const comparison: CoachPresentationBlock = { version: 1, type: "comparison", title: "14-day average", fallback: "Average recovery is 67%.", items: [{ label: "Recovery", current: 66, baseline: 67, delta: -1, unit: "%", direction: "down" }] };
     const { container, rerender } = render(<CoachPresentationBlocks blocks={[metric, comparison]} />);
-    expect(within(screen.getByRole("region", { name: "Recovery is 66%." })).getByText("↓ 1 pt")).toBeVisible();
-    expect(screen.getByText("Baseline 67%")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Recovery is 66%." })).toHaveTextContent("↓ 1 pt, Baseline 67%");
     expect(container.querySelector("details")).not.toHaveAttribute("open");
     rerender(<CoachPresentationBlocks blocks={[metric, comparison, { ...comparison, title: "Another period" }]} />);
-    expect(screen.queryByText("Baseline 67%")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Baseline 67%/)).not.toBeInTheDocument();
     expect(screen.getByText("↓ Lower")).toBeVisible();
   });
 

@@ -9,6 +9,8 @@ import {
   type PresetKey,
   type ResolvedComparison,
 } from "@/lib/analytics/comparePeriods";
+import Lens from "@/components/coach-ds/Lens";
+import { Intro, Page } from "@/components/page-kit/Section";
 import styles from "./compare.module.css";
 
 const ARROWS = { up: "↑", down: "↓", flat: "→" } as const;
@@ -21,9 +23,10 @@ const VERDICT_TEXT: Record<MetricComparison["verdict"], string> = {
   "no-data": "not enough data",
 };
 
-const SPARK_W = 120;
-const SPARK_H = 32;
+const SPARK_W = 96;
+const SPARK_H = 28;
 
+/** Both periods day by day: A solid ink, B dashed ink2. */
 function Sparkline({ row }: { row: MetricComparison }) {
   const paths = sparklinePaths(row.a.series, row.b.series, SPARK_W, SPARK_H);
   return (
@@ -50,30 +53,30 @@ function MetricRow({ row }: { row: MetricComparison }) {
       : "";
   return (
     <li className={styles.row} data-metric={def.key} data-verdict={row.verdict}>
-      <div className={styles.metric}>
-        <div className={styles.label}>{def.label}</div>
-        <div className={styles.days}>
-          {row.a.scoredDays} / {row.b.scoredDays} days scored
-        </div>
-      </div>
-      <div className={styles.val} data-side="a">
+      <div className={styles.figure} data-side="a">
         {formatValue(def, row.a.value)}
         {row.a.value != null && unit}
       </div>
-      <div className={styles.val} data-side="b">
-        {formatValue(def, row.b.value)}
-        {row.b.value != null && unit}
-      </div>
-      <div className={`${styles.change} ${styles[row.verdict] ?? ""}`}>
-        {row.direction && (
-          <span className={styles.arrow} aria-hidden>
-            {ARROWS[row.direction]}
+      <div className={styles.words}>
+        <div className={styles.label}>{def.label}</div>
+        <div className={styles.note}>
+          <span data-side="b">
+            B {formatValue(def, row.b.value)}
+            {row.b.value != null && def.unit ? `${def.unit === "%" ? "" : " "}${def.unit}` : ""}
           </span>
-        )}
-        <span>
-          {row.verdict === "no-data" ? "—" : `${formatChange(def, row.change)}${pct}`}
-        </span>
-        <span className={styles.verdict}>{VERDICT_TEXT[row.verdict]}</span>
+          {". "}
+          {row.direction && (
+            <span className={styles.arrow} aria-hidden>
+              {ARROWS[row.direction]}
+            </span>
+          )}
+          <span>{row.verdict === "no-data" ? "—" : `${formatChange(def, row.change)}${pct}`}</span>
+          {", "}
+          <span className={styles.verdict}>{VERDICT_TEXT[row.verdict]}</span>
+        </div>
+        <div className={styles.note}>
+          {row.a.scoredDays} / {row.b.scoredDays} days scored
+        </div>
       </div>
       <Sparkline row={row} />
     </li>
@@ -93,29 +96,21 @@ export default function CompareView({
 }) {
   const { a, b } = resolved;
   return (
-    <div className={styles.page}>
-      <header className={styles.head}>
-        <h1 className={styles.title}>Compare periods</h1>
-        <p className={styles.lede}>
-          Averages per scored day; workouts as per-week rates. Small changes inside each
-          metric&apos;s noise band read as &ldquo;about the same&rdquo;.
-        </p>
-      </header>
+    <Page>
+      <Intro
+        lens={
+          <Lens
+            label="Comparison presets"
+            selected={resolved.preset ?? ""}
+            options={presets.map((p) => ({ value: p.key, label: p.label, href: `/compare?preset=${p.key}` }))}
+          />
+        }
+      >
+        Averages per scored day; workouts as per-week rates. Small changes inside each metric&apos;s noise band read
+        as &ldquo;about the same&rdquo;.
+      </Intro>
 
-      <nav className={styles.presets} aria-label="Comparison presets">
-        {presets.map((p) => (
-          <a
-            key={p.key}
-            href={`/compare?preset=${p.key}`}
-            className={`${styles.preset} ${resolved.preset === p.key ? styles.presetActive : ""}`}
-            aria-current={resolved.preset === p.key ? "page" : undefined}
-          >
-            {p.label}
-          </a>
-        ))}
-      </nav>
-
-      <form method="get" action="/compare" className={`card ${styles.form}`}>
+      <form method="get" action="/compare" className={styles.form}>
         <fieldset className={styles.fs}>
           <legend>Period A</legend>
           <label>
@@ -157,26 +152,16 @@ export default function CompareView({
         </ul>
       )}
 
-      <section className={`card ${styles.table}`} aria-label="Comparison">
-        <div className={`${styles.row} ${styles.headerRow}`} aria-hidden>
-          <div>Metric</div>
-          <div data-side="a">
-            <span className={styles.swatchA} /> A · {formatRange(a)}
-            <span className={styles.len}>{a.days} days</span>
-          </div>
-          <div data-side="b">
-            <span className={styles.swatchB} /> B · {formatRange(b)}
-            <span className={styles.len}>{b.days} days</span>
-          </div>
-          <div>Change (A − B)</div>
-          <div>Daily</div>
-        </div>
+      <section className={styles.table} aria-label="Comparison">
+        <p className={styles.periods}>
+          <strong>A</strong> {formatRange(a)}, {a.days} days. <strong>B</strong> {formatRange(b)}, {b.days} days.
+        </p>
         <ul className={styles.rows}>
           {rows.map((r) => (
             <MetricRow key={r.def.key} row={r} />
           ))}
         </ul>
       </section>
-    </div>
+    </Page>
   );
 }

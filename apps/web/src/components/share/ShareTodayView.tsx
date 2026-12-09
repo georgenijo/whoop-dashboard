@@ -1,6 +1,8 @@
 import Link from "next/link";
 import ShareCard from "./ShareCard";
 import { shareFilename, shareQuery, type TodayCardModel } from "@/lib/share/todayCard";
+import Lens from "@/components/coach-ds/Lens";
+import { Intro, Page } from "@/components/page-kit/Section";
 import styles from "./share.module.css";
 
 /**
@@ -12,11 +14,11 @@ export default function ShareTodayView({ model }: { model: TodayCardModel }) {
   const opts = { hideNumbers: model.hideNumbers, theme: model.theme };
   const toggleNumbers = shareQuery({ ...opts, hideNumbers: !opts.hideNumbers });
   return (
-    <div className={styles.page}>
-      <p className={styles.intro}>
-        A snapshot of your day, made to be screenshotted or downloaded. It shows no name, email or account
-        details, and it is never public: only you, signed in, can open this page.
-      </p>
+    <Page>
+      <Intro>
+        A snapshot of your day, made to be screenshotted or downloaded. It shows no name, email or account details,
+        and it is never public: only you, signed in, can open this page.
+      </Intro>
 
       <div className={styles.controls} role="group" aria-label="Card options">
         <Link
@@ -27,19 +29,15 @@ export default function ShareTodayView({ model }: { model: TodayCardModel }) {
         >
           {model.hideNumbers ? "Show numbers" : "Hide numbers"}
         </Link>
-        <span className={styles.segment} aria-label="Theme">
-          {(["dark", "light"] as const).map((theme) => (
-            <Link
-              key={theme}
-              className={styles.control}
-              href={`/share/today${shareQuery({ ...opts, theme })}`}
-              aria-current={model.theme === theme ? "true" : undefined}
-              prefetch={false}
-            >
-              {theme === "dark" ? "Dark" : "Light"}
-            </Link>
-          ))}
-        </span>
+        <Lens
+          label="Theme"
+          selected={model.theme}
+          options={(["dark", "light"] as const).map((theme) => ({
+            value: theme,
+            label: theme === "dark" ? "Dark" : "Light",
+            href: `/share/today${shareQuery({ ...opts, theme })}`,
+          }))}
+        />
         <a
           className={`${styles.control} ${styles.primary}`}
           href={`/api/share/today${shareQuery(opts)}`}
@@ -52,6 +50,6 @@ export default function ShareTodayView({ model }: { model: TodayCardModel }) {
       <div className={styles.stage}>
         <ShareCard model={model} />
       </div>
-    </div>
+    </Page>
   );
 }
