@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityResponse, ActivitySession, ActivityWeek } from "@/app/api/ios/activity/contract";
-import { buildLog, collapse, heroLead, parseLens, recoveryLine, rowFor, whenPhrase, type LogInput } from "./log";
+import { buildLog, collapse, stepRows, stepTotals, heroLead, parseLens, recoveryLine, rowFor, whenPhrase, type LogInput } from "./log";
 
 const MILE = 1609.344;
 const TODAY = "2026-12-09"; // a Wednesday; the week starts 2026-12-07
@@ -37,6 +37,7 @@ function week(start: string, sessions: ActivitySession[], over: Partial<Activity
     },
     recovery_avg: null,
     sleep_avg_hours: null,
+    steps: [],
     ...over,
   };
 }
@@ -58,7 +59,9 @@ function input(weeks: ActivityWeek[], over: Partial<LogInput> = {}): LogInput {
 describe("parseLens", () => {
   it("knows the four lenses and falls back to all", () => {
     expect(parseLens("runs")).toBe("runs");
-    expect(parseLens(["walks", "runs"])).toBe("walks");
+    expect(parseLens("steps")).toBe("steps");
+    expect(parseLens(["steps", "runs"])).toBe("steps");
+    expect(parseLens("walks")).toBe("steps"); // the lens Steps replaced
     expect(parseLens("other")).toBe("other");
     expect(parseLens("nonsense")).toBe("all");
     expect(parseLens(undefined)).toBe("all");
@@ -169,8 +172,9 @@ describe("rows", () => {
       session({ date: "2026-12-09", sport: "Cycling" }),
     ]);
     expect(buildLog(input([w], { lens: "runs" })).heroRows).toHaveLength(1);
-    expect(buildLog(input([w], { lens: "walks" })).heroRows[0].label).toMatch(/^Walk/);
-    expect(buildLog(input([w], { lens: "other" })).heroRows[0].label).toMatch(/^Cycling/);
+    // Recorded walks sit under Other, with everything that is not a run.
+    const other = buildLog(input([w], { lens: "other" })).heroRows;
+    expect(other.map((r) => r.label.split(",")[0])).toEqual(["Walk", "Cycling"]);
   });
 });
 
@@ -243,11 +247,102 @@ describe("landform", () => {
     expect(model.landform?.averageLabel).toBe("Best week 8.1 mi");
   });
 
-  it("has none without running, or under the Walks and Other lenses", () => {
+  it("has none without running, or under the Other lens", () => {
     const flat = series.map((s) => ({ ...s, distance_m: 0 }));
     const w = week(lastStart, [session({ date: lastStart })]);
     expect(buildLog({ ...input([w]), today: lastStart, runDistanceByWeek: flat }).landform).toBeNull();
-    expect(buildLog({ ...input([w], { lens: "walks" }), today: lastStart, runDistanceByWeek: series }).landform).toBeNull();
+    expect(buildLog({ ...input([w], { lens: "other" }), today: lastStart, runDistanceByWeek: series }).landform).toBeNull();
     expect(buildLog({ ...input([w], { lens: "runs" }), today: lastStart, runDistanceByWeek: series }).landform).not.toBeNull();
+  });
+});
+
+describe("Steps lens", () => {
+  const day = (date: string, steps: number, distance_m: number | null = null) => ({ date, steps, distance_m });
+  const stepsSeries = Array.from({ length: 12 }, (_, i) => ({
+    start: new Date(Date.UTC(2026, 8, 21 + i * 7)).toISOString().slice(0, 10),
+    avg_steps: i === 0 ? null : 6000 + i * 100,
+  }));
+  const stepsInput = (weeks: ActivityWeek[], over: Partial<LogInput> = {}) =>
+    input(weeks, { lens: "steps", stepsByWeek: stepsSeries, ...over });
+
+  it("is the daily average with the week's steps and distance, a row per day newest first, 10,000 bold", () => {
+    const w = week("2026-12-07", [], { steps: [day("2026-12-07", 10_000, 7200), day("2026-12-08", 4_000)] });
+    const model = buildLog(stepsInput([w]));
+    expect(model.hero).toEqual({ figure: "7,000", unit: null, lead: "Steps a day, this week.", rest: "14,000 steps, 4.5 mi.", quiet: null });
+    expect(model.heroRows.map((r) => [r.id, r.figure, r.label, r.note, r.emphasized, r.href])).toEqual([
+      ["steps-2026-12-08", { date: "Dec 8" }, "4,000 steps", null, false, null],
+      ["steps-2026-12-07", { date: "Dec 7" }, "10,000 steps", "4.5 mi", true, null],
+    ]);
+  });
+
+  it("names the unit in the caption and leaves out a distance nobody sent", () => {
+    const w = week("2026-12-07", [], { steps: [day("2026-12-07", 8_412)] });
+    const { hero } = buildLog(stepsInput([w]));
+    expect(hero.figure).toBe("8,412");
+    expect(hero.rest).toBe("8,412 steps.");
+  });
+
+  it("falls back to last week until today has a count, and says so", () => {
+    const model = buildLog(stepsInput([week("2026-12-07", []), week("2026-11-30", [], { steps: [day("2026-12-01", 9_000)] })]));
+    expect(model.heroIsPastWeek).toBe(true);
+    expect(model.hero.lead).toBe("Steps a day, last week.");
+    expect(model.heroRows[0]).toMatchObject({ quiet: true, label: "No steps yet this week" });
+    expect(model.heroRows[1].label).toBe("9,000 steps");
+    expect(model.history).toEqual([]);
+  });
+
+  it("says when there is no step data at all", () => {
+    const model = buildLog(stepsInput([week("2026-12-07", [])], { stepsByWeek: [] }));
+    expect(model.hero.figure).toBe("0");
+    expect(model.heroRows).toHaveLength(1);
+    expect(model.heroRows[0]).toMatchObject({ quiet: true, label: "No step data yet. Connect Apple Health in Settings." });
+    expect(model.landform).toBeNull();
+  });
+
+  it("headings average the week's days, open Steps history, and skip weeks without steps", () => {
+    const model = buildLog(
+      stepsInput([
+        week("2026-12-07", [], { steps: [day("2026-12-07", 5_000)] }),
+        week("2026-11-30", [], { steps: [day("2026-12-01", 8_000, 6000), day("2026-12-02", 10_000, 8000)] }),
+        week("2026-11-23", []),
+      ]),
+    );
+    expect(model.history).toHaveLength(1);
+    expect(model.history[0]).toMatchObject({
+      title: "November 30 to December 6",
+      lead: "Averaged 9,000 steps a day.",
+      rest: "8.7 mi on foot.",
+      href: "/history/steps",
+    });
+    expect(model.history[0].rows.map((r) => r.label)).toEqual(["10,000 steps", "8,000 steps"]);
+  });
+
+  it("grounds on the 12 weeks of daily averages, skipping the weeks with none", () => {
+    const w = week("2026-12-07", [], { steps: [day("2026-12-07", 5_000)] });
+    const ground = buildLog(stepsInput([w])).landform;
+    expect(ground?.days).toBe(12);
+    expect(ground?.samples).toHaveLength(11);
+    expect(ground?.averageLabel).toBe("12-week avg 6,600 a day");
+    expect(ground?.endLabel).toBe("This week");
+    expect(ground?.partialLast).toBe(true);
+    expect(ground?.readings.readings[0]).toMatchObject({ figure: "6,100", unitText: "a day", title: "Sep 28 to Oct 4" });
+  });
+
+  it("drops the empty current week from the ground when the hero is last week", () => {
+    const model = buildLog(stepsInput([week("2026-12-07", []), week("2026-11-30", [], { steps: [day("2026-12-01", 9_000)] })]));
+    expect(model.landform?.days).toBe(11);
+    expect(model.landform?.endLabel).toBe("Last week");
+    expect(model.landform?.partialLast).toBe(false);
+  });
+
+  it("shows no sessions, only days", () => {
+    const w = week("2026-12-07", [session({ date: "2026-12-07" })], { steps: [day("2026-12-07", 5_000)] });
+    expect(buildLog(stepsInput([w])).heroRows.map((r) => r.label)).toEqual(["5,000 steps"]);
+  });
+
+  it("totals steps, the mean and distance", () => {
+    expect(stepTotals([])).toEqual({ steps: 0, average: 0, meters: null });
+    expect(stepTotals([day("2026-12-07", 3), day("2026-12-08", 4)])).toEqual({ steps: 7, average: 4, meters: null });
+    expect(stepRows([], "mi")).toEqual([]);
   });
 });

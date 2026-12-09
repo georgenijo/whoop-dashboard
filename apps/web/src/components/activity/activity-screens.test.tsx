@@ -83,6 +83,7 @@ function week(start: string, sessions: ReturnType<typeof session>[], over: Parti
     },
     recovery_avg: 60,
     sleep_avg_hours: 7,
+    steps: [],
     ...over,
   };
 }
@@ -124,8 +125,8 @@ describe("ActivityScreen", () => {
 
   it("offers the four lenses as links, with the current one selected", () => {
     render(<ActivityScreen data={activityData()} />);
-    const hrefs = ["All sessions", "Runs", "Walks", "Other"].map((name) => screen.getByRole("link", { name }).getAttribute("href"));
-    expect(hrefs).toEqual(["/activity", "/activity?lens=runs", "/activity?lens=walks", "/activity?lens=other"]);
+    const hrefs = ["All sessions", "Runs", "Steps", "Other"].map((name) => screen.getByRole("link", { name }).getAttribute("href"));
+    expect(hrefs).toEqual(["/activity", "/activity?lens=runs", "/activity?lens=steps", "/activity?lens=other"]);
   });
 
   it("draws the running ground with the previous best line", () => {
@@ -138,6 +139,45 @@ describe("ActivityScreen", () => {
     data.log = { ...data.log, landform: null };
     render(<ActivityScreen data={data} />);
     expect(screen.queryByRole("img", { name: /Running distance/ })).toBeNull();
+  });
+});
+
+describe("ActivityScreen, Steps lens", () => {
+  function stepsData(): ActivityPageData {
+    const day = (date: string, steps: number, distance_m: number | null) => ({ date, steps, distance_m });
+    const weeks = [
+      week("2026-12-07", [], { steps: [day("2026-12-07", 10_000, 7200), day("2026-12-08", 4_000, null)] }),
+      week("2026-11-30", [], { steps: [day("2026-12-01", 8_000, 6000), day("2026-12-02", 10_000, 8000)] }),
+    ];
+    const stepsByWeek = Array.from({ length: 12 }, (_, i) => ({ start: addDaysKey("2026-09-21", i * 7), avg_steps: 6000 + i * 100 }));
+    const log = buildLog({ weeks, runDistanceByWeek: series, stepsByWeek, records: { longest_run: null, biggest_run_week: null }, today: TODAY, lens: "steps", unit: "mi" });
+    return { today: TODAY, unit: "mi", lens: "steps", weeks: 6, more: false, log };
+  }
+
+  it("is the daily average, a row per day with its distance, and week headings that open Steps history", () => {
+    render(<ActivityScreen data={stepsData()} />);
+    expect(screen.getByLabelText("7,000")).toBeInTheDocument();
+    expect(screen.getByTestId("hero-caption").textContent).toContain("Steps a day, this week.");
+
+    const heroWeek = within(screen.getByTestId("hero-week"));
+    expect(heroWeek.getByText("10,000 steps")).toBeInTheDocument();
+    expect(heroWeek.getByText("4.5 mi")).toBeInTheDocument();
+    expect(heroWeek.getByText("4,000 steps")).toBeInTheDocument();
+
+    const heading = screen.getByRole("link", { name: "November 30 to December 6" });
+    expect(heading.getAttribute("href")).toBe("/history/steps");
+    expect(screen.getByText("Averaged 9,000 steps a day.")).toBeInTheDocument();
+  });
+
+  it("draws the daily-average ground, named for steps", () => {
+    render(<ActivityScreen data={stepsData()} />);
+    expect(screen.getByRole("img", { name: /Steps a day over the last 12 weeks\. 12-week avg 6,550 a day/ })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Running distance/ })).toBeNull();
+  });
+
+  it("marks Steps as the selected lens", () => {
+    render(<ActivityScreen data={stepsData()} />);
+    expect(screen.getByRole("link", { name: "Steps" }).getAttribute("aria-current")).not.toBeNull();
   });
 });
 

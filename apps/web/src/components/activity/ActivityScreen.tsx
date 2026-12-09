@@ -32,7 +32,8 @@ export function LogRows({ rows }: { rows: LogRow[] }) {
  * Activity: the training log. The hero is the current calendar week (last week
  * when this one is empty); its sessions are the rows on the right page, newest
  * first, and history follows one week heading at a time. The ground is twelve
- * weeks of running distance.
+ * weeks of running distance. On the Steps lens the rows are days, the ground
+ * is twelve weeks of daily averages and a week heading opens Steps history.
  */
 export default function ActivityScreen({ data }: { data: ActivityPageData }) {
   const { log, lens } = data;
@@ -57,7 +58,7 @@ export default function ActivityScreen({ data }: { data: ActivityPageData }) {
           </div>
           {log.history.map((week) => (
             <Group key={week.id}>
-              <WeekHeading title={week.title} lead={week.lead} rest={week.rest} quiet={week.quiet} />
+              <WeekHeading title={week.title} lead={week.lead} rest={week.rest} quiet={week.quiet} href={week.href} />
               <LogRows rows={week.rows} />
             </Group>
           ))}
@@ -77,7 +78,7 @@ export default function ActivityScreen({ data }: { data: ActivityPageData }) {
             sigma={Sigma.weekly}
             partialLast={ground.partialLast}
             readings={ground.readings}
-            ariaLabel={`Running distance over the last ${ground.days} weeks. ${[ground.averageLabel, `from ${ground.startLabel}`, `to ${ground.endLabel}`].filter(Boolean).join(", ")}`}
+            ariaLabel={`${lens === "steps" ? "Steps a day" : "Running distance"} over the last ${ground.days} weeks. ${[ground.averageLabel, `from ${ground.startLabel}`, `to ${ground.endLabel}`].filter(Boolean).join(", ")}`}
           />
         ) : undefined
       }

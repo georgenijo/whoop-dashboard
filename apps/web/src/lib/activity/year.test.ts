@@ -19,6 +19,7 @@ function week(start: string, sessions: number, over: Partial<ActivityWeek> = {})
     totals: { sessions, duration_sec: sessions * 3600, run_distance_m: 0 },
     recovery_avg: null,
     sleep_avg_hours: null,
+    steps: [],
     ...over,
   };
 }

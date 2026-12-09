@@ -157,6 +157,7 @@ describe("buildRunDetail without a route", () => {
       totals: { sessions: 1, duration_sec: 3000, run_distance_m: 0 },
       recovery_avg: null,
       sleep_avg_hours: null,
+      steps: [],
     };
     const model = buildRunDetail(workout({ sport: "Weightlifting", date: "2026-12-08" }), context({ weeks: [week] }));
     expect(model.weekGround?.isRun).toBe(false);

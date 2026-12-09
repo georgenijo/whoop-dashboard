@@ -74,6 +74,7 @@ export function loadActivityPage(
   const log = buildLog({
     weeks: activity.weeks,
     runDistanceByWeek: activity.run_distance_by_week,
+    stepsByWeek: activity.steps_by_week,
     records: activity.records,
     today: activity.today,
     lens,
