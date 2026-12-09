@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef } from "react";
 import { Trash2 } from "lucide-react";
-import MarginRow from "@/components/coach-ds/MarginRow";
 
 type ThreadSummary = {
   id: number;
@@ -22,31 +21,6 @@ type ThreadSidebarProps = {
   onDeleteThread: (threadId: number) => Promise<void>;
 };
 
-// The day is in the reader's own time zone, which the server doesn't know:
-// the first (server and hydration) pass says it in UTC and the next tick fixes it.
-const subscribeToBrowser = (notify: () => void) => {
-  const timeout = window.setTimeout(notify, 0);
-  return () => window.clearTimeout(timeout);
-};
-const browserSnapshot = () => true;
-const serverSnapshot = () => false;
-
-/** "Dec 3": the thread's last day, the figure in the margin. */
-export function threadDay(value: string, local: boolean): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(local ? {} : { timeZone: "UTC" }),
-  });
-}
-
-export function threadNote(count: number): string {
-  if (count === 0) return "No messages yet";
-  return count === 1 ? "1 message" : `${count} messages`;
-}
-
 function getFocusableElements(root: HTMLElement): HTMLElement[] {
   return Array.from(
     root.querySelectorAll<HTMLElement>(
@@ -62,6 +36,10 @@ function getFocusableElements(root: HTMLElement): HTMLElement[] {
   ).filter((element) => !element.getAttribute("aria-hidden"));
 }
 
+/**
+ * The threads as a plain list of titles, newest first, the way a chat app
+ * lists recent conversations. No dates or counts: the title is the row.
+ */
 function ThreadList({
   threads,
   activeThreadId,
@@ -71,7 +49,6 @@ function ThreadList({
   ThreadSidebarProps,
   "threads" | "activeThreadId" | "onSelectThread" | "onDeleteThread"
 >) {
-  const local = useSyncExternalStore(subscribeToBrowser, browserSnapshot, serverSnapshot);
   return (
     <div className="coach-thread-list">
       {threads.map((thread) => {
@@ -79,14 +56,15 @@ function ThreadList({
         const title = thread.title?.trim() || "New chat";
         return (
           <div key={thread.id} className={`coach-thread-row${active ? " active" : ""}`}>
-            <MarginRow
-              figure={{ date: threadDay(thread.updated_at, local) }}
-              label={title}
-              note={threadNote(thread.message_count)}
-              quiet={!active}
-              current={active}
+            <button
+              type="button"
+              className="coach-thread-link"
+              title={title}
+              aria-current={active ? "true" : undefined}
               onClick={() => onSelectThread(thread.id)}
-            />
+            >
+              {title}
+            </button>
             <button
               type="button"
               className="coach-thread-delete"

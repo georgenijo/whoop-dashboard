@@ -52,8 +52,10 @@ function figureCell(figure: MarginRowFigure): ReactNode {
  * A figure in the margin and the words beside it. The only row of the design
  * system: no separator, background or icon, and a trailing chevron only where
  * the caller says it is a Settings-style navigation row. The figure sits in a
- * fixed left column (`--figure-column`, 96px; 92px on a phone) and the label
- * and note beside it align on the figure's first baseline. At least 58px tall.
+ * left column at least `--figure-column` wide (96px; 92px on a phone) that
+ * grows to fit a longer figure rather than letting it run under the label; the
+ * label and note beside it align on the figure's first baseline. At least 58px
+ * tall.
  *
  * Several sessions of one sport on one day collapse into one row ("Two runs,
  * 7.21 mi") in the caller.

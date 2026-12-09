@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import ThreadSidebar, { threadDay, threadNote } from "./ThreadSidebar";
+import ThreadSidebar from "./ThreadSidebar";
 
 afterEach(cleanup);
 
@@ -24,16 +24,14 @@ function renderSidebar(overrides: Partial<React.ComponentProps<typeof ThreadSide
 }
 
 describe("ThreadSidebar", () => {
-  it("lists threads as rows with the day in the margin and the count as the note, no dots", () => {
+  it("lists threads by title alone, with no dates or message counts", () => {
     const { container } = renderSidebar();
     const rows = container.querySelectorAll(".coach-thread-row");
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("Dec 3");
-    expect(rows[0]).toHaveTextContent("Recent Running Performance Analysis");
-    expect(rows[0]).toHaveTextContent("68 messages");
-    expect(rows[1]).toHaveTextContent("New chat");
-    expect(rows[1]).toHaveTextContent("No messages yet");
-    expect(container.textContent).not.toContain("·");
+    expect(rows[0]).toHaveTextContent(/^Recent Running Performance Analysis$/);
+    expect(rows[1]).toHaveTextContent(/^New chat$/);
+    expect(container.textContent).not.toContain("Dec 3");
+    expect(container.textContent).not.toContain("messages");
   });
 
   it("marks the open thread as current and selects, creates and deletes", () => {
@@ -42,9 +40,10 @@ describe("ThreadSidebar", () => {
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveTextContent("Recent Running Performance Analysis");
 
-    fireEvent.click(screen.getByRole("button", { name: /^Dec 3/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Recent Running Performance Analysis" }));
     expect(props.onSelectThread).toHaveBeenCalledWith(1);
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    // The header's "New chat" comes first; the untitled thread is also "New chat".
+    fireEvent.click(screen.getAllByRole("button", { name: "New chat" })[0]);
     expect(props.onCreateThread).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Delete Recent Running Performance Analysis" }));
     expect(props.onDeleteThread).toHaveBeenCalledWith(1);
@@ -55,18 +54,5 @@ describe("ThreadSidebar", () => {
     expect(screen.getByRole("dialog", { name: "Threads" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(props.onMobileOpenChange).toHaveBeenCalledWith(false);
-  });
-});
-
-describe("thread day and note", () => {
-  it("names the day in UTC until the browser's time zone is known", () => {
-    expect(threadDay("2026-12-03T23:30:00Z", false)).toBe("Dec 3");
-    expect(threadDay("nope", false)).toBe("—");
-  });
-
-  it("counts messages", () => {
-    expect(threadNote(0)).toBe("No messages yet");
-    expect(threadNote(1)).toBe("1 message");
-    expect(threadNote(12)).toBe("12 messages");
   });
 });

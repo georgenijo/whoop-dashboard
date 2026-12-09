@@ -5,10 +5,21 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 /** How close to the bottom (px) still counts as "reading the latest". */
 export const NEAR_BOTTOM_PX = 80;
 
+/** How long a glide to the latest message owns the scroller. */
+export const GLIDE_MS = 700;
+
 export function isNearBottom(element: HTMLElement): boolean {
   return (
     element.scrollHeight - element.scrollTop - element.clientHeight <=
     NEAR_BOTTOM_PX
+  );
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
 }
 
@@ -17,23 +28,35 @@ export function isNearBottom(element: HTMLElement): boolean {
  * transcript. Once they scroll up, streamed deltas leave their position alone
  * and `showJump` offers a way back instead.
  *
- * Scrolling is instant (not smooth): a smooth scroll per streamed delta both
- * janks and emits intermediate scroll events that would read as the user
- * leaving the bottom.
+ * Following a streamed delta is instant: a smooth scroll per delta both janks
+ * and emits intermediate scroll events that would read as the user leaving
+ * the bottom. An explicit jump (sending, or "Jump to latest") glides instead,
+ * and for GLIDE_MS it owns the scroller: the glide's own scroll events don't
+ * unpin, and content arriving mid-glide re-aims the glide rather than
+ * snapping.
  */
 export function useAutoScroll<T>(content: T, resetKey: unknown) {
   const containerRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
+  const glideUntilRef = useRef(0);
   const [showJump, setShowJump] = useState(false);
 
-  const scrollToEnd = useCallback(() => {
+  const scrollToEnd = useCallback((smooth: boolean) => {
     const element = containerRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
+    if (!element) return;
+    if (smooth && typeof element.scrollTo === "function") {
+      element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+    } else {
+      element.scrollTop = element.scrollHeight;
+    }
   }, []);
 
   const onScroll = useCallback(() => {
     const element = containerRef.current;
     if (!element) return;
+    // Mid-glide the scroller is between where it was and the bottom; that is
+    // the glide, not the reader leaving.
+    if (performance.now() < glideUntilRef.current) return;
     const pinned = isNearBottom(element);
     pinnedRef.current = pinned;
     setShowJump(!pinned);
@@ -43,7 +66,9 @@ export function useAutoScroll<T>(content: T, resetKey: unknown) {
   const jumpToLatest = useCallback(() => {
     pinnedRef.current = true;
     setShowJump(false);
-    scrollToEnd();
+    const smooth = !prefersReducedMotion();
+    glideUntilRef.current = smooth ? performance.now() + GLIDE_MS : 0;
+    scrollToEnd(smooth);
   }, [scrollToEnd]);
 
   // A different thread always opens at its newest message. The flag resets
@@ -60,8 +85,11 @@ export function useAutoScroll<T>(content: T, resetKey: unknown) {
     if (pinnedKeyRef.current !== resetKey) {
       pinnedKeyRef.current = resetKey;
       pinnedRef.current = true;
+      glideUntilRef.current = 0;
     }
-    if (pinnedRef.current) scrollToEnd();
+    // Content landing mid-glide (the sent question, the first delta) re-aims
+    // the glide at the new bottom instead of snapping past it.
+    if (pinnedRef.current) scrollToEnd(performance.now() < glideUntilRef.current);
     else setShowJump(true);
   }, [content, resetKey, scrollToEnd]);
 

@@ -1,7 +1,6 @@
 "use client";
 
 import ToolResponseBlock from "@/components/logs/ToolResponseBlock";
-import MarginRow from "@/components/coach-ds/MarginRow";
 import type { CoachToolActivity } from "@/lib/coach/work-log-types";
 import { readLine } from "@/lib/coach/read-summary";
 
@@ -25,9 +24,9 @@ function prettyJson(value: unknown): string {
 }
 
 /**
- * One line per tool call: the rows it returned in the margin, what it read as
- * the label, how long it took (or that it failed) as the note. Opens to the
- * call's input and result for anyone who wants the detail.
+ * One line per tool call: what it read, then the rows it returned and how long
+ * it took (or that it failed) in ink2. Opens to the call's input and result
+ * for anyone who wants the detail.
  */
 export default function CoachToolCall({ tool }: { tool: CoachToolActivity }) {
   const running = tool.state === "running";
@@ -40,16 +39,22 @@ export default function CoachToolCall({ tool }: { tool: CoachToolActivity }) {
   });
   const stage = tool.stage_message ?? tool.stage?.replaceAll("_", " ");
   const note = running ? stage ?? "Running…" : line.note;
+  // "124 daily snapshots": what the call returned, read inline after the
+  // label. It used to sit in the 96px margin column, where a long count and
+  // unit ran under the label.
+  const count =
+    running || line.figure === "" || line.figure === "—"
+      ? null
+      : [line.figure, line.unit].filter(Boolean).join(" ");
 
   return (
     <details className={`coach-tool-call ${running ? "running" : failed ? "error" : "complete"}`}>
       <summary>
-        <MarginRow
-          figure={running || line.figure === "" ? { blank: true } : { value: line.figure, unit: line.unit ?? undefined }}
-          label={line.label}
-          note={note}
-          quiet
-        />
+        <span className="coach-tool-line">
+          <span className="coach-tool-label">{line.label}</span>
+          {count ? <span className="coach-tool-meta">{count}</span> : null}
+          {note ? <span className="coach-tool-meta">{note}</span> : null}
+        </span>
       </summary>
       <div className="coach-tool-detail">
         <div className="coach-work-field coach-work-field-compact">
