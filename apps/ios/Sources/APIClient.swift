@@ -17,7 +17,20 @@ extension APIError {
         if error is CancellationError { return true }
         if (error as? URLError)?.code == .cancelled { return true }
         if case APIError.network(let underlying) = error { return isCancellation(underlying) }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return true }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error { return isCancellation(underlying) }
         return false
+    }
+}
+
+extension APIClient {
+    /// Whether a request that threw before any response is worth an
+    /// `api_failure` event. A cancelled request (the view or task went away,
+    /// Stop was pressed) is not a failure, and the log endpoint never logs
+    /// its own failures.
+    static func logsTransportFailure(path: String, error: Error, taskCancelled: Bool = Task.isCancelled) -> Bool {
+        path != "/api/log/client" && !taskCancelled && !APIError.isCancellation(error)
     }
 }
 
@@ -221,7 +234,7 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            if !APIError.isCancellation(error) {
+            if Self.logsTransportFailure(path: path, error: error) {
                 ClientLogger.shared.error(
                     "api_failure",
                     details: ["endpoint": path, "error": String(describing: error)]
@@ -258,7 +271,7 @@ final class APIClient {
         do {
             (bytes, response) = try await session.bytes(for: request)
         } catch {
-            if !APIError.isCancellation(error) {
+            if Self.logsTransportFailure(path: path, error: error) {
                 ClientLogger.shared.error(
                     "api_failure",
                     details: ["endpoint": path, "error": String(describing: error)]
@@ -344,7 +357,7 @@ final class APIClient {
             (data, response) = try await session.data(for: request)
         } catch {
             // A cancelled request (a tab switch ended its task) is not a failure.
-            if path != "/api/log/client", !APIError.isCancellation(error) {
+            if Self.logsTransportFailure(path: path, error: error) {
                 ClientLogger.shared.error(
                     "api_failure",
                     details: ["endpoint": path, "error": String(describing: error)]

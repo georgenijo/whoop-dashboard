@@ -47,6 +47,14 @@ struct ChatSendQueue<Payload> {
         if !items.isEmpty { isHalted = true }
     }
 
+    /// Pauses even when empty: messages added later wait for Resume too.
+    /// Stop uses it, so a follow-up queued while the stopped reply unwinds
+    /// does not send by itself.
+    mutating func pause() {
+        epoch &+= 1
+        isHalted = true
+    }
+
     mutating func resume() {
         isHalted = false
     }

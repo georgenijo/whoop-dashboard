@@ -231,6 +231,52 @@ final class CoachPagesRenderTests: XCTestCase {
         try render(alone(outer, queued), pose: outer, dark: false, name: "pg-coach-queued-outer")
     }
 
+    // MARK: Streaming reply and comparison card
+
+    /// A reply mid-stream after its narration folded into the work log, and
+    /// an answer whose metric strip repeats its comparison.
+    private func streamingSeed() -> ChatView.Seed {
+        var workouts = LiveToolActivity(id: "w", name: "query_workouts", stage: "Reading workouts")
+        workouts.isComplete = true
+        workouts.rows = 35
+        return ChatView.Seed(
+            messages: [], sending: true, tools: [workouts],
+            pendingQuestion: "How did my runs go this week?",
+            notes: ["Checking your recent run data now.", "Loading your workout query tools.",
+                    "Pulling your recent workouts and run splits."],
+            streaming: "Three runs, 24 km in all. Your long run on Sunday was the strongest")
+    }
+
+    private func comparisonSeed() throws -> ChatView.Seed {
+        let strip = try decode(CoachPresentationBlock.self, """
+        {"version":1,"type":"metric_strip","fallback":"Recovery 47%, HRV 40 ms, RHR 61 bpm","metrics":[
+          {"label":"Recovery","value":47,"display_value":"47%","unit":"%","direction":"down","tone":"warning"},
+          {"label":"HRV","value":40,"display_value":"40","unit":"ms","direction":"up","tone":"positive"},
+          {"label":"RHR","value":61,"display_value":"61","unit":"bpm","direction":"down","tone":"positive"}]}
+        """)
+        let comparison = try decode(CoachPresentationBlock.self, """
+        {"version":1,"type":"comparison","fallback":"Today vs your 30-day average","title":"Today vs 30-day average","items":[
+          {"label":"Recovery","current":47,"baseline":63,"delta":-16,"unit":"%","direction":"down"},
+          {"label":"HRV","current":40,"baseline":38.3,"delta":1.7,"unit":"ms","direction":"up"},
+          {"label":"RHR","current":61,"baseline":63.3,"delta":-2.3,"unit":"bpm","direction":"down"}]}
+        """)
+        return ChatView.Seed(messages: [
+            ChatMessage(id: 1, role: .user, content: question, createdAt: at(0, hour: 8, minute: 10)),
+            ChatMessage(id: 2, role: .assistant, content: "Recovery is 47%, 16 points under your average.",
+                        createdAt: at(0, hour: 8, minute: 11), presentationBlocks: [strip, comparison]),
+        ])
+    }
+
+    func testRenderCoachStreamFixes() throws {
+        _ = try outputDirectory()
+        for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
+            try render(alone(outer, chat(streamingSeed())), pose: outer, dark: dark, name: "fix-streaming-outer\(suffix)")
+            try render(alone(outer, chat(try comparisonSeed())), pose: outer, dark: dark, name: "fix-comparison-outer\(suffix)")
+        }
+        try render(alone(port, chat(streamingSeed())), pose: port, dark: true, name: "fix-streaming-port-dark")
+    }
+
     // MARK: Plans
 
     private func recovery(score: Double = 52) -> PlanRecovery {

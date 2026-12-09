@@ -30,9 +30,11 @@ struct CoachModelPicker: View {
                     .typeRole(.link)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .multilineTextAlignment(.leading)
+                // Disabled while a reply runs: the chevron goes, the words stay
+                // legible (a 50% fade measured about 1.5:1 on black).
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
-                    .opacity(0.7)
+                    .opacity(disabled ? 0 : 0.7)
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.Palette.ink2)
@@ -44,9 +46,10 @@ struct CoachModelPicker: View {
             .contentShape(Rectangle())
             .padding(.vertical, -13)
         }
-        .buttonStyle(.plain)
+        // Not `.plain`: a disabled plain button is drawn at about half
+        // strength, which put the line near 1.5:1 on black while a reply ran.
+        .buttonStyle(ModelLineButtonStyle())
         .disabled(disabled || isSaving)
-        .opacity(disabled ? 0.5 : 1)
         .accessibilityIdentifier("coach-model-picker-trigger")
         .accessibilityLabel("Coach model")
         .accessibilityValue(accessibilityValue)
@@ -131,6 +134,14 @@ struct CoachModelPicker: View {
                 ? "Couldn’t refresh your Coach settings. Showing the last saved choice."
                 : "Couldn’t load your saved Coach settings."
         }
+    }
+}
+
+/// The model line keeps its ink when disabled (it must stay readable while a
+/// reply runs); only a press dims it.
+private struct ModelLineButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 

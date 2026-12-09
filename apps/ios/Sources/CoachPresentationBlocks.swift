@@ -126,6 +126,147 @@ struct Comparison: Decodable, Hashable {
         let delta: Double?
         let unit: String
         let direction: String
+        /// positive | warning | negative | neutral. Optional: older replies
+        /// and older servers send none, and an unknown value reads as none.
+        let tone: String?
+
+        init(label: String, current: Double?, baseline: Double?, delta: Double?,
+             unit: String, direction: String, tone: String? = nil) {
+            self.label = label
+            self.current = current
+            self.baseline = baseline
+            self.delta = delta
+            self.unit = unit
+            self.direction = direction
+            self.tone = tone
+        }
+
+        private enum CodingKeys: String, CodingKey { case label, current, baseline, delta, unit, direction, tone }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            label = try c.decode(String.self, forKey: .label)
+            current = try c.decodeIfPresent(Double.self, forKey: .current)
+            baseline = try c.decodeIfPresent(Double.self, forKey: .baseline)
+            delta = try c.decodeIfPresent(Double.self, forKey: .delta)
+            unit = try c.decode(String.self, forKey: .unit)
+            direction = try c.decode(String.self, forKey: .direction)
+            tone = ComparisonFormat.knownTone((try? c.decodeIfPresent(String.self, forKey: .tone)) ?? nil)
+        }
+    }
+}
+
+/// How a comparison row writes its numbers. Pure, so every phrasing is testable.
+enum ComparisonFormat {
+    static let tones: Set<String> = ["positive", "warning", "negative", "neutral"]
+
+    static func knownTone(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              tones.contains(raw) else { return nil }
+        return raw
+    }
+
+    /// A percentage is already relative: "47%" moving to "63%" is 16 points,
+    /// not "-25%" of a percentage, so "%" items show the point change only.
+    static func delta(_ item: Comparison.Item) -> String? {
+        guard let delta = item.delta else { return nil }
+        let sign = delta > 0 ? "+" : ""
+        let figure = "\(sign)\(CoachNumber.format(delta))"
+        if item.unit.trimmingCharacters(in: .whitespaces) == "%" {
+            return "\(figure) \(abs(delta) == 1 ? "pt" : "pts")"
+        }
+        guard let baseline = item.baseline, baseline != 0 else { return figure }
+        let pct = delta / abs(baseline) * 100
+        return "\(figure) · \(pct > 0 ? "+" : "")\(pct.formatted(.number.precision(.fractionLength(0))))%"
+    }
+
+    /// "vs 63%", "vs 38.3 ms", or "vs 12" without a unit.
+    static func baseline(_ item: Comparison.Item) -> String? {
+        guard let baseline = item.baseline else { return nil }
+        return "vs \(withUnit(CoachNumber.format(baseline), item.unit))"
+    }
+
+    /// "%" hugs the number; any other unit follows a space.
+    static func withUnit(_ figure: String, _ unit: String) -> String {
+        let unit = unit.trimmingCharacters(in: .whitespaces)
+        if unit.isEmpty { return figure }
+        return hugsValue(unit) ? figure + unit : "\(figure) \(unit)"
+    }
+
+    /// The current value's figure: "47%" for a percentage, "40" otherwise
+    /// (its unit is drawn beside it).
+    static func current(_ item: Comparison.Item) -> String {
+        guard let current = item.current else { return "—" }
+        let figure = CoachNumber.format(current)
+        return hugsValue(item.unit) ? figure + "%" : figure
+    }
+
+    static func hugsValue(_ unit: String) -> Bool {
+        unit.trimmingCharacters(in: .whitespaces) == "%"
+    }
+}
+
+/// The server asks for a metric strip and a comparison of the same metrics,
+/// which shows Recovery, HRV and RHR twice. A strip is left out only when the
+/// comparison repeats every one of its metrics: same label, a current value
+/// equal to the strip's, and the same unit. Then each comparison row with no
+/// tone takes its strip metric's tone. Anything less (a weekly figure beside
+/// today's, a missing current value, another unit) shows both.
+enum CoachPresentationDedup {
+    static func apply(_ blocks: [CoachPresentationBlock]) -> [CoachPresentationBlock] {
+        var result = blocks
+        var dropped = IndexSet()
+        for (stripIndex, block) in blocks.enumerated() {
+            guard case .metricStrip(let strip) = block, !strip.metrics.isEmpty else { continue }
+            for comparisonIndex in result.indices {
+                guard case .comparison(let comparison) = result[comparisonIndex],
+                      let matches = match(strip, comparison) else { continue }
+                let items = comparison.items.enumerated().map { index, item -> Comparison.Item in
+                    guard item.tone == nil, let metric = matches[index],
+                          let tone = ComparisonFormat.knownTone(metric.tone) else { return item }
+                    return Comparison.Item(label: item.label, current: item.current, baseline: item.baseline,
+                                           delta: item.delta, unit: item.unit, direction: item.direction, tone: tone)
+                }
+                result[comparisonIndex] = .comparison(Comparison(fallback: comparison.fallback,
+                                                                 title: comparison.title, items: items))
+                dropped.insert(stripIndex)
+                break
+            }
+        }
+        return result.enumerated().filter { !dropped.contains($0.offset) }.map(\.element)
+    }
+
+    /// The strip metric each comparison row repeats, by row index, when every
+    /// strip metric is repeated by a distinct row; nil otherwise.
+    static func match(_ strip: MetricStrip, _ comparison: Comparison) -> [Int: MetricStrip.Metric]? {
+        var matches: [Int: MetricStrip.Metric] = [:]
+        for metric in strip.metrics {
+            guard let index = comparison.items.indices.first(where: { index in
+                matches[index] == nil && repeats(comparison.items[index], metric)
+            }) else { return nil }
+            matches[index] = metric
+        }
+        return matches
+    }
+
+    static func repeats(_ item: Comparison.Item, _ metric: MetricStrip.Metric) -> Bool {
+        guard key(item.label) == key(metric.label),
+              let current = item.current, let value = metric.value,
+              unit(item.unit) == unit(metric.unit) else { return false }
+        // Rounding on either side: 47 and 47.0, or 40.2 and 40.24.
+        return abs(current - value) <= max(0.051, abs(value) * 0.005)
+    }
+
+    private static func key(_ label: String) -> String {
+        label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func unit(_ unit: String) -> String {
+        switch key(unit) {
+        case "percent", "pct": return "%"
+        case "beats/min", "beats per minute": return "bpm"
+        case let other: return other
+        }
     }
 }
 
@@ -198,7 +339,7 @@ struct CoachPresentationBlocksView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            ForEach(Array(CoachPresentationDedup.apply(blocks).enumerated()), id: \.offset) { _, block in
                 blockView(block)
                     .contextMenu {
                         ShareLink(item: CoachSummaryImage(text: fallback(block)), preview: SharePreview("Coach summary")) {
@@ -436,10 +577,12 @@ private struct ComparisonView: View {
                     .foregroundStyle(Theme.Palette.fg1)
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(item.current.map(CoachNumber.format) ?? "—")
+                    // "47%" is one figure, as the metric strip draws it; other
+                    // units sit beside the number in the quieter unit style.
+                    Text(ComparisonFormat.current(item))
                         .typeRole(.rowFigure)
                         .foregroundStyle(Theme.Palette.ink)
-                    if !item.unit.isEmpty {
+                    if !item.unit.isEmpty && !ComparisonFormat.hugsValue(item.unit) {
                         Text(item.unit)
                             .typeRole(.rowUnit)
                             .foregroundStyle(Theme.Palette.ink2)
@@ -447,13 +590,13 @@ private struct ComparisonView: View {
                 }
             }
             layout {
-                if let baseline = item.baseline {
-                    Text("vs \(CoachNumber.format(baseline))")
+                if let baseline = ComparisonFormat.baseline(item) {
+                    Text(baseline)
                         .font(Theme.FontStyle.mono(11))
                         .foregroundStyle(Theme.Palette.fg3)
                 }
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                if let delta = deltaText(item) {
+                if let delta = ComparisonFormat.delta(item) {
                     HStack(spacing: 3) {
                         if let arrow = Tone.arrow(item.direction) {
                             Image(systemName: arrow)
@@ -462,21 +605,12 @@ private struct ComparisonView: View {
                         Text(delta)
                             .font(Theme.FontStyle.mono(11, weight: .medium))
                     }
-                    .foregroundStyle(Theme.Palette.fg1)
+                    // A toned row reads like the metric strip; no tone keeps
+                    // the neutral ink it always had.
+                    .foregroundStyle(item.tone.map(Tone.color) ?? Theme.Palette.fg1)
                 }
             }
         }
-    }
-
-    private func deltaText(_ item: Comparison.Item) -> String? {
-        guard let delta = item.delta else { return nil }
-        let sign = delta > 0 ? "+" : ""
-        var text = "\(sign)\(CoachNumber.format(delta))"
-        if let baseline = item.baseline, baseline != 0 {
-            let pct = delta / abs(baseline) * 100
-            text += " · \(pct > 0 ? "+" : "")\(pct.formatted(.number.precision(.fractionLength(0))))%"
-        }
-        return text
     }
 }
 
