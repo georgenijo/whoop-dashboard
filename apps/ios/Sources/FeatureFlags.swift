@@ -67,6 +67,12 @@ enum FeatureFlagsPresentation {
             : "Env default"
     }
 
+    /// What the app should do for `key` given the server's answer; Coach Lab
+    /// forces its experiment flags on (see `BuildVariant`).
+    static func isEnabled(_ key: String, serverValue: Bool) -> Bool {
+        BuildVariant.effectiveFlag(key, serverValue: serverValue)
+    }
+
     static func overrideCount(_ flags: [FeatureFlag]) -> Int {
         flags.filter(\.isOverride).count
     }

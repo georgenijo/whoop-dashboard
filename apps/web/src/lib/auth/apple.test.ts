@@ -78,6 +78,32 @@ describe("verifyAppleIdentityToken — audience", () => {
     await expect(verifyAppleIdentityToken(token)).rejects.toBeInstanceOf(AppleAuthError);
   });
 
+  it("accepts the Coach Lab bundle id (<bundle>.lab) on the native default", async () => {
+    const { verifyAppleIdentityToken } = await import("./apple");
+    const token = await mintToken(`${APPLE_BUNDLE_ID}.lab`);
+    expect((await verifyAppleIdentityToken(token)).sub).toBe("001234.abc");
+  });
+
+  it.each([
+    `${APPLE_BUNDLE_ID}.labx`,
+    `${APPLE_BUNDLE_ID}.lab.extra`,
+    `${APPLE_BUNDLE_ID}.other`,
+    "com.somebody.else.lab",
+    APPLE_SERVICES_ID,
+  ])("rejects unrelated audience %s on the native default", async (aud) => {
+    const { verifyAppleIdentityToken, AppleAuthError } = await import("./apple");
+    const token = await mintToken(aud);
+    await expect(verifyAppleIdentityToken(token)).rejects.toBeInstanceOf(AppleAuthError);
+  });
+
+  it("does not accept the lab bundle id on the web flow (explicit Services ID audience)", async () => {
+    const { verifyAppleIdentityToken, AppleAuthError } = await import("./apple");
+    const token = await mintToken(`${APPLE_BUNDLE_ID}.lab`);
+    await expect(
+      verifyAppleIdentityToken(token, { audience: APPLE_SERVICES_ID })
+    ).rejects.toBeInstanceOf(AppleAuthError);
+  });
+
   it("accepts the Services ID when passed via opts.audience", async () => {
     const { verifyAppleIdentityToken } = await import("./apple");
     const token = await mintToken(APPLE_SERVICES_ID);
