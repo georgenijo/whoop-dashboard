@@ -44,6 +44,16 @@ function bundleId(): string {
   return v;
 }
 
+/**
+ * Audiences for the native iOS flow: the Coach bundle ID plus the "Coach Lab"
+ * side-by-side test app (`<bundle>.lab`). Derived, so no extra env var. Only the
+ * default (native) path uses this; the web flow passes its Services ID.
+ */
+function nativeAudiences(): string[] {
+  const id = bundleId();
+  return [id, `${id}.lab`];
+}
+
 export type AppleIdentity = {
   sub: string;
   email?: string;
@@ -51,8 +61,8 @@ export type AppleIdentity = {
 
 export type VerifyAppleOpts = {
   /**
-   * Audience claim(s) to accept. Defaults to `[APPLE_BUNDLE_ID]` (iOS native
-   * flow). Web flow passes the Services ID instead. jose's `audience` option
+   * Audience claim(s) to accept. Defaults to `[APPLE_BUNDLE_ID,
+   * APPLE_BUNDLE_ID.lab]` (iOS native flow, Coach and Coach Lab). Web flow passes the Services ID instead. jose's `audience` option
    * matches a string or any element of an array, so a single verifier path
    * serves both surfaces without a fork.
    */
@@ -79,7 +89,7 @@ export async function verifyAppleIdentityToken(
     throw new AppleAuthError("Missing identity token");
   }
 
-  const aud = opts.audience ?? bundleId();
+  const aud = opts.audience ?? nativeAudiences();
   let payload: JWTPayload;
   try {
     const result = await jwtVerify(token, getJWKS(), {
