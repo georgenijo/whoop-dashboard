@@ -1,6 +1,7 @@
 "use client";
 
 import { renderMarkdownToSafeHtml } from "@/lib/render-markdown";
+import { formatMessageTime } from "@/lib/coach/message-time";
 import { parseCoachVisualizations } from "@/lib/coach/visualization";
 import { memo, useMemo, useState, useSyncExternalStore } from "react";
 import { useFrameThrottledValue } from "./useFrameThrottledValue";
@@ -47,6 +48,9 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
   // transcript is already on screen and stays still. Captured once, so later
   // streaming re-renders never replay the entrance.
   const [entering] = useState(isBrowser);
+  // In the reader's time zone, so only once the browser has taken over; the
+  // server pass and hydration render no timestamp.
+  const stamp = isUser && isBrowser ? formatMessageTime(msg.createdAt) : null;
   const isAborted = !isUser && !msg.streaming && msg.status === "aborted";
   const isFailedTurn = !isUser && !msg.streaming && msg.status === "error";
   // Parsing + sanitizing the whole message is the expensive part of a
@@ -94,6 +98,11 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
       >
         {isUser ? (
           <>
+            {stamp ? (
+              <time className="coach-message-time" dateTime={stamp.iso} title={stamp.full}>
+                {stamp.label}
+              </time>
+            ) : null}
             {msg.attachments && msg.attachments.length > 0 ? (
               <div className="coach-message-attachments">
                 {msg.attachments.map((attachment, index) => (
@@ -139,7 +148,6 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
             {msg.workLog ? (
               <CoachWorkDisclosure
                 workLog={msg.workLog}
-                startedAt={msg.workStartedAt}
                 hasVisibleText={Boolean(msg.content)}
               />
             ) : null}
