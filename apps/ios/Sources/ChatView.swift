@@ -1004,7 +1004,7 @@ struct ChatView: View {
             // Sending directly ends a Stop's pause of the (empty) queue, so
             // follow-ups typed during this reply queue and send as usual.
             if queue.isEmpty { queue.resume() }
-            sendTask = Task { await send(draft, fromQueue: false) }
+            sendTask = Task { _ = await send(draft, fromQueue: false) }
         }
     }
 
@@ -1013,7 +1013,7 @@ struct ChatView: View {
         guard drainReady, let next = queue.popNext() else { return }
         // Its own task, so Stop cancels the send and nothing else.
         isSending = true
-        let task = Task { await send(next.payload, fromQueue: true) }
+        let task = Task { _ = await send(next.payload, fromQueue: true) }
         sendTask = task
         await task.value
     }
@@ -1113,8 +1113,11 @@ struct ChatView: View {
         return false
     }
 
+    /// Returns how the send flow ended, or nil when it never started (history
+    /// couldn't refresh first).
     @MainActor
-    private func send(_ draft: ChatDraft, fromQueue: Bool) async {
+    @discardableResult
+    private func send(_ draft: ChatDraft, fromQueue: Bool) async -> ChatSendFlow.Result? {
         // A previous done event can be complete locally while its history
         // reconciliation failed. Establish fresh server IDs before another
         // turn so dropped-stream recovery cannot mistake that older reply for
@@ -1129,7 +1132,7 @@ struct ChatView: View {
                 sendError = "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept."
                 isSending = false
                 placeFailedDraft(draft, fromQueue: fromQueue)
-                return
+                return nil
             }
         }
 
@@ -1148,18 +1151,21 @@ struct ChatView: View {
         }
         switch result {
         case .sent:
-            return
+            return result
         case .cancelled:
             break
         case .modelNotSaved:
-            sendError = ChatSendGate.modelNotSaved
+            // No Retry on these: the flow already made its one resend, and the
+            // message is back for the person to send on the model shown.
+            showSendFailure(ChatSendFailure(message: ChatSendGate.modelNotSaved))
         case .modelChanged:
-            sendError = ChatSendGate.modelChangedWhileSending
+            showSendFailure(ChatSendFailure(message: ChatSendGate.modelChangedWhileSending))
         }
         // Not sent: the message goes back, with its photos, and the queue
         // pauses, so the person decides.
         isSending = false
         placeFailedDraft(draft, fromQueue: fromQueue)
+        return result
     }
 
     /// One request for `draft`, through to its reply or error. Returns
@@ -1750,11 +1756,13 @@ struct ChatView: View {
                     isSending = true
                     if queue.isEmpty { queue.resume() }
                     sendTask = Task {
-                        await send(draft, fromQueue: false)
-                        // A send that failed put the question back in the
-                        // composer: it was not sent again, so this turn keeps
-                        // its Retry.
-                        if sendError != nil { retriedFailedTurns.remove(failedId) }
+                        let result = await send(draft, fromQueue: false)
+                        // Stopped, refused or failed: the question went back
+                        // to the composer or queue, so this turn keeps its
+                        // Retry and nothing resends it by itself.
+                        if !ChatFailedTurnRetry.sentAgain(result, sendError: sendError) {
+                            retriedFailedTurns.remove(failedId)
+                        }
                     }
                 },
                 enqueue: { draft, paused in

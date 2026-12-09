@@ -312,6 +312,16 @@ enum ChatFailedTurnRetry {
         case retried
     }
 
+    /// Whether a failed turn's question really went out again. Only a send
+    /// the flow completed with no error counts. Not one stopped before it ran
+    /// or refused as Stop was pressed (`refusedAfterStop`), not one whose
+    /// model changed under both tries (the flow's single resend already
+    /// happened), and not one that ended in an error. Each of those put the
+    /// question back, so the turn keeps its Retry for the person to press.
+    static func sentAgain(_ result: ChatSendFlow.Result?, sendError: String?) -> Bool {
+        result == .sent && sendError == nil
+    }
+
     /// The question a failed answer belongs to: the nearest user message
     /// before it. Nil when there is none (nothing to resend).
     static func question(forFailed failedId: Int, in rows: [ChatView.ChatRow]) -> ChatMessage? {

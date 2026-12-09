@@ -214,6 +214,40 @@ final class CoachTranscriptReviewTests: XCTestCase {
         XCTAssertTrue(screen.queue.isEmpty)
     }
 
+    // MARK: Retry and #749's model_changed refusal
+
+    func testAModelChangedRefusalStaysOnTheResendPathNotRetry() {
+        let refused = APIError.conflict(code: "model_changed")
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: refused, sawDone: false, sawError: false),
+                       .modelChanged, "a 409 model_changed goes to ChatSendFlow's single resend")
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: .reread(threadId: 201), thrown: refused,
+                                                sawDone: false, sawError: false),
+                       .refusedAfterStop, "the refusal is checked before the stopped plan")
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: APIError.conflict(code: "other"),
+                                                sawDone: false, sawError: false), .serverError(409))
+        // Every other refusal is decoded for the banner, and Stop still wins over it.
+        let rejected = ChatRequestRejected(status: 503, payload: nil)
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: nil, thrown: rejected, sawDone: false, sawError: false),
+                       .rejected(rejected))
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: .reread(threadId: 201), thrown: rejected,
+                                                sawDone: false, sawError: false),
+                       .stopped(.reread(threadId: 201)))
+    }
+
+    func testAFailedTurnCountsAsSentAgainOnlyWhenItWentOut() {
+        XCTAssertTrue(ChatFailedTurnRetry.sentAgain(.sent, sendError: nil))
+        // Stopped while the model saved, or refused as Stop was pressed: the
+        // question went back and nothing resends it, so the turn keeps Retry.
+        XCTAssertFalse(ChatFailedTurnRetry.sentAgain(.cancelled, sendError: nil))
+        // The flow's one resend already happened; the person sends again.
+        XCTAssertFalse(ChatFailedTurnRetry.sentAgain(.modelChanged, sendError: ChatSendGate.modelChangedWhileSending))
+        XCTAssertFalse(ChatFailedTurnRetry.sentAgain(.modelNotSaved, sendError: ChatSendGate.modelNotSaved))
+        // The request went out but ended in an error (a streamed or refused one).
+        XCTAssertFalse(ChatFailedTurnRetry.sentAgain(.sent, sendError: "Cursor isn’t connected…"))
+        // History couldn't refresh, so the flow never started.
+        XCTAssertFalse(ChatFailedTurnRetry.sentAgain(nil, sendError: "Your last reply is shown…"))
+    }
+
     // MARK: 2. Banner Retry and a failed queued message
 
     func testBannerRetryResumesAFailedQueuedMessage() {
