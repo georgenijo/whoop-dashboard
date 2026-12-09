@@ -293,7 +293,8 @@ struct CoachModelSelection: Equatable {
     var options: [CoachModelOption] {
         var result = anthropicModels.map {
             CoachModelOption(id: "anthropic:\($0.id)", label: $0.displayName,
-                             detail: $0.thinking == "none" ? "Standard replies" : "Supports extended reasoning",
+                             // Said only when it is the exception; every other Claude reasons.
+                             detail: $0.thinking == "none" ? "No extended reasoning" : nil,
                              provider: .anthropic)
         }
         // A catalog failure must not invent an available paid model. Keep only

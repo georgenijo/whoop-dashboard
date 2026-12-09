@@ -771,7 +771,7 @@ struct ChatView: View {
                     .accessibilityValue("\(pendingImages.count) of 3 selected")
 
                     TextField("Message Coach", text: $input,
-                              prompt: Text(rows.isEmpty ? "Ask about your day" : "Ask a follow-up")
+                              prompt: Text("Ask Coach")
                                   .foregroundColor(Theme.Palette.ink2),
                               axis: .vertical)
                         .font(.system(size: 17))
@@ -784,6 +784,11 @@ struct ChatView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 8)
                         .accessibilityIdentifier("chat-message-input")
+
+                    // The model, as its maker's mark, between the field and
+                    // Send: one line of chrome instead of a second line below.
+                    CoachModelPicker(disabled: isSending, compact: !input.isEmpty)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: input.isEmpty)
 
                     composerAction
                         .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
@@ -799,9 +804,6 @@ struct ChatView: View {
                 composerFieldWidth = width
                 if hadFocus { Task { @MainActor in isComposerFocused = true } }
             }
-
-            CoachModelPicker(disabled: isSending)
-                .padding(.top, 14)
         }
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
@@ -866,7 +868,7 @@ struct ChatView: View {
         sendTask?.cancel()
     }
 
-    /// The model line ends 32 pt above the pane bottom beside the rail (24
+    /// The message box ends 32 pt above the pane bottom beside the rail (24
     /// folded), or 16 above the tab bar when it is along the bottom edge.
     private var composerBottomInset: CGFloat {
         if hasSideRail { return pane?.pose == .folded ? PaneGeometry.foldedInset : PaneGeometry.capsuleBottomInset }
