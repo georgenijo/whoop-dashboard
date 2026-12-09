@@ -254,6 +254,26 @@
   overflow-wrap: break-word;
 }
 
+/* When a question was asked: a quiet stamp at the row's trailing edge that
+   shows on hover or keyboard focus. Floated so the question wraps around the
+   space it keeps, and nothing shifts when it appears. */
+.coach-message-time {
+  float: right;
+  margin: 3px 0 0 16px;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.coach-message-row:hover .coach-message-time,
+.coach-message-row:focus-within .coach-message-time { opacity: 1; }
+@media (hover: none) {
+  .coach-message-time { display: none; }
+}
+
 /* The question is semibold; the answer is regular. */
 .coach-question {
   margin: 0;
@@ -435,7 +455,6 @@
   color: var(--ink-2);
 }
 .coach-work-summary-label { min-width: 0; }
-.coach-work-summary-phase { color: var(--ink-2); white-space: nowrap; }
 .coach-work-caret {
   flex: 0 0 auto;
   width: 6px;
@@ -455,10 +474,26 @@
   outline-offset: 2px;
   border-radius: 4px;
 }
-.coach-work-disclosure.running .coach-work-summary-label { animation: coach-quiet-pulse 1.6s ease-in-out infinite; }
-@keyframes coach-quiet-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
+/* While Coach works, the step it is on shimmers: a band of ink sweeping
+   through ink2 text, in place of a ticking clock. */
+.coach-work-disclosure.running .coach-work-summary-label {
+  background: linear-gradient(
+    90deg,
+    var(--ink-2) 0%,
+    var(--ink-2) 35%,
+    var(--ink) 50%,
+    var(--ink-2) 65%,
+    var(--ink-2) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: coach-shimmer 1.8s linear infinite;
+}
+@keyframes coach-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -150% 0; }
 }
 
 .coach-work-body { padding: 8px 0 4px; }
@@ -470,6 +505,7 @@
 }
 .coach-work-phase,
 .coach-work-empty { margin: 0 0 8px; color: var(--ink-2); font: var(--type-row-note); }
+.coach-work-timing { margin-top: 4px; color: var(--ink-2); font: var(--type-row-note); font-variant-numeric: tabular-nums; }
 
 .coach-tool-list { display: flex; flex-direction: column; min-width: 0; }
 .coach-tool-call,
@@ -1268,6 +1304,7 @@
 .coach-drawer .coach-thread-row.active { background: color-mix(in srgb, var(--ink) 10%, transparent); }
 
 @media (prefers-reduced-motion: reduce) {
+  .coach-work-disclosure.running .coach-work-summary-label { background: none; color: var(--ink-2); }
   .coach-message-row.is-entering,
   .coach-work-disclosure.running .coach-work-summary-label,
   .prose-coach.is-streaming::after,

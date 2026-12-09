@@ -5,7 +5,7 @@ import type {
   CoachWorkLog,
 } from "@/lib/coach/work-log-types";
 import { readSentence, runningText, type ReadCall } from "@/lib/coach/read-summary";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import CoachToolCall, { formatWorkDuration } from "./CoachToolCall";
 import { workPhaseLabel } from "./useChatSend";
 
@@ -21,27 +21,28 @@ function toCall(tool: CoachToolActivity): ReadCall {
   };
 }
 
-/** "Working for 3s", "Worked for 12s", "Stopped after 4s": the turn's clock, for a turn that read nothing. */
-function clockLabel(workLog: CoachWorkLog, elapsedMs: number): string {
-  const formatted = formatWorkDuration(workLog.duration_ms ?? elapsedMs) || "0s";
-  if (workLog.status === "running") return `Working for ${formatted}`;
-  if (workLog.status === "complete") return `Worked for ${formatted}`;
-  return `Stopped after ${formatted}`;
+/** "Worked for 12s", "Stopped after 4s": a finished turn's clock. */
+function clockLabel(workLog: CoachWorkLog): string | null {
+  if (workLog.duration_ms == null) return null;
+  const formatted = formatWorkDuration(workLog.duration_ms) || "0s";
+  return workLog.status === "complete" ? `Worked for ${formatted}` : `Stopped after ${formatted}`;
 }
 
 /**
- * The one ink2 sentence under the question: what Coach read ("Read 30 days of
- * recovery, 7 nights of sleep and 2 workouts."). While the turn runs it says
- * what the running step is doing; without tools it falls back to the clock.
+ * The one ink2 sentence under the question. While the turn runs it names the
+ * step in progress ("Reading sleep…", "Thinking…", "Analyzing results…") and
+ * shimmers; there is no ticking clock. Once done it says what Coach read
+ * ("Read 30 days of recovery, 7 nights of sleep and 2 workouts."), or, for a
+ * turn that read nothing, how long it worked.
  */
-function summaryLabel(workLog: CoachWorkLog, elapsedMs: number): string {
+function summaryLabel(workLog: CoachWorkLog, phase: string | null): string {
   const running = [...workLog.tools].reverse().find((tool) => tool.state === "running");
   if (workLog.status === "running") {
-    return running ? runningText(running.name) : clockLabel(workLog, elapsedMs);
+    return running ? runningText(running.name) : phase ?? "Thinking…";
   }
   const sentence = readSentence(workLog.tools.filter((tool) => tool.state === "complete").map(toCall));
   const stopped = workLog.status === "aborted" ? " Stopped." : workLog.status === "error" ? " Stopped with an error." : "";
-  return sentence ? `${sentence}${stopped}` : clockLabel(workLog, elapsedMs);
+  return sentence ? `${sentence}${stopped}` : clockLabel(workLog) ?? (stopped.trim() || "Done");
 }
 
 function partitionTools(tools: CoachToolActivity[]) {
@@ -62,18 +63,13 @@ function partitionTools(tools: CoachToolActivity[]) {
 
 export default function CoachWorkDisclosure({
   workLog,
-  startedAt,
   hasVisibleText = false,
 }: {
   workLog: CoachWorkLog;
-  startedAt?: number;
   hasVisibleText?: boolean;
 }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const previousStatus = useRef(workLog.status);
-  const [elapsedMs, setElapsedMs] = useState(() =>
-    startedAt == null ? 0 : Date.now() - startedAt,
-  );
 
   useEffect(() => {
     if (detailsRef.current) {
@@ -83,14 +79,6 @@ export default function CoachWorkDisclosure({
     // override a user's manual collapse.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (workLog.status !== "running" || startedAt == null) return;
-    const tick = () => setElapsedMs(Date.now() - startedAt);
-    tick();
-    const timer = window.setInterval(tick, 250);
-    return () => window.clearInterval(timer);
-  }, [startedAt, workLog.status]);
 
   useEffect(() => {
     const prior = previousStatus.current;
@@ -108,7 +96,13 @@ export default function CoachWorkDisclosure({
 
   const { previous, visible } = partitionTools(workLog.tools);
   const phase = workPhaseLabel(workLog, hasVisibleText);
-  const hasActivity = workLog.notes.length > 0 || workLog.tools.length > 0;
+  const summary = summaryLabel(workLog, phase);
+  // The body repeats the phase only when it adds detail to the summary: a
+  // running tool's stage ("Fetching 30 days"), not "Thinking…" twice.
+  const toolRunning = workLog.tools.some((tool) => tool.state === "running");
+  const bodyPhase = phase && toolRunning && phase !== summary ? phase : null;
+  // The turn's time, once it is done, lives inside the disclosure.
+  const timing = workLog.status !== "running" && workLog.tools.length > 0 ? clockLabel(workLog) : null;
 
   return (
     <details
@@ -116,12 +110,7 @@ export default function CoachWorkDisclosure({
       className={`coach-work-disclosure ${workLog.status}`}
     >
       <summary>
-        <span className="coach-work-summary-label">
-          {summaryLabel(workLog, elapsedMs)}
-        </span>
-        {phase && !hasActivity ? (
-          <span className="coach-work-summary-phase">{phase}</span>
-        ) : null}
+        <span className="coach-work-summary-label">{summary}</span>
         <span className="coach-work-caret" aria-hidden="true" />
       </summary>
       <div className="coach-work-body">
@@ -130,9 +119,7 @@ export default function CoachWorkDisclosure({
             {note}
           </p>
         ))}
-        {phase && hasActivity ? (
-          <div className="coach-work-phase">{phase}</div>
-        ) : null}
+        {bodyPhase ? <div className="coach-work-phase">{bodyPhase}</div> : null}
         {workLog.tools.length === 0 ? (
           workLog.status === "running" ? null : (
             <div className="coach-work-empty">No tool calls</div>
@@ -156,6 +143,7 @@ export default function CoachWorkDisclosure({
             ))}
           </div>
         )}
+        {timing ? <div className="coach-work-timing">{timing}</div> : null}
       </div>
     </details>
   );

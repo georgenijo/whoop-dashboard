@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import CoachPresentationBlocks from "./CoachPresentationBlocks";
+import CoachPresentationBlocks, { labelCarriesUnit } from "./CoachPresentationBlocks";
 import type { CoachPresentationBlock } from "@/lib/coach/presentation";
 
 const blocks: CoachPresentationBlock[] = [
@@ -136,12 +136,12 @@ describe("CoachPresentationBlocks", () => {
     expect(screen.queryByText("%", { exact: true })).not.toBeInTheDocument();
   });
 
-  it("shows a matching comparison beside a key metric without opening the full table", () => {
+  it("shows a matching comparison beside a key metric and drops the table that would only repeat it", () => {
     const metric: CoachPresentationBlock = { version: 1, type: "metric_strip", fallback: "Recovery is 66%.", metrics: [{ label: "Recovery", value: 66, display_value: "66%", unit: "%", direction: "down", tone: "neutral" }] };
     const comparison: CoachPresentationBlock = { version: 1, type: "comparison", title: "14-day average", fallback: "Average recovery is 67%.", items: [{ label: "Recovery", current: 66, baseline: 67, delta: -1, unit: "%", direction: "down" }] };
     const { container, rerender } = render(<CoachPresentationBlocks blocks={[metric, comparison]} />);
     expect(screen.getByRole("region", { name: "Recovery is 66%." })).toHaveTextContent("↓ 1 pt, Baseline 67%");
-    expect(container.querySelector("details")).not.toHaveAttribute("open");
+    expect(container.querySelector(".coach-rich-comparison")).toBeNull();
     rerender(<CoachPresentationBlocks blocks={[metric, comparison, { ...comparison, title: "Another period" }]} />);
     expect(screen.queryByText(/Baseline 67%/)).not.toBeInTheDocument();
     expect(screen.getByText("↓ Lower")).toBeVisible();
@@ -156,5 +156,39 @@ describe("CoachPresentationBlocks", () => {
     expect(metric.getByText("45.8 ms")).toBeVisible();
     expect(metric.getByText("↓ Lower")).toBeVisible();
     expect(metric.queryByText("Not available")).not.toBeInTheDocument();
+  });
+
+  it("keeps the comparison table, collapsed, when it holds more than the metric rows show", () => {
+    const metric: CoachPresentationBlock = { version: 1, type: "metric_strip", fallback: "Recovery is 66%.", metrics: [{ label: "Recovery", value: 66, display_value: "66%", unit: "%", direction: "down", tone: "neutral" }] };
+    const comparison: CoachPresentationBlock = { version: 1, type: "comparison", title: "14-day average", fallback: "Recovery and HRV.", items: [
+      { label: "Recovery", current: 66, baseline: 67, delta: -1, unit: "%", direction: "down" },
+      { label: "HRV", current: 48, baseline: 52, delta: -4, unit: "ms", direction: "down" },
+    ] };
+    const { container } = render(<CoachPresentationBlocks blocks={[metric, comparison]} />);
+    const table = container.querySelector(".coach-rich-comparison");
+    expect(table).not.toBeNull();
+    expect(table).not.toHaveAttribute("open");
+  });
+
+  it("doesn't repeat a unit the label already ends with", () => {
+    render(<CoachPresentationBlocks blocks={[{ version: 1, type: "metric_strip", fallback: "8 of 31 green days.", metrics: [
+      { label: "Green days", value: 8, display_value: "8 of 31", unit: "days", direction: "neutral", tone: "neutral" },
+      { label: "Long runs", value: 3, display_value: "3", unit: "runs", direction: "neutral", tone: "neutral" },
+      { label: "Weekly distance", value: 24, display_value: "24", unit: "mi", direction: "neutral", tone: "neutral" },
+    ] }]} />);
+    expect(screen.queryByText("days")).not.toBeInTheDocument();
+    expect(screen.queryByText("runs")).not.toBeInTheDocument();
+    expect(screen.getByText("mi")).toBeInTheDocument();
+  });
+});
+
+describe("labelCarriesUnit", () => {
+  it("matches only a whole last word of the label, ignoring a parenthetical", () => {
+    expect(labelCarriesUnit("Green days", "days")).toBe(true);
+    expect(labelCarriesUnit("Rest days (30d)", "days")).toBe(true);
+    expect(labelCarriesUnit("Weekdays", "days")).toBe(false);
+    expect(labelCarriesUnit("Avg sleep (30d)", "h")).toBe(false);
+    expect(labelCarriesUnit("Recovery", "%")).toBe(false);
+    expect(labelCarriesUnit("Recovery", "")).toBe(false);
   });
 });

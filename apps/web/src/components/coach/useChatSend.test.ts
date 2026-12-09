@@ -423,6 +423,7 @@ describe("useChatSend work logs", () => {
           clientId: "m:9",
           role: "assistant",
           content: "New thread",
+          createdAt: "2026-07-30T00:00:00Z",
           status: undefined,
           workLog: persisted,
           attachments: [],
