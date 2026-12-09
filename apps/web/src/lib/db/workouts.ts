@@ -459,7 +459,9 @@ export function getWorkoutPeriodSummaries(
        AVG(strain) AS avg_strain,
        SUM(kilojoule) AS kilojoule,
        SUM(zone_2_ms) AS zone_2_ms,
-       SUM(COALESCE(zone_4_ms, 0) + COALESCE(zone_5_ms, 0)) AS zone_4_5_ms
+       -- NULL (not 0) when neither zone was recorded, e.g. Garmin-only rows.
+       SUM(CASE WHEN zone_4_ms IS NULL AND zone_5_ms IS NULL THEN NULL
+                ELSE COALESCE(zone_4_ms, 0) + COALESCE(zone_5_ms, 0) END) AS zone_4_5_ms
      FROM workouts WHERE ${range.clause}${filter.clause} AND user_id = ?
      GROUP BY 1, sport
      ORDER BY 1 DESC, workouts DESC, sport

@@ -244,15 +244,20 @@ export type RunCursorTurnResult = {
   messages: ChatMessageInsert[];
 };
 
-// A finished sentence (or closing emphasis/code/quote) on the wire, followed by
-// a new segment that starts with a word: the two were separate messages.
-const SEGMENT_END = /[.!?:)\]*_`"'”’]$/;
-const SEGMENT_START = /^[^\s.,;:!?)\]%]/;
+// A finished sentence on the wire, followed by a new segment that starts like
+// a new sentence: the two were separate messages. Thinking can also interrupt
+// mid-sentence, so both sides are strict:
+// - the end is sentence punctuation after a letter (not "5." of "5.30"),
+//   optionally followed by closing emphasis, code or quotes ("**No.**"), and
+//   never an emphasis opener alone ("Your **");
+// - the start is a capital or digit, optionally bold ("**No"), or a heading.
+const SEGMENT_END = /[^\d\s.][.!?:]["'”’)\]*_`]*$/;
+const SEGMENT_START = /^(?:(?:\*\*|__)?[A-Z0-9]|#{1,6} )/;
 
 export class CursorVisibleTextAccumulator {
   private segment = "";
   private finalAnswer = "";
-  /** Last character the client was sent this turn, across tool boundaries. */
+  /** Tail of what the client was sent this turn, across tool boundaries. */
   private lastSent = "";
 
   append(value: string): string {
@@ -276,7 +281,7 @@ export class CursorVisibleTextAccumulator {
   }
 
   private sent(delta: string): string {
-    if (delta) this.lastSent = delta.slice(-1);
+    if (delta) this.lastSent = (this.lastSent + delta).slice(-8);
     return delta;
   }
 
@@ -412,6 +417,56 @@ export function prefetchDateRange(
 }
 
 /** The read-ahead for this turn, or null. */
+const MONTH_NAME =
+  "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const MONTH_INDEX = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const YEAR_SUFFIX = "(?:,?\\s+(20\\d{2}))?";
+const REFERENCED_DATE_PATTERNS: Array<{ pattern: RegExp; parts: (m: RegExpExecArray) => [number | null, number, number] }> = [
+  { pattern: /\b(20\d{2})-(\d{2})-(\d{2})\b/g, parts: (m) => [Number(m[1]), Number(m[2]), Number(m[3])] },
+  // "May 4", "Nov 28, 2025"
+  {
+    pattern: new RegExp(`\\b${MONTH_NAME}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b${YEAR_SUFFIX}`, "gi"),
+    parts: (m) => [m[3] ? Number(m[3]) : null, MONTH_INDEX.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2])],
+  },
+  // "4th of May", "28 November 2025"
+  {
+    pattern: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_NAME}\\b${YEAR_SUFFIX}`, "gi"),
+    parts: (m) => [m[3] ? Number(m[3]) : null, MONTH_INDEX.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, Number(m[1])],
+  },
+  // "in May", "since March 2025": the month's first day. The preposition keeps
+  // the modal "may" from reading as a month.
+  {
+    pattern: new RegExp(`\\b(?:in|during|since|from|back in|early|mid|late|start of|end of|beginning of)\\s+${MONTH_NAME}\\b${YEAR_SUFFIX}`, "gi"),
+    parts: (m) => [m[2] ? Number(m[2]) : null, MONTH_INDEX.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, 1],
+  },
+  // A year on its own: "since 2020", "in 2025".
+  { pattern: /\b(?:in|since|during|from|before|back in)\s+(20\d{2})\b/gi, parts: (m) => [Number(m[1]), 1, 1] },
+];
+const LONG_AGO_PATTERN = /\b(?:last|this past) (?:year|summer|winter|spring|fall|autumn)\b|\byears? ago\b/i;
+
+/**
+ * Earliest calendar date the question names, or null. A month and day with no
+ * year means the most recent one on or before today; a year on its own means
+ * its January 1.
+ */
+export function earliestReferencedDate(newUserText: string, today: string): string | null {
+  const [thisYear] = today.split("-").map(Number);
+  let earliest: string | null = null;
+  for (const { pattern, parts } of REFERENCED_DATE_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (let m = pattern.exec(newUserText); m; m = pattern.exec(newUserText)) {
+      const [explicitYear, month, day] = parts(m);
+      if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+      const iso = (year: number) =>
+        `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      let date = iso(explicitYear ?? thisYear);
+      if (explicitYear === null && date > today) date = iso(thisYear - 1);
+      if (!earliest || date < earliest) earliest = date;
+    }
+  }
+  return earliest;
+}
+
 export function planRecentPrefetch(
   newUserText: string,
   today: string,
@@ -421,7 +476,13 @@ export function planRecentPrefetch(
   // usually re-reads anyway (its transcript of earlier turns is truncated).
   const toolName = selectRecentPrefetchTool(newUserText);
   if (!toolName) return null;
-  return { toolName, dateRange: prefetchDateRange(toolName, newUserText, today) };
+  const dateRange = prefetchDateRange(toolName, newUserText, today);
+  // A question about an earlier date needs a read the recent window cannot
+  // cover, so preloading the last few weeks only adds context.
+  if (LONG_AGO_PATTERN.test(newUserText)) return null;
+  const earliest = earliestReferencedDate(newUserText, today);
+  if (earliest && earliest < dateRange.start_date) return null;
+  return { toolName, dateRange };
 }
 
 export function coachTodayForUser(userId: number, now: Date = new Date()): string {

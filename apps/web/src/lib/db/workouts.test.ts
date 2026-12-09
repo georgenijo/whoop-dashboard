@@ -345,6 +345,20 @@ describe("getWorkoutsRange", () => {
       expect(result.periods.at(-1)!.period).toBe("2026-12");
     });
 
+    it("reports unknown zone minutes as null, not zero", () => {
+      const db = new Database(dbFile);
+      try {
+        db.prepare(
+          "INSERT INTO workouts (user_id, id, date, sport, duration_sec, distance_m) VALUES (1, 'garmin:1', '2026-10-05', 'hiking', 3600, 8000)",
+        ).run();
+      } finally {
+        db.close();
+      }
+      const [october] = workouts.getWorkoutPeriodSummaries(1, "2026-10-01", "2026-10-31", "month").periods;
+      expect(october.zone_2_ms).toBeNull();
+      expect(october.zone_4_5_ms).toBeNull();
+    });
+
     it("keeps only the most recent groups past the cap and counts every workout", () => {
       clearWorkouts();
       const rows = Array.from({ length: workouts.MAX_WORKOUT_PERIODS + 5 }, (_, i) => {

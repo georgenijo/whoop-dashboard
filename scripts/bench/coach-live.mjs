@@ -50,7 +50,8 @@ function parseArgs(argv) {
     if (!args[k]) throw new Error(`--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} is required`);
   }
   const host = new URL(args.url).hostname;
-  if (!["localhost", "127.0.0.1", "::1"].includes(host)) {
+  // URL.hostname keeps IPv6 brackets ("[::1]").
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
     throw new Error(`refusing non-local --url ${args.url}`);
   }
   return args;

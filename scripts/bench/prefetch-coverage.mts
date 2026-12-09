@@ -4,8 +4,9 @@
  *
  * Replays every logged Coach question in a database snapshot through the
  * selector and compares its pick with the data tools the model actually called
- * on that turn. No model calls. Point --db at a COPY of a snapshot: payload
- * sizes are measured by running the picked read against it.
+ * on that turn. No model calls. Point --db at a COPY of a snapshot with
+ * credentials scrubbed (the script refuses otherwise): payload sizes are
+ * measured by running the picked read against it.
  *
  *   cd apps/web && node --conditions=react-server --import tsx \
  *     ../../scripts/bench/prefetch-coverage.mts --db /tmp/copy.db \
@@ -47,6 +48,29 @@ if (!dbPath) {
 }
 // Keep any import-time DB access pointed at the copy, never the default DB.
 process.env.WHOOP_DB_PATH = dbPath;
+// Payload measurement runs the real tools. A replayed read that covers today
+// can refresh WHOOP steps, and a refresh rotates the shared OAuth token, so
+// the copy must hold no credentials and nothing here may decrypt them.
+delete process.env.VAULT_KEY;
+{
+  const probe = new Database(dbPath, { readonly: true, fileMustExist: true });
+  const held = (table: string) => {
+    try {
+      return (probe.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+    } catch {
+      return 0; // table absent in this snapshot
+    }
+  };
+  const credentials = held("integrations") + held("tokens");
+  probe.close();
+  if (credentials > 0) {
+    console.error(
+      `refusing: ${dbPath} still holds provider credentials. Scrub the copy first:\n` +
+        `  sqlite3 ${dbPath} "DELETE FROM integrations; DELETE FROM tokens; DELETE FROM device_tokens; DELETE FROM sessions;"`,
+    );
+    process.exit(2);
+  }
+}
 
 const loop = await import("../../apps/web/src/lib/coach/cursor-loop.ts");
 type Range = { start_date: string; end_date: string };

@@ -50,6 +50,7 @@ vi.mock("./cursor-key", async (importOriginal) => {
 });
 
 import {
+  earliestReferencedDate,
   CursorVisibleTextAccumulator,
   cursorAgentChildPath,
   parseCursorTerminalResult,
@@ -205,6 +206,58 @@ describe("CursorVisibleTextAccumulator", () => {
     ].join("");
     expect(sent).toBe("That was a big effort at 47% recovery.");
     expect(text.value()).toBe(sent);
+  });
+
+  it.each([
+    ["a decimal", ["Pace was 5.", "30 min/km."], "Pace was 5.30 min/km."],
+    ["an open emphasis marker", ["Your **", "recovery** improved."], "Your **recovery** improved."],
+    ["a lowercase continuation", ["Easy run.", "then rest."], "Easy run.then rest."],
+    ["an ellipsis", ["Loading...", "Done."], "Loading...Done."],
+  ])("does not break at %s that thinking interrupts", (_label, parts, expected) => {
+    const text = new CursorVisibleTextAccumulator();
+    const sent = parts.map((part, i) => (i > 0 && text.segmentBoundary(), text.append(part))).join("");
+    expect(sent).toBe(expected);
+    expect(text.value()).toBe(expected);
+  });
+
+  it.each([
+    ["closing bold", ["**No.**", "Skip the run."], "**No.**\n\nSkip the run."],
+    ["a bold opener", ["Checking your data.", "**Easy day.**"], "Checking your data.\n\n**Easy day.**"],
+    ["a number", ["Checking your data.", "81% recovery."], "Checking your data.\n\n81% recovery."],
+  ])("breaks after a finished sentence followed by %s", (_label, parts, expected) => {
+    const text = new CursorVisibleTextAccumulator();
+    const sent = parts.map((part, i) => (i > 0 && text.segmentBoundary(), text.append(part))).join("");
+    expect(sent).toBe(expected);
+  });
+});
+
+describe("planRecentPrefetch with named dates", () => {
+  const today = "2026-12-09";
+  it.each([
+    ["Analyze my run on May 4, 2026", "2026-05-04"],
+    ["How was my sleep on the 3rd of November?", "2026-11-03"],
+    ["Compare my runs since 2020", "2020-01-01"],
+    ["What was my recovery on 2025-12-20?", "2025-12-20"],
+    ["How did I sleep in March?", "2026-03-01"],
+    ["My last run was Dec 28", "2025-12-28"],
+    ["Should I run? I may be tired", null],
+    ["Was that a decent 5k?", null],
+  ])("reads the earliest date in %j", (text, expected) => {
+    expect(earliestReferencedDate(text, today)).toBe(expected);
+  });
+
+  it("skips the read-ahead when the question names a date before its window", () => {
+    expect(planRecentPrefetch("Analyze my run on May 4, 2026", today)).toBeNull();
+    expect(planRecentPrefetch("How was my running last year?", today)).toBeNull();
+    expect(planRecentPrefetch("How did my sleep compare to 2 years ago", today)).toBeNull();
+  });
+
+  it("keeps the read-ahead for a named date inside its window", () => {
+    expect(planRecentPrefetch("My last run was November 28, are you sure?", today)).toMatchObject({
+      toolName: "query_workouts",
+      dateRange: { start_date: "2026-11-10", end_date: today },
+    });
+    expect(planRecentPrefetch("What was my recovery on December 1?", today)?.toolName).toBe("query_recovery");
   });
 });
 
