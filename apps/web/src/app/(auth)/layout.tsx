@@ -1,19 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "../globals.css";
 import "../../styles/quiet-instrument.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-  display: "swap",
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "Sign in · Coach",
@@ -25,7 +12,10 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "oklch(20% 0.004 70)",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
+  ],
 };
 
 export default function AuthLayout({
@@ -35,10 +25,8 @@ export default function AuthLayout({
     <html
       lang="en"
       data-design-system="quiet-instrument"
-      data-theme="dark"
       data-density="comfortable"
-      className={`${geistSans.variable} ${geistMono.variable}`}
-      style={{ colorScheme: "dark" }}
+      style={{ colorScheme: "light dark" }}
     >
       <body>{children}</body>
     </html>
