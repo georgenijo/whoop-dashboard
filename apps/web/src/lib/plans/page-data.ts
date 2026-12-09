@@ -19,7 +19,7 @@ import { plansHero, type PlanBuildContext, type PlansHero } from "./guidance";
  */
 export type PlansPageData = {
   hero: PlansHero;
-  /** The reading the guidance stands on, or null when there is none. */
+  /** Latest scored reading in the window, used to color the week plot. */
   score: number | null;
   plans: WorkoutPlan[];
   distanceUnit: DistanceUnit;
@@ -88,8 +88,9 @@ export function loadPlansPage(
   const tz = settings.tz ?? settings.timezone ?? "UTC";
   const distanceUnit = resolveDistanceUnit(settings.distance_unit);
 
-  const { today, rows, bannerRow } = getPlansRecoveryWindow(userId);
+  const { today, rows, bannerRow } = getPlansRecoveryWindow(userId, dateInTz(now, tz));
   const score = bannerRow?.recovery_score ?? null;
+  const staleDate = bannerRow && bannerRow.date !== today ? bannerRow.date : null;
 
   // Yesterday's strain and last night's sleep are Today's facts; a failed read leaves the band alone.
   let facts: TodayFacts | null = null;
@@ -117,7 +118,7 @@ export function loadPlansPage(
   }
 
   return {
-    hero: plansHero(score, facts),
+    hero: plansHero(score, facts, staleDate),
     score,
     plans: getWorkoutPlans(userId),
     distanceUnit,

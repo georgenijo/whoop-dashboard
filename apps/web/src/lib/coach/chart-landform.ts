@@ -71,14 +71,14 @@ export function chartFigure(value: number): string {
 }
 
 /**
- * The dotted line: the chart's own reference when it has one, else the mean of
- * what is drawn. `label` is what the dotted key says ("30-day average, 57").
+ * The dotted line: the reference for a single-series chart, or the mean of
+ * the plotted values. References in multi-series charts aren't tied to a series.
  */
 export function chartAverage(
   block: ChartBlock,
   series: Series | undefined,
 ): { value: number; label: string } | null {
-  const reference = block.references[0];
+  const reference = block.series.length === 1 ? block.references[0] : undefined;
   if (reference) return { value: reference.value, label: `${reference.label}, ${chartFigure(reference.value)}` };
   const values = (series?.values ?? []).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
   if (values.length < MINIMUM_SAMPLES) return null;

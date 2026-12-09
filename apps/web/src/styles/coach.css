@@ -512,6 +512,9 @@
 .coach-chart-bleed {
   margin: 6px calc(-1 * var(--pane-inset)) 0;
 }
+.coach-chart-details { margin-top: 8px; }
+.coach-chart-details summary { color: var(--ink-2); cursor: pointer; }
+.coach-chart-data { overflow-x: auto; }
 .coach-chart-table {
   width: 100%;
   margin-top: 8px;

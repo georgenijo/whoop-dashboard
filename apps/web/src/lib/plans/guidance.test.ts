@@ -109,6 +109,14 @@ describe("guidance", () => {
       rest: "Today’s reading hasn’t arrived.",
     });
   });
+
+  it("dates a stale reading and withholds training guidance", () => {
+    expect(plansHero(82, facts(), "2026-12-07")).toEqual({
+      sentence: "Plans follow your recovery.",
+      lead: "Last reading: 82% on Dec 7.",
+      rest: "Today’s reading hasn’t arrived.",
+    });
+  });
 });
 
 const context: PlanBuildContext = {

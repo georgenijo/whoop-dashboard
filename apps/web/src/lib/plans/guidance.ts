@@ -113,9 +113,16 @@ export function reasonText(facts: TodayFacts | null, load: PlanLoad): string | n
   return `${joined[0].toUpperCase()}${joined.slice(1)}.`;
 }
 
-export function plansHero(score: number | null, facts: TodayFacts | null): PlansHero {
+export function plansHero(score: number | null, facts: TodayFacts | null, staleDate: string | null = null): PlansHero {
   if (score === null) {
     return { sentence: "Plans follow your recovery.", lead: "No reading yet.", rest: "Today’s reading hasn’t arrived." };
+  }
+  if (staleDate) {
+    return {
+      sentence: "Plans follow your recovery.",
+      lead: `Last reading: ${number(Math.round(score))}% on ${monthDay(staleDate)}.`,
+      rest: "Today’s reading hasn’t arrived.",
+    };
   }
   const band = planBand(score);
   const load = planLoad(facts);

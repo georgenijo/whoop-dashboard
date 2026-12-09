@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChartBlock } from "@/lib/coach/presentation";
 import CoachChartCard from "./CoachChartCard";
@@ -48,6 +48,27 @@ describe("CoachChartCard", () => {
   it("uses the chart's own reference as the dotted line", () => {
     render(<CoachChartCard block={block({ references: [{ label: "30-day average", value: 57, unit: "%" }] })} width={640} />);
     expect(screen.getByText("30-day average, 57")).toBeInTheDocument();
+  });
+
+  it("keeps every series, reference and note accessible under a multi-series plot", () => {
+    render(<CoachChartCard block={block({
+      title: "Sleep and recovery",
+      labels: ["Mon", "Tue", "Wed"],
+      series: [
+        { id: "sleep", label: "Sleep", unit: "hours", kind: "line", values: [6, 7, 8] },
+        { id: "recovery", label: "Recovery", unit: "%", kind: "line", values: [40, 52, 61] },
+      ],
+      references: [{ label: "Sleep target", value: 8, unit: "hours" }, { label: "Baseline", value: 55, unit: "%" }],
+      anomalies: [{ index: 1, label: "Late bedtime" }],
+    })} width={640} />);
+    expect(screen.getByRole("img", { name: /^Sleep and recovery\./ })).toBeInTheDocument();
+    expect(screen.getByText("Sleep · Average, 7")).toBeInTheDocument();
+    expect(screen.getByTestId("landform-fill").getAttribute("fill")).toBe("var(--ground)");
+    fireEvent.click(screen.getByText("View data"));
+    const table = within(screen.getByRole("table", { name: "Sleep and recovery" }));
+    expect(table.getByRole("columnheader", { name: "Recovery (%)" })).toBeInTheDocument();
+    expect(table.getByRole("row", { name: "Tue 7 52 Late bedtime" })).toBeInTheDocument();
+    expect(screen.getByText("Baseline, 55%")).toBeInTheDocument();
   });
 
   it("is a table, with the text alternative, when there are fewer than three readings", () => {

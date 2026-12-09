@@ -247,7 +247,6 @@ textarea { font: inherit; }
    inside it is just a box drawn around the placeholder. */
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 1fr; }
   .content { padding: var(--s5) var(--s4) calc(var(--s8) + 40px); }
   .topbar { padding: var(--s4); }
   .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -259,6 +258,10 @@ textarea { font: inherit; }
   
   
   
+}
+
+@media (max-width: 768px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 640px) {
