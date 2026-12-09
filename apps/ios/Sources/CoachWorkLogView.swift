@@ -95,12 +95,14 @@ struct CoachReadLines: View {
             ForEach(Array(built.lines.enumerated()), id: \.offset) { _, line in
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        figure(line)
+                        figure(line, wraps: false)
                         details(line)
                     }
+                    // Stacked, every piece may wrap and the time gets its own
+                    // line, so nothing is wider than the column at any size.
                     VStack(alignment: .leading, spacing: 0) {
-                        figure(line)
-                        details(line)
+                        figure(line, wraps: true)
+                        stackedDetails(line)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,20 +126,37 @@ struct CoachReadLines: View {
     }
 
     /// "35 workouts": the figure in rounded tabular digits, its unit beside it.
+    /// On one line it keeps its natural width; stacked, the unit wraps.
     @ViewBuilder
-    private func figure(_ line: CoachReadSummary.Line) -> some View {
+    private func figure(_ line: CoachReadSummary.Line, wraps: Bool) -> some View {
         if !line.figure.isEmpty || line.unit != nil {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if !line.figure.isEmpty {
                     Text(line.figure)
                         .font(Theme.FontStyle.mono(20))
                         .foregroundStyle(Theme.Palette.ink)
+                        .fixedSize()
                 }
                 if let unit = line.unit {
                     Text(unit).typeRole(.rowUnit).foregroundStyle(Theme.Palette.ink2)
+                        .fixedSize(horizontal: !wraps, vertical: true)
                 }
             }
-            .fixedSize()
+            .fixedSize(horizontal: !wraps, vertical: false)
+        }
+    }
+
+    /// The lookup over its time, each wrapping in the column.
+    private func stackedDetails(_ line: CoachReadSummary.Line) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let label = line.label {
+                Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = line.note {
+                Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

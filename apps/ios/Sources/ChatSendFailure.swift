@@ -100,11 +100,14 @@ enum ChatSendErrors {
     }
 
     /// An SSE `error` event: the turn started, then failed. The server's
-    /// own sentence is kept when no reason gives a better one.
+    /// own sentence is kept when no reason gives a better one. `status` is the
+    /// HTTP status the same failure gets outside a stream (503 for a model
+    /// catalog outage, 422 for a model that is really unavailable).
     static func streamed(kind: String, message: String, reason: String?, origin: String?,
-                         provider rawProvider: String?, selected: CoachModelProvider? = nil) -> ChatSendFailure {
+                         provider rawProvider: String?, status: Int? = nil,
+                         selected: CoachModelProvider? = nil) -> ChatSendFailure {
         let provider = providerName(rawProvider, selected: selected)
-        if let failure = forReason(reason, status: nil, origin: origin, provider: provider, kind: kind) {
+        if let failure = forReason(reason, status: status, origin: origin, provider: provider, kind: kind) {
             return failure
         }
         let text = message.isEmpty ? "Coach couldn’t answer." : message
@@ -127,6 +130,22 @@ enum ChatSendErrors {
         return ChatSendFailure(
             message: "Message not sent. Something went wrong before Coach could answer. \(kept)",
             actions: [.retry])
+    }
+
+    /// What the banner's Retry does now, or nil when it must wait (a reply
+    /// or a recovery is running). A failed queued message waits at the front
+    /// of the paused queue, so resuming the queue comes first; a waiting
+    /// queue alone never blocks Retry.
+    enum RetryTarget: Equatable {
+        case resumeQueue
+        case submitComposer
+    }
+
+    static func retryTarget(isSending: Bool, isRecovering: Bool, hasUnresolvedTurn: Bool,
+                            queueIsEmpty: Bool, composerCanSubmit: Bool) -> RetryTarget? {
+        guard !isSending, !isRecovering, !hasUnresolvedTurn else { return nil }
+        if !queueIsEmpty { return .resumeQueue }
+        return composerCanSubmit ? .submitComposer : nil
     }
 
     static func isUnreachable(_ error: Error) -> Bool {
@@ -228,6 +247,51 @@ enum ChatSendErrors {
     private static func timeout(provider: String?) -> ChatSendFailure {
         ChatSendFailure(message: "\(provider ?? "The model") took too long to answer. Try again. \(kept)",
                         actions: [.retry])
+    }
+}
+
+/// The part of a failed turn's Retry that runs after its photos load, which
+/// can take seconds. Whatever happened to the queue meanwhile wins: a Stop
+/// (which pauses the queue) or a failed send (which halts it) bumps the
+/// queue's epoch, and then the question waits in a paused queue for Resume
+/// instead of sending by itself. Otherwise it sends now, or queues behind a
+/// reply that started meanwhile.
+enum FailedTurnRetryRun {
+    enum Outcome: Equatable {
+        case sent
+        case queued
+        /// Queued and paused: the queue was stopped or failed while loading.
+        case queuedPaused
+        case photosFailed
+    }
+
+    @MainActor
+    static func run(
+        question: ChatMessage,
+        queueEpochAtStart: Int,
+        loadImages: () async throws -> [PendingChatImage],
+        queueEpoch: () -> Int,
+        canSendNow: () -> Bool,
+        send: (ChatDraft) -> Void,
+        enqueue: (ChatDraft, _ paused: Bool) -> Void
+    ) async -> Outcome {
+        let images: [PendingChatImage]
+        do {
+            images = try await loadImages()
+        } catch {
+            return .photosFailed
+        }
+        let draft = ChatDraft(text: question.content, images: images)
+        if queueEpoch() != queueEpochAtStart {
+            enqueue(draft, true)
+            return .queuedPaused
+        }
+        guard canSendNow() else {
+            enqueue(draft, false)
+            return .queued
+        }
+        send(draft)
+        return .sent
     }
 }
 

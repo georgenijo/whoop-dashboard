@@ -413,7 +413,7 @@ struct ChatView: View {
         return notice(text) {
             if actions.contains(.retry) {
                 InkTextButton("Retry") { Task { await retryFailedSend() } }
-                    .disabled(isBusy || hasUnresolvedTurn)
+                    .disabled(bannerRetryTarget == nil)
                     .accessibilityHint("Sends your message again")
                     .accessibilityIdentifier("chat-send-retry")
             }
@@ -1285,13 +1285,13 @@ struct ChatView: View {
                     clearInFlight()
                     photoPickerItems = []
 
-                case .error(let kind, let message, let origin, let reason, let provider):
+                case .error(let kind, let message, let origin, let reason, let provider, let status):
                     sawError = true
                     stoppableTurn = nil
                     activeTools = []
                     showSendFailure(ChatSendErrors.streamed(
                         kind: kind, message: message, reason: reason, origin: origin,
-                        provider: provider, selected: selectedProvider))
+                        provider: provider, status: status, selected: selectedProvider))
                     rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
                     clearInFlight()
                 }
@@ -1700,57 +1700,74 @@ struct ChatView: View {
         sendError = failure.message
     }
 
-    /// Retry on the send banner: the kept message is back in the composer
-    /// (send it) or at the front of a paused queue (resume it).
+    /// Retry on the send banner: a failed queued message waits at the front
+    /// of the paused queue (resume it); otherwise the kept message is back in
+    /// the composer (send it). Nil while a reply or recovery is running.
+    private var bannerRetryTarget: ChatSendErrors.RetryTarget? {
+        ChatSendErrors.retryTarget(isSending: isSending, isRecovering: recoveryStatus != nil,
+                                   hasUnresolvedTurn: hasUnresolvedTurn, queueIsEmpty: queue.isEmpty,
+                                   composerCanSubmit: canSend)
+    }
+
     @MainActor
     private func retryFailedSend() async {
-        guard !isBusy, !hasUnresolvedTurn else { return }
+        guard let target = bannerRetryTarget else { return }
         sendError = nil
         sendFailure = nil
-        if canSend {
-            submit()
-        } else if !queue.isEmpty {
-            await resumeQueue()
+        switch target {
+        case .resumeQueue: await resumeQueue()
+        case .submitComposer: submit()
         }
     }
 
     /// Sends a stored failed turn's question again, with its photos, as a new
     /// turn. One at a time: every failed turn's Retry is disabled while one
-    /// loads or any reply runs, so a double tap cannot send twice.
+    /// loads or any reply runs, so a double tap cannot send twice. What
+    /// happens after the photos load is `FailedTurnRetryRun`'s decision: a
+    /// Stop or failure meanwhile leaves the question in a paused queue.
     @MainActor
     private func retryFailedTurn(_ failedId: Int) {
         guard retryingFailedTurn == nil, !isSending, !isBusy, !hasUnresolvedTurn,
               let question = ChatFailedTurnRetry.question(forFailed: failedId, in: rows) else { return }
         retryingFailedTurn = failedId
+        let epochAtStart = queue.epoch
         Task { @MainActor in
-            var images: [PendingChatImage] = []
-            do {
-                for attachment in question.attachments {
-                    images.append(try ChatImageNormalizer.normalize(try await attachmentCache.data(for: attachment, api: api)))
+            let outcome = await FailedTurnRetryRun.run(
+                question: question,
+                queueEpochAtStart: epochAtStart,
+                loadImages: {
+                    var images: [PendingChatImage] = []
+                    for attachment in question.attachments {
+                        images.append(try ChatImageNormalizer.normalize(
+                            try await attachmentCache.data(for: attachment, api: api)))
+                    }
+                    return images
+                },
+                queueEpoch: { queue.epoch },
+                canSendNow: { !isBusy && !hasUnresolvedTurn },
+                send: { draft in
+                    sendError = nil
+                    sendFailure = nil
+                    isSending = true
+                    if queue.isEmpty { queue.resume() }
+                    sendTask = Task {
+                        await send(draft, fromQueue: false)
+                        // A send that failed put the question back in the
+                        // composer: it was not sent again, so this turn keeps
+                        // its Retry.
+                        if sendError != nil { retriedFailedTurns.remove(failedId) }
+                    }
+                },
+                enqueue: { draft, paused in
+                    queue.enqueue(draft)
+                    if paused { queue.pause() }
                 }
-            } catch {
-                retryingFailedTurn = nil
-                showSendFailure(ChatSendFailure(message: "Couldn’t load the photos from that question, so it wasn’t sent again. Try again."))
-                return
-            }
+            )
             retryingFailedTurn = nil
-            retriedFailedTurns.insert(failedId)
-            let draft = ChatDraft(text: question.content, images: images)
-            // A message sent from the composer while the photos loaded is
-            // running now; this one waits its turn behind it.
-            if isBusy || hasUnresolvedTurn {
-                queue.enqueue(draft)
-                return
-            }
-            sendError = nil
-            sendFailure = nil
-            isSending = true
-            if queue.isEmpty { queue.resume() }
-            sendTask = Task {
-                await send(draft, fromQueue: false)
-                // A send that failed put the question back in the composer:
-                // it was not sent again, so this turn keeps its Retry.
-                if sendError != nil { retriedFailedTurns.remove(failedId) }
+            if outcome == .photosFailed {
+                showSendFailure(ChatSendFailure(message: "Couldn’t load the photos from that question, so it wasn’t sent again. Try again."))
+            } else {
+                retriedFailedTurns.insert(failedId)
             }
         }
     }

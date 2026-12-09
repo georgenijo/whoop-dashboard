@@ -108,12 +108,12 @@ final class CoachTranscriptPolishTests: XCTestCase {
 
     func testStreamedErrorEventCarriesReasonAndProvider() throws {
         let data = Data(#"{"kind":"quota_exceeded","message":"m","origin":"user","reason":"quota","provider":"cursor"}"#.utf8)
-        guard case .error(let kind, _, let origin, let reason, let provider)? =
+        guard case .error(let kind, _, let origin, let reason, let provider, _)? =
                 try ChatService.decodeEvent("error", data, JSONDecoder()) else { return XCTFail("not an error event") }
         XCTAssertEqual([kind, origin, reason, provider], ["quota_exceeded", "user", "quota", "cursor"])
         // An older server's event still decodes.
         let old = try ChatService.decodeEvent("error", Data(#"{"kind":"server_error","message":"m"}"#.utf8), JSONDecoder())
-        guard case .error(_, _, _, nil, nil)? = old else { return XCTFail("older event") }
+        guard case .error(_, _, _, nil, nil, nil)? = old else { return XCTFail("older event") }
     }
 
     // MARK: Failed-turn Retry (#9)

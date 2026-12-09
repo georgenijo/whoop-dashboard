@@ -551,6 +551,10 @@ export async function POST(req: Request) {
                 kind: classified.kind,
                 message: classified.message,
                 provider: selection.provider,
+                // The status the same failure gets outside a stream, so a
+                // client can tell a transient model-catalog outage (503) from
+                // a model that is really unavailable (422).
+                status: classified.status,
               };
               if (classified.origin) payload.origin = classified.origin;
               if (classified.reason) payload.reason = classified.reason;

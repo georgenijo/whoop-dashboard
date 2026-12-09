@@ -4,6 +4,7 @@ import { cursorProviderEnabled } from "@/lib/coach/provider";
 import { createChatThread } from "@/lib/db";
 import { runAndPersistCoachTurn } from "@/lib/coach/persistence";
 import sharp from "sharp";
+import { AnthropicModelCatalogError } from "@/lib/coach/anthropic-models";
 
 vi.mock("server-only", () => ({}));
 
@@ -376,6 +377,21 @@ describe("POST /api/chat — SSE wiring", () => {
     expect(titleChatThread).not.toHaveBeenCalled();
     for (const callback of testState.afterCallbacks) await callback();
     expect(titleChatThread).not.toHaveBeenCalled();
+  });
+
+  it("carries the classified status on an SSE error so a catalog outage reads as transient", async () => {
+    runAndPersistImpl = async () => {
+      throw new AnthropicModelCatalogError("unavailable");
+    };
+
+    const res = await POST(
+      makeRequest({ messages: [{ role: "user", content: "How did I sleep?" }], thread_id: 42 }),
+    );
+    const text = await readEntireStream(res.body as ReadableStream<Uint8Array>);
+
+    expect(text).toContain("event: error");
+    expect(text).toContain('"reason":"model_unavailable"');
+    expect(text).toContain('"status":503');
   });
 
   it("titles a new thread when the non-stream turn fails", async () => {

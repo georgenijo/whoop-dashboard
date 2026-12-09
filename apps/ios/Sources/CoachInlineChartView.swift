@@ -326,6 +326,19 @@ enum CoachChartPlan {
         return CoachLandformData.average(scoped, series: series)
     }
 
+    /// How VoiceOver reaches the chart. Ridges have no readable values, so
+    /// they speak one summary built from the data; a table keeps every cell
+    /// reachable, since a summary of first, last and range would hide the
+    /// readings in between.
+    enum Accessibility: Equatable {
+        case summary(String)
+        case cells
+    }
+
+    static func accessibility(_ block: ChartBlock) -> Accessibility {
+        ridges(block) == nil ? .cells : .summary(accessibilityLabel(block))
+    }
+
     /// What VoiceOver reads for the chart, built from its data rather than
     /// the model's own description (which could call a ridge a bar chart):
     /// the title, then each series' unit, first and last readings and range,
@@ -396,14 +409,24 @@ struct CoachChartCard: View {
                 .typeRole(.chartLabel)
                 .foregroundStyle(Theme.Palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(true)
+                .accessibilityHidden(CoachChartPlan.accessibility(block) != .cells)
+                .accessibilityAddTraits(.isHeader)
             if let ridges = CoachChartPlan.ridges(block) {
-                ForEach(Array(ridges.enumerated()), id: \.offset) { index, series in
-                    caption(series, isPrimary: index == 0)
-                        .padding(.top, index == 0 ? 6 : 16)
-                    landform(series, isPrimary: index == 0).padding(.top, 6)
+                // Ridges carry no readable values, so they speak one summary
+                // built from the data.
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(ridges.enumerated()), id: \.offset) { index, series in
+                        caption(series, isPrimary: index == 0)
+                            .padding(.top, index == 0 ? 6 : 16)
+                        landform(series, isPrimary: index == 0).padding(.top, 6)
+                    }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(CoachChartPlan.accessibilityLabel(block))
+                .accessibilityIdentifier("coach-chart-summary")
             } else {
+                // The table keeps every cell reachable: a summary of first,
+                // last and range would hide the readings in between.
                 table.padding(.top, 8)
             }
         }
@@ -418,8 +441,7 @@ struct CoachChartCard: View {
             }
         }
         .background { WindowWidthReader { windowWidth = $0 } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(CoachChartPlan.accessibilityLabel(block))
+        .accessibilityElement(children: .contain)
     }
 
     /// The series and its unit ("Pace, min/km") on the text edge; the dotted

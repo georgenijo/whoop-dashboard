@@ -244,7 +244,8 @@ struct ChatService {
             return .done(reply: d.reply, workLog: d.workLog, presentationBlocks: d.presentationBlocks)
         case "error":
             let d = try decoder.decode(SSEError.self, from: payload)
-            return .error(kind: d.kind, message: d.message, origin: d.origin, reason: d.reason, provider: d.provider)
+            return .error(kind: d.kind, message: d.message, origin: d.origin, reason: d.reason, provider: d.provider,
+                          status: d.status)
         default:
             return nil
         }
