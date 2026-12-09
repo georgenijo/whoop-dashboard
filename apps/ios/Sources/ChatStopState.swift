@@ -52,14 +52,16 @@ struct ChatStopState {
     }
 
     /// Stop pressed. The plan is fixed now, from the thread id known now, and
-    /// queued messages pause. Pressing again returns the same plan.
+    /// the queue pauses, even if empty, so a follow-up queued while the
+    /// stopped reply unwinds waits for Resume. Pressing again returns the
+    /// same plan.
     @discardableResult
     mutating func stop<Payload>(queue: inout ChatSendQueue<Payload>) -> Plan? {
         guard let turn else { return nil }
         if let plan { return plan }
         let plan: Plan = threadId.map { .reread(threadId: $0) } ?? .restoreDraft
         self.plan = plan
-        queue.halt()
+        queue.pause()
         if case .reread(let id) = plan {
             markers.append(Marker(turn: turn, threadId: id, baselineMessageId: baselineMessageId))
             if markers.count > Self.markerLimit { markers.removeFirst(markers.count - Self.markerLimit) }
@@ -112,5 +114,43 @@ struct ChatStopState {
         markers.removeAll { marker in marker.questionId.map(answered.contains) ?? false }
         let ids = Set(history.map(\.id))
         return Set(markers.compactMap(\.questionId).filter(ids.contains))
+    }
+}
+
+/// How a send ended, from what its stream delivered and what it threw. One
+/// ordered decision, so a Stop always wins over the error its cancelled
+/// request throws.
+enum ChatTurnOutcome: Equatable {
+    /// Stopped by the person, with the plan fixed when Stop was pressed.
+    case stopped(ChatStopState.Plan)
+    /// `done` arrived.
+    case done
+    /// An SSE `error` arrived and was already shown.
+    case reportedError
+    case unauthorized
+    case serverError(Int)
+    /// The task was cancelled (the view went away); the turn stays in flight.
+    case cancelled
+    /// The stream ended or broke without a terminal event: recover the reply.
+    case dropped
+    /// Anything else before a terminal event: a generic banner.
+    case failed
+    /// An error after a terminal event: nothing more to do.
+    case settled
+
+    static func classify(stopped: ChatStopState.Plan?, thrown: Error?, sawDone: Bool, sawError: Bool) -> ChatTurnOutcome {
+        if let stopped { return .stopped(stopped) }
+        guard let thrown else {
+            if sawDone { return .done }
+            return sawError ? .reportedError : .dropped
+        }
+        switch thrown {
+        case APIError.unauthorized: return .unauthorized
+        case APIError.serverError(let code): return .serverError(code)
+        case is CancellationError: return .cancelled
+        default:
+            if ChatView.isTransportDrop(thrown) { return .dropped }
+            return sawDone || sawError ? .settled : .failed
+        }
     }
 }

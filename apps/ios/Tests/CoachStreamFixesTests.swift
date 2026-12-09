@@ -371,6 +371,102 @@ final class CoachStreamFixesTests: XCTestCase {
         XCTAssertNotNil(state.admit(.textDelta("next turn")), "a new turn's events apply again")
     }
 
+    func testStopPausesAnEmptyQueueSoAFollowUpWaitsForResume() {
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let stopped = UUID()
+        state.turnStarted(stopped, threadId: 7, baselineMessageId: 2)
+        XCTAssertEqual(state.stop(queue: &queue), .reread(threadId: 7))
+        XCTAssertTrue(queue.isHalted, "an empty queue pauses too")
+
+        // Typed while the stopped send unwinds; then the send finishes.
+        queue.enqueue("And tomorrow?")
+        let outcome = ChatTurnOutcome.classify(stopped: state.plan(for: stopped),
+                                               thrown: APIError.network(URLError(.cancelled)),
+                                               sawDone: false, sawError: false)
+        XCTAssertEqual(outcome, .stopped(.reread(threadId: 7)))
+        state.turnEnded(stopped)
+        XCTAssertFalse(queue.shouldDrain(isSending: false, isRecovering: false, isPreparingImages: false),
+                       "the follow-up has not sent")
+
+        queue.resume()
+        XCTAssertTrue(queue.shouldDrain(isSending: false, isRecovering: false, isPreparingImages: false))
+        XCTAssertEqual(queue.popNext()?.payload, "And tomorrow?")
+
+        // Resume starts a real new turn whose events apply.
+        let next = UUID()
+        state.turnStarted(next, threadId: 7, baselineMessageId: 3)
+        XCTAssertEqual(deliver([.textDelta("Tomorrow"), done], to: &state).count, 2)
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: state.plan(for: next), thrown: nil,
+                                                sawDone: true, sawError: false), .done)
+    }
+
+    func testAStopBeforeTheThreadIdPutsTheDraftBack() {
+        // Nothing queued: the draft returns to the composer, and a direct send works.
+        var state = ChatStopState()
+        var queue = ChatSendQueue<String>()
+        let stopped = UUID()
+        state.turnStarted(stopped, threadId: nil, baselineMessageId: nil)
+        XCTAssertEqual(state.stop(queue: &queue), .restoreDraft)
+        XCTAssertEqual(ChatTurnOutcome.classify(stopped: state.plan(for: stopped), thrown: CancellationError(),
+                                                sawDone: false, sawError: false), .stopped(.restoreDraft))
+        XCTAssertEqual(queue.failurePlacement(fromQueue: false, composerIsEmpty: true), .composer)
+        XCTAssertFalse(queue.shouldQueueNewMessage(isSending: false, isRecovering: false),
+                       "sending the restored draft goes straight out")
+
+        // A follow-up queued during the unwind: the draft goes ahead of it, paused.
+        var waiting = ChatSendQueue<String>()
+        var other = ChatStopState()
+        let turn = UUID()
+        other.turnStarted(turn, threadId: nil, baselineMessageId: nil)
+        other.stop(queue: &waiting)
+        waiting.enqueue("Follow-up")
+        _ = other.admit(.threadId(42)) // a header delivered after Stop
+        XCTAssertEqual(other.plan(for: turn), .restoreDraft)
+        XCTAssertEqual(waiting.failurePlacement(fromQueue: false, composerIsEmpty: true), .queueFront)
+        waiting.requeueFront(.init(id: UUID(), payload: "Draft"))
+        waiting.halt()
+        XCTAssertFalse(waiting.shouldDrain(isSending: false, isRecovering: false, isPreparingImages: false))
+        other.turnEnded(turn)
+        waiting.resume()
+        XCTAssertEqual(waiting.popNext()?.payload, "Draft", "order is kept")
+        XCTAssertEqual(waiting.popNext()?.payload, "Follow-up")
+        let resent = UUID()
+        other.turnStarted(resent, threadId: nil, baselineMessageId: nil)
+        XCTAssertNotNil(other.admit(.threadId(43)), "the resent turn's events apply")
+        XCTAssertEqual(other.stop(queue: &waiting), .reread(threadId: 43))
+    }
+
+    func testAStopWinsOverWhateverTheCancelledRequestThrows() {
+        let thrown: [Error] = [
+            APIError.unauthorized, APIError.serverError(500), CancellationError(),
+            APIError.network(URLError(.cancelled)), URLError(.timedOut), NSError(domain: "x", code: 1),
+        ]
+        for plan in [ChatStopState.Plan.restoreDraft, .reread(threadId: 7)] {
+            for error in thrown {
+                XCTAssertEqual(ChatTurnOutcome.classify(stopped: plan, thrown: error, sawDone: false, sawError: false),
+                               .stopped(plan), "\(error)")
+            }
+            XCTAssertEqual(ChatTurnOutcome.classify(stopped: plan, thrown: nil, sawDone: false, sawError: false),
+                           .stopped(plan))
+        }
+    }
+
+    func testOutcomesWithoutAStopAreUnchanged() {
+        func outcome(_ error: Error?, done: Bool = false, error sse: Bool = false) -> ChatTurnOutcome {
+            ChatTurnOutcome.classify(stopped: nil, thrown: error, sawDone: done, sawError: sse)
+        }
+        XCTAssertEqual(outcome(nil, done: true), .done)
+        XCTAssertEqual(outcome(nil, error: true), .reportedError)
+        XCTAssertEqual(outcome(nil), .dropped)
+        XCTAssertEqual(outcome(APIError.unauthorized), .unauthorized)
+        XCTAssertEqual(outcome(APIError.serverError(429)), .serverError(429))
+        XCTAssertEqual(outcome(CancellationError()), .cancelled)
+        XCTAssertEqual(outcome(APIError.network(URLError(.networkConnectionLost))), .dropped)
+        XCTAssertEqual(outcome(NSError(domain: "x", code: 1)), .failed)
+        XCTAssertEqual(outcome(NSError(domain: "x", code: 1), done: true), .settled)
+    }
+
     func testALocallyStoppedTurnKeepsItsPlaceholderThroughTheRereads() {
         // Stopped during a tool read: the server's aborted row is the hidden
         // tool call, so history gains only the question.

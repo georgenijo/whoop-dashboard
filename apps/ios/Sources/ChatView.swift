@@ -883,6 +883,9 @@ struct ChatView: View {
         } else {
             sendError = nil
             isSending = true
+            // Sending directly ends a Stop's pause of the (empty) queue, so
+            // follow-ups typed during this reply queue and send as usual.
+            if queue.isEmpty { queue.resume() }
             sendTask = Task { await send(draft, fromQueue: false) }
         }
     }
@@ -1052,6 +1055,7 @@ struct ChatView: View {
         var markedThreadId: Int?
         var sawDone = false
         var sawError = false
+        var thrown: Error?
 
         func markInFlight(_ id: Int) {
             markedThreadId = id
@@ -1132,78 +1136,59 @@ struct ChatView: View {
                     clearInFlight()
                 }
             }
-            if let plan = stopState.plan(for: optimisticId) {
-                finishStoppedTurn(plan, optimisticId: optimisticId, draft: sentDraft, content: trimmed,
-                                  fromQueue: fromQueue, clearInFlight: clearInFlight)
-            } else if sawDone {
-                // The completed turn already contains its full answer and blocks.
-                // History refresh only reconciles server IDs and title metadata.
-                await loadHistory()
-            } else if !sawError {
-                flushStreamingText()
-                // Stream ended without `done` or an SSE `error`: a transport drop.
-                // Nothing is streaming to stop while the reply is recovered.
-                stoppableTurn = nil
-                activeTools = []
-                rows.removeAll { if case .typing = $0 { return true }; return false }
-                if let recoveryThreadId = threadId {
-                    // Existing threads remain recoverable even if the
-                    // x-thread-id response header never arrived.
-                    markInFlight(recoveryThreadId)
-                    if scenePhase == .active {
-                        await reconcileDroppedTurn(baselineMessageId: baselineMessageId)
-                    }
-                } else {
-                    handleUnconfirmedThreadDrop(
-                        optimisticId: optimisticId,
-                        draft: sentDraft,
-                        fromQueue: fromQueue
-                    )
-                }
-            }
-        } catch where stopState.plan(for: optimisticId) != nil {
-            // A stop wins over whatever the cancelled request threw.
-            if let plan = stopState.plan(for: optimisticId) {
-                finishStoppedTurn(plan, optimisticId: optimisticId, draft: sentDraft, content: trimmed,
-                                  fromQueue: fromQueue, clearInFlight: clearInFlight)
-            }
-        } catch APIError.unauthorized {
+        } catch {
+            thrown = error
+        }
+
+        switch ChatTurnOutcome.classify(stopped: stopState.plan(for: optimisticId), thrown: thrown,
+                                        sawDone: sawDone, sawError: sawError) {
+        case .stopped(let plan):
+            finishStoppedTurn(plan, optimisticId: optimisticId, draft: sentDraft, content: trimmed,
+                              fromQueue: fromQueue, clearInFlight: clearInFlight)
+        case .done:
+            // The completed turn already contains its full answer and blocks.
+            // History refresh only reconciles server IDs and title metadata.
+            await loadHistory()
+        case .reportedError, .settled:
+            break
+        case .unauthorized:
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
-        } catch APIError.serverError(let code) {
+        case .serverError(let code):
             sendError = ChatView.friendlySendError(forStatus: code)
             rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
             clearInFlight()
-        } catch is CancellationError {
+        case .cancelled:
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
             rows.removeAll { if case .typing = $0 { return true }; return false }
-        } catch {
-            if Self.isTransportDrop(error) {
-                flushStreamingText()
-                stoppableTurn = nil
-                activeTools = []
-                rows.removeAll { if case .typing = $0 { return true }; return false }
-                // Preserve the existing silent app-scoped recovery when the app
-                // backgrounds. If the ChatView remains active, self-heal here.
-                if let recoveryThreadId = threadId {
-                    markInFlight(recoveryThreadId)
-                    if scenePhase == .active {
-                        await reconcileDroppedTurn(baselineMessageId: baselineMessageId)
-                    }
-                } else {
-                    handleUnconfirmedThreadDrop(
-                        optimisticId: optimisticId,
-                        draft: sentDraft,
-                        fromQueue: fromQueue
-                    )
+        case .dropped:
+            // The stream ended or broke without `done` or an SSE `error`.
+            flushStreamingText()
+            // Nothing is streaming to stop while the reply is recovered.
+            stoppableTurn = nil
+            activeTools = []
+            rows.removeAll { if case .typing = $0 { return true }; return false }
+            if let recoveryThreadId = threadId {
+                // Existing threads remain recoverable even if the x-thread-id
+                // header never arrived. A backgrounded app keeps the silent
+                // app-scoped recovery; an active view self-heals here.
+                markInFlight(recoveryThreadId)
+                if scenePhase == .active {
+                    await reconcileDroppedTurn(baselineMessageId: baselineMessageId)
                 }
-            } else if !sawDone && !sawError {
-                // Open succeeded but no event resolved the turn and the error is
-                // not a recognized transport drop: surface a generic banner.
-                sendError = "Could not send. Please try again."
-                rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
-                clearInFlight()
+            } else {
+                handleUnconfirmedThreadDrop(
+                    optimisticId: optimisticId,
+                    draft: sentDraft,
+                    fromQueue: fromQueue
+                )
             }
+        case .failed:
+            // Open succeeded but no event resolved the turn and the error is
+            // not a recognized transport drop: surface a generic banner.
+            sendError = "Could not send. Please try again."
+            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
+            clearInFlight()
         }
     }
 
