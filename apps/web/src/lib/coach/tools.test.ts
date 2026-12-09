@@ -54,6 +54,7 @@ import { querySteps } from "./steps";
 import {
   captureToolInput,
   chatLogToolSummaries,
+  countToolRows,
   executeTool,
   newToolTurnState,
   TOOLS,
@@ -571,6 +572,10 @@ describe("query_workouts tool — sport filter and trend mode", () => {
     expect(result.periods[1]).toMatchObject({ sport: "weightlifting", distance: null, avg_pace: null, best_pace: null });
     expect(result._meta).toMatchObject({ group_by: "month", distance_unit: "mi", total_workouts: 3, periods: 2, truncated: false });
     expect(result._meta).not.toHaveProperty("sport");
+  });
+
+  it("counts trend periods as rows for the logs", () => {
+    expect(countToolRows({ periods: [{}, {}, {}], _meta: {} })).toBe(3);
   });
 
   it("rejects an unknown group_by and a non-string sport", async () => {

@@ -712,8 +712,10 @@ function eventCountKey(evt: StreamEvent): string {
 export function countCursorRows(parsed: unknown): number | null {
   if (Array.isArray(parsed)) return parsed.length;
   if (parsed && typeof parsed === "object") {
-    const rows = (parsed as { rows?: unknown }).rows;
+    const { rows, periods } = parsed as { rows?: unknown; periods?: unknown };
     if (Array.isArray(rows)) return rows.length;
+    // query_workouts with group_by.
+    if (Array.isArray(periods)) return periods.length;
   }
   return null;
 }

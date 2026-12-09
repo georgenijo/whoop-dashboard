@@ -1231,6 +1231,8 @@ export function countToolRows(result: unknown): number | null {
   if (result && typeof result === "object") {
     const obj = result as Record<string, unknown>;
     if (Array.isArray(obj.rows)) return obj.rows.length;
+    // query_workouts with group_by returns { periods, _meta }.
+    if (Array.isArray(obj.periods)) return obj.periods.length;
     let total = 0;
     let saw = false;
     for (const key of ["recovery", "sleep", "strain", "workouts"]) {

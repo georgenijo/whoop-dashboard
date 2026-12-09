@@ -50,6 +50,7 @@ vi.mock("./cursor-key", async (importOriginal) => {
 });
 
 import {
+  countCursorRows,
   earliestReferencedDate,
   CursorVisibleTextAccumulator,
   cursorAgentChildPath,
@@ -228,6 +229,15 @@ describe("CursorVisibleTextAccumulator", () => {
     const text = new CursorVisibleTextAccumulator();
     const sent = parts.map((part, i) => (i > 0 && text.segmentBoundary(), text.append(part))).join("");
     expect(sent).toBe(expected);
+  });
+});
+
+describe("countCursorRows", () => {
+  it("counts rows, trend periods and plain arrays", () => {
+    expect(countCursorRows([1, 2])).toBe(2);
+    expect(countCursorRows({ rows: [1], _meta: {} })).toBe(1);
+    expect(countCursorRows({ periods: [1, 2, 3], _meta: {} })).toBe(3);
+    expect(countCursorRows({ ok: true })).toBeNull();
   });
 });
 
