@@ -419,6 +419,53 @@ final class DeviceChecksUITests: XCTestCase {
 
     // MARK: 5. Portrait Plans
 
+    // MARK: Model sheet
+
+    /// The model sheet on the folded display: the provider lens over one
+    /// list, reasoning pinned under it, nothing to scroll for the common case.
+    func testModelSheet() throws {
+        try eachPose([.folded]) { app, pose in
+            openChat(app)
+            let trigger = element("coach-model-picker-trigger", in: app)
+            XCTAssertTrue(trigger.waitForExistence(timeout: 8), "no model button in the composer")
+            trigger.tap()
+            let track = element("coach-reasoning-track", in: app)
+            XCTAssertTrue(track.waitForExistence(timeout: 10), "the sheet never showed its reasoning track")
+            Thread.sleep(forTimeInterval: 1)
+
+            // a. Open: lens, list and the pinned track, all on screen.
+            for provider in ["anthropic", "cursor", "chatgpt"] {
+                XCTAssertTrue(element("coach-provider-\(provider)", in: app).exists, "no \(provider) word on the lens")
+            }
+            XCTAssertFalse(app.staticTexts["Now using"].exists)
+            let fable = element("coach-model-anthropic:claude-fable-5-2", in: app)
+            let opus = element("coach-model-anthropic:claude-opus-5-5", in: app)
+            XCTAssertTrue(fable.exists, "no Claude Fable 5.2 row")
+            XCTAssertTrue(opus.exists, "no Claude Opus 5.5 row")
+            XCTAssertTrue(track.isHittable, "the track is not reachable")
+            XCTAssertLessThanOrEqual(track.frame.maxY, window(app).height, "the track is below the window: \(track.frame)")
+            XCTAssertLessThan(opus.frame.maxY, track.frame.minY, "the list runs under the track: \(opus.frame) \(track.frame)")
+            XCTAssertEqual(track.value as? String, "Medium")
+            shot(app, "model-sheet", pose)
+
+            // b. A tap on the High stop (the fourth of six) sets it.
+            let frame = track.frame
+            let stopX = 11 + (frame.width - 22) * 3 / 5
+            track.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: stopX, dy: 22)).tap()
+            let high = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "High"), object: track)
+            XCTAssertEqual(XCTWaiter().wait(for: [high], timeout: 6), .completed, "the track did not move to High: \(String(describing: track.value))")
+            Thread.sleep(forTimeInterval: 0.6)
+            shot(app, "model-sheet-high", pose)
+
+            // c. Another provider's list keeps the track on the chosen model.
+            element("coach-provider-cursor", in: app).tap()
+            XCTAssertTrue(element("coach-provider-fix-cursor", in: app).waitForExistence(timeout: 5), "no fix link for Cursor's usage")
+            XCTAssertTrue(app.staticTexts["For Claude Fable 5.2"].waitForExistence(timeout: 3), "the track does not name its model")
+            Thread.sleep(forTimeInterval: 0.6)
+            shot(app, "model-sheet-cursor", pose)
+        }
+    }
+
     func testPortraitPlansDayLabelsClearTheTabBarAtTheEndOfTheScroll() throws {
         try eachPose([.portrait, .folded]) { first, pose in
             try skipUnderABottomTabBar(first)

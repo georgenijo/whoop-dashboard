@@ -320,8 +320,9 @@ struct MainThreadStallLabel: View {
 /// URLSession's threads.
 final class FixtureModelChoice: @unchecked Sendable {
     private let lock = NSLock()
-    private var model = "cursor:gemini-4-neon"
-    private var effort = "high"
+    // The device checks' model sheet opens on a working Claude catalog.
+    private var model = DeviceCheckFixtures.isOn ? "anthropic:claude-fable-5-2" : "cursor:gemini-4-neon"
+    private var effort = DeviceCheckFixtures.isOn ? "medium" : "high"
 
     var value: (String, String) { lock.withLock { (model, effort) } }
 
