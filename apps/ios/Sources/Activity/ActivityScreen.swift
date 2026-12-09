@@ -848,7 +848,9 @@ final class HorizontalPanRules: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // A vertical list keeps its own pan; a scrub never runs with a page turn.
-        !(other is LandformScrubRecognizer)
+        // A vertical list keeps its own pan. Anything else, a row's tap included,
+        // is cancelled once the page turns, so a swipe never opens what it ends on;
+        // a scrub never runs with a page turn.
+        other is UIPanGestureRecognizer && !(other is LandformScrubRecognizer)
     }
 }
