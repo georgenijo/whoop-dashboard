@@ -42,8 +42,9 @@ struct ChatSendFailure: Equatable {
 /// Turns what the server or the network said into words that name what went
 /// wrong and which provider it was. Pure, so every phrasing is testable.
 ///
-/// The model line sits right under the banner, which is why "pick another
-/// model below" is a real instruction rather than a trip to Settings.
+/// The model picker (the maker's mark inside the message box) sits right
+/// under the banner, which is why "pick another model below" is a real
+/// instruction rather than a trip to Settings.
 enum ChatSendErrors {
     static let kept = "Your message is kept."
 
