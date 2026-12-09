@@ -80,7 +80,8 @@
 
 .capsule:focus-visible,
 .link:focus-visible,
-.choice:focus-visible {
+.choice:focus-visible,
+.device:focus-visible {
   outline: 2px solid var(--ink-2);
   outline-offset: 3px;
 }
@@ -118,6 +119,21 @@
   margin: 4px 0 0;
   color: var(--ink);
   font: var(--type-week-heading);
+}
+
+/* A device to choose: a .feature line that is a button. */
+.device {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
 }
 
 /* Goals: words that are on or off. On is ink, semibold, with a check. */

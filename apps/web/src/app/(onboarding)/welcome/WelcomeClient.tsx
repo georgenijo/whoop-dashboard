@@ -166,75 +166,49 @@ export default function WelcomeClient({
 
   if (stage === "device") {
     return (
-      <div style={SCREEN_STYLE}>
-        <div style={HEADING_STYLE}>What do you wear?</div>
-        <div style={SUBHEADING_STYLE}>
-          Pick the device that supplies your sleep, recovery, HRV, resting
-          heart rate and strain. You can add more devices later in Settings;
-          they add workouts.
-        </div>
-        <div
-          role="group"
-          aria-label="What do you wear?"
-          style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%", maxWidth: 360 }}
-        >
-          <button
-            type="button"
-            onClick={() => setStage("connect")}
-            style={{ ...PRIMARY_BTN_STYLE, flexDirection: "column", gap: 2, alignItems: "flex-start" }}
-          >
-            <span>Whoop</span>
-            <span style={{ fontSize: 12, opacity: 0.6, fontWeight: 400 }}>
-              Connect your Whoop account
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setStage("apple")}
-            style={{ ...PRIMARY_BTN_STYLE, flexDirection: "column", gap: 2, alignItems: "flex-start" }}
-          >
-            <span>Apple Watch / Apple Health</span>
-            <span style={{ fontSize: 12, opacity: 0.6, fontWeight: 400 }}>
-              Connect from the iPhone app
-            </span>
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleSkipConnect()}
-          style={SECONDARY_BTN_STYLE}
-        >
+      <main className={styles.screen}>
+        <h1 className={styles.title}>What do you wear?</h1>
+        <p className={styles.lead}>
+          Pick the device that supplies your sleep, recovery, HRV, resting heart rate and strain. You can add
+          more devices later in Settings; they add workouts.
+        </p>
+        <ul aria-label="What do you wear?" className={styles.features}>
+          <li>
+            <button type="button" className={styles.device} onClick={() => setStage("connect")}>
+              <span className={styles.featureName}>Whoop</span>
+              <span className={styles.featureNote}>Connect your Whoop account</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className={styles.device} onClick={() => setStage("apple")}>
+              <span className={styles.featureName}>Apple Watch / Apple Health</span>
+              <span className={styles.featureNote}>Connect from the iPhone app</span>
+            </button>
+          </li>
+        </ul>
+        <button type="button" className={styles.link} onClick={() => void handleSkipConnect()}>
           I&apos;ll do this later &rarr;
         </button>
-      </div>
+      </main>
     );
   }
 
   if (stage === "apple") {
     return (
-      <div style={SCREEN_STYLE}>
-        <div style={HEADING_STYLE}>Connect Apple Health on your iPhone</div>
-        <div style={SUBHEADING_STYLE}>
-          Apple Health can only be read from the iPhone, so the web can&apos;t
-          connect it. Open the Coach app on your iPhone, sign in, choose Apple
-          Watch / Apple Health, and allow access. It becomes your main device
+      <main className={styles.screen}>
+        <h1 className={styles.title}>Connect Apple Health on your iPhone</h1>
+        <p className={styles.lead}>
+          Apple Health can only be read from the iPhone, so the web can&apos;t connect it. Open the Coach app on
+          your iPhone, sign in, choose Apple Watch / Apple Health, and allow access. It becomes your main device
           once it connects.
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleSkipConnect()}
-          style={PRIMARY_BTN_STYLE}
-        >
+        </p>
+        <button type="button" className={styles.capsule} onClick={() => void handleSkipConnect()}>
           Continue to dashboard
         </button>
-        <button
-          type="button"
-          onClick={() => setStage("device")}
-          style={SECONDARY_BTN_STYLE}
-        >
+        <button type="button" className={styles.link} onClick={() => setStage("device")}>
           &larr; Choose a different device
         </button>
-      </div>
+      </main>
     );
   }
 
