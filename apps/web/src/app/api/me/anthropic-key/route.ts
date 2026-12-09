@@ -4,6 +4,7 @@ import { requireAuth } from "@/lib/auth";
 import { getUserSettings, upsertUserSettings } from "@/lib/db";
 import { clearGenerationFailure } from "@/lib/db/ai-generation";
 import { maskAnthropicKey } from "@/lib/coach/key-mask";
+import { recordKeyAccepted } from "@/lib/coach/key-acceptance";
 
 export const dynamic = "force-dynamic";
 
@@ -72,8 +73,10 @@ export async function POST(req: Request) {
 
   // Probe before persist. NEVER log `trimmed` (the raw key).
   const client = new Anthropic({ apiKey: trimmed, timeout: 15_000, maxRetries: 0 });
+  const probeStartedAt = Date.now();
   try {
     await client.models.list({ limit: 1 });
+    recordKeyAccepted("anthropic", trimmed, probeStartedAt);
   } catch (err) {
     if (err instanceof APIError && (err.status === 401 || err.status === 403)) {
       return NextResponse.json({ ok: false, code: "invalid_key" });
