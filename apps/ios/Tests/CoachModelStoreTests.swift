@@ -109,6 +109,70 @@ final class CoachModelStoreTests: XCTestCase {
         assertMatchesServer(store)
     }
 
+    // MARK: Sending waits for the shown model
+
+    /// What ChatView's send does: wait on the gate, then post /api/chat.
+    private func sendLikeTheChat(_ store: CoachModelStore) async -> Bool {
+        guard await ChatSendGate.modelReady(store) else { return false }
+        do {
+            for try await _ in ChatService(api: api).send(threadId: nil, content: "How was my week?", images: []) {}
+        } catch {}
+        return true
+    }
+
+    func testASendRightAfterAModelChangeGoesOnTheNewModel() async throws {
+        let store = await loadedStore()
+        let cursorOption = try option(cursor, in: store)
+        // A reasoning save is slow; the switch to Cursor queues behind it,
+        // and the sheet is swiped away while both are saving.
+        ModelServer.hold("POST /api/settings")
+        async let reasoning: Void = store.selectEffort(.medium, api: api)
+        try await waitForRequests("POST /api/settings", count: 1)
+        async let switchModel: Void = store.selectModel(cursorOption, api: api)
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(store.selection.modelPref, cursor, "the mark already shows Cursor")
+
+        async let sent = sendLikeTheChat(store)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 0, "the message waits for the saves")
+        ModelServer.releaseAll()
+        let didSend = await sent
+        _ = await (reasoning, switchModel)
+
+        XCTAssertTrue(didSend)
+        XCTAssertEqual(ModelServer.requestLog.filter { $0.hasPrefix("POST") },
+                       ["POST /api/settings", "POST /api/settings", "POST /api/chat"])
+        XCTAssertEqual(ModelServer.chatSentWithModels, [cursor], "the reply ran on the model shown")
+    }
+
+    func testAFailedModelSaveKeepsTheMessageUnsent() async throws {
+        let store = await loadedStore()
+        let cursorOption = try option(cursor, in: store)
+        ModelServer.failNextPost()
+        ModelServer.hold("POST /api/settings")
+        async let switchModel: Void = store.selectModel(cursorOption, api: api)
+        try await waitForRequests("POST /api/settings", count: 1)
+        async let sent = sendLikeTheChat(store)
+        try await Task.sleep(for: .milliseconds(30))
+        ModelServer.releaseAll()
+        let didSend = await sent
+        _ = await switchModel
+
+        XCTAssertFalse(didSend, "not sent on the old model")
+        XCTAssertEqual(ModelServer.count("POST /api/chat"), 0)
+        XCTAssertEqual(store.selection.modelPref, claude, "the mark is back on the saved model")
+        XCTAssertNotNil(store.errorMessage)
+        XCTAssertTrue(ChatSendGate.modelNotSaved.contains("wasn’t sent"))
+    }
+
+    func testASendWithNothingSavingGoesAtOnce() async throws {
+        let store = await loadedStore()
+        let didSend = await sendLikeTheChat(store)
+        XCTAssertTrue(didSend)
+        XCTAssertEqual(ModelServer.count("POST /api/settings"), 0)
+        XCTAssertEqual(ModelServer.chatSentWithModels, [claude])
+    }
+
     // MARK: Preference and health are separate
 
     func testASaveNeitherClearsOutOfUsageNorRenewsCatalogFreshness() async throws {
@@ -200,6 +264,26 @@ final class CoachModelStoreTests: XCTestCase {
         XCTAssertEqual(ModelServer.count("GET /api/settings"), 2)
     }
 
+    func testAnOldAccountsSlowRecheckDoesNotBlockTheNextAccount() async throws {
+        let store = await loadedStore()
+        // Account A starts a slow forced re-check.
+        ModelServer.hold("GET /api/settings")
+        async let oldRecheck: Void = store.load(api: api, force: true)
+        try await waitForRequests("GET /api/settings", count: 2)
+        XCTAssertTrue(store.isLoading)
+        // Sign out; account B signs in and its load finishes.
+        store.reset()
+        await store.load(api: api)
+        XCTAssertFalse(store.isLoading, "B's picker isn't blocked by A's request")
+        XCTAssertTrue(store.canChoose)
+        let fetches = ModelServer.count("GET /api/settings")
+        ModelServer.releaseAll()
+        _ = await oldRecheck
+        XCTAssertFalse(store.isLoading, "A's request ending doesn't change B's count")
+        XCTAssertTrue(store.canChoose)
+        XCTAssertEqual(ModelServer.count("GET /api/settings"), fetches, "A's waiter starts no follow-up")
+    }
+
     func testSignOutDropsARequestStillRunning() async throws {
         let store = CoachModelStore()
         ModelServer.hold("GET /api/settings")
@@ -238,6 +322,8 @@ private final class ModelServer: URLProtocol {
     nonisolated(unsafe) private static var failPosts = 0
     nonisolated(unsafe) private static var _postedEfforts: [String] = []
     nonisolated(unsafe) private static var _lastPostKeys: [String] = []
+    nonisolated(unsafe) private static var _requestLog: [String] = []
+    nonisolated(unsafe) private static var _chatSentWithModels: [String] = []
 
     static var state: State {
         get { lock.withLock { _state } }
@@ -245,6 +331,10 @@ private final class ModelServer: URLProtocol {
     }
     static var postedEfforts: [String] { lock.withLock { _postedEfforts } }
     static var lastPostKeys: [String] { lock.withLock { _lastPostKeys } }
+    /// Every request, in the order it arrived.
+    static var requestLog: [String] { lock.withLock { _requestLog } }
+    /// The saved model when each /api/chat arrived: what the reply runs on.
+    static var chatSentWithModels: [String] { lock.withLock { _chatSentWithModels } }
     static func count(_ key: String) -> Int { lock.withLock { counts[key, default: 0] } }
     static func hold(_ key: String) { lock.withLock { _ = holds.insert(key) } }
     static func failNextPost() { lock.withLock { failPosts += 1 } }
@@ -258,6 +348,8 @@ private final class ModelServer: URLProtocol {
             failPosts = 0
             _postedEfforts = []
             _lastPostKeys = []
+            _requestLog = []
+            _chatSentWithModels = []
         }
     }
 
@@ -277,6 +369,7 @@ private final class ModelServer: URLProtocol {
         let sent = Self.bodyData(of: request).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let (status, body, gate) = Self.lock.withLock { () -> (Int, String, DispatchSemaphore?) in
             Self.counts[key, default: 0] += 1
+            Self._requestLog.append(key)
             var gate: DispatchSemaphore?
             if Self.holds.remove(key) != nil {
                 gate = DispatchSemaphore(value: 0)
@@ -297,6 +390,9 @@ private final class ModelServer: URLProtocol {
                 return (200, Self.settingsBody(Self._state), gate)
             case "GET /api/settings":
                 return (200, Self.settingsBody(Self._state), gate)
+            case "POST /api/chat":
+                Self._chatSentWithModels.append(Self._state.modelPref)
+                return (200, "", gate)
             case "GET /api/me/cursor-models":
                 let failure = Self._state.cursorFailure.map { #","recent_failure":{"reason":"\#($0)","at":"2026-12-09T12:00:00Z"}"# } ?? ""
                 return (200, #"{"status":"ready","models":[{"id":"composer-2.5","display_name":"Composer 2.5","description":null}]\#(failure)}"#, gate)

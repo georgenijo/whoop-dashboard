@@ -150,6 +150,8 @@ enum UIFixtures {
         """
     }
 
+    static var savedModel: String { savedChoice.value.0 }
+
     /// POST /api/settings: remember a new model or reasoning for this run, so
     /// a choice made in one screen is what the server answers everywhere.
     static func save(settings body: Data?) {
@@ -314,6 +316,11 @@ final class FixtureProtocol: URLProtocol {
                 .queryItems ?? []).map { ($0.name, $0.value ?? "") },
             uniquingKeysWith: { first, _ in first })
         if request.httpMethod == "POST", path == "/api/settings" { UIFixtures.save(settings: Self.bodyData(of: request)) }
+        if request.httpMethod == "POST" {
+            // What a check can read back from the simulator's log: each write,
+            // and the saved model a chat request would run on.
+            NSLog("CoachFixture POST %@ saved_model=%@", path, UIFixtures.savedModel)
+        }
         let body = UIFixtures.body(for: path, query: query)
         let url = request.url ?? URL(string: "https://fixture.invalid")!
         let answer = { [weak self] in

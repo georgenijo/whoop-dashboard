@@ -39,6 +39,8 @@ final class CoachModelStore {
     /// one whose server answer became `confirmed`.
     private var mutationSeq = 0
     private var confirmedSeq = 0
+    /// The newest change whose save failed (and was rolled back).
+    private var lastFailedSeq = 0
     /// Bumped when a save starts and when it settles: a fetch that saw
     /// another value began before a change the server may not have shown it.
     private var preferenceEpoch = 0
@@ -94,13 +96,16 @@ final class CoachModelStore {
     /// than `maxAge` seconds ago. Joins a fetch already running unless
     /// `force` asks for one that starts now (after a key change, on a retry).
     func load(api: APIClient, maxAge: TimeInterval = 0, force: Bool = false) async {
+        // Everything here belongs to the account it started on: after a
+        // sign-out it neither unblocks nor blocks the next account's picker.
+        let startAccount = account
         let blocking = confirmed == nil || force
         if blocking { blockingLoads += 1 }
-        defer { if blocking { blockingLoads -= 1 } }
+        defer { if blocking, startAccount == account { blockingLoads -= 1 } }
         if force { firstLoadFailed = false }
         if force { errorMessage = nil }
         let needed = force ? fetchSeq + 1 : healthNeededFrom
-        while true {
+        while startAccount == account {
             if !force, confirmed != nil, appliedFetchSeq >= needed, let checked = catalogsCheckedAt,
                Date().timeIntervalSince(checked) < maxAge {
                 return
@@ -114,7 +119,7 @@ final class CoachModelStore {
                 // land, then ask again (one follow-up, shared by everyone
                 // who was waiting).
                 await running.task.value
-                continue
+                continue  // re-checked against the account first
             }
             await startFetch(api: api).value
             return
@@ -177,7 +182,12 @@ final class CoachModelStore {
     /// Sign-out: the next account must not see this one's choice.
     func reset() {
         account += 1
+        // The old account's fetch can't land (its account no longer
+        // matches); stop it, and forget the loads waiting on it.
+        inFlight?.task.cancel()
         inFlight = nil
+        blockingLoads = 0
+        lastFailedSeq = 0
         saveQueue = nil
         pending = []
         confirmed = nil
@@ -191,6 +201,19 @@ final class CoachModelStore {
     }
 
     // MARK: Saving
+
+    /// Waits until no model change is saving, so a message sent now uses the
+    /// model on screen (the server reads the saved one). True when every
+    /// change waiting at the call, and any made meanwhile, saved; false when
+    /// one failed and was rolled back, or the account changed.
+    func settled() async -> Bool {
+        guard let first = pending.first?.seq else { return true }
+        let startAccount = account
+        while isSaving, startAccount == account, let tail = saveQueue {
+            await tail.value
+        }
+        return startAccount == account && lastFailedSeq < first
+    }
 
     func selectModel(_ option: CoachModelOption, api: APIClient) async {
         guard option.id != selection.modelPref else { return }
@@ -252,10 +275,25 @@ final class CoachModelStore {
         case .failure(let error):
             // `confirmed` is still the server's; the shown preference falls
             // back to it (plus any later changes still waiting).
+            lastFailedSeq = max(lastFailedSeq, seq)
             if !(error is CancellationError), !APIError.isCancellation(error) {
                 errorMessage = change.failureMessage
             }
         }
+    }
+}
+
+/// A chat message goes only on the model the person sees.
+enum ChatSendGate {
+    static let modelNotSaved =
+        "Your model change didn’t save, so this wasn’t sent. Your message is kept: choose the model again, or send it as it is."
+
+    /// Waits for any model change still saving. True when the send may go:
+    /// every change saved and none is waiting.
+    @MainActor
+    static func modelReady(_ store: CoachModelStore) async -> Bool {
+        guard store.isSaving else { return true }
+        return await store.settled() && !store.isSaving
     }
 }
 

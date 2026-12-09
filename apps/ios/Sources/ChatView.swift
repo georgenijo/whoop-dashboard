@@ -94,6 +94,8 @@ struct ChatView: View {
     @State private var openingHeaderHeight: CGFloat = 0
     @State private var transcriptHeight: CGFloat = 0
     @State private var followUpsHeight: CGFloat = 0
+    /// A message is waiting for a model change to finish saving.
+    @State private var savingModelBeforeSend = false
     /// The opening's heading: rounded semibold 26, scaled like a title.
     @ScaledMetric(relativeTo: .title) private var openingHeadingSize: CGFloat = 26
     @FocusState private var isComposerFocused: Bool
@@ -217,6 +219,10 @@ struct ChatView: View {
                     }
                     if let sendError {
                         sendErrorBanner(sendError)
+                    }
+                    if savingModelBeforeSend {
+                        notice("Saving model…") { EmptyView() }
+                            .accessibilityIdentifier("chat-saving-model")
                     }
                     if queuePaused && !queue.isEmpty {
                         queuePausedBar
@@ -1063,6 +1069,22 @@ struct ChatView: View {
             await loadHistory()
             guard !rows.contains(where: { if case .completed = $0 { return true }; return false }) else {
                 sendError = "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept."
+                isSending = false
+                placeFailedDraft(draft, fromQueue: fromQueue)
+                return
+            }
+        }
+
+        // The server answers with the saved model, so a model change still
+        // saving lands first and the reply uses the model on screen. Nothing
+        // is awaited between this check and the request below.
+        if CoachModelStore.shared.isSaving {
+            savingModelBeforeSend = true
+            let ready = await ChatSendGate.modelReady(CoachModelStore.shared)
+            savingModelBeforeSend = false
+            guard ready, !Task.isCancelled else {
+                // Not sent on the old model: the person decides.
+                sendError = ChatSendGate.modelNotSaved
                 isSending = false
                 placeFailedDraft(draft, fromQueue: fromQueue)
                 return
