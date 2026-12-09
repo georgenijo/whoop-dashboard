@@ -758,18 +758,19 @@ struct HorizontalPanSurface: UIViewRepresentable {
     static func dismantleUIView(_ view: HorizontalPanAnchor, coordinator: ()) { view.detach() }
 }
 
-final class HorizontalPanAnchor: UIView, UIGestureRecognizerDelegate {
+final class HorizontalPanAnchor: UIView {
     var onChange: (CGFloat) -> Void = { _ in }
     var onEnd: (CGFloat, CGFloat) -> Void = { _, _ in }
 
     private var recognizer: UIPanGestureRecognizer?
+    private lazy var rules = HorizontalPanRules(anchor: self)
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         detach()
         guard let window else { return }
         let recognizer = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
-        recognizer.delegate = self
+        recognizer.delegate = rules
         recognizer.maximumNumberOfTouches = 1
         // Once a sideways drag begins, the row under the finger loses the touch.
         recognizer.cancelsTouchesInView = true
@@ -798,34 +799,6 @@ final class HorizontalPanAnchor: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Only a drag that starts inside this pager, on screen, mostly sideways,
-    /// and not while the ground is being scrubbed.
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, isShowing else { return false }
-        let start = pan.location(in: self)
-        guard bounds.contains(start) else { return false }
-        let v = pan.velocity(in: self)
-        let t = pan.translation(in: self)
-        let sideways = abs(v.x) > abs(v.y) * 1.2 || abs(t.x) > abs(t.y) * 1.2
-        guard sideways else { return false }
-        let scrubbing = window?.gestureRecognizers?.contains {
-            $0 is LandformScrubRecognizer && ($0.state == .began || $0.state == .changed)
-        } ?? false
-        return !scrubbing
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldReceive touch: UITouch) -> Bool {
-        guard let hit = touch.view, let root = pageRoot else { return false }
-        return hit.isDescendant(of: root)
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // A vertical list keeps its own pan; a scrub never runs with a page turn.
-        !(other is LandformScrubRecognizer)
-    }
-
     var isShowing: Bool {
         guard window != nil else { return false }
         var view: UIView? = self
@@ -841,5 +814,41 @@ final class HorizontalPanAnchor: UIView, UIGestureRecognizerDelegate {
         var view: UIView? = self
         while let parent = view?.superview, !(parent is UIWindow) { view = parent }
         return view
+    }
+}
+
+/// The pager pan's rules, kept off the anchor view (whose own
+/// `gestureRecognizerShouldBegin` is a different, UIView method).
+final class HorizontalPanRules: NSObject, UIGestureRecognizerDelegate {
+    private weak var anchor: HorizontalPanAnchor?
+
+    init(anchor: HorizontalPanAnchor) { self.anchor = anchor }
+
+    /// Only a drag that starts inside this pager, on screen, mostly sideways,
+    /// and not while the ground is being scrubbed.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let anchor, let pan = gestureRecognizer as? UIPanGestureRecognizer, anchor.isShowing else { return false }
+        let start = pan.location(in: anchor)
+        guard anchor.bounds.contains(start) else { return false }
+        let v = pan.velocity(in: anchor)
+        let t = pan.translation(in: anchor)
+        let sideways = abs(v.x) > abs(v.y) * 1.2 || abs(t.x) > abs(t.y) * 1.2
+        guard sideways else { return false }
+        let scrubbing = anchor.window?.gestureRecognizers?.contains {
+            $0 is LandformScrubRecognizer && ($0.state == .began || $0.state == .changed)
+        } ?? false
+        return !scrubbing
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        guard let hit = touch.view, let root = anchor?.pageRoot else { return false }
+        return hit.isDescendant(of: root)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // A vertical list keeps its own pan; a scrub never runs with a page turn.
+        !(other is LandformScrubRecognizer)
     }
 }
