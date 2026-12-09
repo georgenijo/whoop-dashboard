@@ -133,6 +133,22 @@ describe("Coach using a ChatGPT plan", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("surfaces a plan limit from the nested error in an accepted stream", async () => {
+    const error = { code: "subscription_sharing_usage_limit_exceeded", message: "private upstream detail" };
+    const fetch = vi.fn().mockResolvedValue(stream(
+      { type: "response.in_progress", response: { status: "in_progress" } },
+      { type: "error", error },
+      { type: "response.failed", response: { status: "failed", error } },
+    ));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(streamChatGptResponse(14, {}, vi.fn())).rejects.toMatchObject({
+      reason: "quota",
+      code: "subscription_sharing_usage_limit_exceeded",
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("only returns visible models after checking account authorization", async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ models: [
       { slug: "example", display_name: "Example", visibility: "list" },
