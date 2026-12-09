@@ -650,11 +650,13 @@ extension PaneGeometry {
     /// Portrait: space kept clear under the rows for the ridge and its labels.
     static let portraitGroundReserve: CGFloat = 190
 
-    /// The Activity pages' hero size for `figure`. Landscape and folded use
-    /// the pane's. Portrait shares Today's anchor: 168 for up to three
+    /// The Activity pages' hero size for `figure`. Landscape uses the pane's;
+    /// folded too, at 80% for six characters or more. Portrait shares Today's anchor: 168 for up to three
     /// characters ("140", "55"), 140 for four or five ("16.4", "8,000"), and
     /// 112 past that, so the figure never crowds its caption off the page.
     func activityHeroSize(for figure: String) -> CGFloat {
+        // Folded: a six-character figure ("11,486") steps down so it stays on the page.
+        if pose == .folded { return figure.count >= 6 ? (heroFigureSize * 0.8).rounded() : heroFigureSize }
         guard pose == .portrait else { return heroFigureSize }
         switch figure.count {
         case ...3: return heroFigureSize

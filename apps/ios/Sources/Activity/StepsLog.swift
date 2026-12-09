@@ -3,7 +3,7 @@ import Foundation
 /// The Activity log's Steps lens: everyday walking from the daily step count
 /// rather than recorded walk sessions.
 ///
-/// - hero: this week's daily average ("8,412 steps"), with the week's total
+/// - hero: this week's daily average ("8,412", "Steps a day, this week"), with the week's total
 ///   steps and walking distance on the quiet line;
 /// - rows: one per day, newest first: "12,480 steps" over "5.8 mi"; a
 ///   10,000-step day is bold;
@@ -69,7 +69,7 @@ enum StepsLogBuilder {
     static func heroText(_ week: ActivityPayload.Week?, today: CalendarDay,
                          context: ActivityLogBuilder.Context) -> ActivityLogModel.Hero {
         guard let week, !week.steps.isEmpty else {
-            return .init(figure: "0", unit: "steps", lead: "This week · daily avg", badge: nil, quiet: nil)
+            return .init(figure: "0", unit: nil, lead: "Steps a day, this week", badge: nil, quiet: nil)
         }
         let lead = ActivityLogBuilder.heroLead(weekStart: week.start, today: today, locale: context.locale)
         let t = totals(week.steps)
@@ -77,8 +77,10 @@ enum StepsLogBuilder {
         if let meters = t.meters, meters > 0 {
             quiet.append(context.units.distanceWithUnit(meters: meters, fractionDigits: 1))
         }
-        return .init(figure: count(t.average, locale: context.locale), unit: "steps",
-                     lead: "\(lead) · daily avg", badge: nil, quiet: quiet.joined(separator: " · "))
+        // No unit beside the figure: "8,412 steps" is too wide for a phone's
+        // hero, so the caption names it.
+        return .init(figure: count(t.average, locale: context.locale), unit: nil,
+                     lead: "Steps a day, \(lead.lowercased())", badge: nil, quiet: quiet.joined(separator: " · "))
     }
 
     /// "November 23 to 29" and "avg 8,412 · 27.4 mi"; tapping opens Steps history.

@@ -275,8 +275,8 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(ActivityLens.allCases.map(\.title), ["All sessions", "Runs", "Steps", "Other"])
         // This week has today's count, so it is the hero.
         XCTAssertEqual(model.hero.figure, "4,210")
-        XCTAssertEqual(model.hero.unit, "steps")
-        XCTAssertEqual(model.hero.lead, "This week · daily avg")
+        XCTAssertNil(model.hero.unit, "The caption names the unit; the figure stays narrow")
+        XCTAssertEqual(model.hero.lead, "Steps a day, this week")
         XCTAssertEqual(model.hero.quiet, "4,210 steps · 1.9 mi")
         XCTAssertFalse(model.heroIsPastWeek)
         XCTAssertEqual(model.heroRows.map(\.label), ["4,210 steps"])
