@@ -69,3 +69,7 @@ jobs:
         run: |
           bash -n ../../scripts/deploy
           node --check ../../scripts/check-cursor-agent.mjs
+
+      - name: Test Coach inspector CLI
+        working-directory: .
+        run: python3 -m unittest tests.test_coach_cli -v
