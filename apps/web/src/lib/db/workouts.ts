@@ -337,11 +337,14 @@ export function getWorkoutsRange(
   userId: number,
   startDate: string,
   endDate: string,
+  sport: string | null = null,
 ): WorkoutsRangeResult {
   const range = dateRangeClause(startDate, endDate);
+  const filter = sportClause(sport);
+  const params = [...range.params, ...filter.params];
   const fetched = forUser(userId).all<WorkoutRow>(
-    `SELECT ${WORKOUT_COLUMNS} FROM workouts WHERE ${range.clause} AND user_id = ? ORDER BY date DESC LIMIT ${MAX_WORKOUTS_LIMIT + 1}`,
-    ...range.params,
+    `SELECT ${WORKOUT_COLUMNS} FROM workouts WHERE ${range.clause}${filter.clause} AND user_id = ? ORDER BY date DESC LIMIT ${MAX_WORKOUTS_LIMIT + 1}`,
+    ...params,
   );
 
   if (fetched.length <= MAX_WORKOUTS_LIMIT) {
@@ -354,14 +357,130 @@ export function getWorkoutsRange(
 
   const rows = fetched.slice(0, MAX_WORKOUTS_LIMIT);
   const countRow = forUser(userId).get<{ c: number }>(
-    `SELECT COUNT(*) AS c FROM workouts WHERE ${range.clause} AND user_id = ?`,
-    ...range.params,
+    `SELECT COUNT(*) AS c FROM workouts WHERE ${range.clause}${filter.clause} AND user_id = ?`,
+    ...params,
   );
   return {
     rows,
     truncated: true,
     total_count: countRow?.c ?? rows.length,
   };
+}
+
+/**
+ * Coach `sport` filter: case-insensitive and partial, so "run" matches
+ * "running" and "lifting" matches "weightlifting" and "powerlifting". Stored
+ * sports are lowercase slugs ("snow-shoveling"), so spaces become hyphens.
+ * LIKE wildcards in the request are escaped and match literally.
+ */
+function sportClause(sport: string | null | undefined): { clause: string; params: string[] } {
+  const needle = sport?.trim().toLowerCase().replace(/\s+/g, "-");
+  if (!needle) return { clause: "", params: [] };
+  const escaped = needle.replace(/[\\%_]/g, (c) => `\\${c}`);
+  return { clause: " AND LOWER(sport) LIKE ? ESCAPE '\\'", params: [`%${escaped}%`] };
+}
+
+/** Distinct sports in a range, most frequent first (used when a filter matches nothing). */
+export function getWorkoutSportsInRange(userId: number, startDate: string, endDate: string): string[] {
+  const range = dateRangeClause(startDate, endDate);
+  return forUser(userId)
+    .all<{ sport: string }>(
+      `SELECT sport FROM workouts WHERE ${range.clause} AND sport IS NOT NULL AND user_id = ? GROUP BY sport ORDER BY COUNT(*) DESC`,
+      ...range.params,
+    )
+    .map((r) => r.sport);
+}
+
+export type WorkoutPeriod = "week" | "month";
+
+/** One period x sport bucket of the Coach's trend view of `query_workouts`. */
+export type WorkoutPeriodSummary = {
+  /** "YYYY-MM" for months; the Monday that starts the week for weeks. */
+  period: string;
+  sport: string | null;
+  workouts: number;
+  duration_sec: number | null;
+  distance_m: number | null;
+  /** Elapsed time and distance of the workouts that recorded a distance, for pace. */
+  paced_duration_sec: number | null;
+  paced_distance_m: number | null;
+  /** Fastest single-workout average pace (elapsed) among workouts of 1 km or more. */
+  best_pace_s_per_km: number | null;
+  avg_hr: number | null;
+  max_hr: number | null;
+  avg_strain: number | null;
+  kilojoule: number | null;
+  zone_2_ms: number | null;
+  zone_4_5_ms: number | null;
+};
+
+export type WorkoutPeriodSummaryResult = {
+  periods: WorkoutPeriodSummary[];
+  /** Workouts in the range that match the filter, including any in dropped periods. */
+  total_workouts: number;
+  truncated: boolean;
+};
+
+// A trend over 5 years of weeks for one sport, or ~2 years of months across
+// ten sports. Past this the oldest buckets are dropped.
+export const MAX_WORKOUT_PERIODS = 260;
+
+const PERIOD_EXPR: Record<WorkoutPeriod, string> = {
+  month: "substr(date, 1, 7)",
+  // Monday-start weeks: step back (weekday + 6) % 7 days, where %w is 0 = Sunday.
+  week: "date(date, '-' || ((CAST(strftime('%w', date) AS INTEGER) + 6) % 7) || ' days')",
+};
+
+/**
+ * Per-period, per-sport aggregates over a whole range with no workout cap, so
+ * a multi-year progress question costs one small read instead of paging
+ * through capped raw rows. Oldest period first.
+ */
+export function getWorkoutPeriodSummaries(
+  userId: number,
+  startDate: string,
+  endDate: string,
+  period: WorkoutPeriod,
+  sport: string | null = null,
+): WorkoutPeriodSummaryResult {
+  const range = dateRangeClause(startDate, endDate);
+  const filter = sportClause(sport);
+  const params = [...range.params, ...filter.params];
+  const fetched = forUser(userId).all<WorkoutPeriodSummary>(
+    `SELECT ${PERIOD_EXPR[period]} AS period, sport,
+       COUNT(*) AS workouts,
+       SUM(duration_sec) AS duration_sec,
+       SUM(distance_m) AS distance_m,
+       SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN duration_sec END) AS paced_duration_sec,
+       SUM(CASE WHEN distance_m > 0 AND duration_sec > 0 THEN distance_m END) AS paced_distance_m,
+       MIN(CASE WHEN distance_m >= 1000 AND duration_sec > 0 THEN duration_sec * 1000.0 / distance_m END) AS best_pace_s_per_km,
+       AVG(avg_hr) AS avg_hr,
+       MAX(max_hr) AS max_hr,
+       AVG(strain) AS avg_strain,
+       SUM(kilojoule) AS kilojoule,
+       SUM(zone_2_ms) AS zone_2_ms,
+       SUM(COALESCE(zone_4_ms, 0) + COALESCE(zone_5_ms, 0)) AS zone_4_5_ms
+     FROM workouts WHERE ${range.clause}${filter.clause} AND user_id = ?
+     GROUP BY 1, sport
+     ORDER BY 1 DESC, workouts DESC, sport
+     LIMIT ${MAX_WORKOUT_PERIODS + 1}`,
+    ...params,
+  );
+  const truncated = fetched.length > MAX_WORKOUT_PERIODS;
+  // Oldest period first; within a period, the most frequent sport first.
+  const periods = (truncated ? fetched.slice(0, MAX_WORKOUT_PERIODS) : fetched).sort(
+    (a, b) =>
+      a.period.localeCompare(b.period) ||
+      b.workouts - a.workouts ||
+      (a.sport ?? "").localeCompare(b.sport ?? ""),
+  );
+  const total = truncated
+    ? forUser(userId).get<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM workouts WHERE ${range.clause}${filter.clause} AND user_id = ?`,
+        ...params,
+      )?.c ?? 0
+    : periods.reduce((sum, p) => sum + p.workouts, 0);
+  return { periods, total_workouts: total, truncated };
 }
 
 // ===========================================================================

@@ -56,6 +56,8 @@ export type {
   PersonalRecord,
   PersonalRecords,
   MonthlyRollupRow,
+  WorkoutPeriod,
+  WorkoutPeriodSummary,
 } from "./workouts";
 export {
   getWorkoutById,
@@ -75,6 +77,8 @@ export {
   getMonthlyRollup,
   getWorkoutHistoryFloor,
   getSimilarWorkoutCandidates,
+  getWorkoutPeriodSummaries,
+  getWorkoutSportsInRange,
 } from "./workouts";
 
 export type { PRStats, PRValue, PRStreak } from "./prs";

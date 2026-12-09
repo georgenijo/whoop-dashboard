@@ -14,7 +14,9 @@ import {
   getSleepRangeRaw,
   getStrainRange,
   getUserSettings,
+  getWorkoutPeriodSummaries,
   getWorkoutPlans,
+  getWorkoutSportsInRange,
   getWorkoutsRange,
   saveWorkoutPlan,
 } from "@/lib/db";
@@ -24,6 +26,7 @@ import type {
   PlanExercise,
   PlanStructure,
   SaveWorkoutPlanInput,
+  WorkoutPeriod,
   WorkoutPlan,
   WorkoutRow,
 } from "@/lib/db";
@@ -294,6 +297,29 @@ const DATE_RANGE_SCHEMA: DateRangeToolSchema["input_schema"] = {
   additionalProperties: false,
 };
 
+// query_workouts adds two nullable filters. Strict tools need every property
+// listed as required, so "not set" is an explicit null (same as query_steps).
+const WORKOUTS_SCHEMA = {
+  ...DATE_RANGE_SCHEMA,
+  properties: {
+    ...DATE_RANGE_SCHEMA.properties,
+    sport: {
+      anyOf: [{ type: "string" }, { type: "null" }],
+      description:
+        "Only workouts whose sport contains this text, case-insensitive (\"run\" matches running). Null for every sport.",
+    },
+    group_by: {
+      anyOf: [
+        { type: "string", enum: ["week", "month"] },
+        { type: "null" },
+      ],
+      description:
+        "\"week\" or \"month\" returns one summary per period and sport for the whole range instead of individual workouts. Null for workout rows.",
+    },
+  },
+  required: ["start_date", "end_date", "sport", "group_by"],
+};
+
 const EMPTY_INPUT_SCHEMA: EmptyInputToolSchema["input_schema"] = {
   type: "object",
   properties: {},
@@ -326,8 +352,8 @@ export const TOOLS: ToolSchema[] = [
   {
     name: "query_workouts",
     description:
-      "Query Whoop workout rows for a date range. Returns sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones, a `run_metrics` object (aerobic_te / anaerobic_te training effect 0-5 with te_label and the *_message texts, training_load, avg_stride_length_cm, steps, fastest_1k_s / fastest_mile_s / fastest_5k_s, moving_duration_s vs elapsed_duration_s, body_battery_delta, water_ml sweat-loss estimate, vo2max; only the ones Garmin reported), the athlete's own `feel` (0-100) / `feel_label` and `rpe` (1-10) when they entered them on the watch, plus `lap_count` and a compact `laps` array (n, distance_m, duration_s, pace_s_per_km, avg_hr, max_hr, elev_gain_m, elev_loss_m, avg_cadence_spm, avg_power_w; no GPS or per-second data) for the 10 most recent Garmin workouts in the range, so use a narrow date range when you need the splits of a specific run. When Garmin is connected the result also carries `garmin_vo2max` { label, unit, rows: [{ date, sport, vo2max }] }: Garmin's daily VO2 max estimate (an estimate from outdoor runs, so call it 'Garmin VO2 max (est.)') for the dates in the range, so use a wide date range to see the trend.",
-    input_schema: DATE_RANGE_SCHEMA,
+      "Query workouts for a date range. For trends or progress across weeks or months (\"am I getting faster\", \"this month vs last\"), set group_by to \"week\" or \"month\": one call returns per-period, per-sport totals for the whole range with no row cap (workouts, duration, distance, average and best pace in the user's unit, HR, strain, zone 2 and zone 4-5 minutes), so never page through raw rows for a trend. `sport` (for example \"running\") narrows either mode. With group_by null it returns individual workout rows, newest first, at most 500 per call. Each row has sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones, a `run_metrics` object (aerobic_te / anaerobic_te training effect 0-5 with te_label and the *_message texts, training_load, avg_stride_length_cm, steps, fastest_1k_s / fastest_mile_s / fastest_5k_s, moving_duration_s vs elapsed_duration_s, body_battery_delta, water_ml sweat-loss estimate, vo2max; only the ones Garmin reported), the athlete's own `feel` (0-100) / `feel_label` and `rpe` (1-10) when they entered them on the watch, plus `lap_count` and a compact `laps` array (n, distance_m, duration_s, pace_s_per_km, avg_hr, max_hr, elev_gain_m, elev_loss_m, avg_cadence_spm, avg_power_w; no GPS or per-second data) for the 10 most recent Garmin workouts in the range, so use a narrow date range when you need the splits of a specific run. When Garmin is connected the result also carries `garmin_vo2max` { label, unit, rows: [{ date, sport, vo2max }] }: Garmin's daily VO2 max estimate (an estimate from outdoor runs, so call it 'Garmin VO2 max (est.)') for the dates in the range, so use a wide date range to see the trend.",
+    input_schema: WORKOUTS_SCHEMA,
     strict: true,
   },
   {
@@ -484,16 +510,123 @@ function parseDateRangeInput(input: unknown): DateRangeInput {
 // query_workouts and query_daily_snapshot return byte-identical shapes
 // for that key. Pulled out of the executeTool switch so the snapshot
 // branch doesn't duplicate the tz lookup + row mapping inline.
+type WorkoutsMeta = {
+  truncated: boolean;
+  total_count: number;
+  returned: number;
+  note?: string;
+  sport?: string;
+  sports_in_range?: string[];
+};
+
+function parseWorkoutFilters(input: unknown): { sport: string | null; groupBy: WorkoutPeriod | null } {
+  const sport = isRecord(input) ? input.sport : undefined;
+  const groupBy = isRecord(input) ? input.group_by : undefined;
+  if (sport != null && typeof sport !== "string") {
+    throw new ToolInputError("sport must be a string or null.", { code: "invalid_sport", received: sport });
+  }
+  if (groupBy != null && groupBy !== "week" && groupBy !== "month") {
+    throw new ToolInputError("group_by must be week, month or null.", { code: "invalid_group_by", received: groupBy });
+  }
+  return { sport: sport?.trim() || null, groupBy: groupBy ?? null };
+}
+
+/** Lets the model correct a sport name that matched nothing in one retry. */
+function addSportFilterMeta(
+  meta: { sport?: string; sports_in_range?: string[] },
+  userId: number,
+  startDate: string,
+  endDate: string,
+  sport: string | null,
+  matched: number,
+) {
+  if (!sport) return;
+  meta.sport = sport;
+  if (matched === 0) meta.sports_in_range = getWorkoutSportsInRange(userId, startDate, endDate);
+}
+
+function formatPace(seconds: number | null): string | null {
+  if (seconds == null || !Number.isFinite(seconds)) return null;
+  const total = Math.round(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+const roundTo = (value: number | null, places: number) =>
+  value == null ? null : Math.round(value * 10 ** places) / 10 ** places;
+const msToMinutes = (ms: number | null) => (ms == null ? null : Math.round(ms / 60_000));
+
+/**
+ * query_workouts with group_by: per-period, per-sport totals for the whole
+ * range. Pace is elapsed time over distance in the user's unit, from the
+ * workouts that recorded a distance.
+ */
+function buildWorkoutTrendPayload(
+  userId: number,
+  startDate: string,
+  endDate: string,
+  groupBy: WorkoutPeriod,
+  sport: string | null,
+) {
+  const result = getWorkoutPeriodSummaries(userId, startDate, endDate, groupBy, sport);
+  const unit = resolveDistanceUnit(getUserSettings(userId)?.distance_unit);
+  const metersPerUnit = 1 / metersToUnit(1, unit);
+  const periods = result.periods.map((p) => {
+    const paceSeconds =
+      p.paced_distance_m && p.paced_duration_sec
+        ? (p.paced_duration_sec / p.paced_distance_m) * metersPerUnit
+        : null;
+    const bestPace = p.best_pace_s_per_km == null ? null : (p.best_pace_s_per_km / 1000) * metersPerUnit;
+    return {
+      period: p.period,
+      sport: p.sport,
+      workouts: p.workouts,
+      duration_min: p.duration_sec == null ? null : Math.round(p.duration_sec / 60),
+      distance: p.distance_m == null ? null : roundTo(metersToUnit(p.distance_m, unit), 2),
+      avg_pace: formatPace(paceSeconds),
+      best_pace: formatPace(bestPace),
+      avg_hr: p.avg_hr == null ? null : Math.round(p.avg_hr),
+      max_hr: p.max_hr,
+      avg_strain: roundTo(p.avg_strain, 1),
+      kilojoule: p.kilojoule == null ? null : Math.round(p.kilojoule),
+      zone_2_min: msToMinutes(p.zone_2_ms),
+      zone_4_5_min: msToMinutes(p.zone_4_5_ms),
+    };
+  });
+  const _meta: {
+    group_by: WorkoutPeriod;
+    distance_unit: typeof unit;
+    total_workouts: number;
+    periods: number;
+    truncated: boolean;
+    note: string;
+    sport?: string;
+    sports_in_range?: string[];
+  } = {
+    group_by: groupBy,
+    distance_unit: unit,
+    total_workouts: result.total_workouts,
+    periods: periods.length,
+    truncated: result.truncated,
+    note:
+      (groupBy === "week" ? "period is the Monday that starts each week. " : "period is YYYY-MM. ") +
+      `distance is in ${unit}; avg_pace and best_pace are min:sec per ${unit} of elapsed time (best_pace = fastest single workout of 1 km or more); null when no distance was recorded.` +
+      (result.truncated ? ` Only the ${periods.length} most recent period/sport groups are shown; narrow the range or set sport.` : ""),
+  };
+  addSportFilterMeta(_meta, userId, startDate, endDate, sport, result.total_workouts);
+  return { periods, _meta };
+}
+
 function buildWorkoutsPayload(
   userId: number,
   startDate: string,
   endDate: string,
+  sport: string | null = null,
 ): {
   rows: CoachWorkoutRow[];
-  _meta: { truncated: boolean; total_count: number; returned: number; note?: string };
+  _meta: WorkoutsMeta;
   garmin_vo2max?: CoachVo2Max;
 } {
-  const result = getWorkoutsRange(userId, startDate, endDate);
+  const result = getWorkoutsRange(userId, startDate, endDate, sport);
   // Resolve the user's IANA tz once per call; fall back to America/New_York
   // if unset (new users pre-/welcome haven't captured a tz) — the same
   // fallback the prompt's "Now:" line uses, so the two clocks always agree.
@@ -557,19 +690,15 @@ function buildWorkoutsPayload(
     }
     return row;
   });
-  const _meta: {
-    truncated: boolean;
-    total_count: number;
-    returned: number;
-    note?: string;
-  } = {
+  const _meta: WorkoutsMeta = {
     truncated: result.truncated,
     total_count: result.total_count,
     returned: rows.length,
   };
   if (result.truncated) {
-    _meta.note = `Showing the ${rows.length} most recent workouts in this range. Total in range: ${result.total_count}.`;
+    _meta.note = `Showing the ${rows.length} most recent workouts in this range. Total in range: ${result.total_count}. For a trend, call again with group_by "week" or "month" instead of paging.`;
   }
+  addSportFilterMeta(_meta, userId, startDate, endDate, sport, result.total_count);
   const payload: ReturnType<typeof buildWorkoutsPayload> = { rows, _meta };
   // Garmin's daily VO2 max estimates for the same date range, when the flag is
   // on and any are stored. They exist per day, not per workout, so they ride
@@ -1018,8 +1147,12 @@ async function runTool(
       return getSleepRangeRaw(options.userId, startDate, endDate);
     case "query_strain":
       return getStrainRange(options.userId, startDate, endDate);
-    case "query_workouts":
-      return buildWorkoutsPayload(options.userId, startDate, endDate);
+    case "query_workouts": {
+      const { sport, groupBy } = parseWorkoutFilters(input);
+      return groupBy
+        ? buildWorkoutTrendPayload(options.userId, startDate, endDate, groupBy, sport)
+        : buildWorkoutsPayload(options.userId, startDate, endDate, sport);
+    }
     case "query_naps":
       return getNaps(options.userId, startDate, endDate);
     case "query_steps": {
