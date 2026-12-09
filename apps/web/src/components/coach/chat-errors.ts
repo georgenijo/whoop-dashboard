@@ -8,6 +8,7 @@ export type CoachErrorClass =
   | "provider_reauthorization_required"
   | "chatgpt_usage_limit"
   | "model_unavailable"
+  | "model_changed"
   | "overloaded"
   | "timeout"
   | "cancelled"
@@ -38,6 +39,7 @@ type FailureInfo = {
   kind?: unknown;
   status?: number;
   message?: string | null;
+  modelPref?: string;
 };
 
 /** Thrown inside the send path so the catch block keeps the server's class. */
@@ -77,6 +79,10 @@ export const COACH_ERROR_COPY: Record<
   model_unavailable: {
     title: "That model isn't available right now.",
     hint: "Pick another model below, then retry.",
+  },
+  model_changed: {
+    title: "Your Coach model changed on another device.",
+    hint: "Check the model in the composer and send again when you’re ready.",
   },
   overloaded: {
     title: "The model provider is busy.",
@@ -118,6 +124,7 @@ const REASONS = new Set<CoachErrorClass>([
   "provider_reauthorization_required",
   "chatgpt_usage_limit",
   "model_unavailable",
+  "model_changed",
   "overloaded",
   "timeout",
   "quota",
@@ -178,7 +185,7 @@ export function classifyCoachFailure(error: unknown): CoachTurnError {
       ? message
       : null;
   return error instanceof CoachRequestError
-    ? (errorClass === "chatgpt_usage_limit" || errorClass === "provider_reauthorization_required"
+    ? (errorClass === "chatgpt_usage_limit" || errorClass === "provider_reauthorization_required" || errorClass === "model_changed"
       ? { errorClass, detail, retryable: false }
       : { errorClass, detail })
     : { errorClass, detail, uncertain: true };

@@ -37,24 +37,14 @@ function needsRefresh(grant: ChatGptGrant): boolean {
   return grant.expiresAt <= Date.now() + 60_000;
 }
 
-export function chatGptConfiguredForUser(userId: number): boolean {
-  try {
-    const path = configuredPath();
-    const owner = path && ownerForUser(userId);
-    return !!(path && owner && account(path, owner));
-  } catch {
-    return false;
-  }
-}
-
-export async function getChatGptAccessToken(userId: number): Promise<string> {
+export async function getChatGptAccessToken(userId: number, rejectedAccessToken?: string): Promise<string> {
   try {
     const path = configuredPath();
     const owner = path && ownerForUser(userId);
     if (!path || !owner) throw new ChatGptAuthError("not_configured");
     const { grant } = account(path, owner);
     if (!grant || !hasPlanScope(grant.scopes)) throw new ChatGptAuthError("reauthorization_required");
-    if (!needsRefresh(grant)) return grant.accessToken;
+    if (!needsRefresh(grant) && grant.accessToken !== rejectedAccessToken) return grant.accessToken;
 
     const accessToken = await withCredentialLock(path, async (target) => {
       if (ownerForUser(userId) !== owner) throw new ChatGptAuthError("not_configured");
@@ -62,7 +52,11 @@ export async function getChatGptAccessToken(userId: number): Promise<string> {
       if (!credentials.grant || !hasPlanScope(credentials.grant.scopes)) {
         throw new ChatGptAuthError("reauthorization_required");
       }
-      if (!needsRefresh(credentials.grant)) return credentials.grant.accessToken;
+      // A concurrent refresh or Mac import may already have replaced the
+      // bearer which got the 401. Refresh only the grant still on disk.
+      if (!needsRefresh(credentials.grant) && credentials.grant.accessToken !== rejectedAccessToken) {
+        return credentials.grant.accessToken;
+      }
       let replacement: ChatGptGrant;
       try {
         replacement = await refreshChatGptGrant(credentials.registration, credentials.grant);

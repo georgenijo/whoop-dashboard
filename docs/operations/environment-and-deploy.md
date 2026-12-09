@@ -119,7 +119,9 @@ you grant in the OpenAI browser step. [OpenAI self-hosted setup](https://develop
 Run the setup commands from `apps/web` with the repository's Node version and
 installed dependencies. Use absolute file paths outside the checkout, inside
 dedicated directories with mode `0700`. Run server commands as the web service
-user, using its existing `ADMIN_APPLE_SUB` for import and export.
+user. The import and export steps need that service's `ADMIN_APPLE_SUB` in the
+CLI process. The commands below load it from `.env.local`. If your service
+sets it elsewhere, load that environment into the CLI process instead.
 
 1. On the server, create a protected directory and run
    `node --import tsx scripts/chatgpt-setup.ts init-server /absolute/path/chatgpt.json`.
@@ -128,7 +130,7 @@ user, using its existing `ADMIN_APPLE_SUB` for import and export.
    Sign in through the browser and approve ChatGPT plan usage.
 3. Transfer the Mac file to the server's protected directory over a secure
    channel that preserves mode `0600`. Run
-   `node --import tsx scripts/chatgpt-setup.ts import /absolute/path/chatgpt.json /absolute/path/chatgpt-transfer.json`.
+   `node --env-file=.env.local --import tsx scripts/chatgpt-setup.ts import /absolute/path/chatgpt.json /absolute/path/chatgpt-transfer.json`.
    Remove the transfer copies after import. The web service owns token renewal.
 4. Set `COACH_CHATGPT_CREDENTIALS_FILE=/absolute/path/chatgpt.json` in the web
    service environment and restart through the normal release workflow. Sign
@@ -136,9 +138,10 @@ user, using its existing `ADMIN_APPLE_SUB` for import and export.
    select one of the ChatGPT models, and ask a question that reads Whoop data.
 
 Keep the server credential and its adjacent `.host-id` file. For reauthorization,
-run `node --import tsx scripts/chatgpt-setup.ts --help` and follow the
-`export-registration` flow. To disable, remove `COACH_CHATGPT_CREDENTIALS_FILE`
-from the web service environment. You can revoke plan access in ChatGPT settings.
+follow the flow in `node --import tsx scripts/chatgpt-setup.ts --help` and load
+the same environment for `export-registration` as for `import`. To disable,
+remove `COACH_CHATGPT_CREDENTIALS_FILE` from the web service environment. You can
+revoke plan access in ChatGPT settings.
 
 ## Normal deployment
 

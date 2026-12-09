@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { closeConnections, openWrite } from "../db/connection";
-import { chatGptConfiguredForUser, getChatGptAccessToken } from "./chatgpt-auth";
-import { readProtectedJson, serverCredentialsSchema, writeProtectedJson } from "./chatgpt-credentials";
+import { getChatGptAccessToken } from "./chatgpt-auth";
+import { readProtectedJson, serverCredentialsSchema, withCredentialLock, writeProtectedJson } from "./chatgpt-credentials";
 import { CHATGPT_ISSUER } from "./chatgpt-oauth";
 
 vi.mock("server-only", () => ({}));
@@ -18,10 +18,10 @@ const ownerAppleSub = "fixture-apple-admin";
 let dir: string;
 let file: string;
 
-function save(expiresAt = Date.now() + 3_600_000) {
+function save(expiresAt = Date.now() + 3_600_000, accessToken = "fixture-access") {
   writeProtectedJson(file, {
     ownerAppleSub, version: 1, registration, authorizedAt: Date.now(),
-    grant: { idToken: "fixture-id", accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresAt, scopes },
+    grant: { idToken: "fixture-id", accessToken, refreshToken: "fixture-refresh", expiresAt, scopes },
   });
 }
 
@@ -50,14 +50,11 @@ it("requires both the authenticated Apple admin and the credential's bound owner
   save();
   const network = vi.fn();
   vi.stubGlobal("fetch", network);
-  expect(chatGptConfiguredForUser(1)).toBe(true);
   await expect(getChatGptAccessToken(1)).resolves.toBe("fixture-access");
   for (const user of [2, 3, 1.5]) {
-    expect(chatGptConfiguredForUser(user)).toBe(false);
     await expect(getChatGptAccessToken(user)).rejects.toMatchObject({ reason: "not_configured" });
   }
   vi.stubEnv("ADMIN_APPLE_SUB", "fixture-other-user");
-  expect(chatGptConfiguredForUser(2)).toBe(false);
   await expect(getChatGptAccessToken(2)).rejects.toMatchObject({ reason: "not_configured" });
   vi.stubEnv("ADMIN_APPLE_SUB", "");
   await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "not_configured" });
@@ -71,19 +68,18 @@ it("rejects relative credential paths, unsafe permissions, and linked files", as
   await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "not_configured" });
   vi.stubEnv("COACH_CHATGPT_CREDENTIALS_FILE", file);
   chmodSync(file, 0o644);
-  expect(chatGptConfiguredForUser(1)).toBe(false);
   await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "unavailable" });
   chmodSync(file, 0o600);
   const symlink = join(dir, "symlink.json");
   symlinkSync(file, symlink);
   vi.stubEnv("COACH_CHATGPT_CREDENTIALS_FILE", symlink);
-  expect(chatGptConfiguredForUser(1)).toBe(false);
+  await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "unavailable" });
   vi.stubEnv("COACH_CHATGPT_CREDENTIALS_FILE", file);
   linkSync(file, join(dir, "hard-link.json"));
-  expect(chatGptConfiguredForUser(1)).toBe(false);
+  await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "unavailable" });
   rmSync(join(dir, "hard-link.json"));
   chmodSync(dir, 0o755);
-  expect(chatGptConfiguredForUser(1)).toBe(false);
+  await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "unavailable" });
 });
 
 it("serializes rotation, rereads after taking the lock, and persists the replacement token pair", async () => {
@@ -128,6 +124,30 @@ it("serializes rotating refreshes across separate Node processes", async () => {
   expect(readProtectedJson(file, serverCredentialsSchema)?.grant?.refreshToken).toBe("cross-process-refresh");
 }, 12_000);
 
+it("renews a rejected unexpired bearer only once across concurrent requests", async () => {
+  save();
+  const network = vi.fn(async () => Response.json({
+    access_token: "valid-replacement", refresh_token: "new-refresh", token_type: "bearer", expires_in: 3600,
+  }));
+  vi.stubGlobal("fetch", network);
+  await expect(Promise.all([getChatGptAccessToken(1, "fixture-access"), getChatGptAccessToken(1, "fixture-access")]))
+    .resolves.toEqual(["valid-replacement", "valid-replacement"]);
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it("uses the grant imported while a rejected bearer was waiting for its lock", async () => {
+  save();
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  let recovery!: Promise<string>;
+  await withCredentialLock(file, () => {
+    recovery = getChatGptAccessToken(1, "fixture-access");
+    save(Date.now() + 3_600_000, "imported-grant");
+  });
+  await expect(recovery).resolves.toBe("imported-grant");
+  expect(network).not.toHaveBeenCalled();
+});
+
 it("keeps credentials on temporary failures and clears only the unusable grant on terminal rotation failure", async () => {
   save(Date.now() - 1);
   const network = vi.fn()
@@ -142,7 +162,6 @@ it("keeps credentials on temporary failures and clears only the unusable grant o
     reason: "reauthorization_required", message: "ChatGPT plan access requires authorization again.",
   });
   expect(readProtectedJson(file, serverCredentialsSchema)).toMatchObject({ registration, grant: null });
-  expect(chatGptConfiguredForUser(1)).toBe(true);
   await expect(getChatGptAccessToken(1)).rejects.toMatchObject({ reason: "reauthorization_required" });
   expect(network).toHaveBeenCalledTimes(2);
 });

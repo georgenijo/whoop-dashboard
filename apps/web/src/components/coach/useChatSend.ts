@@ -106,6 +106,8 @@ type FailedTurn = { text: string; images: PendingChatImage[] };
 type UseChatSendParams = {
   initialMessages: ChatMessage[];
   initialContext?: ThreadContext | null;
+  modelPref?: string;
+  onModelChanged?: (modelPref: string) => void;
   threadId: number;
   setThreadId: Dispatch<SetStateAction<number>>;
   refreshThreads: () => Promise<unknown>;
@@ -483,6 +485,7 @@ async function postMessage(
   userMessage: ComposerMessage,
   images: PendingChatImage[],
   threadId: number,
+  modelPref: string | undefined,
   signal: AbortSignal,
 ): Promise<Response> {
   if (images.length > 0) {
@@ -490,6 +493,7 @@ async function postMessage(
     formData.set("message", userMessage.content);
     formData.set("thread_id", String(threadId));
     formData.set("days", "9999");
+    if (modelPref) formData.set("model_pref", modelPref);
     for (const image of images) {
       formData.append("images", image.file);
     }
@@ -506,6 +510,7 @@ async function postMessage(
     body: JSON.stringify({
       messages: [{ role: userMessage.role, content: userMessage.content }],
       thread_id: threadId,
+      model_pref: modelPref,
       days: 9999,
     }),
     signal,
@@ -564,6 +569,7 @@ async function responseError(response: Response): Promise<CoachRequestError> {
         kind: parsed.kind,
         reason: parsed.reason,
         status: response.status,
+        modelPref: typeof parsed.model_pref === "string" ? parsed.model_pref : undefined,
       });
     }
   } catch {
@@ -819,6 +825,7 @@ async function sendChatMessage(params: SendParams) {
       userMessage,
       draftImages,
       params.threadId,
+      params.modelPref,
       controller.signal,
     );
     if (!isCurrent()) return;
@@ -902,6 +909,9 @@ async function sendChatMessage(params: SendParams) {
       params.setBadApiKey?.(true);
     }
     const failure = classifyCoachFailure(error);
+    if (error instanceof CoachRequestError && failure.errorClass === "model_changed" && error.info.modelPref) {
+      params.onModelChanged?.(error.info.modelPref);
+    }
     sessionExpired = failure.errorClass === "session_expired";
     restoreDraftIfEmpty(params.setInput, draftText);
     restoreDraftImages(params, params.restoreImages ?? draftImages);
@@ -930,6 +940,8 @@ async function sendChatMessage(params: SendParams) {
 export function useChatSend({
   initialMessages,
   initialContext = null,
+  modelPref,
+  onModelChanged,
   threadId,
   setThreadId,
   refreshThreads,
@@ -1113,6 +1125,8 @@ export function useChatSend({
       if (threadLoadingRef.current) return;
       return sendChatMessage({
         text,
+        modelPref,
+        onModelChanged,
         messages,
         threadId,
         setThreadId,
@@ -1138,6 +1152,8 @@ export function useChatSend({
       getPendingImages,
       handleContext,
       messages,
+      modelPref,
+      onModelChanged,
       rememberFailedTurn,
       pendingImages,
       refreshRouter,
@@ -1223,6 +1239,8 @@ export function useChatSend({
     const composerIds = new Set(pendingImagesRef.current.map((image) => image.id));
     await sendChatMessage({
       text: failedTurn.text,
+      modelPref,
+      onModelChanged,
       messages,
       threadId,
       setThreadId,
@@ -1249,6 +1267,8 @@ export function useChatSend({
     getPendingImages,
     handleContext,
     messages,
+    modelPref,
+    onModelChanged,
     refreshRouter,
     refreshThreads,
     rememberFailedTurn,

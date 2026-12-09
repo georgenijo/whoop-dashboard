@@ -51,11 +51,18 @@ function controllableStreamResponse() {
   };
 }
 
-function renderChat(initialMessages: ChatMessage[] = emptyMessages, threadId = 1) {
+function renderChat(
+  initialMessages: ChatMessage[] = emptyMessages,
+  threadId = 1,
+  modelPref?: string,
+  onModelChanged?: (modelPref: string) => void,
+) {
   return renderHook(
     ({ messages, id }: { messages: ChatMessage[]; id: number }) =>
       useChatSend({
         initialMessages: messages,
+        modelPref,
+        onModelChanged,
         threadId: id,
         setThreadId: vi.fn(),
         refreshThreads: vi.fn(async () => []),
@@ -533,7 +540,7 @@ describe("useChatSend image attachments", () => {
         ]),
       );
     vi.stubGlobal("fetch", fetchMock);
-    const { result } = renderChat();
+    const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example");
     const file = new File(["jpeg"], "meal.jpg", { type: "image/jpeg" });
 
     act(() => result.current.addImages([file]));
@@ -572,6 +579,7 @@ describe("useChatSend image attachments", () => {
     expect(body.get("message")).toBe("");
     expect(body.get("thread_id")).toBe("1");
     expect(body.get("days")).toBe("9999");
+    expect(body.get("model_pref")).toBe("chatgpt:gpt-example");
     expect(body.getAll("images")).toEqual([file]);
     expect(result.current.pendingImages).toEqual([]);
     expect(result.current.input).toBe("");
@@ -766,6 +774,23 @@ describe("useChatSend stop and retry", () => {
         detail: "The Cursor coach took too long. Try again.",
       },
     });
+  });
+
+  it("sends the displayed model and keeps the draft when another client changed it", async () => {
+    const modelChanged = vi.fn();
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      error: "Your Coach model changed on another device.",
+      reason: "model_changed",
+      model_pref: "anthropic:claude-example",
+    }, { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example", modelChanged);
+    await act(async () => { await result.current.send("How did I sleep?"); });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({ model_pref: "chatgpt:gpt-example" });
+    expect(modelChanged).toHaveBeenCalledExactlyOnceWith("anthropic:claude-example");
+    expect(result.current.input).toBe("How did I sleep?");
+    expect(result.current.messages.at(-1)?.error).toMatchObject({ errorClass: "model_changed", retryable: false });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("classifies a dropped stream as a lost connection", async () => {

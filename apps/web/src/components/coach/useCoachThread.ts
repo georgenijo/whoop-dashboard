@@ -35,6 +35,8 @@ export function useCoachThread(
   initialThreads: ThreadSummary[],
   initialMessages: ChatMessage[],
   initialContext: ThreadContext | null = null,
+  modelPref?: string,
+  onModelChanged?: (modelPref: string) => void,
 ) {
   const [mobileOpen, setMobileOpen] = useState(false);
   // Ephemeral banner state for the BYOK 401 path. Reset to false on every
@@ -74,6 +76,8 @@ export function useCoachThread(
   } = useChatSend({
     initialMessages,
     initialContext,
+    modelPref,
+    onModelChanged,
     threadId,
     setThreadId,
     refreshThreads,

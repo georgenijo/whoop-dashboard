@@ -50,6 +50,8 @@ type ModelOption = {
 
 type Props = {
   initialModelPref: string;
+  modelPref?: string;
+  onModelPrefChange?: (modelPref: string) => void;
   initialCoachEffort: CoachEffort;
   initialCursorModelParams?: CursorModelParamsByModel;
   disabled: boolean;
@@ -92,6 +94,8 @@ function canCustomize(option: ModelOption): boolean {
 
 export default function CoachModelPicker({
   initialModelPref,
+  modelPref: controlledModelPref,
+  onModelPrefChange,
   initialCoachEffort,
   initialCursorModelParams = {},
   disabled,
@@ -105,7 +109,9 @@ export default function CoachModelPicker({
   const lastCustomizedModelPrefRef = useRef<string | null>(null);
   const customizationBackRef = useRef<HTMLButtonElement>(null);
   const restoreCustomizationFocusRef = useRef(false);
-  const [modelPref, setModelPref] = useState(initialModelPref);
+  const [localModelPref, setLocalModelPref] = useState(initialModelPref);
+  const modelPref = controlledModelPref ?? localModelPref;
+  const setModelPref = onModelPrefChange ?? setLocalModelPref;
   const [coachEffort, setCoachEffort] = useState(initialCoachEffort);
   const [cursorModelParams, setCursorModelParams] = useState(
     initialCursorModelParams,

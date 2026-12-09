@@ -44,6 +44,7 @@ export default function CoachWorkspace({
   suggestionContext,
 }: CoachWorkspaceProps) {
   const [modelSaving, setModelSaving] = useState(false);
+  const [modelPref, setModelPref] = useState(initialModelPref);
   const {
     threads,
     threadId,
@@ -77,7 +78,7 @@ export default function CoachWorkspace({
     handleKeyDown,
     badApiKey,
     dismissBadApiKey,
-  } = useCoachThread(initialThreadId, initialThreads, initialMessages, initialContext);
+  } = useCoachThread(initialThreadId, initialThreads, initialMessages, initialContext, modelPref, setModelPref);
 
   const threadTitle = activeThread?.title?.trim() || "New chat";
   const threadMeta = activeThread ? formatCount(activeThread.message_count) : "";
@@ -174,6 +175,8 @@ export default function CoachWorkspace({
             modelPicker={
               <CoachModelPicker
                 initialModelPref={initialModelPref}
+                modelPref={modelPref}
+                onModelPrefChange={setModelPref}
                 initialCoachEffort={initialCoachEffort}
                 initialCursorModelParams={initialCursorModelParams}
                 disabled={loading}

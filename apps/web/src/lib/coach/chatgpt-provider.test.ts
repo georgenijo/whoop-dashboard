@@ -6,7 +6,10 @@ import { runCoachProviderTurn, type CoachProviderTurnInput } from "./provider-ru
 const fakes = vi.hoisted(() => ({ credential: vi.fn(), execute: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ getUserSettings: () => null }));
-vi.mock("./chatgpt-auth", () => ({ getChatGptAccessToken: fakes.credential }));
+vi.mock("./chatgpt-auth", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./chatgpt-auth")>(),
+  getChatGptAccessToken: fakes.credential,
+}));
 vi.mock("./tools", async (importOriginal) => ({
   ...await importOriginal<typeof import("./tools")>(),
   executeToolResult: fakes.execute,
@@ -140,5 +143,25 @@ describe("Coach using a ChatGPT plan", () => {
     fakes.credential.mockRejectedValueOnce(new Error("Unauthorized test user"));
     await expect(listChatGptModels(15)).rejects.toThrow("Unauthorized test user");
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("renews a rejected bearer, uses the replacement, and invalidates its old catalog", async () => {
+    let accessToken = "initial-grant";
+    fakes.credential.mockImplementation(async (_userId, rejected) => {
+      if (rejected === accessToken) accessToken = "replacement-grant";
+      return accessToken;
+    });
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ models: [{ slug: "first", display_name: "First", visibility: "list" }] }))
+      .mockResolvedValueOnce(Response.json({ detail: "Rejected bearer" }, { status: 401 }))
+      .mockResolvedValueOnce(stream(complete([{ type: "message", content: [{ type: "output_text", text: "Okay." }] }])))
+      .mockResolvedValueOnce(Response.json({ models: [{ slug: "second", display_name: "Second", visibility: "list" }] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await listChatGptModels(14)).toEqual([{ id: "first", display_name: "First" }]);
+    await expect(streamChatGptResponse(14, {}, vi.fn())).resolves.toMatchObject({ output: [{ type: "message" }] });
+    expect(fakes.credential).toHaveBeenCalledWith(14, "initial-grant");
+    expect(fetch.mock.calls[2][1].headers.Authorization).toBe("Bearer replacement-grant");
+    expect(await listChatGptModels(14)).toEqual([{ id: "second", display_name: "Second" }]);
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 });

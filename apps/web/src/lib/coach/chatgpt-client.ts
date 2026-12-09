@@ -1,7 +1,7 @@
 import "server-only";
 
 import { forModule } from "@/lib/logger";
-import { getChatGptAccessToken } from "./chatgpt-auth";
+import { ChatGptAuthError, getChatGptAccessToken } from "./chatgpt-auth";
 
 const API = "https://api.openai.com/v1";
 const MAX_EVENT_CHARS = 16 * 1024 * 1024;
@@ -84,13 +84,47 @@ async function chatGptFetch(path: string, token: string, init: RequestInit): Pro
 
 type CachedCatalog = { token: string; expiresAt: number; models: ChatGptModel[] };
 let cachedCatalog: CachedCatalog | undefined;
+let blockedBearer: { token: string; retryAfter: number } | undefined;
+
+function invalidateCatalog(token: string) {
+  if (cachedCatalog?.token === token) cachedCatalog = undefined;
+}
+
+async function recoverRejectedBearer(userId: number, token: string): Promise<string> {
+  invalidateCatalog(token);
+  return getChatGptAccessToken(userId, token);
+}
+
+async function fetchWithRenewal(userId: number, path: string, token: string, init: RequestInit) {
+  if (blockedBearer?.token === token && blockedBearer.retryAfter > Date.now()) {
+    throw new ChatGptRequestError("unavailable");
+  }
+  try {
+    return { response: await chatGptFetch(path, token, init), token };
+  } catch (error) {
+    if (!(error instanceof ChatGptRequestError) || error.status !== 401) throw error;
+    init.signal?.throwIfAborted();
+    const replacement = await recoverRejectedBearer(userId, token);
+    try {
+      if (replacement === token) throw error;
+      return { response: await chatGptFetch(path, replacement, init), token: replacement };
+    } catch (retryError) {
+      if (!(retryError instanceof ChatGptRequestError) || retryError.status !== 401) throw retryError;
+      invalidateCatalog(replacement);
+      // OAuth accepted the grant but the fresh access token still failed API
+      // admission. Keep the grant and avoid repeatedly rotating it on errors.
+      blockedBearer = { token: replacement, retryAfter: Date.now() + 60_000 };
+      throw new ChatGptRequestError("unavailable", retryError.status, retryError.code, retryError.requestId);
+    }
+  }
+}
 
 export async function listChatGptModels(userId: number): Promise<ChatGptModel[]> {
   // Check the account binding before reading the cache. A replacement login
   // also changes the bearer, so it immediately gets its own model list.
   const token = await getChatGptAccessToken(userId);
   if (cachedCatalog?.token === token && cachedCatalog.expiresAt > Date.now()) return cachedCatalog.models;
-  const response = await chatGptFetch("/models", token, { signal: AbortSignal.timeout(10_000) });
+  const { response, token: catalogToken } = await fetchWithRenewal(userId, "/models", token, { signal: AbortSignal.timeout(30_000) });
   const { models } = apiObject(await response.json().catch(() => null));
   if (!Array.isArray(models)) throw new ChatGptRequestError("unavailable");
 
@@ -107,7 +141,7 @@ export async function listChatGptModels(userId: number): Promise<ChatGptModel[]>
     }
   }
   const catalog = [...visible.values()];
-  cachedCatalog = { token, models: catalog, expiresAt: Date.now() + 60_000 };
+  cachedCatalog = { token: catalogToken, models: catalog, expiresAt: Date.now() + 60_000 };
   return catalog;
 }
 
@@ -135,7 +169,7 @@ export async function streamChatGptResponse(
   signal?.throwIfAborted();
   const token = await getChatGptAccessToken(userId);
   try {
-    const response = await chatGptFetch("/responses", token, {
+    const { response, token: responseToken } = await fetchWithRenewal(userId, "/responses", token, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ ...request, store: false, stream: true }),
@@ -160,7 +194,15 @@ export async function streamChatGptResponse(
             return { output: result.output.map(apiObject), usage: apiObject(result.usage) };
           }
           if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") {
-            throw requestError(response, result.error ?? event);
+            const error = requestError(response, result.error ?? event);
+            if (error.reason === "reauthorization_required") {
+              // An accepted stream may already have emitted visible text.
+              // Renew for the next turn without replaying this request.
+              requestSignal.throwIfAborted();
+              await recoverRejectedBearer(userId, responseToken);
+              throw new ChatGptRequestError("unavailable");
+            }
+            throw error;
           }
           if ((event.type === "response.output_text.delta" || event.type === "response.refusal.delta") && typeof event.delta === "string") {
             onText(event.delta);
@@ -175,7 +217,7 @@ export async function streamChatGptResponse(
     }
   } catch (error) {
     signal?.throwIfAborted();
-    if (error instanceof ChatGptRequestError) throw error;
+    if (error instanceof ChatGptRequestError || error instanceof ChatGptAuthError) throw error;
     throw new ChatGptRequestError("unavailable");
   }
   throw new ChatGptRequestError("unavailable");

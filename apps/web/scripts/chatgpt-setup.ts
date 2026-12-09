@@ -18,8 +18,8 @@ Run from apps/web with Node.js and the app's installed dependencies:
 
   node --import tsx scripts/chatgpt-setup.ts init-server SERVER_FILE
   node --import tsx scripts/chatgpt-setup.ts authorize MAC_FILE [--registration REGISTRATION_FILE] [--consent]
-  node --import tsx scripts/chatgpt-setup.ts import SERVER_FILE INCOMING_FILE
-  node --import tsx scripts/chatgpt-setup.ts export-registration SERVER_FILE REGISTRATION_FILE
+  node --env-file=.env.local --import tsx scripts/chatgpt-setup.ts import SERVER_FILE INCOMING_FILE
+  node --env-file=.env.local --import tsx scripts/chatgpt-setup.ts export-registration SERVER_FILE REGISTRATION_FILE
 
 First setup
   Use absolute paths in dedicated directories owned by the invoking user (0700).
@@ -27,7 +27,8 @@ First setup
   Run authorize on the Mac with a fresh MAC_FILE and approve ChatGPT plan usage.
   Copy MAC_FILE to a fresh INCOMING_FILE in the server directory over SSH (for
   example scp -p) and preserve mode 0600. Run import as the web service user,
-  with the same ADMIN_APPLE_SUB as the web app. Set COACH_CHATGPT_CREDENTIALS_FILE
+  with the same ADMIN_APPLE_SUB as the web app. If the service sets it outside
+  .env.local, load that environment instead. Set COACH_CHATGPT_CREDENTIALS_FILE
   to SERVER_FILE in the web service environment. The server manages refreshes.
   Remove the staged transfer copies after import. Preserve SERVER_FILE.host-id
   and its server credential file in the service user's protected directory.
