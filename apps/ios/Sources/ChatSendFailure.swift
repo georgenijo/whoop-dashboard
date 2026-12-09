@@ -33,6 +33,9 @@ struct ChatSendFailure: Equatable {
         case retry
         /// Open Provider keys, where a missing or rejected key is fixed.
         case providerKeys
+        case viewUsage(URL)
+        case refreshModel
+        case reconnectChatGPT
     }
 
     let message: String
@@ -54,6 +57,7 @@ enum ChatSendErrors {
         switch raw?.lowercased() {
         case "cursor": return CoachModelProvider.cursor.rawValue
         case "anthropic": return CoachModelProvider.anthropic.rawValue
+        case "chatgpt": return CoachModelProvider.chatGPT.rawValue
         default: return selected?.rawValue
         }
     }
@@ -63,7 +67,7 @@ enum ChatSendErrors {
                          selected: CoachModelProvider? = nil) -> ChatSendFailure {
         let provider = providerName(payload?.provider, selected: selected)
         if let failure = forReason(payload?.reason, status: status, origin: payload?.origin,
-                                   provider: provider, kind: payload?.kind) {
+                                   provider: provider, kind: payload?.kind, message: payload?.message ?? payload?.error) {
             return failure
         }
         switch status {
@@ -108,7 +112,7 @@ enum ChatSendErrors {
                          provider rawProvider: String?, status: Int? = nil,
                          selected: CoachModelProvider? = nil) -> ChatSendFailure {
         let provider = providerName(rawProvider, selected: selected)
-        if let failure = forReason(reason, status: status, origin: origin, provider: provider, kind: kind) {
+        if let failure = forReason(reason, status: status, origin: origin, provider: provider, kind: kind, message: message) {
             return failure
         }
         let text = message.isEmpty ? "Coach couldn’t answer." : message
@@ -170,8 +174,17 @@ enum ChatSendErrors {
     // MARK: By reason
 
     private static func forReason(_ reason: String?, status: Int?, origin: String?,
-                                  provider: String?, kind: String?) -> ChatSendFailure? {
+                                  provider: String?, kind: String?, message: String?) -> ChatSendFailure? {
         switch reason {
+        case "provider_reauthorization_required":
+            return ChatSendFailure(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.",
+                                   actions: [.reconnectChatGPT])
+        case "chatgpt_usage_limit":
+            return ChatSendFailure(message: message ?? "You’ve reached your ChatGPT plan usage limit.",
+                                   actions: [.viewUsage(URL(string: "https://chatgpt.com/settings/usage")!)])
+        case "model_changed":
+            return ChatSendFailure(message: message ?? ChatSendGate.modelChangedWhileSending,
+                                   actions: [.refreshModel])
         case "missing_key":
             guard let provider else {
                 return ChatSendFailure(

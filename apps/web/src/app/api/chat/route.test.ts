@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cursorProviderEnabled } from "@/lib/coach/provider";
 import { createChatThread } from "@/lib/db";
 import { runAndPersistCoachTurn } from "@/lib/coach/persistence";
+import { ChatGptAuthError, getChatGptAccessToken } from "@/lib/coach/chatgpt-auth";
+import { resolveApiKeyForUser } from "@/lib/coach/api-key";
 import sharp from "sharp";
 import { AnthropicModelCatalogError } from "@/lib/coach/anthropic-models";
 
@@ -16,7 +18,7 @@ const testState = vi.hoisted(() => ({
     contentBlocks: unknown[];
     images: [];
   }>,
-  provider: "anthropic" as "anthropic" | "cursor",
+  provider: "anthropic" as "anthropic" | "cursor" | "chatgpt",
 }));
 
 vi.mock("next/server", () => ({
@@ -62,10 +64,16 @@ vi.mock("@/lib/coach/provider", async (importOriginal) => ({
   // The real parsers, so the expected-model check compares as in production.
   ...(await importOriginal<typeof import("@/lib/coach/provider")>()),
   cursorProviderEnabled: vi.fn(() => true),
+  modelPrefForSelection: ({ provider, model }: { provider: string; model: string }) => `${provider}:${model}`,
   resolveCoachProvider: vi.fn(() => ({
     provider: testState.provider,
-    model: testState.provider === "cursor" ? "composer-2.5" : "claude-sonnet-4-6",
+    model: { cursor: "composer-2.5", anthropic: "claude-sonnet-4-6", chatgpt: "gpt-example" }[testState.provider],
   })),
+}));
+
+vi.mock("@/lib/coach/chatgpt-auth", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/coach/chatgpt-auth")>(),
+  getChatGptAccessToken: vi.fn(),
 }));
 
 type RunOpts = {
@@ -213,6 +221,78 @@ afterEach(() => {
 });
 
 describe("POST /api/chat — SSE wiring", () => {
+  it("uses only the account's ChatGPT authorization and pins the selected provider to the turn", async () => {
+    testState.provider = "chatgpt";
+    testState.thread.title = null;
+    vi.mocked(getChatGptAccessToken).mockResolvedValueOnce("authorized-bearer");
+    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }, "stream=false"));
+    expect(res.status).toBe(200);
+    expect(getChatGptAccessToken).toHaveBeenCalledWith(1);
+    expect(resolveApiKeyForUser).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).toHaveBeenCalledWith(
+      1, testState.thread, expect.anything(), [], null, "ios", "", "env",
+      expect.objectContaining({ selection: { provider: "chatgpt", model: "gpt-example" } }),
+    );
+    expect(testState.afterCallbacks).toEqual([]);
+  });
+
+  it("requires reconnecting an expired ChatGPT grant before creating a thread", async () => {
+    testState.provider = "chatgpt";
+    vi.mocked(getChatGptAccessToken).mockRejectedValueOnce(new ChatGptAuthError("reauthorization_required"));
+    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }));
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ reason: "provider_reauthorization_required" });
+    expect(createChatThread).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+    expect(resolveApiKeyForUser).not.toHaveBeenCalled();
+  });
+
+  it("rejects a stale ChatGPT text turn after another client selected Anthropic", async () => {
+    const response = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "model_changed", model_pref: "anthropic:claude-sonnet-4-6" });
+    expect(resolveApiKeyForUser).not.toHaveBeenCalled();
+    expect(createChatThread).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+  });
+
+  it("rejects a stale Anthropic photo turn after another client selected ChatGPT", async () => {
+    testState.provider = "chatgpt";
+    const form = new FormData();
+    form.set("expected_model", JSON.stringify({ model_pref: "anthropic:claude-sonnet-4-6" }));
+    form.append("images", new Blob([await makePng()], { type: "image/png" }), "fixture.png");
+    const response = await POST(makeMultipartRequest(form));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ reason: "model_changed", model_pref: "chatgpt:gpt-example" });
+    expect(getChatGptAccessToken).not.toHaveBeenCalled();
+    expect(createChatThread).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+  });
+
+  it("does not run ChatGPT for a legacy client that cannot confirm the model", async () => {
+    testState.provider = "chatgpt";
+    const response = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }] }));
+    expect(response.status).toBe(409);
+    expect(getChatGptAccessToken).not.toHaveBeenCalled();
+    expect(createChatThread).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+  });
+
+  it("does not create a thread or start a turn after disconnect during token preflight", async () => {
+    testState.provider = "chatgpt";
+    const aborter = new AbortController();
+    let finish!: (token: string) => void;
+    vi.mocked(getChatGptAccessToken).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const request = new Request(makeRequest({ messages: [{ role: "user", content: "Hello" }], expected_model: { model_pref: "chatgpt:gpt-example" } }), { signal: aborter.signal });
+    const response = POST(request);
+    await vi.waitFor(() => expect(getChatGptAccessToken).toHaveBeenCalledOnce());
+    aborter.abort();
+    finish("authorized-bearer");
+    expect((await response).status).toBe(499);
+    expect(createChatThread).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+  });
+
   it("gates missing Cursor credentials before creating a thread or calling a paid fallback", async () => {
     testState.provider = "cursor";
     vi.mocked(cursorProviderEnabled).mockReturnValueOnce(false);
@@ -641,6 +721,7 @@ describe("POST /api/chat — expected_model", () => {
 
   beforeEach(() => {
     vi.mocked(getUserSettings).mockReturnValue(saved as never);
+    testState.provider = "cursor";
   });
 
   it("runs the turn when the saved model is the one the client showed", async () => {

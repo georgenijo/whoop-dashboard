@@ -51,11 +51,18 @@ function controllableStreamResponse() {
   };
 }
 
-function renderChat(initialMessages: ChatMessage[] = emptyMessages, threadId = 1) {
+function renderChat(
+  initialMessages: ChatMessage[] = emptyMessages,
+  threadId = 1,
+  modelPref?: string,
+  onModelChanged?: (modelPref: string) => void,
+) {
   return renderHook(
     ({ messages, id }: { messages: ChatMessage[]; id: number }) =>
       useChatSend({
         initialMessages: messages,
+        modelPref,
+        onModelChanged,
         threadId: id,
         setThreadId: vi.fn(),
         refreshThreads: vi.fn(async () => []),
@@ -533,7 +540,7 @@ describe("useChatSend image attachments", () => {
         ]),
       );
     vi.stubGlobal("fetch", fetchMock);
-    const { result } = renderChat();
+    const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example");
     const file = new File(["jpeg"], "meal.jpg", { type: "image/jpeg" });
 
     act(() => result.current.addImages([file]));
@@ -572,6 +579,7 @@ describe("useChatSend image attachments", () => {
     expect(body.get("message")).toBe("");
     expect(body.get("thread_id")).toBe("1");
     expect(body.get("days")).toBe("9999");
+    expect(JSON.parse(String(body.get("expected_model")))).toEqual({ model_pref: "chatgpt:gpt-example" });
     expect(body.getAll("images")).toEqual([file]);
     expect(result.current.pendingImages).toEqual([]);
     expect(result.current.input).toBe("");
@@ -582,6 +590,39 @@ describe("useChatSend image attachments", () => {
       }),
     ]);
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:preview-1");
+  });
+
+  it("keeps a rejected photo with its original prompt when a second draft already exists", async () => {
+    const first = deferred<Response>();
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(streamResponse([sse("done", { reply: "Second reply" })]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example");
+    const photo = new File(["jpeg"], "meal.jpg", { type: "image/jpeg" });
+    act(() => result.current.addImages([photo]));
+    await waitFor(() => expect(result.current.pendingImages).toHaveLength(1));
+
+    let sending = Promise.resolve();
+    act(() => { sending = result.current.send("What is in this photo?"); });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    act(() => result.current.setInput("My next question"));
+    await act(async () => {
+      first.resolve(Response.json({ error: "Coach model changed", reason: "model_changed" }, { status: 409 }));
+      await sending;
+    });
+
+    expect((fetchMock.mock.calls[0]?.[1]?.body as FormData).getAll("images")).toEqual([photo]);
+    expect(result.current.input).toBe("My next question");
+    expect(result.current.pendingImages).toEqual([]);
+    expect(result.current.savedDraftCount).toBe(1);
+    await act(async () => { await result.current.send(result.current.input); });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).messages)
+      .toEqual([{ role: "user", content: "My next question" }]);
+    act(() => result.current.restoreSavedDraft());
+    expect(result.current.input).toBe("What is in this photo?");
+    expect(result.current.pendingImages.map((image) => image.file)).toEqual([photo]);
+    expect(result.current.savedDraftCount).toBe(0);
   });
 
   it("restores the exact text and selected files after a provider stream failure", async () => {
@@ -766,6 +807,24 @@ describe("useChatSend stop and retry", () => {
         detail: "The Cursor coach took too long. Try again.",
       },
     });
+  });
+
+  it("sends the displayed model and keeps the draft when another client changed it", async () => {
+    const modelChanged = vi.fn();
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      error: "Your Coach model changed on another device.",
+      reason: "model_changed",
+      model_pref: "anthropic:claude-example",
+    }, { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderChat(emptyMessages, 1, "chatgpt:gpt-example", modelChanged);
+    await act(async () => { await result.current.send("How did I sleep?"); });
+    const payload = fetchMock.mock.calls[0]?.[1]?.body;
+    expect(JSON.parse(String(payload))).toMatchObject({ expected_model: { model_pref: "chatgpt:gpt-example" } });
+    expect(modelChanged).toHaveBeenCalledExactlyOnceWith("anthropic:claude-example");
+    expect(result.current.input).toBe("How did I sleep?");
+    expect(result.current.messages.at(-1)?.error).toMatchObject({ errorClass: "model_changed", retryable: false });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it.each([

@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-09: Coach supports personal ChatGPT plan usage through Responses
+
+**Decision:** Add ChatGPT as an optional provider for the personal self-hosted installation. Authorize ChatGPT plan usage through OpenAI’s loopback flow on the operator’s Mac and import the grant into protected server storage bound to the configured Apple admin. The server owns token renewal, model discovery, and Responses streaming. Apple signs the operator into Coach and the existing provider picker selects a ChatGPT model from the connected account.
+
+**Rationale:** OpenAI now documents plan-funded inference for eligible self-hosted integrations. Coach can reuse its tenant-scoped tools and keep its conversation history in SQLite. The November 28 decision still governs coding-agent runtimes. The ChatGPT integration uses the Responses API directly.
+
+**Status:** active
+
+**References:** `apps/web/scripts/chatgpt-setup.ts`, `apps/web/src/lib/coach/chatgpt-provider.ts`, `docs/operations/environment-and-deploy.md`, [OpenAI self-hosted setup](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)
+
+---
+
 ## 2026-12-09: iOS work is done when its TestFlight build has processed
 
 **Decision:** A change that touches `apps/ios` is finished only when a TestFlight build containing the merged commit has finished processing, not when the PR merges. After merging, the agent runs `scripts/ios-beta.py <merged-sha>` (App Store Connect key on the Mac mini, `~/.appstoreconnect/asc.env`). It reuses the Beta run for that commit, or starts Beta on `main` if Xcode Cloud didn't start one, waits for the archive and TestFlight processing, and reports the build number. A failed run or failed processing is still open work.
@@ -15,6 +27,9 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 **Status:** active
 
 **References:** `scripts/ios-beta.py`, `tests/test_ios_cloud_beta.py`, `apps/ios/CI.md` (Delivery acceptance), `AGENTS.md`
+
+---
+
 ## 2026-12-09: The web gets an Activity log, run detail, metric history and Year; the pages they merge are removed
 
 **Decision:** The web follows the iOS Activity design. (1) `/activity` is the training log: the hero is the current Monday-to-Sunday week (last week when this one is empty), its figure running distance when the week has runs and training time otherwise; a 12-week running-distance landform in `run` with a "Previous best" line; the week's sessions as rows, newest first, same-sport same-day sessions collapsed into one row and a bold label from strain 10; history one week heading at a time, loaded six weeks per scroll through `?weeks=`; a lens of All sessions, Runs, Steps and Other, matching iOS (2026-12-09, PR #744). Steps is not a session filter: it shows everyday walking from the daily step count (walks are rarely recorded as sessions). Its hero is the week's daily average ("Steps a day, this week.", with the week's total steps and walking-plus-running distance beneath), its rows one per day, newest first, as "12,480 steps" over "5.8 mi" with a 10,000-step day bold, its ground the 12-week series of daily averages ("12-week avg 8,412 a day"), and each earlier week's heading ("Averaged 8,412 steps a day.", "27.4 mi on foot.") opens `/history/steps`. Recorded walks sit under Other with every other non-run session. The Steps data is the same `steps` and `steps_by_week` that `GET /api/ios/activity` returns, from the shared `loadActivity`, so the phone and the browser read one payload; an old `?lens=walks` link opens Steps. (2) `/workouts/[id]` is the run and session detail: a route plate (the existing MapLibre map, muted, under an SVG route colored per segment by heart-rate zone at 60/70/80/90 percent of max, with mile beads and start and end marks, the heart-rate line against its average, and elevation as the lower edge); with no route it collapses and the page leads with distance or time. (3) `/history/[metric]` for recovery, sleep, strain, steps, hrv and rhr: the average is the figure, the days are the landform (sigma 0.8 days for 30, 2 for 90, 5 for a year), best and lowest days and related vitals are rows, a lens of 30 days, 90 days and Year. (4) `/activity/year`: sessions this year as the hero, records with dates, weekly sessions as ground under a month ruler. Today's figure and rows link to metric history.
@@ -161,7 +176,7 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 **Rationale:** None of the options solves a concrete Coach problem. GPT models already run through Cursor ACP. Hosted products may not use claude.ai or ChatGPT subscription auth (vendor docs, accessed 2026-11-28). Provider-owned transcripts would conflict with SQLite as the canonical cross-client history, and Coach deliberately denies coding-agent shell and file tools. The agent runtimes would add a child process per session, a second catalog authority, and tenant-isolation hardening. The Agent SDK, for example, loads `~/.claude` settings and memory unless they are explicitly disabled. These costs would recur on every vendor upgrade, while the hard parts would stay app-owned anyway: tenant scoping, the tool cap, audit events, and persistence.
 
-**Status:** active
+**Status:** active for agent runtimes. Superseded by 2026-12-09 for direct ChatGPT plan usage through Responses.
 
 **References:** #554, #537, `docs/decisions/2026-11-28-second-provider-runtime.md`, `apps/web/src/lib/coach/provider-runner.ts`, `apps/web/src/lib/coach/loop.ts`
 

@@ -106,6 +106,8 @@ type FailedTurn = { text: string; images: PendingChatImage[] };
 type UseChatSendParams = {
   initialMessages: ChatMessage[];
   initialContext?: ThreadContext | null;
+  modelPref?: string;
+  onModelChanged?: (modelPref: string) => void;
   threadId: number;
   setThreadId: Dispatch<SetStateAction<number>>;
   refreshThreads: () => Promise<unknown>;
@@ -140,6 +142,7 @@ type SendParams = Omit<UseChatSendParams, "initialMessages" | "initialContext"> 
   restoreImages?: PendingChatImage[];
   /** Resending a failed turn: only clear the composer if it still holds that draft. */
   retry?: boolean;
+  restoreModelConflictDraft: (draft: FailedTurn) => void;
   onTurnFailed: (turn: FailedTurn | null) => void;
 };
 
@@ -483,6 +486,7 @@ async function postMessage(
   userMessage: ComposerMessage,
   images: PendingChatImage[],
   threadId: number,
+  modelPref: string | undefined,
   signal: AbortSignal,
 ): Promise<Response> {
   if (images.length > 0) {
@@ -490,6 +494,7 @@ async function postMessage(
     formData.set("message", userMessage.content);
     formData.set("thread_id", String(threadId));
     formData.set("days", "9999");
+    if (modelPref) formData.set("expected_model", JSON.stringify({ model_pref: modelPref }));
     for (const image of images) {
       formData.append("images", image.file);
     }
@@ -506,6 +511,7 @@ async function postMessage(
     body: JSON.stringify({
       messages: [{ role: userMessage.role, content: userMessage.content }],
       thread_id: threadId,
+      expected_model: modelPref ? { model_pref: modelPref } : undefined,
       days: 9999,
     }),
     signal,
@@ -564,6 +570,7 @@ async function responseError(response: Response): Promise<CoachRequestError> {
         kind: parsed.kind,
         reason: parsed.reason,
         status: response.status,
+        modelPref: typeof parsed.model_pref === "string" ? parsed.model_pref : undefined,
       });
     }
   } catch {
@@ -823,6 +830,7 @@ async function sendChatMessage(params: SendParams) {
       userMessage,
       draftImages,
       params.threadId,
+      params.modelPref,
       controller.signal,
     );
     if (!isCurrent()) return;
@@ -906,9 +914,16 @@ async function sendChatMessage(params: SendParams) {
       params.setBadApiKey?.(true);
     }
     const failure = classifyCoachFailure(error);
+    if (error instanceof CoachRequestError && failure.errorClass === "model_changed" && error.info.modelPref) {
+      params.onModelChanged?.(error.info.modelPref);
+    }
     sessionExpired = failure.errorClass === "session_expired";
-    restoreDraftIfEmpty(params.setInput, draftText);
-    restoreDraftImages(params, params.restoreImages ?? draftImages);
+    if (failure.errorClass === "model_changed") {
+      params.restoreModelConflictDraft({ text: draftText, images: params.restoreImages ?? draftImages });
+    } else {
+      restoreDraftIfEmpty(params.setInput, draftText);
+      restoreDraftImages(params, params.restoreImages ?? draftImages);
+    }
     params.onTurnFailed({ text: draftText, images: draftImages });
     failAssistant(params.setMessages, assistantIndex, failure);
   } finally {
@@ -934,6 +949,8 @@ async function sendChatMessage(params: SendParams) {
 export function useChatSend({
   initialMessages,
   initialContext = null,
+  modelPref,
+  onModelChanged,
   threadId,
   setThreadId,
   refreshThreads,
@@ -944,13 +961,21 @@ export function useChatSend({
   const [messages, setMessages] = useState<ComposerMessage[]>(
     toComposerMessages(initialMessages),
   );
-  const [input, setInput] = useState("");
+  const [input, setInputState] = useState("");
+  const inputTextRef = useRef("");
+  const setInput = useCallback<Dispatch<SetStateAction<string>>>((value) => {
+    const next = typeof value === "function" ? value(inputTextRef.current) : value;
+    inputTextRef.current = next;
+    setInputState(next);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [preparingImages, setPreparingImages] = useState(false);
   const [pendingImages, setPendingImagesState] = useState<PendingChatImage[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const pendingImagesRef = useRef<PendingChatImage[]>([]);
+  const savedDraftsRef = useRef<FailedTurn[]>([]);
+  const [savedDraftCount, setSavedDraftCount] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const turnRef = useRef(0);
@@ -988,6 +1013,29 @@ export function useChatSend({
     setPendingImagesState(images);
   }, []);
   const getPendingImages = useCallback(() => pendingImagesRef.current, []);
+
+  const restoreModelConflictDraft = useCallback((draft: FailedTurn) => {
+    // The request never accepted the photo, so it may still be in the
+    // composer. Keep it with the text from that request, not a newer draft.
+    removeSentImages({ getPendingImages, setPendingImages }, draft.images);
+    if (!inputTextRef.current && pendingImagesRef.current.length === 0) {
+      setInput(draft.text);
+      setPendingImages(draft.images);
+      return;
+    }
+    savedDraftsRef.current.push(draft);
+    setSavedDraftCount(savedDraftsRef.current.length);
+  }, [getPendingImages, setInput, setPendingImages]);
+
+  const restoreSavedDraft = useCallback(() => {
+    if (abortRef.current || inputTextRef.current || pendingImagesRef.current.length > 0) return;
+    const draft = savedDraftsRef.current.shift();
+    if (!draft) return;
+    setInput(draft.text);
+    setPendingImages(draft.images);
+    setSavedDraftCount(savedDraftsRef.current.length);
+    inputRef.current?.focus();
+  }, [setInput, setPendingImages]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1066,6 +1114,9 @@ export function useChatSend({
     abortRef.current = null;
     failedTurnRef.current = null;
     releasePreviewUrls(pendingImagesRef.current);
+    releasePreviewUrls(savedDraftsRef.current.flatMap((draft) => draft.images));
+    savedDraftsRef.current = [];
+    setSavedDraftCount(0);
     setPendingImages([]);
     setInput("");
     setLoading(false);
@@ -1097,7 +1148,7 @@ export function useChatSend({
         setThreadLoad(cached ? "idle" : "error");
       }
     });
-  }, [initialContext, initialMessages, setPendingImages, threadId]);
+  }, [initialContext, initialMessages, setInput, setPendingImages, threadId]);
 
   useEffect(
     () => () => {
@@ -1108,6 +1159,8 @@ export function useChatSend({
       abortRef.current = null;
       releasePreviewUrls(pendingImagesRef.current);
       pendingImagesRef.current = [];
+      releasePreviewUrls(savedDraftsRef.current.flatMap((draft) => draft.images));
+      savedDraftsRef.current = [];
     },
     [],
   );
@@ -1117,6 +1170,8 @@ export function useChatSend({
       if (threadLoadingRef.current) return;
       return sendChatMessage({
         text,
+        modelPref,
+        onModelChanged,
         messages,
         threadId,
         setThreadId,
@@ -1134,6 +1189,7 @@ export function useChatSend({
         refreshThreads,
         refreshRouter,
         setBadApiKey,
+        restoreModelConflictDraft,
         onTurnFailed: rememberFailedTurn,
         onContext: handleContext,
       });
@@ -1142,11 +1198,15 @@ export function useChatSend({
       getPendingImages,
       handleContext,
       messages,
+      modelPref,
+      onModelChanged,
       rememberFailedTurn,
+      restoreModelConflictDraft,
       pendingImages,
       refreshRouter,
       refreshThreads,
       setBadApiKey,
+      setInput,
       setPendingImages,
       setThreadId,
       threadId,
@@ -1227,6 +1287,8 @@ export function useChatSend({
     const composerIds = new Set(pendingImagesRef.current.map((image) => image.id));
     await sendChatMessage({
       text: failedTurn.text,
+      modelPref,
+      onModelChanged,
       messages,
       threadId,
       setThreadId,
@@ -1245,6 +1307,7 @@ export function useChatSend({
       refreshThreads,
       refreshRouter,
       setBadApiKey,
+      restoreModelConflictDraft,
       onTurnFailed: rememberFailedTurn,
       onContext: handleContext,
       retry: true,
@@ -1253,10 +1316,14 @@ export function useChatSend({
     getPendingImages,
     handleContext,
     messages,
+    modelPref,
+    onModelChanged,
     refreshRouter,
     refreshThreads,
     rememberFailedTurn,
+    restoreModelConflictDraft,
     setBadApiKey,
+    setInput,
     setPendingImages,
     setThreadId,
     threadId,
@@ -1271,6 +1338,8 @@ export function useChatSend({
     finishing,
     preparingImages,
     pendingImages,
+    savedDraftCount,
+    restoreSavedDraft,
     attachmentError,
     addImages,
     removeImage,
