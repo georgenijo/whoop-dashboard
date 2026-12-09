@@ -262,6 +262,14 @@ describe("planRecentPrefetch with named dates", () => {
     expect(planRecentPrefetch("How did my sleep compare to 2 years ago", today)).toBeNull();
   });
 
+  it("covers the whole previous month for a last-month comparison", () => {
+    expect(planRecentPrefetch("How did my running week compare to last month?", "2026-12-08")).toEqual({
+      toolName: "query_workouts",
+      dateRange: { start_date: "2026-11-01", end_date: "2026-12-08" },
+    });
+    expect(planRecentPrefetch("Sleep vs last month", "2026-01-31")?.dateRange.start_date).toBe("2025-12-01");
+  });
+
   it("keeps the read-ahead for a named date inside its window", () => {
     expect(planRecentPrefetch("My last run was November 28, are you sure?", today)).toMatchObject({
       toolName: "query_workouts",

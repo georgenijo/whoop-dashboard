@@ -413,7 +413,15 @@ export function prefetchDateRange(
 ): CursorPreloadedContext["dateRange"] {
   const monthly = /\b(month|30 days|four weeks|4 weeks)\b/i.test(newUserText);
   const days = monthly ? Math.max(PREFETCH_DAYS[toolName], 31) : PREFETCH_DAYS[toolName];
-  return { start_date: isoDateDaysBefore(today, days - 1), end_date: today };
+  let start = isoDateDaysBefore(today, days - 1);
+  // "vs last month" needs the whole previous calendar month, which a 31-day
+  // window cuts short (production turn: the model re-read Nov 1-7).
+  if (/\b(?:last|previous|prior) month\b/i.test(newUserText)) {
+    const [year, month] = today.split("-").map(Number);
+    const previous = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+    if (previous < start) start = previous;
+  }
+  return { start_date: start, end_date: today };
 }
 
 /** The read-ahead for this turn, or null. */
