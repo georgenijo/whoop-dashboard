@@ -161,6 +161,21 @@ enum ScaleFixtures {
         return ["date": day, "steps": steps, "distance_m": Double(steps) * 0.75]
     }
 
+    /// `GET /api/ios/steps?range=30d|90d`: the same made-up days as the Activity log's Steps lens.
+    static func steps(range: String?) -> String {
+        let days = range == "90d" ? 90 : 30
+        let end = date(today)
+        let trend: [[String: Any]] = (0..<days).reversed().map { back in
+            let day = key(shift(end, days: -back))
+            return ["date": day, "raw": dailySteps(day)["steps"] as Any, "ma7": NSNull(), "ma30": NSNull()]
+        }
+        let todaySteps = dailySteps(today)["steps"] as Any
+        return json([
+            "range_label": "\(days) days", "kpi": [] as [Any], "steps_trend": trend,
+            "today": ["date": today, "steps": todaySteps, "vs_7d_avg": NSNull()],
+        ])
+    }
+
     static func activity(weeks pageSize: Int, before: String?) -> String {
         let todayDate = date(today)
         let newest = before.map { shift(date($0), days: -7) } ?? monday(of: todayDate)
