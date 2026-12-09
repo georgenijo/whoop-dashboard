@@ -16,22 +16,27 @@ export type NavItem = {
 };
 
 export type NavFlags = {
-  showWeekly?: boolean;
   compareEnabled?: boolean;
-  showRecords?: boolean;
   /** Present only when HEALTH_ALERTS=1; `count` is the watch/act alert count. */
   alerts?: { count: number };
   showReport?: boolean;
-  showTrainingLoad?: boolean;
+  /** The recovery drivers page (RECOVERY_DRIVERS_PAGE=1), which no longer has a card to open it from. */
+  showRecoveryDrivers?: boolean;
+  /** The sleep regularity page (SLEEP_REGULARITY=1), likewise. */
+  showSleepRegularity?: boolean;
   showDataHealth?: boolean;
   showShareCard?: boolean;
   showBaselines?: boolean;
 };
 
-/** The five places of the iOS tab bar. Activity is the existing workouts page until the log lands. */
+/**
+ * The five places of the iOS tab bar. Activity is the training log; a session
+ * (`/workouts/<id>`) and Year (`/activity/year`) sit under it. Metric history
+ * (`/history/<metric>`) opens from Today's figures, so it belongs to Today.
+ */
 export const PRIMARY: readonly NavItem[] = [
-  { href: "/", label: "Today", also: ["/day"] },
-  { href: "/workouts", label: "Activity", also: ["/stats", "/year"] },
+  { href: "/", label: "Today", also: ["/day", "/history"] },
+  { href: "/activity", label: "Activity", also: ["/workouts"] },
   { href: "/coach", label: "Coach" },
   { href: "/plans", label: "Plans" },
   { href: "/settings", label: "Settings" },
@@ -39,15 +44,10 @@ export const PRIMARY: readonly NavItem[] = [
 
 export function moreItems(flags: NavFlags = {}): NavItem[] {
   return [
-    { href: "/recovery", label: "Recovery" },
-    { href: "/sleep", label: "Sleep" },
-    { href: "/strain", label: "Strain" },
-    { href: "/stats", label: "Stats" },
     ...(flags.compareEnabled ? [{ href: "/compare", label: "Compare" }] : []),
-    ...(flags.showRecords ? [{ href: "/records", label: "Records" }] : []),
-    ...(flags.showTrainingLoad ? [{ href: "/load", label: "Load" }] : []),
+    ...(flags.showRecoveryDrivers ? [{ href: "/recovery/drivers", label: "Recovery drivers" }] : []),
+    ...(flags.showSleepRegularity ? [{ href: "/sleep/regularity", label: "Sleep regularity" }] : []),
     ...(flags.showBaselines ? [{ href: "/baselines", label: "Baselines" }] : []),
-    ...(flags.showWeekly ? [{ href: "/weekly", label: "Weekly review" }] : []),
     ...(flags.alerts ? [{ href: "/alerts", label: "Alerts", badge: flags.alerts.count }] : []),
     ...(flags.showReport ? [{ href: "/report", label: "Health report" }] : []),
     ...(flags.showShareCard ? [{ href: "/share/today", label: "Share today" }] : []),
