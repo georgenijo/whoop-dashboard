@@ -91,11 +91,13 @@ struct ChatService {
     func send(
         threadId: Int?,
         content: String,
+        modelPref: String,
         images: [PendingChatImage] = []
     ) -> AsyncThrowingStream<ChatStreamEvent, Error> {
         struct Body: Encodable {
             let messages: [Message]
             let threadId: Int?
+            let modelPref: String
 
             struct Message: Encodable {
                 let role: String
@@ -105,6 +107,7 @@ struct ChatService {
             enum CodingKeys: String, CodingKey {
                 case messages
                 case threadId = "thread_id"
+                case modelPref = "model_pref"
             }
 
             // Explicit `encode(to:)` so a nil threadId emits `"thread_id": null`
@@ -113,12 +116,14 @@ struct ChatService {
                 var container = encoder.container(keyedBy: CodingKeys.self)
                 try container.encode(messages, forKey: .messages)
                 try container.encode(threadId, forKey: .threadId)
+                try container.encode(modelPref, forKey: .modelPref)
             }
         }
 
         let body = Body(
             messages: [.init(role: "user", content: content)],
-            threadId: threadId
+            threadId: threadId,
+            modelPref: modelPref
         )
         let api = self.api
 
@@ -137,6 +142,7 @@ struct ChatService {
                         var fields = [
                             "message": content,
                             "days": "9999",
+                            "model_pref": modelPref,
                         ]
                         if let threadId {
                             fields["thread_id"] = String(threadId)
@@ -232,8 +238,7 @@ struct ChatService {
             let d = try decoder.decode(SSEDone.self, from: payload)
             return .done(reply: d.reply, workLog: d.workLog, presentationBlocks: d.presentationBlocks)
         case "error":
-            let d = try decoder.decode(SSEError.self, from: payload)
-            return .error(kind: d.kind, message: d.message, origin: d.origin)
+            return .error(try decoder.decode(ChatFailurePayload.self, from: payload))
         default:
             return nil
         }

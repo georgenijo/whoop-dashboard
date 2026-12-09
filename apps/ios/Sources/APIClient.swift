@@ -5,6 +5,7 @@ enum APIError: Error {
     case network(Error)
     case unauthorized
     case serverError(Int)
+    case chatServerError(status: Int, payload: ChatFailurePayload)
     case decode(Error)
     case badResponse
 }
@@ -297,23 +298,33 @@ final class APIClient {
             }
             throw APIError.unauthorized
         default:
-            var preview = ""
-            var count = 0
-            for try await line in bytes.lines {
-                preview += line + "\n"
-                count += 1
-                if preview.count > 500 || count > 20 { break }
-            }
             ClientLogger.shared.warn(
                 "api_non2xx",
                 details: [
                     "endpoint": path,
                     "status": http.statusCode,
-                    "body_preview": String(preview.prefix(500)),
                 ]
             )
+            if let payload = try await Self.readChatFailure(bytes) {
+                throw APIError.chatServerError(status: http.statusCode, payload: payload)
+            }
             throw APIError.serverError(http.statusCode)
         }
+    }
+
+    private static func readChatFailure(_ bytes: URLSession.AsyncBytes) async throws -> ChatFailurePayload? {
+        var body = Data()
+        do {
+            for try await byte in bytes {
+                guard body.count < 8_192 else { return nil }
+                body.append(byte)
+            }
+        } catch {
+            try Task.checkCancellation()
+            // The HTTP status still resolves the turn if its body is truncated.
+            return nil
+        }
+        return try? JSONDecoder().decode(ChatFailurePayload.self, from: body)
     }
 
     private func makeRequest(

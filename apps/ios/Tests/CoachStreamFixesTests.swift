@@ -253,14 +253,13 @@ final class CoachStreamFixesTests: XCTestCase {
 
     @MainActor
     func testDisabledModelLineStaysLegibleInBothAppearances() throws {
-        let saved = CoachModelSelectionCache.latest
-        CoachModelSelectionCache.latest = .fallback
-        defer { CoachModelSelectionCache.latest = saved }
+        let picker = CoachModelPicker(disabled: true, model: .constant(.init(confirmed: .fallback)),
+                                      isPresented: .constant(false))
         for dark in [false, true] {
-            let disabled = try renderedContrast(CoachModelPicker(disabled: true), dark: dark)
+            let disabled = try renderedContrast(picker, dark: dark)
             XCTAssertGreaterThanOrEqual(disabled, 4.5, "disabled model line, \(dark ? "dark" : "light"): \(disabled):1")
             // The measurement is sensitive: the half fade this replaces fails it.
-            let faded = try renderedContrast(CoachModelPicker(disabled: true).opacity(0.5), dark: dark)
+            let faded = try renderedContrast(picker.opacity(0.5), dark: dark)
             XCTAssertLessThan(faded, 4.5, "faded control, \(dark ? "dark" : "light")")
         }
     }

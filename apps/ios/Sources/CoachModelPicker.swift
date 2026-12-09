@@ -6,24 +6,17 @@ struct CoachModelPicker: View {
 
     let disabled: Bool
 
-    // Seeded from the last selection this app saw so opening a conversation
-    // shows the saved model immediately, not the fallback until settings load.
-    @State private var selection = CoachModelSelectionCache.latest ?? .fallback
-    @State private var presentation: Presentation?
+    @Binding var model: CoachChatModel
+    @Binding var isPresented: Bool
     @State private var isLoading = true
-    @State private var hasLoadedSettings = CoachModelSelectionCache.latest != nil
-    @State private var isSaving = false
+    @State private var loadGeneration = 0
     @State private var errorMessage: String?
 
-    private enum Presentation: String, Identifiable {
-        case picker
-
-        var id: String { rawValue }
-    }
+    private var selection: CoachModelSelection { model.selection }
 
     var body: some View {
         Button {
-            presentation = .picker
+            isPresented = true
         } label: {
             HStack(spacing: 6) {
                 Text(label)
@@ -49,17 +42,17 @@ struct CoachModelPicker: View {
         // Not `.plain`: a disabled plain button is drawn at about half
         // strength, which put the line near 1.5:1 on black while a reply ran.
         .buttonStyle(ModelLineButtonStyle())
-        .disabled(disabled || isSaving)
+        .disabled(disabled || model.isSaving)
         .accessibilityIdentifier("coach-model-picker-trigger")
         .accessibilityLabel("Coach model")
         .accessibilityValue(accessibilityValue)
         .accessibilityHint("Opens model and reasoning choices")
-        .sheet(item: $presentation) { _ in
+        .sheet(isPresented: $isPresented) {
             CoachModelPickerSheet(
-                selection: $selection,
+                selection: $model.selection,
                 isLoading: isLoading,
-                hasLoadedSettings: hasLoadedSettings,
-                isSaving: $isSaving,
+                hasLoadedSettings: model.hasLoadedSettings && !model.needsRefresh,
+                isSaving: $model.isSaving,
                 errorMessage: $errorMessage,
                 onRetryLoad: {
                     Task { await load() }
@@ -67,13 +60,17 @@ struct CoachModelPicker: View {
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
-            .task {
+            .task(id: model.needsRefresh) {
+                if model.needsRefresh {
+                    await load()
+                    return
+                }
                 // The plan may have been connected or reauthorized on the Mac.
                 guard !isLoading,
                       let catalog = await CoachModelSelectionService(api: api).loadChatGPTCatalog(),
                       !Task.isCancelled, !isLoading
                 else { return }
-                selection.chatGPTCatalog = catalog
+                model.selection.chatGPTCatalog = catalog
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
@@ -88,7 +85,7 @@ struct CoachModelPicker: View {
     /// Nothing loaded yet in this app session: show a placeholder rather
     /// than a model name that may not be the saved one.
     private var showsPlaceholder: Bool {
-        !hasLoadedSettings && isLoading
+        !model.hasLoadedSettings && isLoading
     }
 
     private var accessibilityValue: String {
@@ -121,24 +118,29 @@ struct CoachModelPicker: View {
 
     @MainActor
     private func load() async {
+        guard !model.isSaving else { return }
+        loadGeneration &+= 1
+        let generation = loadGeneration
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if generation == loadGeneration { isLoading = false } }
         let revision = CoachModelSelectionCache.revision
+        let refreshing = model.needsRefresh
         do {
             let loaded = try await CoachModelSelectionService(api: api).load()
             // A save that started after this load began is newer; keep it.
-            guard revision == CoachModelSelectionCache.revision, !isSaving else { return }
-            selection = loaded
+            guard generation == loadGeneration, revision == CoachModelSelectionCache.revision,
+                  refreshing == model.needsRefresh, !model.isSaving else { return }
+            model.applyLoadedSettings(loaded)
             CoachModelSelectionCache.latest = loaded
-            hasLoadedSettings = true
             errorMessage = nil
         } catch is CancellationError {
             return
         } catch {
             // Settings already loaded in this session stay usable; only a
             // picker with nothing loaded is blocked until a retry succeeds.
-            errorMessage = hasLoadedSettings
+            guard generation == loadGeneration else { return }
+            errorMessage = model.hasLoadedSettings && !model.needsRefresh
                 ? "Couldn’t refresh your Coach settings. Showing the last saved choice."
                 : "Couldn’t load your saved Coach settings."
         }
@@ -202,8 +204,11 @@ private struct CoachModelPickerSheet: View {
                     if selection.cursorStatus != .ready {
                         catalogState
                     }
-                    if selection.anthropicStatus != .ready || selection.cursorStatus != .ready
-                        || selection.chatGPTCatalog?.status.notice != nil {
+                    if !hasLoadedSettings && errorMessage == nil && !isLoading {
+                        Button("Retry Coach settings", action: onRetryLoad)
+                            .frame(minHeight: 44)
+                    } else if hasLoadedSettings && (selection.anthropicStatus != .ready || selection.cursorStatus != .ready
+                        || selection.chatGPTCatalog?.status.notice != nil) {
                         Button("Retry model catalogs", action: onRetryLoad)
                             .frame(minHeight: 44)
                             .disabled(isLoading || isSaving)
@@ -825,9 +830,11 @@ private struct CursorReasoningPicker: View {
 }
 
 #Preview {
+    @Previewable @State var model = CoachChatModel(confirmed: .fallback)
+    @Previewable @State var isPresented = false
     ZStack {
         Theme.Palette.bg0.ignoresSafeArea()
-        CoachModelPicker(disabled: false)
+        CoachModelPicker(disabled: false, model: $model, isPresented: $isPresented)
     }
     .preferredColorScheme(.dark)
 }

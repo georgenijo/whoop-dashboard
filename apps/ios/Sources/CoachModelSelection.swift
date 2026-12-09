@@ -385,7 +385,7 @@ struct CoachModelSelection: Equatable {
 }
 
 /// The last selection loaded from or saved to the server. Every conversation
-/// creates its own picker, so without this each new one would show the
+/// creates its own selection, so without this each new one would show the
 /// built-in fallback model until its own settings request returned.
 @MainActor
 enum CoachModelSelectionCache {
@@ -413,6 +413,31 @@ enum CoachModelSelectionCache {
         latest = nil
         revision += 1
         session += 1
+    }
+}
+
+/// The selection displayed by one conversation and used when it captures a send.
+struct CoachChatModel {
+    var selection: CoachModelSelection
+    var isSaving = false
+    private(set) var hasLoadedSettings: Bool
+    var needsRefresh = false
+
+    init(confirmed: CoachModelSelection?) {
+        selection = confirmed ?? .fallback
+        hasLoadedSettings = confirmed != nil
+    }
+
+    var confirmedOption: CoachModelOption? {
+        guard hasLoadedSettings, !isSaving, !needsRefresh else { return nil }
+        let option = selection.selectedOption
+        return option.id == selection.modelPref ? option : nil
+    }
+
+    mutating func applyLoadedSettings(_ loaded: CoachModelSelection) {
+        selection = loaded
+        hasLoadedSettings = true
+        needsRefresh = false
     }
 }
 

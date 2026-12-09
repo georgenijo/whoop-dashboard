@@ -214,7 +214,7 @@ enum ChatStreamEvent {
     case toolUseEnd(id: String?, name: String, status: String, rows: Int?, durationMs: Int, error: String?)
     case toolProgress(id: String?, tool: String, stage: String, message: String?)
     case done(reply: String, workLog: CoachWorkLog?, presentationBlocks: [CoachPresentationBlock])
-    case error(kind: String, message: String, origin: String?)
+    case error(ChatFailurePayload)
 }
 
 struct SSETextDelta: Decodable {
@@ -273,10 +273,87 @@ struct SSEDone: Decodable {
     }
 }
 
-struct SSEError: Decodable {
-    let kind: String
-    let message: String
+struct ChatFailurePayload: Decodable, Equatable {
+    let kind: String?
+    let reason: String?
+    let message: String?
     let origin: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, reason, message, origin, error
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind)
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        origin = try container.decodeIfPresent(String.self, forKey: .origin)
+        message = try container.decodeIfPresent(String.self, forKey: .message)
+            ?? container.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+struct ChatSendFailure: Equatable {
+    enum Action: Equatable {
+        case viewUsage(URL)
+        case refreshModel
+    }
+
+    let message: String
+    let action: Action?
+
+    init(message: String, action: Action? = nil) {
+        self.message = message
+        self.action = action
+    }
+
+    init(status: Int? = nil, payload: ChatFailurePayload? = nil) {
+        switch payload?.reason {
+        case "provider_reauthorization_required":
+            self.init(message: "Reconnect ChatGPT on your Mac to use your plan in Coach.")
+        case "chatgpt_usage_limit":
+            self.init(
+                message: payload?.message ?? "You’ve reached your ChatGPT plan usage limit.",
+                action: .viewUsage(URL(string: "https://chatgpt.com/settings/usage")!)
+            )
+        case "model_changed":
+            self.init(
+                message: payload?.message ?? "Your Coach model changed on another device. Choose a model and send again.",
+                action: .refreshModel
+            )
+        default:
+            if let status, payload?.reason == nil {
+                self.init(message: Self.friendlyMessage(forStatus: status))
+            } else {
+                self.init(message: payload?.message ?? "Could not send. Please try again.")
+            }
+        }
+    }
+
+    private static func friendlyMessage(forStatus code: Int) -> String {
+        switch code {
+        case 400:
+            return "The message or image fields were invalid. Check the draft and try again."
+        case 413:
+            return "The selected images exceed Coach’s upload limits."
+        case 415:
+            return "One of the selected images uses an unsupported format."
+        case 422:
+            return "One of the selected images could not be read."
+        case 402:
+            return "Anthropic credits exhausted. Top up your Anthropic account, or add a personal key in Settings."
+        case 429:
+            return "Rate limited by Anthropic. Try again in a moment."
+        case 503:
+            return "Coach or secure attachment storage is temporarily unavailable. Try again shortly."
+        case 502:
+            return "Anthropic returned an error. Try again."
+        case 500:
+            return "Coach call failed. Please try again."
+        default:
+            return "Server error (\(code)). Try again."
+        }
+    }
 }
 
 enum ChatRecovery {

@@ -39,7 +39,8 @@ enum UIFixtures {
         case "/api/threads": return threads
         case "/api/plans": return #"{"plans":[],"recovery":null}"#
         case "/api/feature-flags": return #"{"flags":[]}"#
-        case "/api/settings": return #"{"system_prompt":"","distance_unit":"mi","distance_unit_set":true}"#
+        case "/api/settings":
+            return #"{"system_prompt":"","distance_unit":"mi","distance_unit_set":true,"model_pref":"\#(CoachModelOption.claude.id)","coach_effort":"high","cursor_available":false}"#
         default:
             if path.hasPrefix("/api/threads/") { return threadDetail }
             return nil

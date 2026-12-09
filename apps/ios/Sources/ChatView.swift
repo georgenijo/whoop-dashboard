@@ -15,6 +15,7 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.openURL) private var openURL
     @Environment(\.paneGeometry) private var pane
     @Environment(\.coachPaneTop) private var paneTop
     private let conversation: UUID?
@@ -43,9 +44,14 @@ struct ChatView: View {
     @State private var needsHistoryRefresh = false
     /// Messages sent while a reply was running. Per ChatView instance; each
     /// thread gets its own view, so leaving the thread discards the queue.
-    @State private var queue = ChatSendQueue<ChatDraft>()
+    @State private var queue = ChatSendQueue<ChatSubmission>()
+    /// Seed the visible picker once. Sending reads this conversation's selection.
+    @State private var chatModel = CoachChatModel(confirmed: CoachModelSelectionCache.latest)
+    @State private var showModelPicker = false
+    @State private var queuedModelConfirmation: QueuedModelConfirmation?
+    @State private var showQueuedModelConfirmation = false
     @State private var loadError: String?
-    @State private var sendError: String?
+    @State private var sendError: ChatSendFailure?
     @State private var didLoadInitial = false
     @State private var streamingAssistant: StreamingAssistant?
     /// The live reply's answer text and the narration folded out of it.
@@ -89,6 +95,12 @@ struct ChatView: View {
     /// The opening's heading: rounded semibold 26, scaled like a title.
     @ScaledMetric(relativeTo: .title) private var openingHeadingSize: CGFloat = 26
     @FocusState private var isComposerFocused: Bool
+
+    private struct QueuedModelConfirmation {
+        let id: UUID
+        let epoch: Int
+        let model: CoachModelOption
+    }
 
     /// `initialDraft` only pre-fills the composer; nothing is sent until the user taps send.
     /// `conversation` identifies a new chat to its container (CoachView), which
@@ -208,7 +220,7 @@ struct ChatView: View {
                         sendErrorBanner("History couldn’t refresh. Your current reply is still shown. \(loadError)", onDismiss: { self.loadError = nil })
                     }
                     if let sendError {
-                        sendErrorBanner(sendError)
+                        sendFailureBanner(sendError)
                     }
                     if queuePaused && !queue.isEmpty {
                         queuePausedBar
@@ -353,18 +365,48 @@ struct ChatView: View {
     }
 
     private var queuePausedBar: some View {
-        notice("Queued messages paused.") {
+        notice(queuedModelNeedsConfirmation ? "Confirm the model for the next queued message." : "Queued messages paused.") {
             InkTextButton("Resume") { Task { await resumeQueue() } }
+                .disabled(chatModel.confirmedOption == nil)
             InkTextButton("Clear") { queue.clear() }
+        }
+        .confirmationDialog(
+            "Send queued message with this model?",
+            isPresented: $showQueuedModelConfirmation,
+            titleVisibility: .visible,
+            presenting: queuedModelConfirmation
+        ) { confirmation in
+            Button("Send with \(confirmation.model.label)") {
+                guard queue.epoch == confirmation.epoch,
+                      chatModel.confirmedOption?.id == confirmation.model.id,
+                      queue.confirmModel(confirmation.model.id, forFirst: confirmation.id)
+                else { return }
+                queue.resume()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This message was queued for a different model.")
         }
     }
 
-    private func sendErrorBanner(_ text: String, onDismiss: (() -> Void)? = nil) -> some View {
+    private func sendErrorBanner(_ text: String, onDismiss: @escaping () -> Void) -> some View {
         notice(text) {
-            InkTextButton("Dismiss") {
-                if let onDismiss { onDismiss() } else { sendError = nil }
+            InkTextButton("Dismiss", action: onDismiss).accessibilityLabel("Dismiss error")
+        }
+    }
+
+    private func sendFailureBanner(_ failure: ChatSendFailure) -> some View {
+        notice(failure.message) {
+            switch failure.action {
+            case .viewUsage(let url):
+                InkTextButton("View ChatGPT usage") { openURL(url) }
+            case .refreshModel:
+                InkTextButton("Choose a model") { showModelPicker = true }
+                    .disabled(isSending || chatModel.isSaving)
+            case nil:
+                EmptyView()
             }
-            .accessibilityLabel("Dismiss error")
+            InkTextButton("Dismiss") { sendError = nil }.accessibilityLabel("Dismiss error")
         }
     }
 
@@ -435,7 +477,7 @@ struct ChatView: View {
                             }
                             ForEach(queue.items) { item in
                                 QueuedMessageBubble(
-                                    draft: item.payload,
+                                    draft: item.payload.draft,
                                     isPaused: queuePaused,
                                     onRemove: { queue.remove(item.id) }
                                 )
@@ -746,7 +788,7 @@ struct ChatView: View {
                 if hadFocus { Task { @MainActor in isComposerFocused = true } }
             }
 
-            CoachModelPicker(disabled: isSending)
+            CoachModelPicker(disabled: isSending, model: $chatModel, isPresented: $showModelPicker)
                 .padding(.top, 14)
         }
         .padding(.leading, insets.leading)
@@ -820,7 +862,7 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        ChatComposerRules.canSubmit(
+        chatModel.confirmedOption != nil && ChatComposerRules.canSubmit(
             text: input,
             imageCount: pendingImages.count,
             isPreparingImages: isPreparingImages
@@ -828,7 +870,12 @@ struct ChatView: View {
     }
 
     private var queuePaused: Bool {
-        queue.isHalted || needsHistoryRefresh
+        queue.isHalted || needsHistoryRefresh || queuedModelNeedsConfirmation
+    }
+
+    private var queuedModelNeedsConfirmation: Bool {
+        guard let model = chatModel.confirmedOption else { return false }
+        return queue.firstNeedsModelConfirmation(currentModelPref: model.id)
     }
 
     /// Resuming after a failed reload re-runs it first; the queue stays paused
@@ -841,7 +888,12 @@ struct ChatView: View {
         }
         // Cleared or halted again while the reload ran: that is a different
         // queue now, and it needs its own Resume.
-        guard queue.epoch == epoch else { return }
+        guard queue.epoch == epoch, let model = chatModel.confirmedOption else { return }
+        if let first = queue.items.first, queue.firstNeedsModelConfirmation(currentModelPref: model.id) {
+            queuedModelConfirmation = .init(id: first.id, epoch: epoch, model: model)
+            showQueuedModelConfirmation = true
+            return
+        }
         queue.resume()
     }
 
@@ -857,7 +909,8 @@ struct ChatView: View {
     }
 
     private var drainReady: Bool {
-        !hasUnresolvedTurn && reloadsInFlight == 0 && !needsHistoryRefresh && queue.shouldDrain(
+        chatModel.confirmedOption != nil && !queuedModelNeedsConfirmation && !hasUnresolvedTurn
+            && reloadsInFlight == 0 && !needsHistoryRefresh && queue.shouldDrain(
             isSending: isSending,
             isRecovering: recoveryStatus != nil,
             isPreparingImages: isPreparingImages
@@ -868,8 +921,9 @@ struct ChatView: View {
     /// composer is freed for the next one.
     @MainActor
     private func submit() {
-        guard canSend else { return }
+        guard canSend, let model = chatModel.confirmedOption else { return }
         let draft = ChatDraft(text: input, images: pendingImages)
+        let submission = ChatSubmission(draft: draft, modelPref: model.id)
         input = ""
         pendingImages = []
         // A vertical TextField can keep showing text it has not finalised
@@ -879,14 +933,14 @@ struct ChatView: View {
         composerResetCount &+= 1
         if hadFocus { Task { @MainActor in isComposerFocused = true } }
         if isBusy {
-            queue.enqueue(draft)
+            queue.enqueue(submission)
         } else {
             sendError = nil
             isSending = true
             // Sending directly ends a Stop's pause of the (empty) queue, so
             // follow-ups typed during this reply queue and send as usual.
             if queue.isEmpty { queue.resume() }
-            sendTask = Task { await send(draft, fromQueue: false) }
+            sendTask = Task { await send(submission, fromQueue: false) }
         }
     }
 
@@ -920,7 +974,7 @@ struct ChatView: View {
             }
             try Task.checkCancellation()
             guard pendingImages.count + additions.count <= 3 else {
-                sendError = "You can attach up to 3 images."
+                sendError = .init(message: "You can attach up to 3 images.")
                 return
             }
             pendingImages.append(contentsOf: additions)
@@ -928,8 +982,8 @@ struct ChatView: View {
         } catch is CancellationError {
             return
         } catch {
-            sendError = (error as? LocalizedError)?.errorDescription
-                ?? "That photo could not be prepared."
+            sendError = .init(message: (error as? LocalizedError)?.errorDescription
+                ?? "That photo could not be prepared.")
         }
     }
 
@@ -996,7 +1050,8 @@ struct ChatView: View {
     }
 
     @MainActor
-    private func send(_ draft: ChatDraft, fromQueue: Bool) async {
+    private func send(_ submission: ChatSubmission, fromQueue: Bool) async {
+        let draft = submission.draft
         let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // A previous done event can be complete locally while its history
         // reconciliation failed. Establish fresh server IDs before another
@@ -1006,23 +1061,22 @@ struct ChatView: View {
         if rows.contains(where: { if case .completed = $0 { return true }; return false }) {
             await loadHistory()
             guard !rows.contains(where: { if case .completed = $0 { return true }; return false }) else {
-                sendError = "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept."
+                sendError = .init(message: "Your last reply is shown, but history couldn’t refresh. Try sending again when connected; your draft is kept.")
                 isSending = false
-                placeFailedDraft(draft, fromQueue: fromQueue)
+                placeFailedDraft(submission, fromQueue: fromQueue)
                 return
             }
         }
 
         sendError = nil
         endRecovery()
-        let sentDraft = draft
         let baselineMessageId = latestPersistedMessageId
         let optimisticId = UUID()
         rows.append(
             .optimistic(
                 id: optimisticId,
                 content: trimmed,
-                attachments: sentDraft.images
+                attachments: draft.images
             )
         )
         rows.append(.typing)
@@ -1074,9 +1128,10 @@ struct ChatView: View {
             let stream = ChatService(api: api).send(
                 threadId: threadId,
                 content: trimmed,
-                images: sentDraft.images
+                modelPref: submission.modelPref,
+                images: draft.images
             )
-            for try await delivered in stream {
+            events: for try await delivered in stream {
                 // After Stop nothing more applies, including an event the
                 // stream had already delivered when Stop was pressed.
                 guard let event = stopState.admit(delivered) else { continue }
@@ -1122,18 +1177,19 @@ struct ChatView: View {
                         if case .optimistic(let id, _, _) = row { return id == optimisticId }
                         return false
                     }) {
-                        rows[idx] = .sent(id: optimisticId, content: trimmed, attachments: sentDraft.images)
+                        rows[idx] = .sent(id: optimisticId, content: trimmed, attachments: draft.images)
                     }
                     clearInFlight()
                     photoPickerItems = []
 
-                case .error(_, let message, _):
+                case .error(let payload):
                     sawError = true
                     stoppableTurn = nil
                     activeTools = []
-                    sendError = message
-                    rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
+                    showSendFailure(.init(payload: payload))
+                    rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
                     clearInFlight()
+                    break events
                 }
             }
         } catch {
@@ -1143,7 +1199,7 @@ struct ChatView: View {
         switch ChatTurnOutcome.classify(stopped: stopState.plan(for: optimisticId), thrown: thrown,
                                         sawDone: sawDone, sawError: sawError) {
         case .stopped(let plan):
-            finishStoppedTurn(plan, optimisticId: optimisticId, draft: sentDraft, content: trimmed,
+            finishStoppedTurn(plan, optimisticId: optimisticId, submission: submission, content: trimmed,
                               fromQueue: fromQueue, clearInFlight: clearInFlight)
         case .done:
             // The completed turn already contains its full answer and blocks.
@@ -1152,11 +1208,15 @@ struct ChatView: View {
         case .reportedError, .settled:
             break
         case .unauthorized:
-            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
+            rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
             clearInFlight()
         case .serverError(let code):
-            sendError = ChatView.friendlySendError(forStatus: code)
-            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
+            showSendFailure(.init(status: code))
+            rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
+            clearInFlight()
+        case .chatServerError(let status, let payload):
+            showSendFailure(.init(status: status, payload: payload))
+            rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
             clearInFlight()
         case .cancelled:
             // View popped / task cancelled: silent drop. Keep the turn in-flight.
@@ -1179,15 +1239,15 @@ struct ChatView: View {
             } else {
                 handleUnconfirmedThreadDrop(
                     optimisticId: optimisticId,
-                    draft: sentDraft,
+                    submission: submission,
                     fromQueue: fromQueue
                 )
             }
         case .failed:
             // Open succeeded but no event resolved the turn and the error is
             // not a recognized transport drop: surface a generic banner.
-            sendError = "Could not send. Please try again."
-            rollbackOptimistic(optimisticId: optimisticId, restore: sentDraft, fromQueue: fromQueue)
+            sendError = .init(message: "Could not send. Please try again.")
+            rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
             clearInFlight()
         }
     }
@@ -1281,14 +1341,14 @@ struct ChatView: View {
             chatInFlight.inFlight.removeValue(forKey: threadId)
         }
         endRecovery()
-        sendError = "Stopped checking. The reply may still appear in thread history."
+        sendError = .init(message: "Stopped checking. The reply may still appear in thread history.")
         queue.halt()
     }
 
     @MainActor
-    private func handleUnconfirmedThreadDrop(optimisticId: UUID, draft: ChatDraft, fromQueue: Bool) {
-        rollbackOptimistic(optimisticId: optimisticId, restore: draft, fromQueue: fromQueue)
-        sendError = "Connection lost before the new thread could be confirmed. Check your threads before retrying."
+    private func handleUnconfirmedThreadDrop(optimisticId: UUID, submission: ChatSubmission, fromQueue: Bool) {
+        rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
+        sendError = .init(message: "Connection lost before the new thread could be confirmed. Check your threads before retrying.")
     }
 
     private func appendStreamingDelta(_ delta: String) {
@@ -1362,16 +1422,16 @@ struct ChatView: View {
     /// them once it has what the server kept (the question and any partial
     /// answer, stored as `aborted`).
     @MainActor
-    private func finishStoppedTurn(_ plan: ChatStopState.Plan, optimisticId: UUID, draft: ChatDraft,
+    private func finishStoppedTurn(_ plan: ChatStopState.Plan, optimisticId: UUID, submission: ChatSubmission,
                                    content: String, fromQueue: Bool, clearInFlight: () -> Void) {
         clearInFlight()
         switch plan {
         case .restoreDraft:
             activeTools = []
-            rollbackOptimistic(optimisticId: optimisticId, restore: draft, fromQueue: fromQueue)
+            rollbackOptimistic(optimisticId: optimisticId, restore: submission, fromQueue: fromQueue)
         case .reread(let threadId):
             flushStreamingText()
-            rows = Self.stoppedRows(rows, optimisticId: optimisticId, content: content, images: draft.images,
+            rows = Self.stoppedRows(rows, optimisticId: optimisticId, content: content, images: submission.draft.images,
                                     partial: streamText.text, streamingId: streamingAssistant?.id)
             streamingAssistant = nil
             activeTools = []
@@ -1497,32 +1557,12 @@ struct ChatView: View {
         return false
     }
 
-    private static func friendlySendError(forStatus code: Int) -> String {
-        switch code {
-        case 400:
-            return "The message or image fields were invalid. Check the draft and try again."
-        case 413:
-            return "The selected images exceed Coach’s upload limits."
-        case 415:
-            return "One of the selected images uses an unsupported format."
-        case 422:
-            return "One of the selected images could not be read."
-        case 402:
-            return "Anthropic credits exhausted. Top up your Anthropic account, or add a personal key in Settings."
-        case 429:
-            return "Rate limited by Anthropic. Try again in a moment."
-        case 503:
-            return "Coach or secure attachment storage is temporarily unavailable. Try again shortly."
-        case 502:
-            return "Anthropic returned an error. Try again."
-        case 500:
-            return "Coach call failed. Please try again."
-        default:
-            return "Server error (\(code)). Try again."
-        }
+    private func showSendFailure(_ failure: ChatSendFailure) {
+        sendError = failure
+        if failure.action == .refreshModel { chatModel.needsRefresh = true }
     }
 
-    private func rollbackOptimistic(optimisticId: UUID, restore draft: ChatDraft, fromQueue: Bool) {
+    private func rollbackOptimistic(optimisticId: UUID, restore submission: ChatSubmission, fromQueue: Bool) {
         streamFlushTask?.cancel()
         streamFlushTask = nil
         streamBuffer.pending = ""
@@ -1535,22 +1575,18 @@ struct ChatView: View {
         }
         streamingAssistant = nil
         streamText = CoachStreamText()
-        placeFailedDraft(draft, fromQueue: fromQueue)
+        placeFailedDraft(submission, fromQueue: fromQueue)
     }
 
     /// A failed message is never dropped. It goes back to an empty composer when
     /// nothing else is waiting; otherwise it returns to the front of the queue,
     /// and the queue pauses so nothing sends after the error.
-    private func placeFailedDraft(_ draft: ChatDraft, fromQueue: Bool) {
-        let composerIsEmpty = input.isEmpty && pendingImages.isEmpty
-        switch queue.failurePlacement(fromQueue: fromQueue, composerIsEmpty: composerIsEmpty) {
-        case .composer:
+    private func placeFailedDraft(_ submission: ChatSubmission, fromQueue: Bool) {
+        if let draft = queue.restoreFailed(submission, fromQueue: fromQueue,
+                                          composerIsEmpty: input.isEmpty && pendingImages.isEmpty) {
             input = draft.text
             pendingImages = draft.images
-        case .queueFront:
-            queue.requeueFront(.init(id: UUID(), payload: draft))
         }
-        queue.halt()
     }
 }
 

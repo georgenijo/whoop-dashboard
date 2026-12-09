@@ -19,6 +19,11 @@ struct ChatDraft: Equatable {
     var images: [PendingChatImage]
 }
 
+struct ChatSubmission: Equatable {
+    let draft: ChatDraft
+    let modelPref: String
+}
+
 enum ChatLayoutRules {
     /// Widest the conversation and its composer grow. On a wide pane (iPad,
     /// a large Stage Manager window) they share one centered reading column

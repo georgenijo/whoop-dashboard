@@ -129,6 +129,7 @@ enum ChatTurnOutcome: Equatable {
     case reportedError
     case unauthorized
     case serverError(Int)
+    case chatServerError(status: Int, payload: ChatFailurePayload)
     /// The task was cancelled (the view went away); the turn stays in flight.
     case cancelled
     /// The stream ended or broke without a terminal event: recover the reply.
@@ -147,6 +148,8 @@ enum ChatTurnOutcome: Equatable {
         switch thrown {
         case APIError.unauthorized: return .unauthorized
         case APIError.serverError(let code): return .serverError(code)
+        case APIError.chatServerError(let status, let payload):
+            return .chatServerError(status: status, payload: payload)
         case is CancellationError: return .cancelled
         default:
             if ChatView.isTransportDrop(thrown) { return .dropped }
