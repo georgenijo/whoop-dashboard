@@ -1,6 +1,6 @@
 import "server-only";
 import { TREND_MAX_POINTS, dateRangeClause, safeDays, sampledTrendSql } from "./connection";
-import { forUser } from "./scoped";
+import { forDaily } from "./daily-source";
 
 export type RecoveryRow = {
   date: string;
@@ -14,14 +14,14 @@ export type RecoveryRow = {
 const RECOVERY_COLUMNS = "date, recovery_score, hrv, rhr, spo2, skin_temp";
 
 export function getLatestRecovery(userId: number): RecoveryRow | null {
-  const row = forUser(userId).get<RecoveryRow>(
+  const row = forDaily(userId).get<RecoveryRow>(
     `SELECT ${RECOVERY_COLUMNS} FROM recovery WHERE user_id = ? ORDER BY date DESC LIMIT 1`,
   );
   return row ?? null;
 }
 
 export function getPreviousRecovery(userId: number): RecoveryRow | null {
-  const row = forUser(userId).get<RecoveryRow>(
+  const row = forDaily(userId).get<RecoveryRow>(
     `SELECT ${RECOVERY_COLUMNS} FROM recovery WHERE user_id = ? ORDER BY date DESC LIMIT 1 OFFSET 1`,
   );
   return row ?? null;
@@ -29,7 +29,7 @@ export function getPreviousRecovery(userId: number): RecoveryRow | null {
 
 export function getRecoveryTrend(userId: number, days: number): RecoveryRow[] {
   const limit = safeDays(days);
-  const rows = forUser(userId).all<RecoveryRow>(
+  const rows = forDaily(userId).all<RecoveryRow>(
     `SELECT ${RECOVERY_COLUMNS} FROM recovery WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
   );
   return rows.reverse();
@@ -42,7 +42,7 @@ export function getRecoveryTrendSampled(
   maxPoints: number = TREND_MAX_POINTS,
 ): RecoveryRow[] {
   const limit = safeDays(days);
-  return forUser(userId).all<RecoveryRow>(
+  return forDaily(userId).all<RecoveryRow>(
     sampledTrendSql(
       RECOVERY_COLUMNS,
       `SELECT ${RECOVERY_COLUMNS} FROM recovery WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
@@ -57,7 +57,7 @@ export function getRecoveryRange(
   endDate: string,
 ): RecoveryRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<RecoveryRow>(
+  return forDaily(userId).all<RecoveryRow>(
     `SELECT ${RECOVERY_COLUMNS} FROM recovery WHERE ${range.clause} AND user_id = ? ORDER BY date ASC`,
     ...range.params,
   );
@@ -65,7 +65,7 @@ export function getRecoveryRange(
 
 /** Earliest recovery date on file for the user, or null when they have none. */
 export function getEarliestRecoveryDate(userId: number): string | null {
-  const row = forUser(userId).get<{ first: string | null }>(
+  const row = forDaily(userId).get<{ first: string | null }>(
     `SELECT MIN(date) AS first FROM recovery WHERE user_id = ?`,
   );
   return row?.first ?? null;
@@ -83,7 +83,7 @@ export function getRecoveryByDayOfWeek(
   endDate: string,
 ): DayOfWeekRecoveryRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<DayOfWeekRecoveryRow>(
+  return forDaily(userId).all<DayOfWeekRecoveryRow>(
     `SELECT CAST(strftime('%w', date) AS INTEGER) AS dow,
             AVG(recovery_score) AS avg,
             COUNT(*) AS count

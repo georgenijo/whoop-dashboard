@@ -1,0 +1,29 @@
+// Device vocabulary shared by the db layer, the API and (later) the clients.
+// Pure: no DB, no `server-only`, so tests and client code may import it.
+//
+// One MAIN device supplies a user's daily metrics (sleep, recovery/readiness,
+// HRV, resting HR, strain). Every other connected device only adds workouts.
+// Per-metric source picking is deliberately not supported.
+
+/** Devices that can be the main (daily-metrics) device. */
+export const PRIMARY_DEVICES = ["whoop", "oura", "apple_health"] as const;
+export type PrimaryDevice = (typeof PRIMARY_DEVICES)[number];
+
+/** Every device the dashboard knows about. Garmin is workouts/VO2 only. */
+export const DEVICE_IDS = ["whoop", "garmin", "apple_health", "oura"] as const;
+export type DeviceId = (typeof DEVICE_IDS)[number];
+
+export const DEVICE_LABELS: Record<DeviceId, string> = {
+  whoop: "Whoop",
+  garmin: "Garmin",
+  apple_health: "Apple Health",
+  oura: "Oura",
+};
+
+export function isPrimaryDevice(value: unknown): value is PrimaryDevice {
+  return typeof value === "string" && (PRIMARY_DEVICES as readonly string[]).includes(value);
+}
+
+export function canBeMainDevice(id: DeviceId): id is PrimaryDevice {
+  return isPrimaryDevice(id);
+}

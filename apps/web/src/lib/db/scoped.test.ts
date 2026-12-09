@@ -206,6 +206,10 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   "src/lib/db/body.ts",
   "src/lib/db/morning-brief.ts",
   "src/lib/db/recovery-drivers.ts",
+  // Main-device resolution and the connected-devices read model: tenant-bound
+  // probes of the daily tables, all inside forUser().read.
+  "src/lib/db/daily-source.ts",
+  "src/lib/db/connected-devices.ts",
 ]);
 
 function walk(dir: string, acc: string[] = []): string[] {

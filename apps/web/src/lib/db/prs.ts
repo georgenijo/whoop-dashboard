@@ -1,4 +1,5 @@
 import "server-only";
+import { forDaily, getDailySource } from "./daily-source";
 import { forUser } from "./scoped";
 import { SLEEP_DEDUP_WHERE } from "./sleep";
 import { dbPath } from "./connection";
@@ -51,14 +52,14 @@ function longestStreak(dates: string[]): NonNullable<PRStreak> | null {
 }
 
 export function getBestHRV(userId: number): PRValue {
-  const row = forUser(userId).get<{ date: string; value: number }>(
+  const row = forDaily(userId).get<{ date: string; value: number }>(
     "SELECT date, hrv AS value FROM recovery WHERE hrv IS NOT NULL AND hrv > 0 AND user_id = ? ORDER BY hrv DESC, date DESC LIMIT 1",
   );
   return row ?? null;
 }
 
 export function getLowestRHR(userId: number): PRValue {
-  const row = forUser(userId).get<{ date: string; value: number }>(
+  const row = forDaily(userId).get<{ date: string; value: number }>(
     "SELECT date, rhr AS value FROM recovery WHERE rhr IS NOT NULL AND rhr > 0 AND user_id = ? ORDER BY rhr ASC, date DESC LIMIT 1",
   );
   return row ?? null;
@@ -69,7 +70,7 @@ export function getStreaks(userId: number): {
   sleepPerfStreak: PRStreak;
   loggingStreak: PRStreak;
 } {
-  const recoveryDates = forUser(userId)
+  const recoveryDates = forDaily(userId)
     .all<{ date: string }>(
       "SELECT date FROM recovery WHERE recovery_score >= 80 AND user_id = ? ORDER BY date ASC",
     )
@@ -81,7 +82,7 @@ export function getStreaks(userId: number): {
   // (charts, daily_summary) reports only the longer sleep's score — a date
   // could count here on a 10-minute fragment's 90% while the chart shows
   // the 8-hour sleep's 70%.
-  const sleepPerfDates = forUser(userId)
+  const sleepPerfDates = forDaily(userId)
     .all<{ date: string }>(
       `SELECT date FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.performance >= 85 AND s.user_id = ? ORDER BY s.date ASC`,
     )
@@ -91,12 +92,12 @@ export function getStreaks(userId: number): {
   // ORDER BY — the wrapper's trailing-bind convention doesn't compose with
   // UNION (each branch needs its own user_id placeholder), so we run two
   // separate scoped queries and merge distinct dates in JS.
-  const recoveryDatesAll = forUser(userId)
+  const recoveryDatesAll = forDaily(userId)
     .all<{ date: string }>(
       "SELECT date FROM recovery WHERE user_id = ? ORDER BY date ASC",
     )
     .map((r) => r.date);
-  const sleepDatesAll = forUser(userId)
+  const sleepDatesAll = forDaily(userId)
     .all<{ date: string }>(
       "SELECT date FROM sleep WHERE COALESCE(nap, 0) = 0 AND user_id = ? ORDER BY date ASC",
     )
@@ -139,7 +140,9 @@ function prStatsVersion(userId: number): number | null {
 
 export function getPRStats(userId: number): PRStats {
   const version = prStatsVersion(userId);
-  const cacheKey = `${dbPath()}\u0000${userId}:${version}`;
+  // The main device is part of the key: switching it changes the answer
+  // without touching recovery/sleep, so the trigger version alone would go stale.
+  const cacheKey = `${dbPath()}\u0000${userId}:${version}:${getDailySource(userId)}`;
   const cached = version === null ? undefined : statsCache.get(cacheKey);
   if (cached) return cached;
   const streaks = getStreaks(userId);
@@ -175,7 +178,7 @@ function positive(v: number | null): number | null {
 }
 
 export function getRecordSeries(userId: number): RecordSeries {
-  const scoped = forUser(userId);
+  const scoped = forDaily(userId);
   const recovery = scoped.all<{
     date: string;
     recovery_score: number | null;
@@ -196,7 +199,8 @@ export function getRecordSeries(userId: number): RecordSeries {
             s.performance
      FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date ASC`,
   );
-  const workouts = scoped.all<{ date: string; duration_sec: number; sport: string | null }>(
+  // Workouts come from every connected device, not just the main one.
+  const workouts = forUser(userId).all<{ date: string; duration_sec: number; sport: string | null }>(
     "SELECT date, duration_sec, sport FROM workouts WHERE duration_sec IS NOT NULL AND duration_sec > 0 AND user_id = ? ORDER BY date ASC, id ASC",
   );
   const steps = getStepsRange(userId, "0000-01-01", "9999-12-31").filter((r) => !r.is_partial);

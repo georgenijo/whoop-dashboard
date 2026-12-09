@@ -22,6 +22,7 @@ import {
 } from "@/lib/coach/cursor-model-params";
 import { MAX_SYSTEM_PROMPT_LENGTH } from "@/lib/coach/prompts";
 import { isDistanceUnit, type DistanceUnit } from "@/lib/coach/distance-unit";
+import { isPrimaryDevice, type PrimaryDevice } from "@/lib/devices";
 import { hasTable, openRead, openWrite, type DB } from "./connection";
 
 export type UserSettings = {
@@ -40,6 +41,10 @@ export type UserSettings = {
   // null = never set (readers treat as the default, km). Unrecognised values
   // on disk also read back as null.
   distance_unit: DistanceUnit | null;
+  // The device that supplies the user's daily metrics; null = never chosen
+  // (see lib/db/daily-source.ts for the effective value). Unrecognised values
+  // on disk also read back as null.
+  primary_device: PrimaryDevice | null;
   updated_at: string;
 };
 
@@ -63,7 +68,16 @@ export type UserSettingsInput = {
   system_prompt?: string | null;
   // `undefined` = leave untouched; `null` = clear back to the default.
   distance_unit?: DistanceUnit | null;
+  // `undefined` = leave untouched; `null` = clear back to "not chosen yet".
+  primary_device?: PrimaryDevice | null;
 };
+
+export class InvalidPrimaryDeviceError extends Error {
+  constructor(value: unknown) {
+    super(`primary_device must be "whoop", "oura" or "apple_health", got ${JSON.stringify(value)}`);
+    this.name = "InvalidPrimaryDeviceError";
+  }
+}
 
 export class InvalidDistanceUnitError extends Error {
   constructor(value: unknown) {
@@ -118,6 +132,7 @@ function ensureUserSettingsTable(db: DB): void {
       tz TEXT,
       system_prompt TEXT,
       distance_unit TEXT,
+      primary_device TEXT,
       updated_at TEXT NOT NULL
     );
   `);
@@ -146,6 +161,7 @@ type UserSettingsRowRaw = {
   tz: string | null;
   system_prompt: string | null;
   distance_unit: string | null;
+  primary_device: string | null;
   updated_at: string;
 };
 
@@ -169,7 +185,7 @@ export function getUserSettings(user_id: number): UserSettings | null {
                cursor_key_version, model_pref, coach_effort, cursor_model_params,
                timezone, monthly_token_cap,
                coach_goals, onboarded_at, tz, system_prompt, distance_unit,
-               updated_at
+               primary_device, updated_at
         FROM user_settings
         WHERE user_id = ?
         `
@@ -263,6 +279,9 @@ export function getUserSettings(user_id: number): UserSettings | null {
       distance_unit: isDistanceUnit(row.distance_unit)
         ? row.distance_unit
         : null,
+      primary_device: isPrimaryDevice(row.primary_device)
+        ? row.primary_device
+        : null,
       updated_at: row.updated_at,
     };
   } finally {
@@ -304,6 +323,13 @@ export function upsertUserSettings(input: UserSettingsInput): void {
     ) {
       throw new InvalidDistanceUnitError(input.distance_unit);
     }
+    if (
+      input.primary_device !== undefined &&
+      input.primary_device !== null &&
+      !isPrimaryDevice(input.primary_device)
+    ) {
+      throw new InvalidPrimaryDeviceError(input.primary_device);
+    }
 
     const existing = db
       .prepare(
@@ -311,7 +337,8 @@ export function upsertUserSettings(input: UserSettingsInput): void {
         SELECT anthropic_key, anthropic_key_version, cursor_key,
                cursor_key_version, model_pref, coach_effort, cursor_model_params,
                timezone, monthly_token_cap,
-               coach_goals, onboarded_at, tz, system_prompt, distance_unit
+               coach_goals, onboarded_at, tz, system_prompt, distance_unit,
+               primary_device
         FROM user_settings
         WHERE user_id = ?
         `
@@ -332,6 +359,7 @@ export function upsertUserSettings(input: UserSettingsInput): void {
           tz: string | null;
           system_prompt: string | null;
           distance_unit: string | null;
+          primary_device: string | null;
         }
       | undefined;
 
@@ -403,6 +431,10 @@ export function upsertUserSettings(input: UserSettingsInput): void {
       input.distance_unit === undefined
         ? existing?.distance_unit ?? null
         : input.distance_unit;
+    const nextPrimaryDevice =
+      input.primary_device === undefined
+        ? existing?.primary_device ?? null
+        : input.primary_device;
 
     db.prepare(
       `
@@ -410,8 +442,8 @@ export function upsertUserSettings(input: UserSettingsInput): void {
         user_id, anthropic_key, anthropic_key_version, cursor_key,
         cursor_key_version, model_pref, coach_effort, cursor_model_params,
         timezone, monthly_token_cap, coach_goals, onboarded_at, tz,
-        system_prompt, distance_unit, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        system_prompt, distance_unit, primary_device, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
         anthropic_key = excluded.anthropic_key,
         anthropic_key_version = excluded.anthropic_key_version,
@@ -427,6 +459,7 @@ export function upsertUserSettings(input: UserSettingsInput): void {
         tz = excluded.tz,
         system_prompt = excluded.system_prompt,
         distance_unit = excluded.distance_unit,
+        primary_device = excluded.primary_device,
         updated_at = excluded.updated_at
       `
     ).run(
@@ -445,6 +478,7 @@ export function upsertUserSettings(input: UserSettingsInput): void {
       nextTzCol,
       nextSystemPrompt,
       nextDistanceUnit,
+      nextPrimaryDevice,
       new Date().toISOString()
     );
   } finally {

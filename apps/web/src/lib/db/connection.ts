@@ -453,6 +453,7 @@ function migrateSchema(db: DB): void {
         tz TEXT,
         system_prompt TEXT,
         distance_unit TEXT,
+        primary_device TEXT,
         updated_at TEXT NOT NULL
       );
       -- APNs device tokens for push notifications. Composite PK on
@@ -854,6 +855,12 @@ function migrateSchema(db: DB): void {
     // Coach distance unit ("km" | "mi"); NULL = default (km).
     if (!userSettingsCols.some((c) => c.name === "distance_unit")) {
       db.exec("ALTER TABLE user_settings ADD COLUMN distance_unit TEXT");
+    }
+    // Main device ("whoop" | "oura" | "apple_health") that supplies the
+    // user's daily metrics; NULL = not chosen (readers infer it, see
+    // lib/db/daily-source.ts). Additive and replay-safe.
+    if (!userSettingsCols.some((c) => c.name === "primary_device")) {
+      db.exec("ALTER TABLE user_settings ADD COLUMN primary_device TEXT");
     }
     // Issue #493 — system_prompt moves from a single app-global app_settings
     // row (writable by ANY authenticated user, for every user) to a per-user

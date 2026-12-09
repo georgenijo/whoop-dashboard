@@ -7,6 +7,7 @@ import {
   safeDays,
   TREND_MAX_POINTS,
 } from "./connection";
+import { forDaily } from "./daily-source";
 import { forUser } from "./scoped";
 import {
   type RecoveryRow,
@@ -199,7 +200,7 @@ export function getDailySummary(
   start: string,
   end: string,
 ): DailySummaryRow[] {
-  return forUser(userId).all<DailySummaryRow>(
+  return forDaily(userId).all<DailySummaryRow>(
     "SELECT date, recovery_score, hrv_ms, resting_hr, sleep_hours, sleep_efficiency, sleep_performance, day_strain, max_hr, avg_hr, kilojoules, workouts_count, computed_at FROM daily_summary WHERE date BETWEEN ? AND ? AND user_id = ? ORDER BY date ASC",
     start,
     end,
@@ -211,7 +212,7 @@ export function getDailySummaryForDates(userId: number, dates: string[]): DailyS
   const unique = [...new Set(dates)];
   if (unique.length === 0) return [];
   const placeholders = unique.map(() => "?").join(", ");
-  return forUser(userId).all<DailySummaryRow>(
+  return forDaily(userId).all<DailySummaryRow>(
     `SELECT date, recovery_score, hrv_ms, resting_hr, sleep_hours, sleep_efficiency, sleep_performance, day_strain, max_hr, avg_hr, kilojoules, workouts_count, computed_at FROM daily_summary WHERE date IN (${placeholders}) AND user_id = ? ORDER BY date ASC`,
     ...unique,
   );
@@ -286,7 +287,7 @@ export function getHealthContext(userId: number, days = 30): string {
   const lines: string[] = [`=== WHOOP DATA (last ${days} days) ===\n`];
   const limit = safeDays(days);
 
-  const recovery = forUser(userId).all<RecoveryRow>(
+  const recovery = forDaily(userId).all<RecoveryRow>(
     `SELECT date, recovery_score, hrv, rhr, spo2, skin_temp FROM recovery WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
   );
 
@@ -325,7 +326,7 @@ export function getHealthContext(userId: number, days = 30): string {
     }
   }
 
-  const cycles = forUser(userId).all<CycleRow>(
+  const cycles = forDaily(userId).all<CycleRow>(
     `SELECT date, strain, kilojoule, avg_hr, max_hr FROM cycles WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
   );
 
@@ -343,7 +344,7 @@ export function getHealthContext(userId: number, days = 30): string {
   // #440 review, WARN 3) — undeduped, a two-sleep date would burn two of
   // `limit`'s rows on one night and hand the model two rows for what every
   // other surface treats as a single day.
-  const sleep = forUser(userId).all<FullSleepRow>(
+  const sleep = forDaily(userId).all<FullSleepRow>(
     `SELECT date, in_bed_ms, light_ms, deep_ms, rem_ms, awake_ms, sleep_need_ms, performance, efficiency, disturbances, respiratory_rate FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY date DESC LIMIT ${limit}`,
   );
 

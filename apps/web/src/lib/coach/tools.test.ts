@@ -301,6 +301,7 @@ describe("query_workouts tool — timestamps", () => {
       tz: "America/New_York",
       system_prompt: null,
       distance_unit: null,
+      primary_device: null,
       updated_at: "2026-05-14T00:00:00.000Z",
     });
     getWorkoutsRangeMock.mockReturnValue({

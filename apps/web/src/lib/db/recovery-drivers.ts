@@ -1,6 +1,6 @@
 import "server-only";
 import { dateRangeClause, hasTable } from "./connection";
-import { forUser } from "./scoped";
+import { forDaily } from "./daily-source";
 
 // Readers for the Recovery drivers page (`/recovery/drivers`). They expose
 // the Whoop identities stored in each row's `raw` JSON so the page can pair a
@@ -11,7 +11,7 @@ import { forUser } from "./scoped";
 //     day D's own (not yet finished) activity when bedtime is before midnight;
 //   - a wake day can carry two non-nap sessions, and the range readers keep
 //     only the longest, which need not be the one the recovery scored.
-// Every query goes through forUser(), which binds user_id as the trailing
+// Every query goes through forDaily(), which binds user_id as the trailing
 // positional parameter.
 
 const raw = (path: string) =>
@@ -34,7 +34,7 @@ export function getRecoveryLinksRange(
   endDate: string,
 ): RecoveryLinkRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<RecoveryLinkRow>(
+  return forDaily(userId).all<RecoveryLinkRow>(
     `SELECT date, recovery_score, hrv, rhr,
        ${raw("$.cycle_id")} AS cycle_id,
        CAST(${raw("$.sleep_id")} AS TEXT) AS sleep_id
@@ -62,7 +62,7 @@ export function getSleepSessionsRange(
   endDate: string,
 ): SleepSessionRow[] {
   const range = dateRangeClause(startDate, endDate);
-  return forUser(userId).all<SleepSessionRow>(
+  return forDaily(userId).all<SleepSessionRow>(
     `SELECT sleep_id, date, nap, in_bed_ms, light_ms, deep_ms, rem_ms, consistency, start_local
      FROM sleep WHERE ${range.clause} AND user_id = ? ORDER BY date ASC, sleep_id ASC`,
     ...range.params,
@@ -96,7 +96,7 @@ export function getCycleBoundsRange(
   endDate: string,
 ): CycleBoundsRow[] {
   const range = dateRangeClause(startDate, endDate);
-  const scoped = forUser(userId);
+  const scoped = forDaily(userId);
   const fromCycles = scoped.all<CycleBoundsRow>(
     `SELECT date, strain,
        ${raw("$.id")} AS cycle_id,
