@@ -110,6 +110,27 @@ enum CursorModelCatalogStatus: String, Decodable {
 struct CursorModelCatalogPayload: Decodable {
     let status: CursorModelCatalogStatus
     let models: [CursorCoachModel]
+    /// Why the latest Cursor turn failed, when the user has to act on it.
+    var recentFailure: ProviderTurnFailure? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case status, models
+        case recentFailure = "recent_failure"
+    }
+}
+
+/// `recent_failure` on the model catalogs: the latest turn on a provider
+/// failed for a reason the user must fix. The next successful turn clears it.
+struct ProviderTurnFailure: Decodable, Equatable {
+    enum Reason: String, Decodable {
+        /// Plan or credits out of usage.
+        case quota
+        /// The provider rejected the key mid-conversation.
+        case invalidKey = "invalid_key"
+    }
+
+    let reason: Reason
+    let at: String
 }
 
 struct CursorModelParameterSelection: Codable, Equatable {
@@ -244,6 +265,23 @@ struct CoachModelSelection: Equatable {
     var cursorModelParams: [String: [CursorModelParameterSelection]] = [:]
     var anthropicStatus: CursorModelCatalogStatus = .unavailable
     var anthropicModels: [AnthropicCoachModel] = []
+    var anthropicFailure: ProviderTurnFailure? = nil
+    var cursorFailure: ProviderTurnFailure? = nil
+
+    /// Whether `provider` can answer right now, and if not, why.
+    func health(_ provider: CoachModelProvider) -> CoachProviderHealth {
+        provider == .anthropic
+            ? CoachProviderHealth(catalog: anthropicStatus, failure: anthropicFailure)
+            : CoachProviderHealth(catalog: cursorStatus, failure: cursorFailure)
+    }
+
+    /// The selected model's reasoning, as the picker and Settings say it
+    /// ("High"), or nil when the model has no choice.
+    var reasoningLabel: String? {
+        selectedOption.provider == .anthropic
+            ? (supportedEfforts.isEmpty ? nil : effectiveEffort.label)
+            : selectedCursorReasoningLabel
+    }
 
     static let fallback = CoachModelSelection(
         modelPref: CoachModelOption.claude.id,
@@ -370,7 +408,9 @@ struct CoachModelSelectionService {
             cursorModels: loadedCatalog.models,
             cursorModelParams: loadedSettings.cursorModelParams,
             anthropicStatus: loadedAnthropic.status,
-            anthropicModels: loadedAnthropic.models
+            anthropicModels: loadedAnthropic.models,
+            anthropicFailure: loadedAnthropic.recentFailure,
+            cursorFailure: loadedCatalog.recentFailure
         )
     }
 
@@ -457,6 +497,12 @@ private struct CursorModelParamsUpdate: Encodable {
 struct AnthropicModelCatalogPayload: Decodable {
     let status: CursorModelCatalogStatus
     let models: [AnthropicCoachModel]
+    var recentFailure: ProviderTurnFailure? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case status, models
+        case recentFailure = "recent_failure"
+    }
 }
 
 struct AnthropicCoachModel: Decodable, Identifiable, Equatable {
@@ -468,5 +514,81 @@ struct AnthropicCoachModel: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, thinking, efforts
         case displayName = "display_name"
+    }
+}
+
+/// Whether a provider can answer right now, from its model catalog and the
+/// latest turn that used it. Settings and the model picker both say it.
+enum CoachProviderHealth: Equatable {
+    case ready
+    /// The plan or credits ran out on the latest turn.
+    case outOfUsage
+    /// The provider rejected the key (catalog check or the latest turn).
+    case keyRejected
+    case notConfigured
+    /// The catalog couldn't be reached; the key may still be fine.
+    case unavailable
+
+    init(catalog: CursorModelCatalogStatus, failure: ProviderTurnFailure?) {
+        switch (catalog, failure?.reason) {
+        case (.invalidKey, _), (.ready, .invalidKey?): self = .keyRejected
+        case (.notConfigured, _): self = .notConfigured
+        // Usage is known only from a turn; the catalog still lists models.
+        case (_, .quota?): self = .outOfUsage
+        case (.unavailable, _): self = .unavailable
+        case (.ready, _): self = .ready
+        }
+    }
+
+    var isWorking: Bool { self == .ready }
+
+    /// Two or three words for a trailing value: "Working", "Key rejected".
+    var title: String {
+        switch self {
+        case .ready: return "Working"
+        case .outOfUsage: return "Out of usage"
+        case .keyRejected: return "Key rejected"
+        case .notConfigured: return "Not set up"
+        case .unavailable: return "Can’t reach"
+        }
+    }
+
+    /// One sentence on what it means and what fixes it.
+    func detail(_ provider: CoachModelProvider) -> String {
+        let name = provider.rawValue
+        switch self {
+        case .ready:
+            return "\(name) models are available."
+        case .outOfUsage:
+            return provider == .cursor
+                ? "Your Cursor plan is out of usage. Pick another model, or add a key with usage left."
+                : "Anthropic credits ran out. Top up the account, or add another key."
+        case .keyRejected:
+            return "\(name) rejected the key. Update it to use \(name) models."
+        case .notConfigured:
+            return "Add a \(name) API key to use its models."
+        case .unavailable:
+            return "Couldn’t reach \(name) to list models. Your key may still work."
+        }
+    }
+
+    /// Whether the fix is in the provider's key page.
+    var keyActionLabel: String? {
+        switch self {
+        case .keyRejected: return "Update key"
+        case .notConfigured: return "Add key"
+        case .outOfUsage: return "Change key"
+        case .ready, .unavailable: return nil
+        }
+    }
+
+    /// SF Symbol for the state.
+    var symbol: String {
+        switch self {
+        case .ready: return "checkmark.circle.fill"
+        case .outOfUsage, .keyRejected: return "exclamationmark.triangle.fill"
+        case .notConfigured: return "key"
+        case .unavailable: return "wifi.exclamationmark"
+        }
     }
 }

@@ -523,9 +523,11 @@ struct ActivityScreen: View {
         let compact = pane.size.height < 700
         let pageModel = page == lens ? model : (modelFor?(page) ?? model)
         let hasGround = pageModel.landform != nil
-        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
-        // The window ends above the ridge (or near the foot when there is no ground).
-        let bottom = hasGround ? ridgeTop - 8 : pane.size.height - 16
+        // The window ends above the ridge and its average label (or near the
+        // foot when there is no ground).
+        let bottom = hasGround
+            ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil, gap: 8)
+            : pane.size.height - 16
         let heroTop = (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + (compact ? 8 : 20)
         return VStack(alignment: .leading, spacing: 0) {
             heroBlock(for: pageModel).padding(.top, heroTop)

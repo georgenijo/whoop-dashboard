@@ -128,7 +128,8 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
   - The hero is today's guidance sentence. It must account for yesterday's strain and sleep debt, not just the band.
   - Saved plans are rows marked "By Coach" or "By you". The empty state shows what a plan would build on.
   - In a plan, sessions are on the left page and exercises on the right.
-- **Settings.** Plain iOS rows (title, value, chevron) on the same two text edges.
+- **Settings.** The one page whose sections sit on surfaces: inset groups on `ground` (radius 16), a header above each, hairline dividers between rows. Each row has its title and value on one line and a sentence under it. Values end in one column whether or not the row has a chevron. Provider keys show each provider's state as the value ("Working", "Key rejected", "Out of usage") with the fix one tap away. A settings list is a lookup page, not a morning read, and without surfaces it read as one undivided column (2026-12-09, see `docs/decisions/DECISIONS.md`).
+- **Model sheet.** Opened from the chat's model line and from Settings. "Now using" names the model and its reasoning, then each provider's state with a link to its key, then the models, where the chosen one shows its reasoning choices in place.
 
 ## Motion
 
