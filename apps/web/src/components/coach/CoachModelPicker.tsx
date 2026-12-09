@@ -7,6 +7,7 @@ import {
   ChevronRight,
   KeyRound,
   LoaderCircle,
+  MessageSquare,
   Search,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -28,6 +29,12 @@ import {
 import { contextWindowFor } from "@/lib/coach/context-window";
 import CoachContextMeter from "@/components/coach/CoachContextMeter";
 import type { ThreadContext } from "@/components/coach/useChatSend";
+import {
+  CHATGPT_MODEL_STATUS_COPY,
+  INITIAL_CHATGPT_CATALOG,
+  fetchChatGPTModelCatalog,
+  showChatGPTProvider,
+} from "./chatgpt-model-catalog";
 
 type ModelCatalogStatus =
   "loading" | "ready" | "not_configured" | "invalid_key" | "unavailable";
@@ -35,7 +42,7 @@ type ModelCatalogStatus =
 type ModelOption = {
   value: string;
   label: string;
-  provider: "Anthropic" | "Cursor";
+  provider: "Anthropic" | "Cursor" | "ChatGPT";
   cursorModel?: CursorModelOption;
   anthropicModel?: AnthropicModelOption;
   available: boolean;
@@ -108,10 +115,12 @@ export default function CoachModelPicker({
     useState<ModelCatalogStatus>("loading");
   const [anthropicModels, setAnthropicModels] = useState<AnthropicModelOption[]>([]);
   const [anthropicStatus, setAnthropicStatus] = useState<ModelCatalogStatus>("loading");
+  const [chatGPTCatalog, setChatGPTCatalog] = useState(INITIAL_CHATGPT_CATALOG);
   const catalogControllerRef = useRef<AbortController | null>(null);
   const [collapsedProviders, setCollapsedProviders] = useState({
     Anthropic: false,
     Cursor: false,
+    ChatGPT: false,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,6 +166,9 @@ export default function CoachModelPicker({
     }
     void load("anthropic");
     void load("cursor");
+    void fetchChatGPTModelCatalog(controller.signal).then((catalog) => {
+      if (!controller.signal.aborted) setChatGPTCatalog(catalog);
+    });
   }, []);
 
   useEffect(() => {
@@ -188,19 +200,51 @@ export default function CoachModelPicker({
         cursorModel: model,
         available: catalogStatus === "ready",
       })),
+      ...chatGPTCatalog.models.map((model) => ({
+        value: `chatgpt:${model.id}`,
+        label: model.display_name,
+        provider: "ChatGPT" as const,
+        available: chatGPTCatalog.status === "ready",
+      })),
     ];
     if (!discovered.some((option) => option.value === modelPref)) {
       discovered.push({
         value: modelPref,
-        label: modelPref.replace(/^(anthropic|cursor):/, ""),
-        provider: modelPref.startsWith("cursor:") ? "Cursor" : "Anthropic",
+        label: modelPref.replace(/^(anthropic|cursor|chatgpt):/, ""),
+        provider: modelPref.startsWith("chatgpt:") ? "ChatGPT"
+          : modelPref.startsWith("cursor:") ? "Cursor" : "Anthropic",
         available: false,
       });
     }
     return discovered;
-  }, [anthropicModels, anthropicStatus, cursorModels, catalogStatus, modelPref]);
+  }, [anthropicModels, anthropicStatus, cursorModels, catalogStatus, chatGPTCatalog, modelPref]);
 
   const selectedOption = options.find((option) => option.value === modelPref)!;
+  const showChatGPT = showChatGPTProvider(chatGPTCatalog.status, modelPref);
+  const providers = {
+    Anthropic: {
+      status: anthropicStatus,
+      copy: catalogCopy("Anthropic", anthropicStatus),
+      count: anthropicModels.length,
+      settingsHref: "/settings#coach-byok",
+    },
+    Cursor: {
+      status: catalogStatus,
+      copy: catalogCopy("Cursor", catalogStatus),
+      count: cursorModels.length,
+      settingsHref: "/settings#coach-cursor-byok",
+    },
+    ChatGPT: {
+      status: chatGPTCatalog.status,
+      copy: CHATGPT_MODEL_STATUS_COPY[chatGPTCatalog.status],
+      count: chatGPTCatalog.models.length,
+      settingsHref: null,
+    },
+  };
+  const selectedChatGPT = selectedOption.provider === "ChatGPT";
+  const chatGPTTriggerDetail = selectedChatGPT
+    ? !selectedOption.available && chatGPTCatalog.status !== "loading" ? "ChatGPT unavailable" : "ChatGPT plan"
+    : null;
   const selectedAnthropicEffort = selectedOption.anthropicModel
     ? effectiveAnthropicEffort(selectedOption.anthropicModel, coachEffort)
     : null;
@@ -235,6 +279,9 @@ export default function CoachModelPicker({
           selectedCursorParameterValue,
         )
       : undefined;
+  const triggerDetail = selectedAnthropicEffort
+    ? EFFORT_OPTIONS.find((option) => option.value === selectedAnthropicEffort)?.label
+    : selectedCursorReasoningLabel ?? chatGPTTriggerDetail;
 
   useEffect(() => {
     if (!open) return;
@@ -570,12 +617,12 @@ export default function CoachModelPicker({
               ? selectedCursorBooleanValues
                 ? `; ${selectedCursorReasoningLabel?.toLowerCase()}`
                 : `; effort ${selectedCursorParameterValue}`
-              : ""
+              : chatGPTTriggerDetail ? `; ${chatGPTTriggerDetail}` : ""
         }`}
         aria-controls={menuId}
         aria-expanded={open}
         disabled={disabled || saving}
-        title={error ?? catalogCopy(selectedOption.provider, selectedOption.provider === "Anthropic" ? anthropicStatus : catalogStatus)}
+        title={error ?? providers[selectedOption.provider].copy}
         onClick={() => {
           if (open) closeMenu();
           else {
@@ -585,17 +632,11 @@ export default function CoachModelPicker({
         }}
       >
         <span className="coach-model-trigger-name">
-          {selectedOption.label.replace(/^Claude /, "")}
+          {selectedChatGPT ? selectedOption.label : selectedOption.label.replace(/^Claude /, "")}
         </span>
-        {selectedAnthropicEffort ||
-        selectedCursorReasoningLabel ? (
+        {triggerDetail ? (
           <span className="coach-model-trigger-effort">
-            {saving
-              ? "Saving…"
-              : selectedOption.provider === "Anthropic"
-                ? EFFORT_OPTIONS.find((option) => option.value === selectedAnthropicEffort)
-                    ?.label
-                : selectedCursorReasoningLabel}
+            {saving ? "Saving…" : triggerDetail}
           </span>
         ) : null}
         <ChevronDown
@@ -783,14 +824,14 @@ export default function CoachModelPicker({
                 role="group"
                 aria-label="Coach models"
               >
-                {(["Anthropic", "Cursor"] as const).map((provider) => {
+                {(["Anthropic", "Cursor", "ChatGPT"] as const).map((provider) => {
+                  if (provider === "ChatGPT" && !showChatGPT) return null;
                   const providerOptions = filteredOptions.filter(
                     (option) => option.provider === provider,
                   );
-                  const status = provider === "Anthropic" ? anthropicStatus : catalogStatus;
+                  const { status, copy, count, settingsHref } = providers[provider];
                   const expanded = Boolean(query.trim()) || !collapsedProviders[provider];
                   const sectionId = `${menuId}-${provider}`;
-                  const catalogCount = provider === "Anthropic" ? anthropicModels.length : cursorModels.length;
 
                   return (
                     <div
@@ -830,7 +871,9 @@ export default function CoachModelPicker({
                                   aria-label={`Select ${option.label}`}
                                   className="coach-model-option-select"
                                   disabled={!option.available || saving}
-                                  title={option.available ? undefined : "Model is unverified or unavailable. Check provider access in Settings."}
+                                  title={option.available ? undefined : provider === "ChatGPT"
+                                    ? "This ChatGPT model is unavailable."
+                                    : "Model is unverified or unavailable. Check provider access in Settings."}
                                   onClick={() => {
                                     closeMenu();
                                     void saveModelPref(option.value);
@@ -874,13 +917,14 @@ export default function CoachModelPicker({
                         </div>
                         <div className={`coach-model-catalog-state is-${status}`}>
                           <span className="coach-model-catalog-icon" aria-hidden>
-                            {status === "loading" ? <LoaderCircle size={15} /> : <KeyRound size={15} />}
+                            {status === "loading" ? <LoaderCircle size={15} />
+                              : provider === "ChatGPT" ? <MessageSquare size={15} /> : <KeyRound size={15} />}
                           </span>
                           <span role="status">
-                            <small>{catalogCopy(provider, status)}</small>
-                            {status === "ready" && catalogCount === 0 ? <small>No models available.</small> : null}
+                            <small>{copy}</small>
+                            {status === "ready" && count === 0 ? <small>No models available.</small> : null}
                           </span>
-                          <a href={`/settings#${provider === "Anthropic" ? "coach-byok" : "coach-cursor-byok"}`}>Settings</a>
+                          {settingsHref ? <a href={settingsHref}>Settings</a> : null}
                         </div>
                       </div>
                     </div>

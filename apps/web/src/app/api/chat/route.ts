@@ -17,6 +17,7 @@ import {
   titleChatThread,
 } from "@/lib/coach/persistence";
 import { cursorProviderEnabled, resolveCoachProvider } from "@/lib/coach/provider";
+import { ChatGptAuthError, getChatGptAccessToken } from "@/lib/coach/chatgpt-auth";
 import { classifyChatError } from "@/lib/coach/error-mapping";
 import { deriveTitleFromText } from "@/lib/coach/title";
 import { forModule } from "@/lib/logger";
@@ -286,29 +287,33 @@ export async function POST(req: Request) {
     }
     let apiKey: string | null = null;
     let apiKeyOrigin: ApiKeyOrigin = "env";
-    try {
-      const resolved = resolveApiKeyForUser(user.id);
-      apiKey = resolved.key;
-      apiKeyOrigin = resolved.origin;
-    } catch (err) {
-      if (err instanceof MissingApiKeyError) {
+    if (selection.provider !== "chatgpt") {
+      try {
+        const resolved = resolveApiKeyForUser(user.id);
+        apiKey = resolved.key;
+        apiKeyOrigin = resolved.origin;
+      } catch (err) {
+        if (!(err instanceof MissingApiKeyError)) throw err;
         if (selection.provider === "anthropic") {
-          return Response.json(
-            {
-              error:
-                "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
-              reason: "missing_key",
-            },
-            { status: 503 },
-          );
+          return Response.json({
+            error: "No Anthropic API key configured. Add a personal key in Settings or set ANTHROPIC_API_KEY on the server.",
+            reason: "missing_key",
+          }, { status: 503 });
         }
         // Cursor provider: Anthropic key is optional (used only for auto-title).
-      } else {
-        throw err;
       }
     }
 
     const { turn, requestedThreadId, days } = await parseChatRequest(req);
+    if (selection.provider === "chatgpt") {
+      try {
+        await getChatGptAccessToken(user.id);
+      } catch (error) {
+        if (!(error instanceof ChatGptAuthError)) throw error;
+        const classified = classifyChatError(error);
+        return Response.json({ error: classified.message, kind: classified.kind, reason: classified.reason }, { status: classified.status });
+      }
+    }
 
     const thread =
       requestedThreadId == null
@@ -345,7 +350,7 @@ export async function POST(req: Request) {
           source,
           apiKey ?? "",
           apiKeyOrigin,
-          { signal: req.signal },
+          { signal: req.signal, selection },
         );
         if (shouldAutoTitle) {
           persistDeterministicTitle(thread.id, titleSeed);
@@ -445,6 +450,7 @@ export async function POST(req: Request) {
             apiKeyOrigin,
             {
               signal: abortController.signal,
+              selection,
               onTextDelta: (text) => send("text_delta", { text }),
               onToolUseStart: ({ id, name, input }) =>
                 send("tool_use_start", { id, name, input }),

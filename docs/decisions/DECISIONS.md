@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-09: Coach supports personal ChatGPT plan usage through Responses
+
+**Decision:** Add ChatGPT as an optional provider for the personal self-hosted installation. Authorize ChatGPT plan usage through OpenAI’s loopback flow on the operator’s Mac and import the grant into protected server storage bound to the configured Apple admin. The server owns token renewal, model discovery, and Responses streaming. Apple signs the operator into Coach and the existing provider picker selects a ChatGPT model from the connected account.
+
+**Rationale:** OpenAI now documents plan-funded inference for eligible self-hosted integrations. Coach can reuse its tenant-scoped tools and keep its conversation history in SQLite. The November 28 decision still governs coding-agent runtimes. The ChatGPT integration uses the Responses API directly.
+
+**Status:** active
+
+**References:** `apps/web/scripts/chatgpt-setup.ts`, `apps/web/src/lib/coach/chatgpt-provider.ts`, `docs/operations/environment-and-deploy.md`, [OpenAI self-hosted setup](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)
+
+---
+
 ## 2026-12-09: One main device supplies daily metrics; other devices add workouts
 
 **Decision:** A user has exactly one main device, chosen from Whoop, Oura or Apple Health (Apple Watch). It supplies every daily metric: sleep, recovery/readiness, HRV, resting heart rate and strain. Onboarding will ask for it; Settings will let the user connect more devices and toggle which connected one is main. There is no per-metric source picking. Every non-main device only contributes workouts (Garmin and Apple Health workouts already merge into Whoop workouts this way). Garmin stays a pasted Personal API key, is never a main device, and stays workouts and VO2 max only. This first change is the foundation only, behind `MULTI_DEVICE=1` (default off): a nullable `user_settings.primary_device` column (`whoop` | `oura` | `apple_health`; NULL means "infer": Whoop when the user has a Whoop connection or any Whoop daily row, else no main device), a connected-devices read model (`getConnectedDevices`: per device connected, main-capable, main, last data date; Apple Health counts as connected once any HealthKit-sourced row exists; Oura never reports connected yet), and `GET`/`PUT /api/me/devices` (PUT validates the device is known, main-capable and connected). No new data source, UI or iOS change ships with it.
@@ -122,7 +134,7 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 **Rationale:** None of the options solves a concrete Coach problem. GPT models already run through Cursor ACP. Hosted products may not use claude.ai or ChatGPT subscription auth (vendor docs, accessed 2026-11-28). Provider-owned transcripts would conflict with SQLite as the canonical cross-client history, and Coach deliberately denies coding-agent shell and file tools. The agent runtimes would add a child process per session, a second catalog authority, and tenant-isolation hardening. The Agent SDK, for example, loads `~/.claude` settings and memory unless they are explicitly disabled. These costs would recur on every vendor upgrade, while the hard parts would stay app-owned anyway: tenant scoping, the tool cap, audit events, and persistence.
 
-**Status:** active
+**Status:** active for agent runtimes. Superseded by 2026-12-09 for direct ChatGPT plan usage through Responses.
 
 **References:** #554, #537, `docs/decisions/2026-11-28-second-provider-runtime.md`, `apps/web/src/lib/coach/provider-runner.ts`, `apps/web/src/lib/coach/loop.ts`
 

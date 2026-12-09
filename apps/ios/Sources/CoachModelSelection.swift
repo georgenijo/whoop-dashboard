@@ -33,9 +33,12 @@ enum CoachEffort: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum CoachModelProvider: String {
+enum CoachModelProvider: String, CaseIterable {
     case anthropic = "Anthropic"
     case cursor = "Cursor"
+    case chatGPT = "ChatGPT"
+
+    var preferencePrefix: String { "\(rawValue.lowercased()):" }
 }
 
 struct CoachModelOption: Identifiable, Equatable {
@@ -110,6 +113,36 @@ enum CursorModelCatalogStatus: String, Decodable {
 struct CursorModelCatalogPayload: Decodable {
     let status: CursorModelCatalogStatus
     let models: [CursorCoachModel]
+}
+
+enum ChatGPTModelCatalogStatus: String, Decodable {
+    case ready
+    case notConfigured = "not_configured"
+    case reauthorizationRequired = "reauthorization_required"
+    case unavailable
+
+    var notice: String? {
+        switch self {
+        case .ready, .notConfigured: return nil
+        case .reauthorizationRequired: return "Reconnect ChatGPT on your Mac to use your plan in Coach."
+        case .unavailable: return "ChatGPT models are temporarily unavailable."
+        }
+    }
+}
+
+struct ChatGPTModelCatalogPayload: Decodable, Equatable {
+    let status: ChatGPTModelCatalogStatus
+    let models: [ChatGPTCoachModel]
+}
+
+struct ChatGPTCoachModel: Decodable, Equatable {
+    let id: String
+    let displayName: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case displayName = "display_name"
+    }
 }
 
 struct CursorModelParameterSelection: Codable, Equatable {
@@ -244,6 +277,7 @@ struct CoachModelSelection: Equatable {
     var cursorModelParams: [String: [CursorModelParameterSelection]] = [:]
     var anthropicStatus: CursorModelCatalogStatus = .unavailable
     var anthropicModels: [AnthropicCoachModel] = []
+    var chatGPTCatalog: ChatGPTModelCatalogPayload?
 
     static let fallback = CoachModelSelection(
         modelPref: CoachModelOption.claude.id,
@@ -271,17 +305,26 @@ struct CoachModelSelection: Equatable {
             }
         )
 
-        if (modelPref.hasPrefix("cursor:") || modelPref.hasPrefix("anthropic:")),
-            !result.contains(where: { $0.id == modelPref }) {
-            let isAnthropic = modelPref.hasPrefix("anthropic:")
-            let prefix = isAnthropic ? "anthropic:" : "cursor:"
-            let rawID = String(modelPref.dropFirst(prefix.count))
+        if let chatGPTCatalog, chatGPTCatalog.status == .ready {
+            result.append(contentsOf: chatGPTCatalog.models.map {
+                CoachModelOption(
+                    id: CoachModelProvider.chatGPT.preferencePrefix + $0.id,
+                    label: $0.displayName,
+                    detail: nil,
+                    provider: .chatGPT
+                )
+            })
+        }
+
+        if !result.contains(where: { $0.id == modelPref }),
+           let provider = CoachModelProvider.allCases.first(where: { modelPref.hasPrefix($0.preferencePrefix) }) {
+            let rawID = String(modelPref.dropFirst(provider.preferencePrefix.count))
             result.append(
                 CoachModelOption(
                     id: modelPref,
-                    label: Self.friendlyName(rawID),
+                    label: provider == .chatGPT ? rawID : Self.friendlyName(rawID),
                     detail: "Saved selection · \(rawID)",
-                    provider: isAnthropic ? .anthropic : .cursor
+                    provider: provider
                 )
             )
         }
@@ -295,7 +338,9 @@ struct CoachModelSelection: Equatable {
     }
 
     var supportedEfforts: [CoachEffort] {
-        let rawID = String(modelPref.dropFirst("anthropic:".count))
+        let prefix = CoachModelProvider.anthropic.preferencePrefix
+        guard modelPref.hasPrefix(prefix) else { return [] }
+        let rawID = String(modelPref.dropFirst(prefix.count))
         return anthropicModels.first(where: { $0.id == rawID })?.efforts ?? []
     }
 
@@ -311,7 +356,8 @@ struct CoachModelSelection: Equatable {
     }
 
     var triggerLabel: String {
-        selectedOption.label.replacingOccurrences(of: "Claude ", with: "")
+        let option = selectedOption
+        return option.provider == .chatGPT ? option.label : option.label.replacingOccurrences(of: "Claude ", with: "")
     }
 
     func cursorModel(for option: CoachModelOption) -> CursorCoachModel? {
@@ -350,9 +396,24 @@ enum CoachModelSelectionCache {
     /// began before or during a save discards its result instead of
     /// overwriting the newer choice.
     private(set) static var revision = 0
+    private static var session = 0
 
-    static func beginSave() { revision += 1 }
-    static func endSave() { revision += 1 }
+    static func beginSave() -> Int {
+        revision += 1
+        return session
+    }
+
+    static func endSave(session: Int, selection: CoachModelSelection?) {
+        guard session == self.session else { return }
+        if let selection { latest = selection }
+        revision += 1
+    }
+
+    static func clearSession() {
+        latest = nil
+        revision += 1
+        session += 1
+    }
 }
 
 struct CoachModelSelectionService {
@@ -362,7 +423,9 @@ struct CoachModelSelectionService {
         async let settings: CoachSettingsPayload = api.get("/api/settings")
         async let cursor = loadCatalog()
         async let anthropic = loadAnthropicCatalog()
-        let (loadedSettings, loadedCatalog, loadedAnthropic) = try await (settings, cursor, anthropic)
+        async let chatGPT = loadChatGPTCatalog()
+        let (loadedSettings, loadedCatalog, loadedAnthropic, loadedChatGPT) = try await (settings, cursor, anthropic, chatGPT)
+        try Task.checkCancellation()
         return CoachModelSelection(
             modelPref: loadedSettings.modelPref,
             effort: loadedSettings.coachEffort,
@@ -370,7 +433,8 @@ struct CoachModelSelectionService {
             cursorModels: loadedCatalog.models,
             cursorModelParams: loadedSettings.cursorModelParams,
             anthropicStatus: loadedAnthropic.status,
-            anthropicModels: loadedAnthropic.models
+            anthropicModels: loadedAnthropic.models,
+            chatGPTCatalog: loadedChatGPT
         )
     }
 
@@ -419,6 +483,12 @@ struct CoachModelSelectionService {
         } catch {
             return CursorModelCatalogPayload(status: .unavailable, models: [])
         }
+    }
+
+    func loadChatGPTCatalog() async -> ChatGPTModelCatalogPayload? {
+        // An older server has no catalog route. A transport failure also tells
+        // us nothing about whether the signed-in account can use ChatGPT.
+        try? await api.get("/api/me/chatgpt-models", quietStatuses: [404])
     }
 }
 

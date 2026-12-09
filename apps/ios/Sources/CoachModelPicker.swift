@@ -67,6 +67,14 @@ struct CoachModelPicker: View {
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
+            .task {
+                // The plan may have been connected or reauthorized on the Mac.
+                guard !isLoading,
+                      let catalog = await CoachModelSelectionService(api: api).loadChatGPTCatalog(),
+                      !Task.isCancelled, !isLoading
+                else { return }
+                selection.chatGPTCatalog = catalog
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
             Task { await load() }
@@ -175,6 +183,17 @@ private struct CoachModelPickerSheet: View {
                         options: filteredOptions(.cursor)
                     )
 
+                    modelGroup(
+                        provider: .chatGPT,
+                        options: filteredOptions(.chatGPT)
+                    )
+
+                    if let notice = selection.chatGPTCatalog?.status.notice {
+                        Text(notice)
+                            .font(.callout)
+                            .foregroundStyle(Theme.Palette.fg2)
+                    }
+
                     if selection.anthropicStatus != .ready {
                         Text("Anthropic models are unavailable. Check your provider key in Settings or retry later. Your saved selection is preserved.")
                             .font(.callout)
@@ -183,7 +202,8 @@ private struct CoachModelPickerSheet: View {
                     if selection.cursorStatus != .ready {
                         catalogState
                     }
-                    if selection.anthropicStatus != .ready || selection.cursorStatus != .ready {
+                    if selection.anthropicStatus != .ready || selection.cursorStatus != .ready
+                        || selection.chatGPTCatalog?.status.notice != nil {
                         Button("Retry model catalogs", action: onRetryLoad)
                             .frame(minHeight: 44)
                             .disabled(isLoading || isSaving)
@@ -235,6 +255,13 @@ private struct CoachModelPickerSheet: View {
                     .foregroundStyle(Theme.Palette.fg3)
                     .padding(.horizontal, 4)
                     .accessibilityAddTraits(.isHeader)
+
+                if provider == .chatGPT, selection.chatGPTCatalog?.status == .ready {
+                    Text("Uses your ChatGPT plan")
+                        .font(.callout)
+                        .foregroundStyle(Theme.Palette.fg2)
+                        .padding(.horizontal, 4)
+                }
 
                 VStack(spacing: 0) {
                     ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
@@ -361,30 +388,23 @@ private struct CoachModelPickerSheet: View {
     }
 
     private func providerBadge(_ provider: CoachModelProvider) -> some View {
-        Text(provider == .anthropic ? "A" : "C")
+        let badge: (label: String, foreground: Color, tint: Color)
+        switch provider {
+        case .anthropic: badge = ("A", Color(hex: "#b7a8ff"), Theme.Palette.ai)
+        case .cursor: badge = ("C", Color(hex: "#ff7abf"), Color(hex: "#c2185b"))
+        case .chatGPT: badge = ("GPT", Theme.Palette.success, Theme.Palette.success)
+        }
+        return Text(badge.label)
             .font(Theme.FontStyle.sans(13, weight: .bold))
-            .foregroundStyle(
-                provider == .anthropic
-                    ? Color(hex: "#b7a8ff")
-                    : Color(hex: "#ff7abf")
-            )
+            .foregroundStyle(badge.foreground)
             .frame(width: 36, height: 36)
             .background(
-                (provider == .anthropic
-                    ? Theme.Palette.ai
-                    : Color(hex: "#c2185b")
-                ).opacity(0.18),
+                badge.tint.opacity(0.18),
                 in: RoundedRectangle(cornerRadius: 11)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(
-                        (provider == .anthropic
-                            ? Theme.Palette.ai
-                            : Color(hex: "#c2185b")
-                        ).opacity(0.45),
-                        lineWidth: 1
-                    )
+                    .strokeBorder(badge.tint.opacity(0.45), lineWidth: 1)
             )
             .accessibilityHidden(true)
     }
@@ -456,11 +476,12 @@ private struct CoachModelPickerSheet: View {
         let previous = selection.modelPref
         selection.modelPref = option.id
         isSaving = true
-        CoachModelSelectionCache.beginSave()
+        let session = CoachModelSelectionCache.beginSave()
+        var confirmedSelection: CoachModelSelection?
         errorMessage = nil
         defer {
             isSaving = false
-            CoachModelSelectionCache.endSave()
+            CoachModelSelectionCache.endSave(session: session, selection: confirmedSelection)
         }
 
         do {
@@ -469,7 +490,7 @@ private struct CoachModelPickerSheet: View {
             selection.modelPref = saved.modelPref
             selection.effort = saved.coachEffort
             selection.cursorModelParams = saved.cursorModelParams
-            CoachModelSelectionCache.latest = selection
+            confirmedSelection = selection
             dismiss()
         } catch is CancellationError {
             selection.modelPref = previous
@@ -588,11 +609,12 @@ private struct CoachEffortPicker: View {
         let previous = selection.effort
         selection.effort = effort
         isSaving = true
-        CoachModelSelectionCache.beginSave()
+        let session = CoachModelSelectionCache.beginSave()
+        var confirmedSelection: CoachModelSelection?
         errorMessage = nil
         defer {
             isSaving = false
-            CoachModelSelectionCache.endSave()
+            CoachModelSelectionCache.endSave(session: session, selection: confirmedSelection)
         }
 
         do {
@@ -601,7 +623,7 @@ private struct CoachEffortPicker: View {
             selection.modelPref = saved.modelPref
             selection.effort = saved.coachEffort
             selection.cursorModelParams = saved.cursorModelParams
-            CoachModelSelectionCache.latest = selection
+            confirmedSelection = selection
         } catch is CancellationError {
             selection.effort = previous
         } catch {
@@ -778,11 +800,12 @@ private struct CursorReasoningPicker: View {
             + [CursorModelParameterSelection(id: parameter.id, value: value)]
         selection.cursorModelParams[model.id] = next
         isSaving = true
-        CoachModelSelectionCache.beginSave()
+        let session = CoachModelSelectionCache.beginSave()
+        var confirmedSelection: CoachModelSelection?
         errorMessage = nil
         defer {
             isSaving = false
-            CoachModelSelectionCache.endSave()
+            CoachModelSelectionCache.endSave(session: session, selection: confirmedSelection)
         }
 
         do {
@@ -791,7 +814,7 @@ private struct CursorReasoningPicker: View {
             selection.modelPref = saved.modelPref
             selection.effort = saved.coachEffort
             selection.cursorModelParams = saved.cursorModelParams
-            CoachModelSelectionCache.latest = selection
+            confirmedSelection = selection
         } catch is CancellationError {
             selection.cursorModelParams = previous
         } catch {

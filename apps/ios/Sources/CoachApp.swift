@@ -110,6 +110,7 @@ struct CoachApp: App {
                 .environment(\.api, api)
                 .environment(\.chatInFlight, chatInFlight)
                 .onReceive(NotificationCenter.default.publisher(for: .apiUnauthorized)) { _ in
+                    CoachModelSelectionCache.clearSession()
                     isSignedIn = false
                 }
                 .onAppear {
@@ -149,6 +150,7 @@ struct CoachApp: App {
     private var content: some View {
         if isSignedIn {
             RootView(onSignOut: {
+                CoachModelSelectionCache.clearSession()
                 isSignedIn = false
             })
         } else {

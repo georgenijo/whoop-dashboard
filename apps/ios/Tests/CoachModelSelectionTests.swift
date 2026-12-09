@@ -94,6 +94,75 @@ final class CoachModelSelectionTests: XCTestCase {
         XCTAssertEqual(selection.selectedOption.provider, .cursor)
     }
 
+    func testChatGPTCatalogUsesServerModelNamesAndSavesNamespacedPreference() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CoachCatalogURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let service = CoachModelSelectionService(api: APIClient(
+            baseURL: URL(string: "https://coach-test.invalid")!, session: session
+        ))
+
+        let selection = try await service.load()
+        XCTAssertEqual(selection.modelPref, CoachModelOption.claude.id)
+        let option = try XCTUnwrap(selection.options.first(where: { $0.provider == .chatGPT }))
+        XCTAssertEqual(option.id, "chatgpt:server-preview")
+        XCTAssertEqual(option.label, "Server Preview")
+
+        let saved = try await service.selectModel(option.id)
+        XCTAssertEqual(saved.modelPref, option.id)
+        XCTAssertEqual(saved.coachEffort, .high)
+    }
+
+    func testMissingChatGPTRouteKeepsSavedPreferenceAndOtherCatalogs() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CoachCatalogURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let service = CoachModelSelectionService(api: APIClient(
+            baseURL: URL(string: "https://older-coach-test.invalid")!, session: session
+        ))
+
+        let selection = try await service.load()
+        XCTAssertNil(selection.chatGPTCatalog)
+        XCTAssertEqual(selection.selectedOption.id, "chatgpt:saved-model")
+        XCTAssertEqual(selection.triggerLabel, "saved-model")
+        XCTAssertTrue(selection.supportedEfforts.isEmpty)
+        XCTAssertEqual(selection.options.map(\.provider), [.anthropic, .cursor, .chatGPT])
+    }
+
+    func testOnlyEligibleChatGPTStatusesShowNotices() throws {
+        for (status, showsNotice) in [
+            ("not_configured", false), ("reauthorization_required", true), ("unavailable", true)
+        ] {
+            let catalog = try JSONDecoder().decode(ChatGPTModelCatalogPayload.self, from: Data("""
+            {"status":"\(status)","models":[]}
+            """.utf8))
+            var selection = CoachModelSelection.fallback
+            selection.chatGPTCatalog = catalog
+            XCTAssertEqual(catalog.status.notice != nil, showsNotice, status)
+            XCTAssertFalse(selection.options.contains(where: { $0.provider == .chatGPT }), status)
+        }
+    }
+
+    @MainActor
+    func testSigningOutClearsAnOwnersCachedSelectionAndDiscardsAnInFlightSave() async {
+        let previous = CoachModelSelectionCache.latest
+        defer { CoachModelSelectionCache.latest = previous }
+
+        var selection = CoachModelSelection.fallback
+        selection.modelPref = "chatgpt:saved-model"
+        CoachModelSelectionCache.latest = selection
+        let session = CoachModelSelectionCache.beginSave()
+        CoachModelSelectionCache.clearSession()
+        XCTAssertNil(CoachModelSelectionCache.latest)
+
+        let nextSession = CoachModelSelectionCache.beginSave()
+        CoachModelSelectionCache.endSave(session: nextSession, selection: .fallback)
+        CoachModelSelectionCache.endSave(session: session, selection: selection)
+        XCTAssertEqual(CoachModelSelectionCache.latest, .fallback)
+    }
+
     func testUnknownPreferenceFallsBackToClaude() {
         let selection = CoachModelSelection(
             modelPref: "unsupported",
@@ -222,5 +291,70 @@ final class CoachModelSelectionTests: XCTestCase {
             ]
         )
         XCTAssertEqual(selection.selectedCursorReasoningLabel, "Reasoning on")
+    }
+}
+
+private final class CoachCatalogURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let olderServer = url.host == "older-coach-test.invalid"
+        let statusCode: Int
+        let body: String
+        switch (request.httpMethod, url.path) {
+        case ("GET", "/api/settings"):
+            let preference = olderServer ? "chatgpt:saved-model" : CoachModelOption.claude.id
+            statusCode = 200
+            body = settings(preference: preference)
+        case ("POST", "/api/settings"):
+            let preference = "chatgpt:server-preview"
+            guard let data = requestBody,
+                  (try? JSONDecoder().decode([String: String].self, from: data)) == ["model_pref": preference]
+            else {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotDecodeContentData))
+                return
+            }
+            statusCode = 200
+            body = settings(preference: preference)
+        case ("GET", "/api/me/chatgpt-models"):
+            statusCode = olderServer ? 404 : 200
+            body = olderServer ? "" : #"{"status":"ready","models":[{"id":"server-preview","display_name":"Server Preview"}]}"#
+        case ("GET", "/api/me/anthropic-models"):
+            statusCode = 200
+            body = #"{"status":"ready","models":[{"id":"fixture","display_name":"Anthropic Fixture","thinking":"none","efforts":[]}]}"#
+        case ("GET", "/api/me/cursor-models"):
+            statusCode = 200
+            body = #"{"status":"ready","models":[{"id":"fixture","display_name":"Cursor Fixture"}]}"#
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private func settings(preference: String) -> String {
+        #"{"model_pref":"\#(preference)","coach_effort":"high","cursor_available":true}"#
+    }
+
+    private var requestBody: Data? {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var result = Data()
+        var buffer = [UInt8](repeating: 0, count: 256)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count == 0 { return result }
+            if count < 0 { return nil }
+            result.append(contentsOf: buffer.prefix(count))
+        }
     }
 }

@@ -78,6 +78,7 @@ kept out of this repository.
 | `JWT_SIGNING_KEY` | Authenticated web or iOS sessions are used | Session JWTs |
 | `ANTHROPIC_API_KEY` | Shared Anthropic fallback is wanted | Coach |
 | `CURSOR_API_KEY` | Shared Cursor fallback is wanted | Coach |
+| `COACH_CHATGPT_CREDENTIALS_FILE` | Personal ChatGPT plan usage is enabled | Absolute path to the operator's protected credential file |
 | `COACH_CURSOR_AGENT_BIN` | Cursor models are enabled | Absolute Cursor Agent launcher path |
 | `COACH_CURSOR_TRANSPORT` | Cursor ACP rollout is enabled | `legacy` (default) or `acp`; controls both model discovery and turns |
 | `COACH_CURSOR_MIN_AVAILABLE_MB` | Fail fast instead of spawning into a memory-pinned cgroup | Unset = off. Legacy transport only; compares against min(host `MemAvailable`, cgroup `memory.max` minus working set) and fails open when unreadable (#475-A) |
@@ -86,7 +87,7 @@ kept out of this repository.
 | `COACH_TURN_ROUTING` | Measuring the #489 turn router | Unset/anything else = off. `shadow` records the router's lane, tool envelope, confidence, features and `router_ms` in `chat_logs.details.routing` (plus `timing.router_ms`) next to the tools the turn actually used (`observed_tools`); execution is unchanged. No enforcing mode exists yet |
 | `CURSOR_BACKEND_URL` | Cursor endpoint override is needed | Coach model discovery and turns |
 | `PUBLIC_ORIGIN` | Production redirects are generated | Web auth |
-| `ADMIN_APPLE_SUB` | Admin webhook replay is enabled | Admin authorization |
+| `ADMIN_APPLE_SUB` | Admin tools or personal ChatGPT plan usage are enabled | Operator account binding |
 | `WHOOP_REFRESH_SECRET` | Refresh-only keepalive timer is enabled (#273) | `POST /api/whoop/refresh` bearer auth — fails closed (404) when unset |
 | `COACH_KEY_PROBE` | Optional; `on` enables the shared-key probe (#525) | Each keepalive tick also checks the shared `CURSOR_API_KEY` against Cursor's `GET /v1/models` (no model turn) and records `ok`/`invalid`/`unreachable` in `credential_health`, shown on `/logs`. Two consecutive rejections open one incident (hook: `registerSharedCredentialIncidentHandler` in `lib/coach/shared-key-probe.ts`). Off by default; requires the keepalive timer |
 | `LOG_LEVEL` | Default logging is not wanted | Structured logger |
@@ -107,6 +108,37 @@ kept out of this repository.
 | `DATA_EXPORT` | Set to `1` to enable the user-owned CSV/JSON export (`/api/export` + Settings card); default off — see `docs/data-export.md` | Data export |
 
 `ENABLE_PUSH_DEBUG` must remain unset or `0` during normal production.
+
+## Connect a personal ChatGPT plan
+
+This uses OpenAI's plan-usage flow for eligible self-hosted apps. The server
+sends Coach prompts and relevant tool results to OpenAI when the operator
+selects **ChatGPT** in the model picker. Plan usage follows the authorization
+you grant in the OpenAI browser step. [OpenAI self-hosted setup](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)
+
+Run the setup commands from `apps/web` with the repository's Node version and
+installed dependencies. Use absolute file paths outside the checkout, inside
+dedicated directories with mode `0700`. Run server commands as the web service
+user, using its existing `ADMIN_APPLE_SUB` for import and export.
+
+1. On the server, create a protected directory and run
+   `node --import tsx scripts/chatgpt-setup.ts init-server /absolute/path/chatgpt.json`.
+2. On the Mac, run
+   `node --import tsx scripts/chatgpt-setup.ts authorize /absolute/path/chatgpt-transfer.json`.
+   Sign in through the browser and approve ChatGPT plan usage.
+3. Transfer the Mac file to the server's protected directory over a secure
+   channel that preserves mode `0600`. Run
+   `node --import tsx scripts/chatgpt-setup.ts import /absolute/path/chatgpt.json /absolute/path/chatgpt-transfer.json`.
+   Remove the transfer copies after import. The web service owns token renewal.
+4. Set `COACH_CHATGPT_CREDENTIALS_FILE=/absolute/path/chatgpt.json` in the web
+   service environment and restart through the normal release workflow. Sign
+   into Coach with the configured Apple admin account, open the model picker,
+   select one of the ChatGPT models, and ask a question that reads Whoop data.
+
+Keep the server credential and its adjacent `.host-id` file. For reauthorization,
+run `node --import tsx scripts/chatgpt-setup.ts --help` and follow the
+`export-registration` flow. To disable, remove `COACH_CHATGPT_CREDENTIALS_FILE`
+from the web service environment. You can revoke plan access in ChatGPT settings.
 
 ## Normal deployment
 

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cursorProviderEnabled } from "@/lib/coach/provider";
 import { createChatThread } from "@/lib/db";
 import { runAndPersistCoachTurn } from "@/lib/coach/persistence";
+import { ChatGptAuthError, getChatGptAccessToken } from "@/lib/coach/chatgpt-auth";
+import { resolveApiKeyForUser } from "@/lib/coach/api-key";
 import sharp from "sharp";
 
 vi.mock("server-only", () => ({}));
@@ -15,7 +17,7 @@ const testState = vi.hoisted(() => ({
     contentBlocks: unknown[];
     images: [];
   }>,
-  provider: "anthropic" as "anthropic" | "cursor",
+  provider: "anthropic" as "anthropic" | "cursor" | "chatgpt",
 }));
 
 vi.mock("next/server", () => ({
@@ -61,8 +63,13 @@ vi.mock("@/lib/coach/provider", () => ({
   cursorProviderEnabled: vi.fn(() => true),
   resolveCoachProvider: vi.fn(() => ({
     provider: testState.provider,
-    model: testState.provider === "cursor" ? "composer-2.5" : "claude-sonnet-4-6",
+    model: { cursor: "composer-2.5", anthropic: "claude-sonnet-4-6", chatgpt: "gpt-example" }[testState.provider],
   })),
+}));
+
+vi.mock("@/lib/coach/chatgpt-auth", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/coach/chatgpt-auth")>(),
+  getChatGptAccessToken: vi.fn(),
 }));
 
 type RunOpts = {
@@ -210,6 +217,32 @@ afterEach(() => {
 });
 
 describe("POST /api/chat — SSE wiring", () => {
+  it("uses only the account's ChatGPT authorization and pins the selected provider to the turn", async () => {
+    testState.provider = "chatgpt";
+    testState.thread.title = null;
+    vi.mocked(getChatGptAccessToken).mockResolvedValueOnce("authorized-bearer");
+    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }] }, "stream=false"));
+    expect(res.status).toBe(200);
+    expect(getChatGptAccessToken).toHaveBeenCalledWith(1);
+    expect(resolveApiKeyForUser).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).toHaveBeenCalledWith(
+      1, testState.thread, expect.anything(), [], null, "ios", "", "env",
+      expect.objectContaining({ selection: { provider: "chatgpt", model: "gpt-example" } }),
+    );
+    expect(testState.afterCallbacks).toEqual([]);
+  });
+
+  it("requires reconnecting an expired ChatGPT grant before creating a thread", async () => {
+    testState.provider = "chatgpt";
+    vi.mocked(getChatGptAccessToken).mockRejectedValueOnce(new ChatGptAuthError("reauthorization_required"));
+    const res = await POST(makeRequest({ messages: [{ role: "user", content: "Hello" }] }));
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ reason: "provider_reauthorization_required" });
+    expect(createChatThread).not.toHaveBeenCalled();
+    expect(runAndPersistCoachTurn).not.toHaveBeenCalled();
+    expect(resolveApiKeyForUser).not.toHaveBeenCalled();
+  });
+
   it("gates missing Cursor credentials before creating a thread or calling a paid fallback", async () => {
     testState.provider = "cursor";
     vi.mocked(cursorProviderEnabled).mockReturnValueOnce(false);

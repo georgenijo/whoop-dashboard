@@ -1,0 +1,144 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listChatGptModels, streamChatGptResponse } from "./chatgpt-client";
+import { runCoachProviderTurn, type CoachProviderTurnInput } from "./provider-runner";
+
+const fakes = vi.hoisted(() => ({ credential: vi.fn(), execute: vi.fn() }));
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/db", () => ({ getUserSettings: () => null }));
+vi.mock("./chatgpt-auth", () => ({ getChatGptAccessToken: fakes.credential }));
+vi.mock("./tools", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./tools")>(),
+  executeToolResult: fakes.execute,
+}));
+
+function turn(overrides: Partial<CoachProviderTurnInput> = {}): CoachProviderTurnInput {
+  return {
+    userId: 14,
+    threadId: 7,
+    selection: { provider: "chatgpt", model: "gpt-example" },
+    turn: { displayText: "How is my recovery?", modelText: "How is my recovery?", images: [] },
+    conversation: [],
+    anthropicApiKey: "",
+    anthropicApiKeyOrigin: "env",
+    toolDetails: [],
+    usage: { input_tokens_total: 0, output_tokens_total: 0, cache_read_input_tokens_total: 0, cache_creation_input_tokens_total: 0, calls: 0 },
+    detailState: { iterations: 0 },
+    options: {},
+    ...overrides,
+  };
+}
+
+const modelCall = {
+  type: "function_call", name: "query_recovery", namespace: "whoop", call_id: "call_1",
+  arguments: '{"start_date":"2026-12-09","end_date":"2026-12-09"}',
+};
+
+function complete(output: unknown[]) {
+  return { type: "response.completed", response: { output, usage: {
+    input_tokens: 123, output_tokens: 14, input_tokens_details: { cached_tokens: 23 },
+  } } };
+}
+
+function stream(...events: unknown[]) {
+  const encoder = new TextEncoder();
+  const bytes = encoder.encode(events.map((event) => `data: ${JSON.stringify(event)}\r\n\r\n`).join(""));
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      // Split even the field names, separators, and accented characters.
+      for (let index = 0; index < bytes.length; index += 7) controller.enqueue(bytes.slice(index, index + 7));
+      controller.close();
+    },
+  }), { headers: { "Content-Type": "text/event-stream" } });
+}
+
+beforeEach(() => {
+  fakes.credential.mockReset().mockResolvedValue("test-chatgpt-bearer");
+  fakes.execute.mockReset();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Coach using a ChatGPT plan", () => {
+  it("runs a tenant-scoped Whoop tool and streams a completed answer through the selected provider", async () => {
+    const reply = "Café and an easy run today.";
+    const reasoning = { type: "reasoning", id: "rs_1", encrypted_content: "opaque", summary: [] };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(stream(complete([reasoning, modelCall])))
+      .mockResolvedValueOnce(stream(
+        { type: "response.output_text.delta", delta: reply },
+        complete([{ type: "message", content: [{ type: "output_text", text: reply }] }]),
+      ));
+    vi.stubGlobal("fetch", fetch);
+    fakes.execute.mockResolvedValue({ type: "tool_result", tool_use_id: "call_1", content: '{"score":62}' });
+    const onTextDelta = vi.fn();
+    const input = turn({ options: { onTextDelta } });
+    const result = await runCoachProviderTurn(input);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [url, first] = fetch.mock.calls[0];
+    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(first.headers.Authorization).toBe("Bearer test-chatgpt-bearer");
+    const firstPayload = JSON.parse(first.body);
+    expect(firstPayload).toMatchObject({ model: "gpt-example", store: false, stream: true, tools: [{ type: "namespace", name: "whoop" }] });
+    expect(firstPayload).not.toHaveProperty("previous_response_id");
+    expect(firstPayload).not.toHaveProperty("max_output_tokens");
+    expect(fakes.execute).toHaveBeenCalledWith(7, expect.objectContaining({ name: "query_recovery", id: "call_1" }), [], expect.objectContaining({ userId: 14 }));
+    expect(JSON.parse(fetch.mock.calls[1][1].body).input).toEqual([
+      ...firstPayload.input, reasoning, modelCall,
+      { type: "function_call_output", call_id: "call_1", output: '{"score":62}' },
+    ]);
+    expect(result).toMatchObject({ reply, iterations: 1, messages: [
+      { role: "user", content: input.turn.displayText },
+      { role: "assistant", blocks: [{ type: "tool_use", id: "call_1" }] },
+      { role: "user", blocks: [{ type: "tool_result", tool_use_id: "call_1" }] },
+      { role: "assistant", content: reply },
+    ] });
+    expect(onTextDelta).toHaveBeenLastCalledWith(reply);
+    expect(input.usage).toMatchObject({ input_tokens_total: 200, cache_read_input_tokens_total: 46, calls: 2, context_tokens: 123 });
+  });
+
+  it("uses existing thread context and drops orphaned tool blocks", async () => {
+    const fetch = vi.fn().mockResolvedValue(stream(complete([
+      { type: "message", content: [{ type: "output_text", text: "Okay." }] },
+    ])));
+    vi.stubGlobal("fetch", fetch);
+    await runCoachProviderTurn(turn({ conversation: [
+      { role: "assistant", contentBlocks: [{ type: "text", text: "Earlier reply" }, { type: "tool_use", id: "missing", name: "query_recovery", input: {} }], images: [] },
+      { role: "assistant", contentBlocks: [{ type: "tool_use", id: "paired", name: "query_sleep", input: {} }], images: [] },
+      { role: "user", contentBlocks: [{ type: "tool_result", tool_use_id: "paired", content: '{"hours":8}' }], images: [] },
+    ] }));
+    expect(JSON.parse(fetch.mock.calls[0][1].body).input).toEqual([
+      { role: "assistant", content: [{ type: "input_text", text: "Earlier reply" }] },
+      { type: "function_call", call_id: "paired", name: "query_sleep", namespace: "whoop", arguments: "{}" },
+      { type: "function_call_output", call_id: "paired", output: '{"hours":8}' },
+      { role: "user", content: [{ type: "input_text", text: "How is my recovery?" }] },
+    ]);
+  });
+
+  it("rejects a tool outside the registered namespace before executing any tool", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream(complete([modelCall, { ...modelCall, call_id: "call_2", namespace: "foreign" }]))));
+    await expect(runCoachProviderTurn(turn())).rejects.toMatchObject({ reason: "unavailable" });
+    expect(fakes.execute).not.toHaveBeenCalled();
+  });
+
+  it("requires response.completed and surfaces plan limits without a second inference request", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(stream({ type: "response.output_text.delta", delta: "Partial" }))
+      .mockResolvedValueOnce(Response.json({ error: { code: "subscription_sharing_usage_limit_exceeded", message: "private upstream detail" } }, { status: 429 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(streamChatGptResponse(14, {}, vi.fn())).rejects.toMatchObject({ reason: "unavailable" });
+    await expect(streamChatGptResponse(14, {}, vi.fn())).rejects.toMatchObject({ reason: "quota", status: 429 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("only returns visible models and checks authorization before using a cached catalog", async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ models: [
+      { slug: "example", display_name: "Example", visibility: "list" },
+      { slug: "hidden", display_name: "Hidden", visibility: "hide" },
+    ] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await listChatGptModels(14)).toEqual([{ id: "example", display_name: "Example" }]);
+    fakes.credential.mockRejectedValueOnce(new Error("Unauthorized test user"));
+    await expect(listChatGptModels(15)).rejects.toThrow("Unauthorized test user");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});

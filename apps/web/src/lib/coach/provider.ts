@@ -1,6 +1,5 @@
 import "server-only";
-// Coach provider selection. The coach can run on Anthropic (default) or Cursor
-// Composer. Both providers support per-user BYOK with a shared env fallback.
+// Coach provider selection across Anthropic (default), Cursor, and ChatGPT.
 // Selection is stored
 // in `user_settings.model_pref` as a "<provider>:<model>" string — no DB
 // migration, reuses the existing column. Unknown / NULL prefs fall back to the
@@ -11,7 +10,7 @@ import { effectiveAnthropicEffort, type AnthropicModelOption } from "./anthropic
 import { defaultChatModel } from "./model-defaults";
 import type { MessageCreateParamsBase } from "@anthropic-ai/sdk/resources/messages";
 
-export type CoachProvider = "anthropic" | "cursor";
+export type CoachProvider = "anthropic" | "cursor" | "chatgpt";
 export type CoachModelSelection = {
   provider: CoachProvider;
   model: string;
@@ -34,7 +33,8 @@ export function parseModelPref(
   pref: string | null | undefined,
 ): CoachModelSelection {
   const provider = pref?.startsWith("cursor:") ? "cursor"
-    : pref?.startsWith("anthropic:") ? "anthropic" : null;
+    : pref?.startsWith("chatgpt:") ? "chatgpt"
+      : pref?.startsWith("anthropic:") ? "anthropic" : null;
   if (provider && pref) {
     const model = pref.slice(provider.length + 1);
     if (
