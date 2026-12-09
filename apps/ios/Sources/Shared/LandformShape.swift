@@ -329,3 +329,22 @@ struct LandformShape: Equatable {
         return LabelPlacement(x: leading, overlap: .straddling)
     }
 }
+
+extension LandformShape.Layout {
+    /// How far above the dotted average line its label's top sits.
+    static let averageLabelRise: CGFloat = 22
+
+    /// The highest the ridge of a pane-high ground can reach.
+    static func ridgeTop(_ pane: PaneGeometry) -> CGFloat {
+        pane.size.height - Self.pane(pane, frame: pane.size).band
+    }
+
+    /// The lowest y a page's text may reach above a pane-high ground: `gap`
+    /// clear of the ridge and, when the ground carries one, of its average
+    /// label. The average is on the ridge's scale, so its line is never above
+    /// the ridge's top and its label never more than `averageLabelRise` above
+    /// it. Rows that ended only above the ridge ran under "Best week 19.8 mi".
+    static func textFloor(_ pane: PaneGeometry, averageLabel: Bool, gap: CGFloat) -> CGFloat {
+        ridgeTop(pane) - (averageLabel ? averageLabelRise : 0) - gap
+    }
+}

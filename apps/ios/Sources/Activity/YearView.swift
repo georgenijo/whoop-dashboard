@@ -190,9 +190,9 @@ struct YearScreen: View {
     private static let foldedBlock = "yearFoldedBlock"
 
     private var foldedRowCount: Int {
-        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
+        let bottom = LandformShape.Layout.textFloor(pane, averageLabel: model.averageLabel != nil, gap: 8)
         return FoldedFit.count(rows: allRows.map { FoldedFit.Row(label: $0.label, suffix: nil, note: $0.note) },
-                               top: foldedRowsTop, bottom: ridgeTop - 8, pane: pane)
+                               top: foldedRowsTop, bottom: bottom, pane: pane)
     }
 
     // MARK: Pieces

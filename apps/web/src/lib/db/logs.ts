@@ -83,6 +83,41 @@ export function getChatLogs(userId: number, limit = 200): ChatLog[] {
   );
 }
 
+/** A failure that keeps a provider unusable until the user acts on it. */
+export type ProviderTurnFailure = {
+  reason: "quota" | "invalid_key";
+  /** When the failed turn started (ISO 8601). */
+  at: string;
+};
+
+/**
+ * Why `provider`'s most recent Coach turn for this user failed, when that
+ * failure is one the user has to fix (plan or credits out of usage, key
+ * rejected). Nil when the latest turn succeeded, failed for a transient
+ * reason, or there is none: the next successful turn clears it. Read-only and
+ * tenant-scoped like `getChatLogs`.
+ */
+export function latestProviderTurnFailure(
+  userId: number,
+  provider: "anthropic" | "cursor",
+): ProviderTurnFailure | null {
+  return safeQuery((db) => {
+    if (!hasTable(db, "chat_logs")) return null;
+    if (!hasColumn(db, "chat_logs", "user_id") || !hasColumn(db, "chat_logs", "details")) return null;
+    const row = db
+      .prepare(
+        `SELECT started_at, status, json_extract(details, '$.error_class') AS error_class
+           FROM chat_logs
+          WHERE user_id = ? AND json_valid(details) AND json_extract(details, '$.provider') = ?
+          ORDER BY id DESC LIMIT 1`,
+      )
+      .get(userId, provider) as { started_at: string; status: string; error_class: string | null } | undefined;
+    if (!row || row.status !== "error") return null;
+    if (row.error_class !== "quota" && row.error_class !== "invalid_key") return null;
+    return { reason: row.error_class, at: row.started_at };
+  });
+}
+
 export type ChatThreadInfo = {
   id: number;
   title: string | null;
