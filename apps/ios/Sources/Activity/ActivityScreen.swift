@@ -332,9 +332,6 @@ struct ActivityScreen: View {
     /// `model`. Nil shows `model` on every page (previews).
     var modelFor: ((ActivityLens) -> ActivityLogModel)?
 
-    /// The folded pose's page, kept in step with `lens`.
-    @State private var pagedLens: ActivityLens?
-
     /// Keeps the landscape log's scroll view off the rail's safe area.
     private static let railClearance: CGFloat = 1
     /// Space between one week's last row and the next week's heading.
@@ -488,39 +485,25 @@ struct ActivityScreen: View {
     /// starting below a 136 pt figure. Earlier weeks continue inside the
     /// window, under their headings.
     ///
-    /// The pager moves sideways only: each page is exactly the pager's size
-    /// (`containerRelativeFrame`) and the pager runs to the display's bottom
-    /// edge, so there is no vertical overflow to drag or rubber-band.
+    /// The pages move sideways only (`HorizontalPager`): a finger's vertical
+    /// travel never reaches them. A paging `ScrollView` let a slow held drag
+    /// carry the whole page, ground and all, up, down and diagonally.
     private var folded: some View {
         let compact = pane.size.height < 700
         return ZStack(alignment: .topLeading) {
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) {
-                    ForEach(ActivityLens.allCases, id: \.self) { page in
-                        foldedPage(page)
-                            .containerRelativeFrame([.horizontal, .vertical])
-                            .id(page)
-                    }
+            GeometryReader { proxy in
+                HorizontalPager(pages: ActivityLens.allCases, selection: $lens, size: proxy.size,
+                                isEnabled: interactive) { page in
+                    foldedPage(page)
                 }
-                .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.paging)
-            // Before the first swipe the page is the lens, so a log opened on Runs starts there.
-            .scrollPosition(id: Binding(get: { pagedLens ?? lens }, set: { pagedLens = $0 }))
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+            // The ground runs under the rail to the display's edges.
             .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
             titleBlock
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, compact ? 20 : pane.titleTop)
         }
         .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
-        .onChange(of: pagedLens) { _, page in
-            if let page, page != lens { lens = page }
-        }
-        .onChange(of: lens) { _, new in
-            if pagedLens != new { withAnimation(.snappy) { pagedLens = new } }
-        }
     }
 
     /// Where the folded window starts: just under the lens words.
@@ -681,5 +664,80 @@ extension PaneGeometry {
         if let unit { total += size * 0.04 + width(unit, size * 0.42) }
         // A little air before the caption's column.
         return max(minimum, ceil(total) + 8)
+    }
+}
+
+/// Pages side by side that a finger moves left and right and nothing else.
+///
+/// The pages sit in one row offset by the selection; a drag that starts
+/// sideways moves the row by its horizontal travel only, then settles on the
+/// nearest page (or the next one, for a flick). A drag that starts vertically
+/// is left to the page's own scroll view and never moves the row. At the first
+/// and last page the row gives a little and springs back, and it can never be
+/// left between pages.
+struct HorizontalPager<Page: Hashable, Content: View>: View {
+    let pages: [Page]
+    @Binding var selection: Page
+    let size: CGSize
+    var isEnabled = true
+    @ViewBuilder let content: (Page) -> Content
+
+    /// The finger's horizontal travel while a sideways drag is on.
+    @State private var dragX: CGFloat = 0
+    /// Which way the current drag was read: decided once, at its start.
+    @State private var axis: Axis?
+
+    /// Travel before a drag is read as sideways or vertical.
+    static var decideAfter: CGFloat { 10 }
+
+    private var index: Int { pages.firstIndex(of: selection) ?? 0 }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(pages, id: \.self) { page in
+                content(page).frame(width: size.width, height: size.height, alignment: .topLeading)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .offset(x: -CGFloat(index) * size.width + dragX)
+        .animation(.snappy, value: index)
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(drag, including: isEnabled ? .all : .subviews)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: Self.decideAfter, coordinateSpace: .global)
+            .onChanged { value in
+                let t = value.translation
+                if axis == nil { axis = abs(t.width) > abs(t.height) ? .horizontal : .vertical }
+                guard axis == .horizontal else { return }
+                dragX = Self.resisted(t.width, index: index, count: pages.count, width: size.width)
+            }
+            .onEnded { value in
+                defer { axis = nil }
+                guard axis == .horizontal else { return }
+                let target = Self.settle(index: index, count: pages.count, width: size.width,
+                                         translation: value.translation.width,
+                                         predicted: value.predictedEndTranslation.width)
+                withAnimation(.snappy) {
+                    dragX = 0
+                    if target != index { selection = pages[target] }
+                }
+            }
+    }
+
+    /// Past the first or last page the row moves a third as far as the finger.
+    static func resisted(_ x: CGFloat, index: Int, count: Int, width: CGFloat) -> CGFloat {
+        let pastEdge = (index == 0 && x > 0) || (index == count - 1 && x < 0)
+        return pastEdge ? x / 3 : x
+    }
+
+    /// The page a drag ends on: the next one past half a page of travel or a
+    /// flick that would carry it there, else the one it started on.
+    static func settle(index: Int, count: Int, width: CGFloat, translation: CGFloat, predicted: CGFloat) -> Int {
+        let reach = abs(predicted) > abs(translation) ? predicted : translation
+        guard abs(reach) > width / 2 else { return index }
+        return min(max(index + (reach < 0 ? 1 : -1), 0), count - 1)
     }
 }

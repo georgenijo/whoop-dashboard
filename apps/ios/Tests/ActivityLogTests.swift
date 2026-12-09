@@ -376,4 +376,26 @@ final class ActivityLogTests: XCTestCase {
         // The runs lens quotes distance, not recovery, so there is nothing to open.
         XCTAssertTrue(build(lens: .runs).history.allSatisfy { !$0.heading.opensRecovery })
     }
+
+    // MARK: Folded pager
+
+    func testPagerSettlesOnTheNearestPageOrTheFlickedOne() {
+        typealias P = HorizontalPager<ActivityLens, EmptyView>
+        // Less than half a page, no flick: back where it started.
+        XCTAssertEqual(P.settle(index: 1, count: 4, width: 400, translation: -150, predicted: -160), 1)
+        // Past half a page, or a flick that would carry it there.
+        XCTAssertEqual(P.settle(index: 1, count: 4, width: 400, translation: -230, predicted: -240), 2)
+        XCTAssertEqual(P.settle(index: 1, count: 4, width: 400, translation: -60, predicted: -420), 2)
+        XCTAssertEqual(P.settle(index: 1, count: 4, width: 400, translation: 60, predicted: 420), 0)
+        // Never past the first or last page.
+        XCTAssertEqual(P.settle(index: 0, count: 4, width: 400, translation: 300, predicted: 600), 0)
+        XCTAssertEqual(P.settle(index: 3, count: 4, width: 400, translation: -300, predicted: -600), 3)
+    }
+
+    func testPagerGivesOnlyAThirdPastItsEnds() {
+        typealias P = HorizontalPager<ActivityLens, EmptyView>
+        XCTAssertEqual(P.resisted(90, index: 0, count: 4, width: 400), 30)
+        XCTAssertEqual(P.resisted(-90, index: 3, count: 4, width: 400), -30)
+        XCTAssertEqual(P.resisted(-90, index: 0, count: 4, width: 400), -90)
+    }
 }
