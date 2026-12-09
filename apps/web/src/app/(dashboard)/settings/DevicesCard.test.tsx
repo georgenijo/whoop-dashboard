@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ConnectedDevices } from "@/lib/db/connected-devices";
+import { hrvMetricFor } from "@/lib/devices";
 
 import DevicesCard from "./DevicesCard";
 
@@ -11,7 +12,11 @@ function devices(over: Partial<Record<string, Partial<ConnectedDevices["devices"
     { id: "apple_health", label: "Apple Health", connected: true, can_be_main: true, is_main: main === "apple_health", last_data_date: "2026-12-07" },
     { id: "oura", label: "Oura", connected: false, can_be_main: true, is_main: false, last_data_date: null },
   ];
-  return { main_device: main, devices: base.map((d) => ({ ...d, ...(over[d.id] ?? {}) })) };
+  return {
+    main_device: main,
+    hrv_metric: hrvMetricFor(main),
+    devices: base.map((d) => ({ ...d, ...(over[d.id] ?? {}) })),
+  };
 }
 
 afterEach(() => {
