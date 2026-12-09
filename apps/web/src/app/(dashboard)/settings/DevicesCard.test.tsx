@@ -81,4 +81,17 @@ describe("DevicesCard", () => {
     expect(await screen.findByText("Couldn't load your devices.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
+
+  it("offers Preview setup to the admin only", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices())));
+    const { unmount } = render(<DevicesCard garminEnabled={false} isAdmin />);
+    await screen.findByTestId("device-whoop");
+    const link = within(screen.getByTestId("preview-setup")).getByRole("link", { name: "Preview setup" });
+    expect(link.getAttribute("href")).toBe("/welcome?preview=1");
+    unmount();
+    render(<DevicesCard garminEnabled={false} />);
+    await screen.findByTestId("device-whoop");
+    expect(screen.queryByTestId("preview-setup")).toBeNull();
+    expect(screen.queryByText("Preview setup")).toBeNull();
+  });
 });

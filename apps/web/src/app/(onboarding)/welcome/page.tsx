@@ -3,11 +3,12 @@ import { headers } from "next/headers";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { getUserSettings } from "@/lib/db";
 import { isFeatureEnabled } from "@/lib/feature-flags";
+import { canPreviewOnboarding } from "@/lib/onboarding-preview";
 import WelcomeClient from "./WelcomeClient";
 
 export const dynamic = "force-dynamic";
 
-type Props = { searchParams: Promise<{ stage?: string }> };
+type Props = { searchParams: Promise<{ stage?: string; preview?: string }> };
 
 /**
  * Server shell. Resolves auth → onboarded gate → stage decoding, then hands
@@ -25,12 +26,17 @@ export default async function WelcomePage({ searchParams }: Props) {
   const allowConnectReentry = stageParam === "connect";
 
   const settings = getUserSettings(user.id);
-  if (settings && settings.onboarded_at !== null && !allowConnectReentry) {
+  const multiDevice = isFeatureEnabled("MULTI_DEVICE");
+  // Admin-only replay of the device step that changes nothing. For anyone
+  // else `?preview=1` is ignored, so they get the normal gate below.
+  const preview = canPreviewOnboarding(user, params.preview, multiDevice);
+  if (!preview && settings && settings.onboarded_at !== null && !allowConnectReentry) {
     redirect("/");
   }
 
-  const initialStage: "welcome" | "connect" | "sync" =
-    stageParam === "sync"
+  const initialStage: "welcome" | "device" | "connect" | "sync" = preview
+    ? "device"
+    : stageParam === "sync"
       ? "sync"
       : stageParam === "connect"
         ? "connect"
@@ -40,7 +46,8 @@ export default async function WelcomePage({ searchParams }: Props) {
     <WelcomeClient
       initialStage={initialStage}
       initialGoals={settings?.coach_goals ?? []}
-      multiDevice={isFeatureEnabled("MULTI_DEVICE")}
+      multiDevice={multiDevice}
+      preview={preview}
     />
   );
 }

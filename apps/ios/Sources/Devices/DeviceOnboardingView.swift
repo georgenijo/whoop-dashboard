@@ -1,5 +1,106 @@
 import SwiftUI
 
+/// How the "What do you wear?" flow runs. `.live` is the real thing. `.preview`
+/// (admin only, from Settings → Devices) shows every screen exactly as a new
+/// person sees it, but nothing is written or requested: no device change, no
+/// Whoop sign-in, no Health prompt, and the "later" choice is not remembered.
+enum DeviceOnboardingMode: Equatable {
+    case live
+    case preview
+}
+
+/// What a choice did to the screen.
+enum DeviceOnboardingOutcome: Equatable {
+    /// The person is done: dismiss.
+    case finished
+    /// Stay on the choice, optionally with a note and the Continue button.
+    case stay(message: String?, appleHealthPending: Bool)
+
+    static let unchanged = DeviceOnboardingOutcome.stay(message: nil, appleHealthPending: false)
+}
+
+/// Everything the flow does besides drawing. The view only calls this, so a
+/// mode is one object, not a scattering of checks.
+protocol DeviceOnboardingActions {
+    func connectWhoop() async -> DeviceOnboardingOutcome
+    func connectAppleHealth() async -> DeviceOnboardingOutcome
+    /// "I’ll do this later".
+    func later()
+}
+
+extension DeviceOnboardingMode {
+    func actions(api: APIClient) -> DeviceOnboardingActions {
+        switch self {
+        case .live: return LiveDeviceOnboardingActions(api: api)
+        case .preview: return PreviewDeviceOnboardingActions()
+        }
+    }
+}
+
+/// Stands in for every real action. It holds no API client and touches no
+/// service, the OAuth browser, HealthKit or stored state. It answers as if
+/// each step succeeded.
+struct PreviewDeviceOnboardingActions: DeviceOnboardingActions {
+    func connectWhoop() async -> DeviceOnboardingOutcome { .finished }
+
+    /// Shows the screen a new person sees while Health data is still arriving.
+    func connectAppleHealth() async -> DeviceOnboardingOutcome {
+        .stay(message: LiveDeviceOnboardingActions.appleHealthPendingMessage, appleHealthPending: true)
+    }
+
+    func later() {}
+}
+
+struct LiveDeviceOnboardingActions: DeviceOnboardingActions {
+    let api: APIClient
+
+    static let appleHealthPendingMessage = "Health access is set, but no Apple Health data has reached Coach yet. Wear your watch and choose Apple Health as your main device in Settings → Devices once it has."
+
+    func later() { DeviceOnboardingState.skipped = true }
+
+    /// The existing Whoop sign-in (same flow as the Connections card), then
+    /// Whoop becomes the main device.
+    @MainActor
+    func connectWhoop() async -> DeviceOnboardingOutcome {
+        do {
+            let url = try await WhoopConnectorService(api: api).startIosAuthorizeURL()
+            let callback = try await OAuthSession().start(authorizeURL: url, callbackScheme: "coach")
+            let status = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "status" }?.value
+            if status == "error" {
+                return .stay(message: "Whoop didn’t connect. Try again.", appleHealthPending: false)
+            }
+            NotificationCenter.default.post(name: .coachDataDidSync, object: nil)
+            _ = try await DevicesService(api: api).setMain(ConnectedDevice.whoopID)
+            return .finished
+        } catch OAuthSessionError.canceled {
+            // Dismissed the in-app browser: stay on the choice.
+            return .unchanged
+        } catch OAuthSessionError.failed(let reason) {
+            return .stay(message: "Whoop didn’t connect: \(reason)", appleHealthPending: false)
+        } catch {
+            if APIError.isCancellation(error) { return .unchanged }
+            return .stay(message: "Whoop didn’t connect. Try again.", appleHealthPending: false)
+        }
+    }
+
+    @MainActor
+    func connectAppleHealth() async -> DeviceOnboardingOutcome {
+        do {
+            let service = DevicesService(api: api)
+            let devices = try await service.connectAppleHealth()
+            if devices?.device(ConnectedDevice.appleHealthID)?.connected == true {
+                _ = try await service.setMain(ConnectedDevice.appleHealthID)
+                return .finished
+            }
+            return .stay(message: Self.appleHealthPendingMessage, appleHealthPending: true)
+        } catch {
+            if APIError.isCancellation(error) { return .unchanged }
+            return .stay(message: "Couldn’t connect Apple Health. Try again.", appleHealthPending: false)
+        }
+    }
+}
+
 /// "What do you wear?": the first thing a new person sees after signing in
 /// (when Multiple devices is on and they have no main device yet). One choice
 /// makes that device the main one; "I’ll do this later" leaves it for Today's
@@ -7,6 +108,13 @@ import SwiftUI
 struct DeviceOnboardingView: View {
     /// Called when the person is done, whether a device is connected or not.
     var onFinish: () -> Void
+
+    private let mode: DeviceOnboardingMode
+
+    init(mode: DeviceOnboardingMode = .live, onFinish: @escaping () -> Void) {
+        self.mode = mode
+        self.onFinish = onFinish
+    }
 
     @Environment(\.api) private var api
 
@@ -18,14 +126,23 @@ struct DeviceOnboardingView: View {
     private static let whoop = ConnectedDevice.whoopID
     private static let appleHealth = ConnectedDevice.appleHealthID
 
+    private var actions: DeviceOnboardingActions { mode.actions(api: api) }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if mode == .preview {
+                    Text("Preview — nothing is saved")
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .padding(.top, 16)
+                        .accessibilityIdentifier("device-onboarding-preview")
+                }
                 Text("What do you wear?")
                     .typeRole(.pageTitle)
                     .foregroundStyle(Theme.Palette.ink)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.top, 48)
+                    .padding(.top, mode == .preview ? 16 : 48)
                 Text("Pick the device that supplies your sleep, recovery, HRV, resting heart rate and strain. You can add more devices later in Settings. They add workouts.")
                     .typeRole(.heroCaption)
                     .foregroundStyle(Theme.Palette.ink2)
@@ -34,11 +151,11 @@ struct DeviceOnboardingView: View {
                     .padding(.bottom, 32)
 
                 option(id: Self.whoop, title: "Whoop", detail: "Connect your Whoop account.") {
-                    await connectWhoop()
+                    await run(Self.whoop) { await actions.connectWhoop() }
                 }
                 option(id: Self.appleHealth, title: "Apple Watch / Apple Health",
                        detail: "Allow access to Health on this iPhone.") {
-                    await connectAppleHealth()
+                    await run(Self.appleHealth) { await actions.connectAppleHealth() }
                 }
 
                 if let message {
@@ -54,7 +171,7 @@ struct DeviceOnboardingView: View {
                         .padding(.top, 20)
                 }
                 InkLink(title: "I’ll do this later") {
-                    DeviceOnboardingState.skipped = true
+                    actions.later()
                     onFinish()
                 }
                 .padding(.top, 24)
@@ -83,63 +200,18 @@ struct DeviceOnboardingView: View {
         .accessibilityIdentifier("device-option-\(id)")
     }
 
-    // MARK: Whoop
-
-    /// The existing Whoop sign-in (same flow as the Connections card), then
-    /// Whoop becomes the main device.
     @MainActor
-    private func connectWhoop() async {
-        working = Self.whoop
+    private func run(_ id: String, _ action: () async -> DeviceOnboardingOutcome) async {
+        working = id
         message = nil
         appleHealthPending = false
         defer { working = nil }
-        do {
-            let url = try await WhoopConnectorService(api: api).startIosAuthorizeURL()
-            let callback = try await OAuthSession().start(authorizeURL: url, callbackScheme: "coach")
-            let status = URLComponents(url: callback, resolvingAgainstBaseURL: false)?
-                .queryItems?.first { $0.name == "status" }?.value
-            if status == "error" {
-                message = "Whoop didn’t connect. Try again."
-                return
-            }
-            NotificationCenter.default.post(name: .coachDataDidSync, object: nil)
-            try await finish(with: Self.whoop)
-        } catch OAuthSessionError.canceled {
-            // Dismissed the in-app browser: stay on the choice.
-        } catch OAuthSessionError.failed(let reason) {
-            message = "Whoop didn’t connect: \(reason)"
-        } catch {
-            if APIError.isCancellation(error) { return }
-            message = "Whoop didn’t connect. Try again."
+        switch await action() {
+        case .finished:
+            onFinish()
+        case .stay(let note, let pending):
+            message = note
+            appleHealthPending = pending
         }
-    }
-
-    // MARK: Apple Health
-
-    @MainActor
-    private func connectAppleHealth() async {
-        working = Self.appleHealth
-        message = nil
-        appleHealthPending = false
-        defer { working = nil }
-        do {
-            let service = DevicesService(api: api)
-            let devices = try await service.connectAppleHealth()
-            if devices?.device(Self.appleHealth)?.connected == true {
-                try await finish(with: Self.appleHealth)
-            } else {
-                appleHealthPending = true
-                message = "Health access is set, but no Apple Health data has reached Coach yet. Wear your watch and choose Apple Health as your main device in Settings → Devices once it has."
-            }
-        } catch {
-            if APIError.isCancellation(error) { return }
-            message = "Couldn’t connect Apple Health. Try again."
-        }
-    }
-
-    @MainActor
-    private func finish(with id: String) async throws {
-        _ = try await DevicesService(api: api).setMain(id)
-        onFinish()
     }
 }

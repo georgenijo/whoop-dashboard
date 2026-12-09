@@ -42,7 +42,14 @@ function statusLine(device: ConnectedDevice): string {
   return day ? `Last data ${day}` : "Connected. No data yet.";
 }
 
-export default function DevicesCard({ garminEnabled }: { garminEnabled: boolean }) {
+export default function DevicesCard({
+  garminEnabled,
+  isAdmin = false,
+}: {
+  garminEnabled: boolean;
+  /** Set by ./layout.tsx from ADMIN_APPLE_SUB; offers "Preview setup". */
+  isAdmin?: boolean;
+}) {
   const [state, setState] = useState<ConnectedDevices | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -221,6 +228,27 @@ export default function DevicesCard({ garminEnabled }: { garminEnabled: boolean 
             </div>
           </>
         )}
+
+        {isAdmin ? (
+          <div className={styles.connectorRow} data-testid="preview-setup">
+            <div className={styles.connectorIdentity}>
+              <div>
+                <div className={styles.connectorTitle}>
+                  <h3>Preview setup</h3>
+                </div>
+                <p className={styles.connectorMeta}>
+                  See the first-time device choice as a new person does. Nothing is saved.
+                </p>
+              </div>
+            </div>
+            <div className={styles.actionGroup}>
+              {/* Leaves the dashboard root layout for the onboarding one, which needs a full load. */}
+              <a href="/welcome?preview=1" className={styles.secondaryButton} data-track="devices:preview-setup">
+                Preview setup
+              </a>
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   );

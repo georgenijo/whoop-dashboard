@@ -11,6 +11,12 @@ type WelcomeClientProps = {
   initialGoals: string[];
   /** MULTI_DEVICE: ask "What do you wear?" before the Whoop-specific steps. */
   multiDevice?: boolean;
+  /**
+   * Admin-only replay (`/welcome?preview=1`, gated on the server). Every
+   * screen renders as a new person sees it, but nothing is written, no sign-in
+   * starts, and leaving goes back to Settings.
+   */
+  preview?: boolean;
 };
 
 type GoalChip = { id: string; label: string };
@@ -32,9 +38,22 @@ export default function WelcomeClient({
   initialStage,
   initialGoals,
   multiDevice = false,
+  preview = false,
 }: WelcomeClientProps) {
   const [stage, setStage] = useState<Stage>(initialStage);
   const [goals, setGoals] = useState<Set<string>>(new Set(initialGoals));
+
+  // The one place the wizard talks to the server. In preview it is inert, so
+  // no step can write however it is reached.
+  const send = useCallback(
+    (input: string, init?: RequestInit): Promise<Response> =>
+      preview ? Promise.resolve(new Response(null, { status: 204 })) : fetch(input, init),
+    [preview],
+  );
+  // Where the wizard ends: the dashboard, or Settings when previewing.
+  const leave = useCallback((): void => {
+    window.location.href = preview ? "/settings#devices" : "/";
+  }, [preview]);
 
   // Fire-and-forget tz capture. Runs once on first mount of the wizard so we
   // get the IANA name before the user clicks anything. setTzIfUnset is the
@@ -44,7 +63,7 @@ export default function WelcomeClient({
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (!tz) return;
       // intentional: wizard never blocks; tz capture is best-effort.
-      void fetch("/api/me/tz", {
+      void send("/api/me/tz", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ tz }),
@@ -52,7 +71,7 @@ export default function WelcomeClient({
     } catch {
       // Intl unavailable (extremely old runtime); skip silently.
     }
-  }, []);
+  }, [send]);
 
   // Wrapped in useCallback so the auto-kick useEffect below has a stable ref
   // and the linter can see the dependency chain. The wizard never blocks on
@@ -61,11 +80,11 @@ export default function WelcomeClient({
   // recoverable from /settings later.
   const runSync = useCallback(async (): Promise<void> => {
     try {
-      await fetch("/api/sync/onboarding", { method: "POST" });
+      await send("/api/sync/onboarding", { method: "POST" });
       if (multiDevice) {
         // Whoop connected during onboarding: make it the main device.
         // intentional: best-effort; an unset main device is inferred as Whoop.
-        await fetch("/api/me/devices", {
+        await send("/api/me/devices", {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ main_device: "whoop" }),
@@ -75,11 +94,11 @@ export default function WelcomeClient({
       // swallow — the redirect below is the user-visible end state.
     } finally {
       // intentional: wizard never blocks; onboarded stamp is best-effort.
-      await fetch("/api/me/onboarded", { method: "POST" }).catch(() => {});
+      await send("/api/me/onboarded", { method: "POST" }).catch(() => {});
       // Full reload required to cross out of the (onboarding) route group.
-      window.location.href = "/";
+      leave();
     }
-  }, [multiDevice]);
+  }, [multiDevice, send, leave]);
 
   // session-scoped guard so React-19 strict-mode double-mount doesn't
   // double-fire. Set before the fetch so the second mount sees the flag.
@@ -88,12 +107,12 @@ export default function WelcomeClient({
   // intervening tab close intentionally skips the sync (matches "I already
   // did this" semantics).
   useEffect(() => {
-    if (stage !== "sync") return;
+    if (stage !== "sync" || preview) return;
     const key = "welcome:sync-fired";
     if (sessionStorage.getItem(key) === "1") return;
     sessionStorage.setItem(key, "1");
     void runSync();
-  }, [stage, runSync]);
+  }, [stage, preview, runSync]);
 
   function toggleGoal(id: string): void {
     setGoals((prev) => {
@@ -108,7 +127,7 @@ export default function WelcomeClient({
     // Persist the chosen goals BEFORE moving on — if the user closes the tab
     // mid-wizard we still capture preferences.
     // intentional: wizard never blocks; goals are best-effort.
-    await fetch("/api/me/coach-goals", {
+    await send("/api/me/coach-goals", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ goals: [...goals] }),
@@ -118,13 +137,23 @@ export default function WelcomeClient({
 
   async function handleSkipConnect(): Promise<void> {
     // intentional: wizard never blocks; onboarded stamp is best-effort.
-    await fetch("/api/me/onboarded", { method: "POST" }).catch(() => {});
-    window.location.href = "/";
+    await send("/api/me/onboarded", { method: "POST" }).catch(() => {});
+    leave();
   }
+
+  const previewNote = preview ? (
+    <p className={styles.note} role="status" data-testid="preview-note">
+      Preview &mdash; nothing is saved.{" "}
+      <button type="button" className={styles.link} onClick={leave}>
+        Exit preview
+      </button>
+    </p>
+  ) : null;
 
   if (stage === "welcome") {
     return (
       <main className={styles.screen}>
+        {previewNote}
         <h1 className={styles.title}>Coach</h1>
         <p className={styles.lead}>
           Your health data, made useful. Whoop trends, personal records, and a coach that answers in plain English.
@@ -167,6 +196,7 @@ export default function WelcomeClient({
   if (stage === "device") {
     return (
       <main className={styles.screen}>
+        {previewNote}
         <h1 className={styles.title}>What do you wear?</h1>
         <p className={styles.lead}>
           Pick the device that supplies your sleep, recovery, HRV, resting heart rate and strain. You can add
@@ -196,6 +226,7 @@ export default function WelcomeClient({
   if (stage === "apple") {
     return (
       <main className={styles.screen}>
+        {previewNote}
         <h1 className={styles.title}>Connect Apple Health on your iPhone</h1>
         <p className={styles.lead}>
           Apple Health can only be read from the iPhone, so the web can&apos;t connect it. Open the Coach app on
@@ -215,17 +246,27 @@ export default function WelcomeClient({
   if (stage === "connect") {
     return (
       <main className={styles.screen}>
+        {previewNote}
         <h1 className={styles.title}>Connect your Whoop</h1>
         <p className={styles.lead}>
           We&apos;ll pull your last 7 days of recovery, sleep, strain, and workouts. Takes about 30 seconds.
         </p>
-        {/* Full-document navigation is the desired behaviour — /api/auth/login
-            returns a 302 to Whoop. An anchor (not router.push) ensures the
-            browser follows the redirect cleanly across the route group. */}
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- API redirect, not a page; the api/[[...rest]] catch-all (#233) makes the rule match every /api href. */}
-        <a href="/api/auth/login" className={styles.capsule}>
-          Connect Whoop
-        </a>
+        {preview ? (
+          // Preview: show what comes next without starting the Whoop sign-in.
+          <button type="button" className={styles.capsule} onClick={() => setStage("sync")}>
+            Connect Whoop
+          </button>
+        ) : (
+          <>
+            {/* Full-document navigation is the desired behaviour — /api/auth/login
+                returns a 302 to Whoop. An anchor (not router.push) ensures the
+                browser follows the redirect cleanly across the route group. */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- API redirect, not a page; the api/[[...rest]] catch-all (#233) makes the rule match every /api href. */}
+            <a href="/api/auth/login" className={styles.capsule}>
+              Connect Whoop
+            </a>
+          </>
+        )}
         <button type="button" className={styles.link} onClick={() => void handleSkipConnect()}>
           I&apos;ll do this later &rarr;
         </button>
@@ -236,11 +277,17 @@ export default function WelcomeClient({
   // stage === "sync"
   return (
     <main className={styles.screen}>
+        {previewNote}
       <div aria-hidden className={styles.spinner} />
       <h1 className={styles.title}>Syncing your last 7 days…</h1>
       <p className={styles.lead}>
         This usually takes about 30 seconds. You&apos;ll land on your dashboard when it&apos;s done.
       </p>
+      {preview ? (
+        <button type="button" className={styles.capsule} onClick={leave}>
+          Done
+        </button>
+      ) : null}
     </main>
   );
 }

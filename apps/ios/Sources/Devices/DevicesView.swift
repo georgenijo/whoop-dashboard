@@ -5,8 +5,13 @@ import SwiftUI
 /// sleep, recovery, HRV, resting heart rate and strain; every other device
 /// adds workouts. Reached only when the server has Multiple devices on.
 struct DevicesView: View {
+    /// The server confirmed this account is the admin (it can read
+    /// `/api/feature-flags`); only then is "Preview setup" offered.
+    var isAdmin = false
+
     @Environment(\.api) private var api
 
+    @State private var showsSetupPreview = false
     @State private var devices: ConnectedDevices?
     @State private var loadFailed = false
     @State private var saving = false
@@ -40,6 +45,7 @@ struct DevicesView: View {
                         .padding(.top, 8)
                         .accessibilityIdentifier("devices-message")
                 }
+                if isAdmin { previewSetupRow }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
@@ -49,6 +55,10 @@ struct DevicesView: View {
         .background(Theme.Palette.canvas)
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $showsSetupPreview) {
+            DeviceOnboardingView(mode: .preview) { showsSetupPreview = false }
+                .environment(\.api, api)
+        }
         .trackScreen("devices", tab: "today")
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .coachDevicesDidChange)) { _ in
@@ -57,6 +67,19 @@ struct DevicesView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await load() }
         }
+    }
+
+    // MARK: Preview setup
+
+    /// Admin only: replays "What do you wear?" without changing anything.
+    private var previewSetupRow: some View {
+        Button { showsSetupPreview = true } label: {
+            SettingsRow(title: "Preview setup",
+                        detail: "See the first-time device choice. Nothing is saved.", chevron: true)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        .padding(.top, 24)
+        .accessibilityIdentifier("devices-preview-setup")
     }
 
     // MARK: Main device
