@@ -335,13 +335,20 @@ including the status of the former Oracle VM, is
 `scripts/coach` is a read-only inspector for local or production Coach state:
 
 ```bash
-scripts/coach threads --limit 10
+scripts/coach users                  # every account: sync health, data, Coach turns/tokens, own credentials
+scripts/coach users --user 2 --days 7
+scripts/coach threads --limit 10     # --user N for one account
 scripts/coach thread 49 --tools
-scripts/coach logs 49
-scripts/coach syncs --status error
+scripts/coach logs 49                # one thread; or `logs --user N [--status error]` across threads
+scripts/coach syncs --status error   # --user N for one account
 scripts/coach why 82
 scripts/coach --local threads
 ```
+
+Every account's rows carry its `user_id`, so these filters are how one
+person's Whoop data, syncs and Coach use are tracked apart from another's.
+`users` reports credentials as presence flags only; no key or ChatGPT grant
+leaves the database.
 
 Production queries use one-shot `fleet exec opti` calls. The compatibility
 `login` and `logout` subcommands only check Fleet reachability and do not open a
