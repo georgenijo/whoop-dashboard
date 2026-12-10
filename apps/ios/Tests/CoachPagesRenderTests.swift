@@ -393,9 +393,17 @@ final class CoachPagesRenderTests: XCTestCase {
 
     private var summary: SettingsSummary {
         SettingsSummary(
-            whoop: .connected, garmin: .connected, lastSync: "Today 8:21 AM",
+            whoop: .connected,
+            devices: [
+                SettingsDeviceRow(id: "whoop", label: "Whoop", detail: "Last data Dec 7.", value: "Main"),
+                SettingsDeviceRow(id: "apple_health", label: "Apple Health",
+                                  detail: "Reads Health on this iPhone", value: "Connect", action: .appleHealth),
+                SettingsDeviceRow(id: "garmin", label: "Garmin", detail: "Last data Dec 7. Adds runs and VO2 max.", value: "Connected"),
+            ],
+            mainDevice: "Whoop", canChooseMainDevice: true,
+            lastSync: "Today 8:21 AM",
             instructions: "“I play soccer on Thursdays. Keep answers short.”", model: "Gemini 4 Neon, High",
-            notifications: .enabled, unit: .miles,
+            notifications: .enabled,
             version: "1.4 (212)")
     }
 
@@ -403,7 +411,8 @@ final class CoachPagesRenderTests: XCTestCase {
         _ = try outputDirectory()
         for pose in [land, port, outer] {
             for dark in [false, true] {
-                let view = SettingsContent(summary: summary, syncDetail: "Today 8:21 AM", pane: pose.pane, unit: .constant(.miles))
+                let view = SettingsContent(summary: summary, syncDetail: "Today 8:21 AM", pane: pose.pane,
+                                           unit: .constant(.miles), onOpenWhatsNew: {})
                     .environment(\.foldGeometry, pose.fold)
                     .environment(\.horizontalSizeClass, pose.regular ? .regular : .compact)
                 try render(view, pose: pose, dark: dark, settle: 0.6, name: "settings-\(pose.name)\(dark ? "-dark" : "")")

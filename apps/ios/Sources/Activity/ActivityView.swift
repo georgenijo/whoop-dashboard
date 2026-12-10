@@ -3,7 +3,9 @@ import SwiftUI
 /// The Activity tab: the training log, and the pages it opens (a run, a
 /// metric's history, the year). Loads the log a page of weeks at a time.
 struct ActivityView: View {
-    var onOpenSettings: () -> Void = {}
+    /// Settings is a page pushed onto this tab's stack while the root says so.
+    var showsSettings: Binding<Bool> = .constant(false)
+    var onSignOut: () -> Void = {}
 
     @Environment(\.api) private var api
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -27,11 +29,7 @@ struct ActivityView: View {
                         .accessibilityIdentifier("activity-year")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: onOpenSettings) {
-                            Label("Settings", systemImage: "person.crop.circle")
-                                .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
+                        SettingsToolbarButton { showsSettings.wrappedValue = true }
                     }
                 }
                 .navigationDestination(for: ActivityRoute.self) { route in
@@ -41,6 +39,7 @@ struct ActivityView: View {
                     case .year: YearView(store: store)
                     }
                 }
+                .settingsDestination(isPresented: showsSettings, tab: "activity", onSignOut: onSignOut)
                 .refreshable { await store.reload(api: api) }
         }
         .task { await store.loadFirst(api: api) }

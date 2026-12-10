@@ -498,23 +498,68 @@ final class DeviceChecksUITests: XCTestCase {
         try eachPose([.folded, .portrait, .landscape]) { app, pose in
             open("Today", in: app)
             guard let today = pageTitle("Today", in: app) else { return XCTFail("no Today title") }
-            guard let settings = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).allElementsBoundByIndex
-                .first(where: { $0.frame.width > 1 }) else { return XCTFail("no Settings button") }
+            let settings = app.buttons["open-settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 5), "no account button on Today")
             settings.tap()
 
-            let bar = app.navigationBars["Settings"]
-            XCTAssertTrue(bar.waitForExistence(timeout: 8), "Settings did not open as a pushed page (no navigation bar)")
-            let back = app.buttons["BackButton"].exists ? app.buttons["BackButton"] : bar.buttons.firstMatch
+            // The page draws its own title and the bar keeps only Back (on
+            // iPhone Duo the bar is the side rail), so there is no navigation
+            // bar named Settings to find.
+            guard let title = waitForPageTitle("Settings", in: app) else {
+                return XCTFail("Settings did not open as a pushed page (no drawn title)")
+            }
+            let back = app.buttons["BackButton"]
             XCTAssertTrue(back.waitForExistence(timeout: 5), "Settings has no Back button")
             XCTAssertTrue(back.isHittable, "the Back button cannot be tapped")
             XCTAssertFalse(today.isHittable, "Today is still on top of Settings")
             shot(app, "settings-open", pose)
 
             back.tap()
-            XCTAssertNotNil(pageTitle("Today", in: app), "Back did not return to Today")
-            XCTAssertTrue(waitGone(bar), "Settings is still showing after Back")
+            XCTAssertNotNil(waitForPageTitle("Today", in: app), "Back did not return to Today")
+            XCTAssertTrue(waitGone(title), "Settings is still showing after Back")
             shot(app, "settings-back", pose)
         }
+    }
+
+    /// Settings opened while Coach is in front (⌘,) is pushed onto Coach's
+    /// stack: the tab doesn't change and Back returns to what was showing,
+    /// the list on a compact width and the conversation beside it otherwise.
+    func testSettingsOpenedFromCoachStaysOnCoachAndBackReturnsToIt() throws {
+        try eachPose([.folded, .portrait, .landscape]) { app, pose in
+            open("Coach", in: app)
+            guard let coach = tabButton("Coach", in: app) else { return XCTFail("no Coach tab") }
+            app.typeKey(",", modifierFlags: .command)
+
+            guard let title = waitForPageTitle("Settings", in: app) else {
+                return XCTFail("Settings did not open from Coach")
+            }
+            XCTAssertTrue(coach.isSelected, "opening Settings from Coach left the Coach tab")
+            XCTAssertTrue(element("settings-sync", in: app).waitForExistence(timeout: 5), "Settings opened without its rows")
+            shot(app, "settings-from-coach", pose)
+
+            let back = app.buttons["BackButton"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5), "Settings has no Back button on Coach")
+            back.tap()
+            XCTAssertTrue(waitGone(title), "Settings is still showing after Back")
+            XCTAssertTrue(coach.isSelected, "Back from Settings left the Coach tab")
+            if pose == .folded {
+                let search = element("thread-search", in: app)
+                XCTAssertTrue(search.waitForExistence(timeout: 5), "Back did not return to the conversation list")
+                XCTAssertTrue(search.isHittable, "the conversation list is not in front after Back")
+            } else {
+                XCTAssertTrue(element("coach-new-chat", in: app).waitForExistence(timeout: 5), "Back did not return to the conversation")
+            }
+            shot(app, "settings-from-coach-back", pose)
+        }
+    }
+
+    private func waitForPageTitle(_ name: String, in app: XCUIApplication, timeout: TimeInterval = 8) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let title = pageTitle(name, in: app), title.frame.height > 30 { return title }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        return nil
     }
 
     private func waitGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {

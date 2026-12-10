@@ -13,6 +13,9 @@ struct GarminKeyEntryView: View {
     let onBack: () -> Void
     /// Called when the key is connected and the person is done.
     let onFinish: () -> Void
+    /// In a sheet with a system bar (Settings) the actions are bar items,
+    /// which the keyboard never covers; the capsule and the link are not drawn.
+    var actionsInBar = false
 
     @State private var key = ""
     @State private var working = false
@@ -52,6 +55,8 @@ struct GarminKeyEntryView: View {
                 .typeRole(.rowLabel)
                 .foregroundStyle(Theme.Palette.ink)
                 .frame(minHeight: 44)
+                .submitLabel(.go)
+                .onSubmit { Task { await connect() } }
                 .disabled(working || connectedWithNote)
                 .accessibilityIdentifier("garmin-key-field")
             Divider()
@@ -63,22 +68,49 @@ struct GarminKeyEntryView: View {
                     .padding(.top, 8)
                     .accessibilityIdentifier("garmin-key-message")
             }
-            if connectedWithNote {
-                InkCapsule(title: "Continue") { onFinish() }
-                    .padding(.top, 20)
-            } else {
-                InkCapsule(title: working ? "Connecting…" : "Connect Garmin") { Task { await connect() } }
-                    .disabled(working || trimmedKey.isEmpty)
-                    .opacity(working || trimmedKey.isEmpty ? 0.4 : 1)
-                    .padding(.top, 20)
-                    .accessibilityIdentifier("garmin-key-connect")
+            if !actionsInBar {
+                if connectedWithNote {
+                    InkCapsule(title: "Continue") { onFinish() }
+                        .padding(.top, 20)
+                } else {
+                    SettingsPrimaryAction(title: working ? "Connecting…" : "Connect Garmin",
+                                          enabled: !working && !trimmedKey.isEmpty) { Task { await connect() } }
+                        .padding(.top, 20)
+                        .accessibilityIdentifier("garmin-key-connect")
+                }
+                InkLink(title: backTitle) { onBack() }
+                    .padding(.top, 24)
+                    .disabled(working)
+                    .accessibilityIdentifier("garmin-key-back")
             }
-            InkLink(title: backTitle) { onBack() }
-                .padding(.top, 24)
-                .disabled(working)
-                .accessibilityIdentifier("garmin-key-back")
         }
         .onDisappear { key = "" }
+        .modifier(BarActions(
+            shown: actionsInBar, working: working,
+            confirmTitle: connectedWithNote ? "Continue" : "Connect Garmin",
+            canConfirm: connectedWithNote || !trimmedKey.isEmpty,
+            confirm: { if connectedWithNote { onFinish() } else { Task { await connect() } } },
+            cancel: onBack))
+    }
+
+    /// Cancel and the confirming action as bar items.
+    private struct BarActions: ViewModifier {
+        let shown: Bool
+        let working: Bool
+        let confirmTitle: String
+        let canConfirm: Bool
+        let confirm: () -> Void
+        let cancel: () -> Void
+
+        func body(content: Content) -> some View {
+            if shown {
+                content
+                    .modifier(SettingsCancelToolbar(enabled: !working, action: cancel))
+                    .modifier(SettingsSaveToolbar(title: confirmTitle, enabled: canConfirm, busy: working, action: confirm))
+            } else {
+                content
+            }
+        }
     }
 
     @MainActor

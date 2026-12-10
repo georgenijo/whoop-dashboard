@@ -12,12 +12,8 @@ private let isoPlain: ISO8601DateFormatter = {
     return f
 }()
 
-private let relativeFormatter: RelativeDateTimeFormatter = {
-    let f = RelativeDateTimeFormatter()
-    f.unitsStyle = .short
-    return f
-}()
-
+/// The Whoop sign-in as groups for a `SettingsPage`: its state and last sync,
+/// then the one action that state allows.
 struct WhoopConnectorCard: View {
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
@@ -31,39 +27,36 @@ struct WhoopConnectorCard: View {
     @State private var confirmingDisconnect = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(statusSentence)
-                .typeRole(.heroCaption)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(detailText)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
+        Group {
+            InsetGroup(title: "Connection") {
+                SettingsRow(title: "Whoop", detail: detailText,
+                            value: reconnecting ? "Updating…" : statusLabel,
+                            valueColor: connector?.status == .needsReconnect ? Theme.Palette.danger : Theme.Palette.ink2)
+                    .accessibilityIdentifier("whoop-status")
+            }
             if let status = connector?.status {
-                if status != .connected {
-                    InkTextButton(status == .disconnected ? "Connect Whoop" : "Reconnect Whoop") {
+                if status == .connected {
+                    SettingsDestructiveGroup(title: "Disconnect Whoop", enabled: !reconnecting) {
+                        confirmingDisconnect = true
+                    }
+                } else {
+                    SettingsPrimaryAction(title: status == .disconnected ? "Connect Whoop" : "Reconnect Whoop",
+                                          enabled: !reconnecting) {
                         Task { await handleReconnect() }
                     }
-                    .disabled(reconnecting)
-                } else {
-                    InkTextButton("Disconnect Whoop", role: .destructive) { confirmingDisconnect = true }
-                        .disabled(reconnecting)
                 }
             } else if loadError != nil {
-                InkTextButton("Retry") { Task { await refresh(force: true) } }
-            }
-            if reconnecting {
-                Text("Updating connection…").typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                SettingsPrimaryAction(title: "Try again", enabled: !loading) {
+                    Task { await refresh(force: true) }
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .confirmationDialog("Disconnect Whoop?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+        .alert("Disconnect Whoop?", isPresented: $confirmingDisconnect) {
+            Button("Cancel", role: .cancel) {}
             Button("Disconnect", role: .destructive) { Task { await disconnect() } }
         } message: {
             Text("New Whoop data will stop syncing. Your saved history stays in Coach.")
         }
-        .accessibilityElement(children: .contain)
         .task { await refresh() }
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await refresh(force: true) }
@@ -73,21 +66,17 @@ struct WhoopConnectorCard: View {
         }
     }
 
-    private var statusSentence: String {
-        switch connector?.status {
-        case .connected: return "Whoop is connected."
-        case .needsReconnect: return "Whoop needs to be reconnected."
-        case .disconnected: return "Whoop is not connected."
-        case nil: return loading ? "Checking Whoop…" : "Whoop"
-        }
+    private var statusLabel: String {
+        if let status = connector?.status { return SettingsFormat.connectionLabel(status) }
+        return loading ? "Checking…" : ""
     }
 
     private var detailText: String {
         if let operationMessage { return operationMessage }
         if let err = loadError { return err }
         guard let connector else { return "Loading…" }
-        if let last = connector.lastSyncAt, let formatted = relative(from: last) {
-            return "Last sync \(formatted)"
+        if let last = connector.lastSyncAt, let date = isoWithFractional.date(from: last) ?? isoPlain.date(from: last) {
+            return "Last sync \(SettingsFormat.syncTime(date))"
         }
         return "No sync yet"
     }
@@ -183,11 +172,5 @@ struct WhoopConnectorCard: View {
         } catch {
             loadError = "Couldn't load connector status."
         }
-    }
-
-    private func relative(from iso: String) -> String? {
-        let date = isoWithFractional.date(from: iso) ?? isoPlain.date(from: iso)
-        guard let date else { return nil }
-        return relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }

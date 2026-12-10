@@ -2,6 +2,10 @@ import SwiftUI
 
 /// Loads Plans and hands plain values to `PlansScreen`.
 struct PlansView: View {
+    /// Settings is a page pushed onto this tab's stack while the root says so.
+    /// Nil where Plans is itself a pushed page (from Coach): no account button.
+    var showsSettings: Binding<Bool>?
+    var onSignOut: () -> Void = {}
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -31,6 +35,14 @@ struct PlansView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .background(Theme.Palette.canvas)
+            .toolbar {
+                if let showsSettings {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SettingsToolbarButton { showsSettings.wrappedValue = true }
+                    }
+                }
+            }
+            .settingsDestination(isPresented: showsSettings ?? .constant(false), tab: "plans", onSignOut: onSignOut)
             .trackScreen("plans", tab: "plans")
             .refreshable { await load(showSpinner: false) }
             .sheet(isPresented: $showsGuide) { RecoveryGuideSheet() }

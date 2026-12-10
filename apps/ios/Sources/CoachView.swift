@@ -186,6 +186,10 @@ final class CoachDrawerModel {
 }
 
 struct CoachView: View {
+    /// Settings is a page pushed onto the conversation's stack while the
+    /// root says so. The sidebar and the drawer belong to that stack's root
+    /// page, so the page covers them and Back returns to the conversation.
+    var showsSettings: Binding<Bool> = .constant(false)
     var onSignOut: () -> Void = {}
     @Environment(\.appNavigation) private var navigation
     @Environment(\.api) private var api
@@ -203,9 +207,6 @@ struct CoachView: View {
     /// Transcripts opened in this session, so going back to one shows it at
     /// once. It lives and dies with the signed-in tab.
     @State private var transcripts = ChatTranscriptCache()
-    /// Settings is a page pushed onto the conversation's stack, so opening it
-    /// from the thread list never leaves the Coach tab.
-    @State private var showsSettings = false
 
     /// One container at every width. On a regular width the list is a sidebar
     /// beside the conversation; on a compact one it is a drawer under it.
@@ -219,13 +220,8 @@ struct CoachView: View {
             highlightedThreadId: highlightedThreadId,
             chat: { chat(for: selection ?? .new(id: blankChat, draft: nil)) },
             newChat: startNewChat,
-            showsSettings: $showsSettings,
-            settings: {
-                SettingsView(onSignOut: {
-                    showsSettings = false
-                    onSignOut()
-                })
-            }
+            showsSettings: showsSettings,
+            onSignOut: onSignOut
         )
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { paneTop = $0 }
         .environment(\.coachPaneTop, paneTop)
@@ -256,7 +252,7 @@ struct CoachView: View {
     private func consumeComposeRequest() {
         guard let request = navigation.composeRequest else { return }
         selection = .new(id: request.id, draft: request.draft)
-        showsSettings = false
+        showsSettings.wrappedValue = false
         drawer.close()
         navigation.composeRequest = nil
     }
@@ -307,14 +303,14 @@ struct CoachView: View {
 
 /// The list and the conversation, placed for the width. Separate from
 /// CoachView so the fold measured around it reaches it through the environment.
-private struct CoachPanes<Chat: View, Settings: View>: View {
+private struct CoachPanes<Chat: View>: View {
     let drawer: CoachDrawerModel
     let selection: Binding<CoachSelection?>
     let highlightedThreadId: Int?
     let chat: () -> Chat
     let newChat: () -> Void
     let showsSettings: Binding<Bool>
-    let settings: () -> Settings
+    let onSignOut: () -> Void
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.foldGeometry) private var fold
@@ -371,7 +367,7 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
                     }
                     .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: hidden)
                     .toolbar { toolbar(placement) }
-                    .navigationDestination(isPresented: showsSettings, destination: settings)
+                    .settingsDestination(isPresented: showsSettings, tab: "coach", onSignOut: onSignOut)
             }
             .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: !hasSideRail))
 

@@ -17,10 +17,16 @@ struct RootView: View {
         }
     }
     @State private var tab: Tab = .home
+    /// Settings is open. Set it from any tab: the page is pushed onto that
+    /// tab's own stack (see `settingsHost`), so it is one tap from everywhere
+    /// and Back returns to where the person was.
     @State private var showsSettings = false
+    /// The tab Settings was opened on, held while it is open so that switching
+    /// tabs leaves the page where it was pushed.
+    @State private var settingsTab: Tab?
     @State private var navigation = AppNavigation()
     @Environment(\.api) private var api
-    /// "What do you wear?" for a new person (Multiple devices on, no main device).
+    /// "What do you wear?" for a new person (no main device yet).
     @State private var showsDeviceOnboarding = false
     /// Device onboarding is due but waits for the What's new sheet to close:
     /// SwiftUI presents one modal at a time and drops the second.
@@ -30,22 +36,16 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            DashboardView(showsSettings: $showsSettings, onSignOut: {
-                showsSettings = false
-                onSignOut()
-            })
+            DashboardView(showsSettings: settings(on: .home), onSignOut: signOut)
                 .tabItem { Label("Today", systemImage: "sun.max.fill") }
                 .tag(Tab.home)
-            CoachView(onSignOut: onSignOut)
+            CoachView(showsSettings: settings(on: .coach), onSignOut: signOut)
                 .tabItem { Label("Coach", systemImage: "message.fill") }
                 .tag(Tab.coach)
-            ActivityView(onOpenSettings: {
-                tab = .home
-                showsSettings = true
-            })
+            ActivityView(showsSettings: settings(on: .activity), onSignOut: signOut)
                 .tabItem { Label("Activity", systemImage: "chart.xyaxis.line") }
                 .tag(Tab.activity)
-            PlansView()
+            PlansView(showsSettings: settings(on: .plans), onSignOut: signOut)
                 .tabItem { Label("Plans", systemImage: "dumbbell.fill") }
                 .tag(Tab.plans)
         }
@@ -84,6 +84,9 @@ struct RootView: View {
             showsDeviceOnboarding = true
         }
         .onChange(of: tab) { _, new in ScreenTracker.shared.select(tab: new.telemetryName) }
+        .onChange(of: showsSettings) { _, shown in
+            settingsTab = shown ? settingsHost : nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
             applyPendingPushRoute()
         }
@@ -93,6 +96,29 @@ struct RootView: View {
         }
     }
 
+    /// The tab whose stack holds Settings: the one it was opened on, or, before
+    /// that is recorded, the one in front.
+    private var settingsHost: Tab { settingsTab ?? tab }
+
+    /// `showsSettings` as one tab sees it: true only on the tab hosting the page.
+    private func settings(on host: Tab) -> Binding<Bool> {
+        Binding(
+            get: { showsSettings && settingsHost == host },
+            set: { shown in
+                if shown {
+                    settingsTab = host
+                    showsSettings = true
+                } else if settingsHost == host {
+                    showsSettings = false
+                }
+            })
+    }
+
+    private func signOut() {
+        showsSettings = false
+        onSignOut()
+    }
+
     private var onboardingMode: DeviceOnboardingMode {
         #if DEBUG || COACH_LAB
         if DemoSession.isActive { return .demo }
@@ -100,9 +126,8 @@ struct RootView: View {
         return .live
     }
 
-    /// A 404 means Multiple devices is off, so nothing changes. Otherwise a
-    /// person with no main device is asked what they wear, once, unless they
-    /// chose "I’ll do this later".
+    /// A person with no main device is asked what they wear, once, unless they
+    /// chose "I’ll do this later". A failed load changes nothing.
     @MainActor
     private func checkDeviceOnboarding() async {
         guard let devices = try? await DevicesService(api: api).load() else { return }
@@ -127,10 +152,7 @@ struct RootView: View {
                 tab = .coach
             }
             .keyboardShortcut("n", modifiers: .command)
-            Button("Settings") {
-                tab = .home
-                showsSettings = true
-            }
+            Button("Settings") { showsSettings = true }
             .keyboardShortcut(",", modifiers: .command)
         }
         .frame(width: 0, height: 0)
@@ -150,8 +172,8 @@ struct RootView: View {
     private func applyPendingPushRoute() {
         switch PushRouter.shared.consume() {
         case .whoopReconnect:
-            // Settings hosts WhoopConnectorCard and its Reconnect button.
-            tab = .home
+            // The Whoop page has the Reconnect button; Settings opens it.
+            navigation.settingsRequest = .whoop
             showsSettings = true
         case nil:
             break

@@ -216,47 +216,61 @@ struct ChatGPTConnectionSettings: View {
     @State private var signIn = ChatGPTSignIn()
 
     var body: some View {
-        Form {
-            Section("Connection") {
+        SettingsPage(title: "ChatGPT") {
+            SettingsNotedGroup(
+                title: "Connection",
+                note: "Coach uses your plan’s models and limits for your replies only. Your sign-in is encrypted on the server, and you can disconnect at any time."
+            ) {
                 if let state {
-                    Text(statusText(state))
+                    SettingsRow(title: statusTitle(state), detail: statusText(state))
+                        .accessibilityIdentifier("chatgpt-status")
                 } else if loadFailed {
-                    Text("Status unavailable")
-                    Button("Retry") { Task { await load() } }.disabled(busy)
+                    Button { Task { await load() } } label: {
+                        SettingsRow(title: "Status unavailable", detail: "Couldn’t load your ChatGPT connection.",
+                                    value: "Retry", accessory: .refresh)
+                    }
+                    .buttonStyle(MarginRowButtonStyle())
+                    .disabled(busy)
                 } else {
-                    Text("Checking…")
+                    SettingsRow(title: "Checking…")
                 }
             }
-            Section {
-                if let state, state.status != .connected || state.source == .server {
-                    Button(busy ? "Waiting for ChatGPT…" : connectTitle(state)) { Task { await connect() } }
-                        .disabled(busy)
-                }
-                if state?.source == .app {
-                    Button("Disconnect ChatGPT", role: .destructive) { confirmingDisconnect = true }
-                        .disabled(busy)
-                }
-            } footer: {
-                Text("Sign in with your own ChatGPT account. Coach uses your plan’s models and limits for your replies only. Your sign-in is encrypted on the server, and you can disconnect at any time.")
+            if let message {
+                SettingsNote(message, color: Theme.Palette.ink)
             }
-            if let message { Section { Text(message) } }
+            if let state, state.status != .connected || state.source == .server {
+                SettingsPrimaryAction(title: busy ? "Waiting for ChatGPT…" : connectTitle(state), enabled: !busy) {
+                    Task { await connect() }
+                }
+                .accessibilityIdentifier("chatgpt-connect")
+            }
+            if state?.source == .app {
+                SettingsDestructiveGroup(title: "Disconnect ChatGPT", enabled: !busy) { confirmingDisconnect = true }
+            }
         }
-        .navigationTitle("ChatGPT")
-        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .confirmationDialog("Disconnect ChatGPT?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+        .alert("Disconnect ChatGPT?", isPresented: $confirmingDisconnect) {
+            Button("Cancel", role: .cancel) {}
             Button("Disconnect", role: .destructive) { Task { await disconnect() } }
         } message: {
             Text("Coach stops using your ChatGPT plan until you connect again.")
         }
     }
 
+    private func statusTitle(_ state: ChatGPTConnectionState) -> String {
+        switch state.status {
+        case .connected: return "Connected"
+        case .reauthorizationRequired: return "Reconnect needed"
+        case .notConnected: return "Not connected"
+        }
+    }
+
     private func statusText(_ state: ChatGPTConnectionState) -> String {
         switch (state.status, state.source) {
-        case (.connected, .server?): return "Connected through this server’s ChatGPT setup"
-        case (.connected, _): return "Connected to your ChatGPT plan"
+        case (.connected, .server?): return "Through this server’s ChatGPT setup"
+        case (.connected, _): return "Coach can use your ChatGPT plan"
         case (.reauthorizationRequired, _): return "Reconnect ChatGPT and allow Coach to use your plan"
-        case (.notConnected, _): return "Not connected"
+        case (.notConnected, _): return "Sign in with your ChatGPT account to use your plan"
         }
     }
 
