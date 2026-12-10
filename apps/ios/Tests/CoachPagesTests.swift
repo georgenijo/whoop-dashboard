@@ -268,15 +268,6 @@ final class CoachPagesTests: XCTestCase {
 
     // MARK: Settings
 
-    func testDataHealthIsOneSentence() {
-        XCTAssertEqual(SettingsFormat.dataHealthSentence(missing: 0, window: 30, newest: "2026-12-07"),
-                       "Nothing is missing from the last 30 days. Newest data is from Dec 7.")
-        XCTAssertEqual(SettingsFormat.dataHealthSentence(missing: 1, window: 30, newest: nil),
-                       "1 day is missing from the last 30 days.")
-        XCTAssertEqual(SettingsFormat.dataHealthSentence(missing: 3, window: 90, newest: nil),
-                       "3 days are missing from the last 90 days.")
-    }
-
     func testConnectionLabels() {
         XCTAssertEqual(SettingsFormat.connectionLabel(.connected), "Connected")
         XCTAssertEqual(SettingsFormat.connectionLabel(.needsReconnect), "Reconnect needed")

@@ -16,8 +16,6 @@ struct TodayScreen: View {
     let trend: [TrendPoint]
     /// Today's workouts; nil when there is nothing trustworthy to say about them.
     let workouts: [StrainPayload.TodayWorkout]?
-    /// The day "Yesterday and earlier days" opens; nil while Day detail is off.
-    let earlierDay: String?
     /// Title of the quiet link to the last analysis; nil when there is none.
     let analysisTitle: String?
     var refreshFailed = false
@@ -391,7 +389,6 @@ struct TodayScreen: View {
             row(TodayCopy.strainRow(facts, now: now, context: context), kind: .strain)
             row(TodayCopy.stepsRow(facts, context: context), kind: .steps)
             workoutRows
-            earlierDaysLink
         }
     }
 
@@ -421,26 +418,6 @@ struct TodayScreen: View {
                 }
                 .accessibilityIdentifier("today-workouts")
             }
-        }
-    }
-
-    /// The way into earlier days. It ends the rows, on the text edge, so the
-    /// capsule keeps one link under it.
-    @ViewBuilder
-    private var earlierDaysLink: some View {
-        if let earlierDay {
-            NavigationLink { DayDetailView(date: earlierDay) } label: {
-                HStack(spacing: 6) {
-                    Text("Yesterday and earlier days").typeRole(.link)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.7)
-                }
-                .foregroundStyle(Theme.Palette.ink2)
-                .frame(minHeight: 44, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 8)
-            .allowsHitTesting(interactive)
-            .accessibilityIdentifier("today-earlier-days")
         }
     }
 

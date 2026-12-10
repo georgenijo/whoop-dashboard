@@ -21,8 +21,6 @@ struct DashboardView: View {
     /// The device's current instant, refreshed when the day changes or the app
     /// returns to the foreground, so today's workouts can't outlive midnight.
     @State private var now = Date()
-    /// Whether Day detail is on (DAY_DETAIL=1); nil until the first probe.
-    @State private var dayDetailAvailable: Bool?
     /// The devices, when Multiple devices is on (the route 404s otherwise, and
     /// this stays nil, so Today is exactly as before).
     @State private var devices: ConnectedDevices?
@@ -69,9 +67,6 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await load(showSpinner: false) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
-            Task { await load(showSpinner: false) }
-        }
         .onReceive(NotificationCenter.default.publisher(for: .coachDevicesDidChange)) { _ in
             Task { await load(showSpinner: false) }
         }
@@ -109,7 +104,7 @@ struct DashboardView: View {
                 case .loading:
                     // The page as it will stand, with every figure a quiet dash:
                     // no skeleton bars, and nothing pulses or loops.
-                    TodayScreen(facts: TodayFacts(), trend: [], workouts: nil, earlierDay: nil, analysisTitle: nil,
+                    TodayScreen(facts: TodayFacts(), trend: [], workouts: nil, analysisTitle: nil,
                                 loading: true, now: now, pane: pane, interactive: false)
                         .allowsHitTesting(false)
                         .accessibilityElement(children: .ignore)
@@ -136,7 +131,6 @@ struct DashboardView: View {
         let workouts = interactive
             ? TodayWorkoutsLogic.currentWorkouts(payload.today, now: now)
             : payload.today?.workouts
-        let showsEarlier = interactive ? dayDetailAvailable == true : dayDetailAvailable != false
         var facts = TodayFacts(payload: payload, now: now)
         facts.vitalsHero = devices != nil
         if devices?.mainDevice == ConnectedDevice.garminID {
@@ -149,7 +143,6 @@ struct DashboardView: View {
             facts: facts,
             trend: payload.recoveryTrend,
             workouts: workouts,
-            earlierDay: showsEarlier ? TodayWorkoutsLogic.yesterdayKey(now: now) : nil,
             analysisTitle: Self.analysisTitle(payload.aiInsight),
             refreshFailed: interactive && refreshError != nil,
             now: now, pane: pane, interactive: interactive,
@@ -258,7 +251,6 @@ struct DashboardView: View {
             ).shouldPoll
             refreshError = nil
             lastFetched = Date()
-            Task { await probeDayDetail(generation: generation) }
             Task { await probeDevices(generation: generation) }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
@@ -327,16 +319,6 @@ struct DashboardView: View {
         } catch {}
     }
 
-    /// A 404 (DAY_DETAIL off) hides the earlier-days row; any other failure
-    /// leaves it as it was, as on Trends.
-    @MainActor
-    private func probeDayDetail(generation: Int) async {
-        do {
-            let available = try await DayDetailService(api: api).probe() != nil
-            guard loads.isCurrent(generation) else { return }
-            dayDetailAvailable = available
-        } catch {}
-    }
 }
 
 #Preview {

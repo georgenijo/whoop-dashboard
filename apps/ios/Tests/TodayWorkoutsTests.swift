@@ -107,18 +107,4 @@ final class TodayWorkoutsTests: XCTestCase {
         let now = instant("2026-12-06T12:00:00Z")
         XCTAssertNil(TodayWorkoutsLogic.currentWorkouts(today("2026-12-07"), now: now, timeZone: utc))
     }
-
-    // MARK: earlier days
-
-    func testYesterdayKeyCrossesMonthAndYearBoundaries() {
-        XCTAssertEqual(TodayWorkoutsLogic.yesterdayKey(now: instant("2026-12-06T12:00:00Z"), timeZone: utc), "2026-12-05")
-        XCTAssertEqual(TodayWorkoutsLogic.yesterdayKey(now: instant("2026-03-01T12:00:00Z"), timeZone: utc), "2026-02-28")
-        XCTAssertEqual(TodayWorkoutsLogic.yesterdayKey(now: instant("2027-01-01T00:30:00Z"), timeZone: utc), "2026-12-31")
-    }
-
-    func testYesterdayKeyIsRelativeToTheDeviceDay() {
-        let moment = instant("2026-12-06T16:00:00Z")
-        XCTAssertEqual(TodayWorkoutsLogic.yesterdayKey(now: moment, timeZone: tokyo), "2026-12-06")
-        XCTAssertEqual(TodayWorkoutsLogic.yesterdayKey(now: moment, timeZone: losAngeles), "2026-12-05")
-    }
 }

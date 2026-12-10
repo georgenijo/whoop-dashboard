@@ -396,8 +396,7 @@ final class CoachPagesRenderTests: XCTestCase {
             whoop: .connected, garmin: .connected, lastSync: "Today 8:21 AM",
             instructions: "“I play soccer on Thursdays. Keep answers short.”", model: "Gemini 4 Neon, High",
             notifications: .enabled, unit: .miles,
-            dataHealth: "Nothing is missing from the last 30 days. Newest data is from Dec 7.",
-            features: "3 of 5 on", version: "1.4 (212)")
+            version: "1.4 (212)")
     }
 
     func testRenderSettings() throws {

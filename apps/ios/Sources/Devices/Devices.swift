@@ -167,11 +167,9 @@ struct GarminConnectResponse: Decodable {
 struct DevicesService {
     let api: APIClient
 
-    /// The devices, or nil when the server has Multiple devices off
-    /// (`MULTI_DEVICE` unset: the route answers 404). That 404 is the iOS
-    /// gate: `GET /api/feature-flags` is admin-only, so ordinary accounts
-    /// can't read the flag itself. Any other failure throws, so a flaky
-    /// refresh doesn't hide a section that was already showing.
+    /// The devices, or nil when the route answers 404 (a server from before
+    /// Multiple devices became permanent). Any other failure throws, so a
+    /// flaky refresh doesn't hide a section that was already showing.
     func load() async throws -> ConnectedDevices? {
         do {
             return try await api.get("/api/me/devices", quietStatuses: [404])

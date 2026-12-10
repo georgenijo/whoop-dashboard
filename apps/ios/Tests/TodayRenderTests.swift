@@ -85,14 +85,14 @@ final class TodayRenderTests: XCTestCase {
     }
 
     private func today(_ pose: Pose, facts: TodayFacts, workouts: [StrainPayload.TodayWorkout]? = nil,
-                       trend: [TrendPoint]? = nil, earlier: Bool = false, loading: Bool = false) -> some View {
+                       trend: [TrendPoint]? = nil, loading: Bool = false) -> some View {
         let trend = trend ?? self.trend()
         let calendar = self.calendar
         let now = self.now
         return GeometryReader { viewport in
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             TodayScreen(
-                facts: facts, trend: trend, workouts: workouts, earlierDay: earlier ? "2026-12-06" : nil,
+                facts: facts, trend: trend, workouts: workouts,
                 analysisTitle: "Last analysis, Dec 3", loading: loading, now: now, pane: pane,
                 context: TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar))
         }
@@ -205,15 +205,15 @@ final class TodayRenderTests: XCTestCase {
             }
         }
         try render(today(outer, facts: facts(), workouts: []), pose: outer, dark: false, scrollTo: 90, name: "today-outer-scrolled")
-        try render(today(outer, facts: facts(), workouts: todaysWorkouts, earlier: true), pose: outer, dark: false,
+        try render(today(outer, facts: facts(), workouts: todaysWorkouts), pose: outer, dark: false,
                    scrollTo: 12, name: "today-outer-scrolling")
-        try render(today(outer, facts: facts(), workouts: todaysWorkouts, earlier: true), pose: outer, dark: false,
+        try render(today(outer, facts: facts(), workouts: todaysWorkouts), pose: outer, dark: false,
                    scrollTo: .infinity, name: "today-outer-scrolled-workouts")
-        try render(today(land, facts: facts(), workouts: todaysWorkouts, earlier: true), pose: land, dark: false,
+        try render(today(land, facts: facts(), workouts: todaysWorkouts), pose: land, dark: false,
                    name: "today-land-workouts")
-        try render(today(land, facts: facts(), workouts: todaysWorkouts, earlier: true), pose: land, dark: true,
+        try render(today(land, facts: facts(), workouts: todaysWorkouts), pose: land, dark: true,
                    name: "today-land-workouts-dark")
-        try render(today(port, facts: facts(), workouts: todaysWorkouts, earlier: true), pose: port, dark: false,
+        try render(today(port, facts: facts(), workouts: todaysWorkouts), pose: port, dark: false,
                    name: "today-port-workouts")
     }
 

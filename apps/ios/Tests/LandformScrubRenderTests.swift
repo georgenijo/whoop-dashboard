@@ -77,7 +77,7 @@ final class LandformScrubRenderTests: XCTestCase {
         return GeometryReader { viewport in
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             TodayScreen(
-                facts: facts, trend: trend, workouts: [], earlierDay: nil, analysisTitle: nil, now: now, pane: pane,
+                facts: facts, trend: trend, workouts: [], analysisTitle: nil, now: now, pane: pane,
                 interactive: false, context: TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar),
                 scrubUnit: unit)
         }

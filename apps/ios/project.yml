@@ -126,7 +126,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.georgenijo.coach
         INFOPLIST_KEY_CFBundleDisplayName: Coach
   # Side-by-side test app: production API, same Apple ID, own bundle ID.
-  # Built from main to try flagged features before they reach Coach.
+  # Built from main to try changes before they reach Coach.
   # `COACH_LAB` gates lab-only Swift (see Sources/BuildVariant.swift).
   CoachLab:
     templates: [CoachApp]

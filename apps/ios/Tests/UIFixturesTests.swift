@@ -33,7 +33,6 @@ final class UIFixturesTests: XCTestCase {
         let detail = try decode(ChatThreadDetail.self, "/api/threads/1")
         XCTAssertEqual(detail.messages.count, 2)
         _ = try decode(PlansResponse.self, "/api/plans")
-        _ = try decode(FeatureFlagList.self, "/api/feature-flags")
         let settings = try decode(InstructionSettings.self, "/api/settings")
         XCTAssertEqual(settings.distanceUnit, "mi")
     }
