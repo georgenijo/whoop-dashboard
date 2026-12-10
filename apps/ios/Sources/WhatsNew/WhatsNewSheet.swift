@@ -19,12 +19,7 @@ struct WhatsNewSheet: View {
                 changes
             }
             .modifier(PageDrawnTitle(title: WhatsNew.title))
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .accessibilityIdentifier("whats-new-done")
-                }
-            }
+            .sheetDone(identifier: "whats-new-done") { dismiss() }
         }
         .presentationDetents(whatsNew.kind == .all ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
@@ -45,7 +40,7 @@ struct WhatsNewSheet: View {
                 .foregroundStyle(Theme.Palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
-            if let build = whatsNew.buildCaption {
+            if let build = WhatsNew.versionCaption() {
                 Text(build)
                     .typeRole(.chartLabel)
                     .monospacedDigit()

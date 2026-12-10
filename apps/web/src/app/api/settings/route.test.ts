@@ -439,6 +439,16 @@ describe("/api/settings distance_unit", () => {
   );
 });
 
+describe("/api/settings account_email", () => {
+  it("returns the signed-in account's email on read and after a write", async () => {
+    db.getUserSettings.mockReturnValue(undefined);
+    expect(await (await GET(new Request("http://localhost/api/settings"))).json())
+      .toMatchObject({ account_email: "test@example.com" });
+    expect(await (await POST(post({ system_prompt: "short" }))).json())
+      .toMatchObject({ account_email: "test@example.com" });
+  });
+});
+
 describe("/api/settings system_prompt (issue #493 — per-user, not app-global)", () => {
   it("writes system_prompt scoped to the authenticated user, not the global setting", async () => {
     db.getUserSettings.mockReturnValue({

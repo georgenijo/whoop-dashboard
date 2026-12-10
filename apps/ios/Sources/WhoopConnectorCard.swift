@@ -29,7 +29,7 @@ struct WhoopConnectorCard: View {
     var body: some View {
         Group {
             InsetGroup(title: "Connection") {
-                SettingsRow(title: "Whoop", detail: detailText,
+                SettingsRow(title: "Whoop account", detail: detailText,
                             value: reconnecting ? "Updating…" : statusLabel,
                             valueColor: connector?.status == .needsReconnect ? Theme.Palette.danger : Theme.Palette.ink2)
                     .accessibilityIdentifier("whoop-status")

@@ -19,16 +19,16 @@ struct ActivityView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .background(Theme.Palette.canvas)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { path.append(.year) } label: {
-                            Label("Year", systemImage: "calendar")
-                                .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
+                    // The account button keeps its slot on every tab; Year takes the next one.
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        TabBarActions(openSettings: { showsSettings.wrappedValue = true }) {
+                            Button { path.append(.year) } label: {
+                                Label("Year", systemImage: "calendar")
+                                    .labelStyle(.iconOnly)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .accessibilityIdentifier("activity-year")
                         }
-                        .accessibilityIdentifier("activity-year")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        SettingsToolbarButton { showsSettings.wrappedValue = true }
                     }
                 }
                 .navigationDestination(for: ActivityRoute.self) { route in

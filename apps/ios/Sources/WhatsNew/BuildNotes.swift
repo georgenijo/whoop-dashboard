@@ -77,9 +77,11 @@ struct WhatsNew: Identifiable, Equatable {
     /// number is not the largest thing a person should read.
     static let title = "What’s new"
 
-    /// "Build 265", set small under the title. Nil when the build is unknown.
-    var buildCaption: String? {
-        build.isEmpty ? nil : "Build \(build)"
+    /// "Version 1.0 (265)", set small under the title: the running app's
+    /// own version, in the words of Settings' Version row, so the two can
+    /// never disagree. Nil when the bundle has none.
+    static func versionCaption(info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
+        SettingsFormat.version(info: info).map { "Version \($0)" }
     }
 
     var subtitle: String {

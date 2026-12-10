@@ -5,6 +5,81 @@ extension Notification.Name {
     static let coachSettingsDidChange = Notification.Name("com.georgenijo.coach.settingsDidChange")
 }
 
+/// The instructions someone has typed but the server doesn't hold yet.
+///
+/// Leaving the page saves them (`InstructionsSaver`), the way iOS treats a
+/// single text setting: there is nothing to confirm and nothing to lose.
+/// The draft is also written here as it is typed and removed only when the
+/// server has it, so a save that fails after the page has gone, text over
+/// the limit, or the app being closed mid-sentence all come back the next
+/// time the page opens.
+struct InstructionsDraft {
+    static let key = "coach.instructions.draft"
+    /// The server's limit, in UTF-16 units.
+    static let limit = 10_000
+
+    var defaults: UserDefaults = .standard
+
+    var text: String? { defaults.string(forKey: Self.key) }
+    func keep(_ text: String) { defaults.set(text, forKey: Self.key) }
+    func clear() { defaults.removeObject(forKey: Self.key) }
+
+    /// Records what is in the editor: kept while it differs from what the
+    /// server holds, removed once it doesn't.
+    func track(_ text: String, saved: String) {
+        if text == saved { clear() } else { keep(text) }
+    }
+
+    /// The draft to put back in the editor: one that differs from what the
+    /// server holds. A draft equal to it is stale and is removed.
+    func restoring(over saved: String) -> String? {
+        guard let text else { return nil }
+        guard text != saved else {
+            clear()
+            return nil
+        }
+        return text
+    }
+
+    static func fits(_ text: String) -> Bool { text.utf16.count <= limit }
+
+    enum Leaving: Equatable {
+        /// Nothing was changed, or nothing was loaded to change.
+        case nothing
+        /// Save this text now that the page is closing.
+        case save(String)
+        /// Too long to save: it stays as the draft and returns with the page.
+        case keepDraft
+    }
+
+    /// What closing the page does with the editor's text.
+    static func leaving(text: String, saved: String, loaded: Bool) -> Leaving {
+        guard loaded, text != saved else { return .nothing }
+        return fits(text) ? .save(text) : .keepDraft
+    }
+}
+
+/// Saves instructions. It is not tied to the page, so a save started as the
+/// page closes finishes after it has gone.
+@MainActor
+enum InstructionsSaver {
+    /// Returns what the server stored, or nil when the save failed; the
+    /// draft is removed only on success.
+    @discardableResult
+    static func save(_ text: String, api: APIClient, draft: InstructionsDraft = InstructionsDraft()) async -> String? {
+        do {
+            let saved: InstructionSettings = try await api.post(
+                "/api/settings", body: InstructionSettings(systemPrompt: text))
+            // Unless something newer was typed while this was being sent.
+            if draft.text == text { draft.clear() }
+            NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
+            return saved.systemPrompt
+        } catch {
+            return nil
+        }
+    }
+}
+
 struct CoachAccountSettings: View {
     @Environment(\.api) private var api
     @State private var instructions = ""
@@ -16,16 +91,21 @@ struct CoachAccountSettings: View {
     @State private var savedCount = 0
     @Environment(\.dismiss) private var dismiss
 
+    private let draft = InstructionsDraft()
+
     private var canSave: Bool {
-        loaded && !saving && instructions != originalInstructions && instructions.utf16.count <= 10_000
+        loaded && !saving && instructions != originalInstructions && InstructionsDraft.fits(instructions)
+    }
+
+    private var note: String {
+        InstructionsDraft.fits(instructions)
+            ? "These apply to future conversations alongside Coach’s own guidance. Saved when you leave this page."
+            : "That’s over the 10,000-character limit, so it can’t be saved yet. Shorten it and Coach will keep it."
     }
 
     var body: some View {
         SettingsPage(title: "Instructions") {
-            SettingsNotedGroup(
-                title: "Personal instructions",
-                note: "These apply to future conversations alongside Coach’s own guidance. Up to 10,000 characters."
-            ) {
+            SettingsNotedGroup(title: "Personal instructions", note: note) {
                 TextEditor(text: $instructions)
                     .typeRole(.value)
                     .foregroundStyle(Theme.Palette.ink)
@@ -39,7 +119,7 @@ struct CoachAccountSettings: View {
                         if loaded, instructions.isEmpty {
                             Text("Tell Coach about your goals and constraints. For example: I play soccer on Thursdays. Keep answers short.")
                                 .typeRole(.value)
-                                .foregroundStyle(Theme.Palette.ink3)
+                                .foregroundStyle(Theme.Palette.ink2)
                                 .padding(.horizontal, InsetGroupMetrics.rowInset)
                                 .padding(.vertical, 14)
                                 .accessibilityHidden(true)
@@ -50,6 +130,7 @@ struct CoachAccountSettings: View {
             }
             if let message {
                 SettingsNote(message, color: Theme.Palette.ink)
+                    .accessibilityIdentifier("instructions-message")
             }
             if !loaded {
                 SettingsPrimaryAction(title: loading ? "Loading…" : "Try again", enabled: !loading) {
@@ -60,6 +141,25 @@ struct CoachAccountSettings: View {
         .modifier(SettingsSaveToolbar(enabled: canSave, busy: saving) { Task { await save() } })
         .sensoryFeedback(.success, trigger: savedCount)
         .task { if !loaded { await load() } }
+        .onChange(of: instructions) { _, text in
+            if loaded { draft.track(text, saved: originalInstructions) }
+        }
+        // Back, a back swipe, another tab: whatever closes the page saves it.
+        .onDisappear(perform: saveOnLeaving)
+    }
+
+    private func saveOnLeaving() {
+        guard !saving,
+              case .save(let text) = InstructionsDraft.leaving(text: instructions, saved: originalInstructions, loaded: loaded)
+        else { return }
+        // The page may be coming back (another tab was opened over it), so
+        // it is told the text is saved as soon as the server has it.
+        let api = api, draft = draft
+        Task { @MainActor in
+            guard let saved = await InstructionsSaver.save(text, api: api, draft: draft) else { return }
+            originalInstructions = saved
+            if instructions == text { instructions = saved }
+        }
     }
 
     @MainActor
@@ -69,10 +169,15 @@ struct CoachAccountSettings: View {
         defer { loading = false }
         do {
             let settings: InstructionSettings = try await api.get("/api/settings")
-            instructions = settings.systemPrompt
             originalInstructions = settings.systemPrompt
+            if let unsaved = draft.restoring(over: settings.systemPrompt) {
+                instructions = unsaved
+                message = "Your last changes weren’t saved, so they’re back here. Save to keep them."
+            } else {
+                instructions = settings.systemPrompt
+                message = nil
+            }
             loaded = true
-            message = nil
         } catch {
             message = "Couldn’t load your instructions. Your saved settings have not changed."
         }
@@ -83,21 +188,17 @@ struct CoachAccountSettings: View {
         guard loaded, !saving else { return }
         saving = true
         defer { saving = false }
-        do {
-            let saved: InstructionSettings = try await api.post(
-                "/api/settings", body: InstructionSettings(systemPrompt: instructions)
-            )
-            instructions = saved.systemPrompt
-            originalInstructions = saved.systemPrompt
-            message = nil
-            NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
-            // Back to Settings, whose Instructions row now quotes the saved
-            // text: with the keyboard up, a note under the editor is hidden.
-            savedCount += 1
-            dismiss()
-        } catch {
+        guard let saved = await InstructionsSaver.save(instructions, api: api, draft: draft) else {
             message = "Couldn’t save. Your draft is still here; please try again."
+            return
         }
+        instructions = saved
+        originalInstructions = saved
+        message = nil
+        // Back to Settings, whose Instructions row now quotes the saved
+        // text: with the keyboard up, a note under the editor is hidden.
+        savedCount += 1
+        dismiss()
     }
 }
 
@@ -110,10 +211,14 @@ struct InstructionSettings: Codable {
     /// False until a unit was saved; the server then reports its km default.
     /// Read-only, and nil when an older server doesn't send it.
     var distanceUnitSet: Bool? = nil
+    /// The email of the signed-in account. Read-only; nil when Apple shared
+    /// none, or when an older server doesn't send it.
+    var accountEmail: String? = nil
     enum CodingKeys: String, CodingKey {
         case systemPrompt = "system_prompt"
         case distanceUnit = "distance_unit"
         case distanceUnitSet = "distance_unit_set"
+        case accountEmail = "account_email"
     }
 }
 
@@ -183,11 +288,28 @@ enum ProviderKeyWording {
 
     /// The masked key, or where the key comes from.
     static func detail(_ state: ProviderKeyState) -> String {
-        if state.present { return state.masked ?? "Saved to your account" }
+        if state.present { return state.masked ?? "Saved" }
         return state.fallbackAvailable ? "Coach is using the shared key" : "Add a key to use this provider’s models"
     }
 
-    /// The sentence Settings shows on the provider's row when it can't answer.
+    /// Under the key field.
+    static let saveNote = "We check the key before saving it. Coach only shows its last four characters."
+
+    /// Under "Remove personal key": what Coach uses for this provider afterwards.
+    static func removeNote(_ provider: CoachModelProvider, sharedKey: Bool) -> String {
+        sharedKey
+            ? "Coach goes back to the shared \(provider.rawValue) key. Your chosen model stays the same."
+            : "\(provider.rawValue) models stop working until you add a key. Your chosen model stays the same."
+    }
+
+    /// Why a key wasn't saved.
+    static func rejected(_ provider: CoachModelProvider, code: String?) -> String {
+        code == "invalid_key"
+            ? "\(provider.rawValue) didn’t accept that key. Check you copied all of it."
+            : "Couldn’t check the key with \(provider.rawValue), so it wasn’t saved. Try again in a moment."
+    }
+
+    /// The one place the whole problem is said: the page that fixes it.
     static func problem(_ health: CoachProviderHealth?, provider: CoachModelProvider) -> String? {
         guard let health, !health.isWorking, health != .notConfigured else { return nil }
         return health.detail(provider)
@@ -244,7 +366,7 @@ struct ProviderKeySettings: View {
         } aside: {
             SettingsNotedGroup(
                 title: state?.present == true ? "Replace key" : "Add key",
-                note: "Your key is validated before it is saved to your account. Only a masked value is returned."
+                note: ProviderKeyWording.saveNote
             ) {
                 SecureField("API key", text: $key)
                     .typeRole(.value)
@@ -267,7 +389,7 @@ struct ProviderKeySettings: View {
             if state?.present == true {
                 SettingsNotedGroup(
                     title: nil,
-                    note: "Removing your key uses the shared key if one is configured. It does not switch providers."
+                    note: ProviderKeyWording.removeNote(provider, sharedKey: state?.fallbackAvailable == true)
                 ) {
                     Button(role: .destructive) { confirmingRemoval = true } label: {
                         SettingsRow(title: "Remove personal key", titleColor: Theme.Palette.danger)
@@ -305,7 +427,7 @@ struct ProviderKeySettings: View {
         do {
             let result: ProviderKeyResult = try await api.post(path, body: ProviderKeySave(key: key.trimmingCharacters(in: .whitespacesAndNewlines)))
             guard result.ok else {
-                message = result.code == "invalid_key" ? "The provider rejected this key. Check it and try again." : "The provider could not validate the key. Nothing was saved."
+                message = ProviderKeyWording.rejected(provider, code: result.code)
                 return
             }
             key = ""

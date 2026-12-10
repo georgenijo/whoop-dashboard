@@ -32,13 +32,17 @@ import {
 // additive (#498), so pre-filling the textarea with the default would let a
 // user edit and resave a copy of it, sending the ~9.4KB default a second
 // time as uncached per-user text on every turn.
-function settingsPayload(userId: number) {
+function settingsPayload(user: { id: number; email: string | null }) {
+  const userId = user.id;
   const settings = getUserSettings(userId);
   const selection = parseModelPref(settings?.model_pref);
   const cursorAvailable = Boolean(
     settings?.cursor_key || sharedCursorKey(userId),
   );
   return {
+    // The signed-in account's own email (null when Apple shared none), so a
+    // client's Settings can say which account it is showing.
+    account_email: user.email ?? null,
     system_prompt: normalizeCustomInstructions(settings?.system_prompt) ?? "",
     distance_unit: resolveDistanceUnit(settings?.distance_unit),
     // False until the user (or a client acting for them) saves a unit, so a
@@ -111,7 +115,7 @@ function cursorCatalogErrorResponse(error: CursorModelCatalogError): Response {
 export async function GET(req: Request) {
   try {
     const { user } = await requireAuth(req);
-    return Response.json(settingsPayload(user.id));
+    return Response.json(settingsPayload(user));
   } catch (err) {
     if (err instanceof Response) return err;
     throw err;
@@ -322,7 +326,7 @@ export async function POST(req: Request) {
 
     for (const write of writes) write();
 
-    return Response.json(settingsPayload(user.id));
+    return Response.json(settingsPayload(user));
   } catch (err) {
     if (err instanceof Response) return err;
     throw err;

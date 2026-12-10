@@ -80,6 +80,17 @@ final class DevicesTests: XCTestCase {
     func testGarminKeyLinkIsGarminsOwnPage() {
         XCTAssertEqual(DevicesPresentation.garminKeyURL.absoluteString, "https://connect.garmin.com/app/settings/personalApiToken")
         XCTAssertTrue(DevicesPresentation.garminKeyInstructions.contains("personal API key"))
+        // Two short sentences, not a paragraph.
+        XCTAssertLessThanOrEqual(DevicesPresentation.garminKeyInstructions.split(separator: " ").count, 25)
+    }
+
+    func testTheGarminKeyFieldIsNamedAndTakesAPastedKeyWhole() {
+        XCTAssertEqual(GarminKeyField.label, "Garmin API key")
+        XCTAssertNotEqual(GarminKeyField.prompt, GarminKeyField.label)
+        XCTAssertEqual(GarminKeyField.pasted(["  abc123\n"]), "abc123")
+        XCTAssertEqual(GarminKeyField.pasted(["", " \n", "key-2", "key-3"]), "key-2")
+        XCTAssertNil(GarminKeyField.pasted([]))
+        XCTAssertNil(GarminKeyField.pasted(["   "]))
     }
 
     func testGarminConnectErrorsAreExplainedInline() {

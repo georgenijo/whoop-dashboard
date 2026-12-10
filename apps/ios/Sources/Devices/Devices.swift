@@ -114,7 +114,7 @@ enum DevicesPresentation {
     /// Garmin's own page for creating a personal API key.
     static let garminKeyURL = URL(string: "https://connect.garmin.com/app/settings/personalApiToken")!
 
-    static let garminKeyInstructions = "Garmin lets you create a personal API key for your own data. In Garmin Connect on the web, open the personal API key page, create a key and copy it. Garmin shows it only once. Paste it here."
+    static let garminKeyInstructions = "Create a personal API key in Garmin Connect on the web, copy it and paste it here. Garmin shows a key only once."
 
     /// What went wrong when pasting a Garmin key, as the connect route answers it.
     static func garminMessage(for error: Error) -> String {
