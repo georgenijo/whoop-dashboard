@@ -70,6 +70,10 @@ export const USER_FK_TABLES = [
   // table, so the bare repoint is unconditionally safe.
   "workout_plans",
   "server_logs",
+  // Fuel: append-only, surrogate-keyed (food_entries.id, fuel_estimates.id),
+  // no UNIQUE index on user_id, so the bare repoint is safe.
+  "food_entries",
+  "fuel_estimates",
 ] as const;
 
 /**
@@ -150,6 +154,8 @@ export const USER_FK_CONFLICT_TABLES = [
   // Workouts the Coach scheduled to Garmin Connect, UNIQUE (user_id, date, name);
   // survivor wins.
   "scheduled_workouts",
+  // Fuel targets, PK (user_id); the surviving account keeps its own answers.
+  "fuel_profiles",
 ] as const;
 
 /**

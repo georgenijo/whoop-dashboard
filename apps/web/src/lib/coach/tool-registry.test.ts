@@ -31,6 +31,8 @@ describe("Coach tool registry", () => {
       "schedule_garmin_workouts",
       "remove_scheduled_workout",
       "trigger_whoop_sync",
+      "estimate_food",
+      "log_food",
     ]);
   });
 

@@ -1312,6 +1312,69 @@ function migrateSchema(db: DB): void {
         ON whoop_cycle_steps(user_id, date DESC, cycle_start DESC);
     `);
 
+    // Fuel (food logging, Coach Lab first; docs/design/food-logging/). A
+    // profile per person from the first-run questions, the food they log,
+    // and each estimate Claude made from a photo or a sentence. An estimate
+    // is kept so Coach can show it, wait for the person to say yes, and log
+    // exactly what it showed (log_food refuses an estimate from the same
+    // turn). Photos are never stored here. Enum columns are validated in
+    // lib/db/fuel.ts and the routes, like the rest of the schema.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS fuel_profiles (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id),
+        goal TEXT NOT NULL,
+        weight_kg REAL,
+        training_for TEXT,
+        base_kcal INTEGER NOT NULL,
+        base_source TEXT,
+        protein_g INTEGER NOT NULL,
+        fat_g INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS fuel_estimates (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        origin TEXT NOT NULL,
+        thread_id INTEGER,
+        turn_id TEXT,
+        date TEXT,
+        meal TEXT,
+        eaten_at TEXT,
+        place TEXT,
+        note TEXT,
+        items_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        logged_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_fuel_estimates_user
+        ON fuel_estimates(user_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS food_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        date TEXT NOT NULL,
+        eaten_at TEXT,
+        meal TEXT NOT NULL,
+        name TEXT NOT NULL,
+        quantity REAL NOT NULL DEFAULT 1,
+        unit TEXT,
+        kcal REAL NOT NULL,
+        protein_g REAL NOT NULL,
+        carbs_g REAL NOT NULL,
+        fat_g REAL NOT NULL,
+        source TEXT NOT NULL,
+        source_title TEXT,
+        source_url TEXT,
+        confidence TEXT,
+        place TEXT,
+        estimate_id TEXT,
+        origin TEXT NOT NULL DEFAULT 'sheet',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_food_entries_user_date
+        ON food_entries(user_id, date, eaten_at);
+    `);
+
     // Per-tenant change counter for the PR-stats cache (issue #591). PR stats
     // are derived from the recovery and sleep tables only, and any insert,
     // edit or delete of one of a tenant's rows there - from sync, webhook,

@@ -20,6 +20,9 @@ describe("Cursor Coach MCP tool policy", () => {
       "list_scheduled_workouts",
       "remove_scheduled_workout",
       "trigger_whoop_sync",
+      "estimate_food",
+      "log_food",
+      "query_food",
       "view_chat_image",
     ]);
     for (const name of COACH_MCP_TOOL_NAMES) {
