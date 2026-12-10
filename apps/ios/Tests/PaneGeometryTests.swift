@@ -121,6 +121,21 @@ final class PaneGeometryTests: XCTestCase {
         XCTAssertEqual([landscape.titleTop, portrait.titleTop, folded.titleTop], [28, 28, 22])
     }
 
+    /// A phone's page starts under its navigation bar, which already clears
+    /// the title; the Duo's folded page starts at the display's top beside
+    /// the rail and keeps 22.
+    func testTitleSitsCloserUnderAPhoneToolbar() {
+        var phone = PaneGeometry.resolve(size: CGSize(width: 402, height: 762), isRegular: false)
+        phone.bottomBar = 83
+        phone.underToolbar = true
+        XCTAssertEqual(phone.titleTop, PaneGeometry.underToolbarTitleTop)
+        XCTAssertLessThan(phone.titleTop, folded.titleTop)
+        XCTAssertEqual(phone.titleTop(compact: true), PaneGeometry.underToolbarTitleTop,
+                       "a compact display never pushes the title back down to 20")
+        XCTAssertEqual(folded.titleTop(compact: true), 20)
+        XCTAssertEqual(folded.titleTop(compact: false), 22)
+    }
+
     // MARK: The Coach list sits on the hinge
 
     func testCoachListSitsOnTheHingeWhenThereIsOne() throws {

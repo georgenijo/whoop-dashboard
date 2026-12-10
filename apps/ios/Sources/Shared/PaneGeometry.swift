@@ -42,6 +42,11 @@ struct PaneGeometry: Equatable, Sendable {
     /// iPhone's tab bar), measured from the display's bottom. Zero beside
     /// iPhone Duo's rail and on iPad, where no bar covers the page's foot.
     var bottomBar: CGFloat = 0
+    /// Whether the page starts under a phone's navigation bar (its glass
+    /// buttons in a row of their own), not at the display's top beside iPhone
+    /// Duo's rail. The bar's own height already clears the title, so the
+    /// title sits closer under it.
+    var underToolbar = false
 
     // MARK: Spec constants
 
@@ -198,8 +203,18 @@ struct PaneGeometry: Equatable, Sendable {
 
     // MARK: Today's vertical rhythm
 
-    /// Top of the page title.
-    var titleTop: CGFloat { pose == .folded ? 22 : 28 }
+    /// Top of the page title: 28 on the inner display, 22 folded, and 4 under
+    /// a phone's navigation bar, where 22 more left a band of empty page
+    /// between the bar's buttons and the title.
+    var titleTop: CGFloat {
+        guard pose == .folded else { return 28 }
+        return underToolbar ? Self.underToolbarTitleTop : 22
+    }
+    static let underToolbarTitleTop: CGFloat = 4
+
+    /// The title's top on a folded first screen: no lower than 20 on a
+    /// compact display (shorter than 700 pt), where every point is needed.
+    func titleTop(compact: Bool) -> CGFloat { compact ? min(20, titleTop) : titleTop }
     /// Top of the hero figure in landscape.
     static let landscapeHeroTop: CGFloat = 138
     /// Top of the hero in portrait.
@@ -292,6 +307,9 @@ extension PaneGeometry {
     /// Beside iPhone Duo's rail, a top inset shorter than a navigation bar is
     /// the band an inline bar reserves after its items have moved to the rail.
     static let emptyBarMaximumInset: CGFloat = 40
+    /// A phone's top inset at least this tall holds a navigation bar under
+    /// the status bar (a status bar alone is at most 62 pt).
+    static let toolbarMinimumInset: CGFloat = 80
 
     /// How much of a top safe-area inset a page keeps clear. Under a status bar
     /// or a real navigation bar, all of it. Beside iPhone Duo's rail the status
@@ -358,7 +376,9 @@ struct PaneReader<Content: View>: View {
             let reclaimsTop = PaneGeometry.keptTopInset(insets.top, besideRail: besideRail) == 0
             GeometryReader { viewport in
                 let fold = FoldGeometry.measure(viewport)
-                content(pane(fold: fold, bottomBar: PaneGeometry.bottomBar(insets.bottom)))
+                content(pane(fold: fold, bottomBar: PaneGeometry.bottomBar(insets.bottom),
+                             underToolbar: !reclaimsTop && !besideRail
+                                 && insets.top >= PaneGeometry.toolbarMinimumInset))
                     .environment(\.foldGeometry, fold)
             }
             .ignoresSafeArea(.container, edges: reclaimsTop ? [.top, .bottom] : .bottom)
@@ -416,9 +436,10 @@ private struct ChromeScrim: View {
 }
 
 private extension PaneReader {
-    func pane(fold: FoldGeometry, bottomBar: CGFloat) -> PaneGeometry {
+    func pane(fold: FoldGeometry, bottomBar: CGFloat, underToolbar: Bool) -> PaneGeometry {
         var pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
         pane.bottomBar = bottomBar
+        pane.underToolbar = underToolbar && bottomBar > 0
         return pane
     }
 }
