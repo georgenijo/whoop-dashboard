@@ -296,9 +296,18 @@ export function upsertUserByAppleSub(
       // orphaned and creating a fresh user — otherwise every chat / body
       // measurement / FK pointing at user_id=1 silently disconnects from the
       // signed-in user.
+      //
+      // Only while NOBODY has signed in yet. Once any account carries an
+      // apple_sub the single-user phase is over, and an unbound id=1 is a
+      // leftover, not the operator's data: adopting it handed a new tester
+      // the operator's old body measurement and an empty chat thread
+      // (2026-12-09). Every later newcomer gets a fresh row.
       const bootstrap = db
         .prepare(
-          "SELECT id, email, name, apple_sub, timezone FROM users WHERE id = 1 AND apple_sub IS NULL LIMIT 1"
+          `SELECT id, email, name, apple_sub, timezone FROM users
+           WHERE id = 1 AND apple_sub IS NULL
+             AND NOT EXISTS (SELECT 1 FROM users WHERE apple_sub IS NOT NULL)
+           LIMIT 1`
         )
         .get() as User | undefined;
       if (bootstrap) {
