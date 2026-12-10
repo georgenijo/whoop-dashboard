@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { Database as DB } from "better-sqlite3";
 import { hasColumn, hasTable } from "./connection";
 import { SLEEP_DEDUP_WHERE, getSleepRange } from "./sleep";
-import { getDailySourceWithDb, toAppleDailySql } from "./daily-source";
+import { getDailySourceWithDb, toAppleDailySql, toGarminDailySql } from "./daily-source";
 import { forUser } from "./scoped";
 import { getRecoveryRange } from "./recovery";
 import { getStrainRange } from "./strain";
@@ -27,7 +27,7 @@ export const MORNING_METRIC_KEYS = [
 ] as const;
 
 export type MorningMetricKey = (typeof MORNING_METRIC_KEYS)[number];
-export type MorningMetricSource = "whoop" | "apple_health" | null;
+export type MorningMetricSource = "whoop" | "apple_health" | "garmin" | null;
 export type MorningMetricStatus = "available" | "missing" | "stale" | "unavailable";
 export type MorningBriefStatus = "ok" | "partial" | "unavailable";
 
@@ -348,11 +348,17 @@ function selectMetrics(
   // Only the main device's daily rows may feed the brief (see daily-source.ts).
   const dailySource = getDailySourceWithDb(db, userId);
   const whoopDaily = dailySource === "whoop";
-  const appleDaily = dailySource === "apple_health";
-  // Apple Health's daily tables mirror the Whoop column shapes, so the same
-  // statements run against them with the table names swapped.
-  const dailySql = (sql: string) => (appleDaily ? toAppleDailySql(sql) : sql);
-  const dailyMetricSource: Exclude<MorningMetricSource, null> = appleDaily ? "apple_health" : "whoop";
+  const appleDaily = dailySource === "apple_health" || dailySource === "garmin";
+  // The Apple Health and Garmin daily tables mirror the Whoop column shapes,
+  // so the same statements run against them with the table names swapped.
+  const dailySql = (sql: string) =>
+    dailySource === "apple_health"
+      ? toAppleDailySql(sql)
+      : dailySource === "garmin"
+        ? toGarminDailySql(sql)
+        : sql;
+  const dailyMetricSource: Exclude<MorningMetricSource, null> =
+    dailySource === "apple_health" || dailySource === "garmin" ? dailySource : "whoop";
   const recovery = !whoopDaily && !appleDaily ? [] : db
     .prepare(
       dailySql(`SELECT date, recovery_score, hrv, rhr,
@@ -550,9 +556,10 @@ function snapshot(
   if (!timezone || !isIanaTimezone(timezone)) {
     return { ok: false, failure: "account_unavailable" };
   }
-  // The active-Whoop-integration gate guards Whoop data. An Apple Health main
-  // device has no integrations row, so it is not gated on one.
-  if (getDailySourceWithDb(db, userId) !== "apple_health" && !integrationIsActive(db, userId)) {
+  // The active-Whoop-integration gate guards Whoop data. An Apple Health or
+  // Garmin main device has no Whoop integrations row, so it is not gated on one.
+  const mainSource = getDailySourceWithDb(db, userId);
+  if (mainSource !== "apple_health" && mainSource !== "garmin" && !integrationIsActive(db, userId)) {
     return { ok: false, failure: "integration_unavailable", timezone };
   }
   const requestedDate = dateInTimezone(now, timezone);

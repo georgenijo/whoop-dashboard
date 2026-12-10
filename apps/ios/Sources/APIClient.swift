@@ -156,7 +156,8 @@ final class APIClient {
     func post<T: Decodable, U: Encodable>(
         _ path: String,
         query: [URLQueryItem]? = nil,
-        body: U
+        body: U,
+        timeout: TimeInterval? = nil
     ) async throws -> T {
         let bodyData: Data
         do {
@@ -168,7 +169,8 @@ final class APIClient {
             )
             throw APIError.decode(error)
         }
-        let request = makeRequest(path: path, query: query, method: "POST", bodyData: bodyData)
+        var request = makeRequest(path: path, query: query, method: "POST", bodyData: bodyData)
+        if let timeout { request.timeoutInterval = timeout }
         return try await execute(request, path: path)
     }
 

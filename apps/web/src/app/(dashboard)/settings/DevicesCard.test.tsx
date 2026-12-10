@@ -75,6 +75,37 @@ describe("DevicesCard", () => {
     expect(screen.getAllByRole("radio")[0].getAttribute("aria-checked")).toBe("true");
   });
 
+  it("a connected Garmin is a main-device choice and can be made main", async () => {
+    const garminMain = devices({ garmin: { connected: true, can_be_main: true, last_data_date: "2026-12-08" } }, "garmin");
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? Response.json(garminMain)
+        : Response.json(devices({ garmin: { connected: true, can_be_main: true } })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DevicesCard garminEnabled />);
+    await screen.findByTestId("device-garmin");
+    const radios = screen.getAllByRole("radio");
+    expect(radios.map((r) => r.textContent)).toEqual(["Whoop", "Apple Health", "Garmin"]);
+    expect(within(screen.getByTestId("device-garmin")).getByText("Manage key")).toBeTruthy();
+    expect(screen.getByTestId("device-garmin").textContent).not.toContain("Never your main device");
+
+    fireEvent.click(radios[2]);
+    await waitFor(() => expect(screen.getAllByRole("radio")[2].getAttribute("aria-checked")).toBe("true"));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/me/devices",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ main_device: "garmin" }) }),
+    );
+  });
+
+  it("an unconnected Garmin is not offered as a main device but can be connected with a key", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices({ garmin: { can_be_main: true } }))));
+    render(<DevicesCard garminEnabled />);
+    await screen.findByTestId("device-garmin");
+    expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Whoop", "Apple Health"]);
+    expect(within(screen.getByTestId("device-garmin")).getByText("Enter API key")).toBeTruthy();
+  });
+
   it("shows a retry when the list cannot load", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
     render(<DevicesCard garminEnabled={false} />);

@@ -17,6 +17,7 @@ struct DevicesView: View {
     @State private var saving = false
     @State private var connecting = false
     @State private var message: String?
+    @State private var showsGarminKey = false
 
     var body: some View {
         ScrollView {
@@ -58,6 +59,21 @@ struct DevicesView: View {
         .fullScreenCover(isPresented: $showsSetupPreview) {
             DeviceOnboardingView(mode: .preview) { showsSetupPreview = false }
                 .environment(\.api, api)
+        }
+        .sheet(isPresented: $showsGarminKey) {
+            ScrollView {
+                GarminKeyEntryView(
+                    submit: { key in await connectGarmin(key: key) },
+                    backTitle: "Cancel",
+                    onBack: { showsGarminKey = false },
+                    onFinish: { showsGarminKey = false })
+                    .padding(.horizontal, 24)
+                    .padding(.top, 32)
+                    .padding(.bottom, 32)
+                    .frame(maxWidth: 560, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+            }
+            .background(Theme.Palette.canvas)
         }
         .trackScreen("devices", tab: "today")
         .task { await load() }
@@ -111,11 +127,11 @@ struct DevicesView: View {
                     .typeRole(.rowLabel)
                     .foregroundStyle(Theme.Palette.ink)
                     .padding(.vertical, 8)
-                Text("Connect Whoop or Apple Health as a second device to switch.")
+                Text("Connect Whoop, Garmin or Apple Health as a second device to switch.")
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
             } else {
-                Text("Connect Whoop or Apple Health to choose a main device.")
+                Text("Connect Whoop, Garmin or Apple Health to choose a main device.")
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
             }
@@ -161,6 +177,13 @@ struct DevicesView: View {
                 .disabled(connecting)
                 .padding(.top, -8)
             }
+            if device.id == ConnectedDevice.garminID {
+                InkTextButton(device.connected ? "Replace Garmin key" : "Connect Garmin") {
+                    showsGarminKey = true
+                }
+                .padding(.top, -8)
+                .accessibilityIdentifier("devices-garmin-key")
+            }
         }
         .accessibilityIdentifier("device-\(device.id)")
     }
@@ -191,6 +214,29 @@ struct DevicesView: View {
             if APIError.isCancellation(error) { return }
             message = DevicesPresentation.message(for: error)
         }
+    }
+
+    /// Pasting a key from Settings: connect, and make Garmin the main device
+    /// only when the person has none yet. Someone with a main device already
+    /// switches with the toggle above.
+    @MainActor
+    private func connectGarmin(key: String) async -> DeviceOnboardingOutcome {
+        let service = DevicesService(api: api)
+        do {
+            try await service.connectGarmin(key: key)
+        } catch {
+            if APIError.isCancellation(error) { return .unchanged }
+            return .stay(message: DevicesPresentation.garminMessage(for: error), appleHealthPending: false)
+        }
+        NotificationCenter.default.post(name: .coachDataDidSync, object: nil)
+        do {
+            if devices?.mainDevice == nil { _ = try await service.setMain(ConnectedDevice.garminID) }
+            await load()
+        } catch {
+            await load()
+            return .stay(message: DevicesPresentation.garminNotMainMessage, appleHealthPending: true)
+        }
+        return .finished
     }
 
     @MainActor

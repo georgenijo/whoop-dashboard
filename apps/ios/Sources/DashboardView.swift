@@ -139,6 +139,12 @@ struct DashboardView: View {
         let showsEarlier = interactive ? dayDetailAvailable == true : dayDetailAvailable != false
         var facts = TodayFacts(payload: payload, now: now)
         facts.vitalsHero = devices != nil
+        if devices?.mainDevice == ConnectedDevice.garminID {
+            // Garmin's Body Battery at wake stands in for the score when it has
+            // one (named as such); without one the hero leads with HRV or RHR.
+            facts.vitalsNote = "Garmin gave no Body Battery reading this morning."
+            facts.scoreName = "Body Battery"
+        }
         return TodayScreen(
             facts: facts,
             trend: payload.recoveryTrend,
@@ -175,7 +181,7 @@ struct DashboardView: View {
                 .typeRole(.rowLabel)
                 .foregroundStyle(Theme.Palette.ink)
                 .padding(.top, Theme.Spacing.lg)
-            Text("Your main device supplies your sleep, recovery, HRV and resting heart rate. Connect Whoop or Apple Health to fill this page.")
+            Text("Your main device supplies your sleep, recovery, HRV and resting heart rate. Connect Whoop, Garmin or Apple Health to fill this page.")
                 .typeRole(.rowNote)
                 .foregroundStyle(Theme.Palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)

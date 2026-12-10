@@ -149,7 +149,10 @@ export default function DevicesCard({
                     </div>
                     <p className={styles.connectorMeta}>{statusLine(device)}</p>
                     {device.id === "garmin" ? (
-                      <p className={styles.connectorMeta}>Adds runs and VO2 max. Never your main device.</p>
+                      <p className={styles.connectorMeta}>
+                        Adds runs and VO2 max. Make it your main device if it is the watch you wear all day: it
+                        then supplies sleep, HRV and resting heart rate too.
+                      </p>
                     ) : null}
                   </div>
                 </div>
@@ -192,7 +195,7 @@ export default function DevicesCard({
               </div>
               {mainChoices.length === 0 ? (
                 <p className={styles.connectorMeta}>
-                  Connect Whoop here, or Apple Health from the iPhone app, to pick a main device.
+                  Connect Whoop or Garmin here, or Apple Health from the iPhone app, to pick a main device.
                 </p>
               ) : (
                 <div className={styles.actionGroup}>
@@ -217,7 +220,7 @@ export default function DevicesCard({
               )}
               {mainChoices.length === 1 && state.main_device === mainChoices[0].id ? (
                 <p className={styles.connectorMeta}>
-                  Connect a second device that can be main (Whoop or Apple Health) to switch.
+                  Connect a second device that can be main (Whoop, Garmin or Apple Health) to switch.
                 </p>
               ) : null}
               {error ? (

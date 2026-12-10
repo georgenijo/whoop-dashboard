@@ -58,6 +58,48 @@ final class DevicesTests: XCTestCase {
         XCTAssertTrue(DevicesPresentation.detail(list.device("garmin")!).contains("personal API key"))
     }
 
+    func testGarminCanBeMainOnceConnectedAndSaysWhatItDoes() throws {
+        let connectedGarmin = #"""
+        {"main_device":"garmin","devices":[
+          {"id":"whoop","label":"Whoop","connected":false,"can_be_main":true,"is_main":false,"last_data_date":null},
+          {"id":"garmin","label":"Garmin","connected":true,"can_be_main":true,"is_main":true,"last_data_date":"2026-12-08"},
+          {"id":"apple_health","label":"Apple Health","connected":false,"can_be_main":true,"is_main":false,"last_data_date":null}
+        ]}
+        """#
+        let list = try JSONDecoder().decode(ConnectedDevices.self, from: Data(connectedGarmin.utf8))
+        XCTAssertEqual(DevicesPresentation.mainChoices(list).map(\.id), ["garmin"])
+        XCTAssertEqual(DevicesPresentation.summary(list), "Main: Garmin")
+        let (calendar, locale) = ctx
+        let main = DevicesPresentation.detail(list.device("garmin")!, calendar: calendar, locale: locale)
+        XCTAssertEqual(main, "Last data Dec 8.", "as the main device it is not described as workouts-only")
+        // Not main: it still only adds runs and VO2 max.
+        let other = try devices()
+        XCTAssertTrue(DevicesPresentation.detail(other.device("garmin")!).contains("personal API key"))
+    }
+
+    func testGarminKeyLinkIsGarminsOwnPage() {
+        XCTAssertEqual(DevicesPresentation.garminKeyURL.absoluteString, "https://connect.garmin.com/app/settings/personalApiToken")
+        XCTAssertTrue(DevicesPresentation.garminKeyInstructions.contains("personal API key"))
+    }
+
+    func testGarminConnectErrorsAreExplainedInline() {
+        XCTAssertTrue(DevicesPresentation.garminMessage(for: APIError.serverError(400)).contains("didn’t accept that key"))
+        XCTAssertTrue(DevicesPresentation.garminMessage(for: APIError.serverError(502)).contains("Couldn’t reach Garmin"))
+        XCTAssertTrue(DevicesPresentation.garminMessage(for: APIError.serverError(404)).contains("isn’t available"))
+        XCTAssertTrue(DevicesPresentation.garminMessage(for: APIError.badResponse).contains("Couldn’t connect Garmin"))
+    }
+
+    func testTheConnectRequestCarriesTheKeyAsApiKey() throws {
+        struct Body: Encodable { let apiKey: String
+            enum CodingKeys: String, CodingKey { case apiKey = "api_key" }
+        }
+        let data = try JSONEncoder().encode(Body(apiKey: "k"))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
+        XCTAssertEqual(object, ["api_key": "k"])
+        let ok = try JSONDecoder().decode(GarminConnectResponse.self, from: Data(#"{"provider":"garmin","status":"connected","sync":{"success":true}}"#.utf8))
+        XCTAssertEqual(ok.status, "connected")
+    }
+
     func testErrorsFromThePutAreExplained() {
         XCTAssertTrue(DevicesPresentation.message(for: APIError.serverError(409)).contains("Connect that device"))
         XCTAssertTrue(DevicesPresentation.message(for: APIError.serverError(400)).contains("can’t be your main"))
@@ -123,6 +165,26 @@ final class DevicesTests: XCTestCase {
         XCTAssertFalse(hero.hasReading)
         XCTAssertEqual(hero.unit, "%")
         XCTAssertEqual(hero.lead, "No reading yet.")
+    }
+
+    func testGarminNamesBodyBatteryAndNeverCallsItARecoveryBand() {
+        let facts = TodayFacts(score: 72, vitalsHero: true, vitalsNote: "Garmin gave no Body Battery reading this morning.",
+                               scoreName: "Body Battery")
+        let hero = TodayCopy.hero(facts, context: todayCtx)
+        XCTAssertEqual(hero.figure, "72")
+        XCTAssertEqual(hero.lead, "Body Battery 72 at wake.")
+        XCTAssertEqual(hero.unit, "")
+        XCTAssertFalse(hero.isVitals)
+        XCTAssertFalse(hero.lead.contains("recovery"))
+    }
+
+    func testGarminWithoutAScoreLeadsWithHRVAndNamesGarmin() {
+        let facts = TodayFacts(score: nil, hrv: 40.2, rhr: 61, vitalsHero: true,
+                               vitalsNote: "Garmin gave no Body Battery reading this morning.", scoreName: "Body Battery")
+        let hero = TodayCopy.hero(facts, context: todayCtx)
+        XCTAssertEqual(hero.lead, "HRV 40 ms.")
+        XCTAssertEqual(hero.rest, "Resting heart rate 61 bpm. Garmin gave no Body Battery reading this morning.")
+        XCTAssertTrue(hero.isVitals)
     }
 
     func testAScoreStillWins() {

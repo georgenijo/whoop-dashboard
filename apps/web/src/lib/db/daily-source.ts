@@ -13,6 +13,8 @@ import "server-only";
 //   - the main device is Apple Health: the same SQL runs against the `apple_*`
 //     tables (same columns as the Whoop ones, see toAppleDailySql), so the
 //     readers return Apple rows and never a Whoop row.
+//   - the main device is Garmin: same, onto the `garmin_*` tables
+//     (toGarminDailySql).
 //   - the main device is anything else (Oura, no tables yet), or the user has
 //     none: the handle returns no rows, so a user who switched away from Whoop
 //     never sees stale Whoop numbers presented as their daily data.
@@ -116,31 +118,49 @@ export const APPLE_DAILY_TABLES = {
 // table's name (`sleep.cycles`) and names like `recovery_score` are untouched.
 const DAILY_TABLE_REF_RE = /\b(FROM|JOIN)(\s+)(recovery|cycles|sleep|daily_summary)\b/gi;
 
+/** Whoop daily table name -> the Garmin table with the same columns. */
+export const GARMIN_DAILY_TABLES = {
+  recovery: "garmin_recovery",
+  cycles: "garmin_cycles",
+  sleep: "garmin_sleep",
+  daily_summary: "garmin_daily_summary",
+} as const;
+
+type DailyTableMap = Record<"recovery" | "cycles" | "sleep" | "daily_summary", string>;
+
+function renameDailyTables(sql: string, map: DailyTableMap): string {
+  return sql.replace(
+    DAILY_TABLE_REF_RE,
+    (_m, kw: string, ws: string, table: string) => `${kw}${ws}${map[table.toLowerCase() as keyof DailyTableMap]}`,
+  );
+}
+
 /**
  * Rewrite a reader's Whoop-table SQL to read the Apple Health daily tables.
  * The Apple tables mirror the Whoop column shapes, so the rest of the
  * statement (columns, `user_id = ?`, dedup subselects) is valid as written.
  */
 export function toAppleDailySql(sql: string): string {
-  return sql.replace(
-    DAILY_TABLE_REF_RE,
-    (_m, kw: string, ws: string, table: string) =>
-      `${kw}${ws}${APPLE_DAILY_TABLES[table.toLowerCase() as keyof typeof APPLE_DAILY_TABLES]}`,
-  );
+  return renameDailyTables(sql, APPLE_DAILY_TABLES);
+}
+
+/** The same rewrite onto the Garmin daily tables. */
+export function toGarminDailySql(sql: string): string {
+  return renameDailyTables(sql, GARMIN_DAILY_TABLES);
 }
 
 /**
- * The Apple Health view of the daily tables. Each statement is rewritten onto
- * the `apple_*` tables, then bound to the tenant exactly like `forUser`. No
+ * A non-Whoop view of the daily tables. Each statement is rewritten onto the
+ * source's tables, then bound to the tenant exactly like `forUser`. No
  * statement here can reach a Whoop daily table. `read()` (a raw handle for
  * multi-table walks, used so far only to probe Whoop-only tables) returns null
  * so nothing can use it to bypass the rewrite.
  */
-function appleDaily(base: ScopedDb): ScopedDb {
+function renamedDaily(base: ScopedDb, rewrite: (sql: string) => string): ScopedDb {
   return {
     read: () => null,
-    all: <T>(sql: string, ...params: unknown[]) => base.all<T>(toAppleDailySql(sql), ...params),
-    get: <T>(sql: string, ...params: unknown[]) => base.get<T>(toAppleDailySql(sql), ...params),
+    all: <T>(sql: string, ...params: unknown[]) => base.all<T>(rewrite(sql), ...params),
+    get: <T>(sql: string, ...params: unknown[]) => base.get<T>(rewrite(sql), ...params),
   };
 }
 
@@ -153,7 +173,8 @@ export function forDaily(userId: number): ScopedDb {
   const base = forUser(userId);
   const source = getDailySource(userId);
   if (source === "whoop") return base;
-  if (source === "apple_health") return appleDaily(base);
+  if (source === "apple_health") return renamedDaily(base, toAppleDailySql);
+  if (source === "garmin") return renamedDaily(base, toGarminDailySql);
   // Oura gets a branch here when its tables land.
   return NO_DAILY_DATA;
 }

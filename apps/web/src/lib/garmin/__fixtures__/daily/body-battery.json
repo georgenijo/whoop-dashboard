@@ -1,0 +1,429 @@
+[
+ {
+  "date": "2025-03-10",
+  "charged": 70,
+  "drained": 55,
+  "startTimestampGMT": "2025-03-10T00:00:00.0",
+  "endTimestampGMT": "2025-03-11T00:00:00.0",
+  "startTimestampLocal": "2025-03-10T00:00:00.0",
+  "endTimestampLocal": "2025-03-11T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1741564800000,
+    40
+   ],
+   [
+    1741590600000,
+    85
+   ],
+   [
+    1741597200000,
+    78
+   ],
+   [
+    1741611600000,
+    60
+   ],
+   [
+    1741636800000,
+    35
+   ],
+   [
+    1741649400000,
+    30
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": [
+   {
+    "eventType": "SLEEP",
+    "eventStartTimeGmt": "2025-03-10T00:00:00.0",
+    "timezoneOffset": 0,
+    "durationInMilliseconds": 28800000,
+    "bodyBatteryImpact": 60,
+    "feedbackType": "NONE",
+    "shortFeedback": "NONE"
+   }
+  ]
+ },
+ {
+  "date": "2025-03-11",
+  "charged": 40,
+  "drained": 50,
+  "startTimestampGMT": "2025-03-11T00:00:00.0",
+  "endTimestampGMT": "2025-03-12T00:00:00.0",
+  "startTimestampLocal": "2025-03-11T00:00:00.0",
+  "endTimestampLocal": "2025-03-12T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1741651200000,
+    null
+   ],
+   [
+    1741651200000,
+    null
+   ],
+   [
+    1741680000000,
+    50
+   ],
+   [
+    1741694400000,
+    45
+   ],
+   [
+    1741716000000,
+    40
+   ],
+   [
+    1741734000000,
+    35
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": [
+   {
+    "eventType": "RECOVERY",
+    "eventStartTimeGmt": "2025-03-11T10:00:00.0",
+    "timezoneOffset": 0,
+    "durationInMilliseconds": 1800000,
+    "bodyBatteryImpact": 3,
+    "feedbackType": "NONE",
+    "shortFeedback": "NONE"
+   }
+  ]
+ },
+ {
+  "date": "2025-03-12",
+  "charged": 50,
+  "drained": 60,
+  "startTimestampGMT": "2025-03-12T00:00:00.0",
+  "endTimestampGMT": "2025-03-13T00:00:00.0",
+  "startTimestampLocal": "2025-03-12T00:00:00.0",
+  "endTimestampLocal": "2025-03-13T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1741737600000,
+    null
+   ],
+   [
+    1741737600000,
+    null
+   ],
+   [
+    1741766400000,
+    45
+   ],
+   [
+    1741780800000,
+    40
+   ],
+   [
+    1741802400000,
+    30
+   ],
+   [
+    1741820400000,
+    25
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": [
+   {
+    "eventType": "RECOVERY",
+    "eventStartTimeGmt": "2025-03-12T10:00:00.0",
+    "timezoneOffset": 0,
+    "durationInMilliseconds": 1800000,
+    "bodyBatteryImpact": 3,
+    "feedbackType": "NONE",
+    "shortFeedback": "NONE"
+   },
+   {
+    "eventType": "ACTIVITY",
+    "eventStartTimeGmt": "2025-03-12T17:00:00.0",
+    "timezoneOffset": 0,
+    "durationInMilliseconds": 3600000,
+    "bodyBatteryImpact": -20,
+    "feedbackType": "NONE",
+    "shortFeedback": "NONE"
+   }
+  ]
+ },
+ {
+  "date": "2025-03-13",
+  "charged": 0,
+  "drained": 0,
+  "startTimestampGMT": "2025-03-13T00:00:00.0",
+  "endTimestampGMT": "2025-03-14T00:00:00.0",
+  "startTimestampLocal": "2025-03-13T00:00:00.0",
+  "endTimestampLocal": "2025-03-14T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1741824000000,
+    null
+   ],
+   [
+    1741824000000,
+    null
+   ],
+   [
+    1741852800000,
+    null
+   ],
+   [
+    1741867200000,
+    null
+   ],
+   [
+    1741888800000,
+    null
+   ],
+   [
+    1741906800000,
+    null
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": []
+ },
+ {
+  "date": "2025-03-14",
+  "charged": null,
+  "drained": null,
+  "startTimestampGMT": "2025-03-14T00:00:00.0",
+  "endTimestampGMT": "2025-03-15T00:00:00.0",
+  "startTimestampLocal": "2025-03-14T00:00:00.0",
+  "endTimestampLocal": "2025-03-15T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1741910400000,
+    null
+   ],
+   [
+    1741910400000,
+    null
+   ],
+   [
+    1741939200000,
+    null
+   ],
+   [
+    1741953600000,
+    null
+   ],
+   [
+    1741975200000,
+    null
+   ],
+   [
+    1741993200000,
+    null
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": []
+ },
+ {
+  "date": "2025-03-15",
+  "charged": 60,
+  "drained": 65,
+  "startTimestampGMT": "2025-03-15T00:00:00.0",
+  "endTimestampGMT": "2025-03-16T00:00:00.0",
+  "startTimestampLocal": "2025-03-15T00:00:00.0",
+  "endTimestampLocal": "2025-03-16T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1741996800000,
+    null
+   ],
+   [
+    1741996800000,
+    null
+   ],
+   [
+    1742025600000,
+    60
+   ],
+   [
+    1742040000000,
+    50
+   ],
+   [
+    1742061600000,
+    40
+   ],
+   [
+    1742079600000,
+    30
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": [
+   {
+    "eventType": "ACTIVITY",
+    "eventStartTimeGmt": "2025-03-15T17:00:00.0",
+    "timezoneOffset": 0,
+    "durationInMilliseconds": 3600000,
+    "bodyBatteryImpact": -20,
+    "feedbackType": "NONE",
+    "shortFeedback": "NONE"
+   }
+  ]
+ },
+ {
+  "date": "2025-03-16",
+  "charged": null,
+  "drained": null,
+  "startTimestampGMT": "2025-03-16T00:00:00.0",
+  "endTimestampGMT": "2025-03-17T00:00:00.0",
+  "startTimestampLocal": "2025-03-16T00:00:00.0",
+  "endTimestampLocal": "2025-03-17T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1742083200000,
+    null
+   ],
+   [
+    1742083200000,
+    null
+   ],
+   [
+    1742112000000,
+    null
+   ],
+   [
+    1742126400000,
+    null
+   ],
+   [
+    1742148000000,
+    null
+   ],
+   [
+    1742166000000,
+    null
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": []
+ },
+ {
+  "date": "2025-03-17",
+  "charged": 55,
+  "drained": 60,
+  "startTimestampGMT": "2025-03-17T00:00:00.0",
+  "endTimestampGMT": "2025-03-18T00:00:00.0",
+  "startTimestampLocal": "2025-03-17T00:00:00.0",
+  "endTimestampLocal": "2025-03-18T00:00:00.0",
+  "bodyBatteryValuesArray": [
+   [
+    1742169600000,
+    null
+   ],
+   [
+    1742169600000,
+    null
+   ],
+   [
+    1742198400000,
+    null
+   ],
+   [
+    1742212800000,
+    null
+   ],
+   [
+    1742234400000,
+    null
+   ],
+   [
+    1742252400000,
+    null
+   ]
+  ],
+  "bodyBatteryValueDescriptorDTOList": [
+   {
+    "bodyBatteryValueDescriptorIndex": 0,
+    "bodyBatteryValueDescriptorKey": "timestamp"
+   },
+   {
+    "bodyBatteryValueDescriptorIndex": 1,
+    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel"
+   }
+  ],
+  "bodyBatteryActivityEvent": [
+   {
+    "eventType": "ACTIVITY",
+    "eventStartTimeGmt": "2025-03-17T17:00:00.0",
+    "timezoneOffset": 0,
+    "durationInMilliseconds": 3600000,
+    "bodyBatteryImpact": -20,
+    "feedbackType": "NONE",
+    "shortFeedback": "NONE"
+   }
+  ]
+ }
+]

@@ -87,6 +87,29 @@ describe("hero", () => {
     expect(comparison(60, 60)).toBe("In line with your 30-day average.");
     expect(comparison(70, 61)).toBe("9 above your 30-day average.");
   });
+
+  describe("Garmin as the main device", () => {
+    const garmin = { vitalsHero: true, vitalsNote: "Garmin gave no Body Battery reading this morning.", scoreName: "Body Battery" };
+
+    it("names Body Battery when Garmin gave a score, and never calls it a recovery band", () => {
+      const h = hero(facts({ ...garmin, score: 72 }));
+      expect(h).toMatchObject({ figure: "72", lead: "Body Battery 72 at wake.", unit: "", hasReading: true });
+      expect(JSON.stringify(h)).not.toMatch(/recovery\./);
+    });
+
+    it("owns up to a fallback Body Battery day", () => {
+      const h = hero(facts({ ...garmin, score: 64, isFallback: true, scoreDate: "2026-12-07" }));
+      expect(h.lead).toBe("Today’s reading hasn’t arrived.");
+      expect(h.rest).toBe("This is Monday’s Body Battery.");
+    });
+
+    it("without a score leads with HRV and says Garmin gave no Body Battery, not that Apple does not score", () => {
+      const h = hero(facts({ ...garmin, score: null, scoreDate: null }));
+      expect(h).toMatchObject({ figure: "48", lead: "HRV 48 ms.", isVitals: true, unit: "ms" });
+      expect(h.rest).toBe("Resting heart rate 58 bpm. Garmin gave no Body Battery reading this morning.");
+      expect(h.rest).not.toContain("Apple");
+    });
+  });
 });
 
 describe("drivers", () => {

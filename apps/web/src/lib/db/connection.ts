@@ -866,7 +866,7 @@ function migrateSchema(db: DB): void {
     if (!userSettingsCols.some((c) => c.name === "distance_unit")) {
       db.exec("ALTER TABLE user_settings ADD COLUMN distance_unit TEXT");
     }
-    // Main device ("whoop" | "oura" | "apple_health") that supplies the
+    // Main device ("whoop" | "oura" | "apple_health" | "garmin") that supplies the
     // user's daily metrics; NULL = not chosen (readers infer it, see
     // lib/db/daily-source.ts). Additive and replay-safe.
     if (!userSettingsCols.some((c) => c.name === "primary_device")) {
@@ -1183,6 +1183,81 @@ function migrateSchema(db: DB): void {
       );
     `);
 
+    // Garmin daily wellness for users whose main device is Garmin. Same column
+    // shapes as the Whoop and Apple Health tables, so `forDaily()` serves the
+    // existing readers by renaming the table. Separate tables so a Whoop or
+    // Apple sync never touches Garmin data and vice versa. `hrv` is Garmin's
+    // overnight average (RMSSD). `recovery_score` is Garmin's Body Battery at
+    // wake when the API has it, else NULL (see lib/garmin/daily-sync.ts);
+    // strain is always NULL. `date` is the wake day for sleep and recovery.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS garmin_recovery (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        date TEXT NOT NULL,
+        recovery_score REAL,
+        hrv REAL,
+        rhr REAL,
+        spo2 REAL,
+        skin_temp REAL,
+        raw JSON,
+        PRIMARY KEY (user_id, date)
+      );
+      CREATE TABLE IF NOT EXISTS garmin_cycles (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        date TEXT NOT NULL,
+        strain REAL,
+        kilojoule REAL,
+        avg_hr INTEGER,
+        max_hr INTEGER,
+        raw JSON,
+        PRIMARY KEY (user_id, date)
+      );
+      CREATE TABLE IF NOT EXISTS garmin_sleep (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        sleep_id TEXT NOT NULL,
+        date TEXT NOT NULL,
+        in_bed_ms INTEGER,
+        light_ms INTEGER,
+        deep_ms INTEGER,
+        rem_ms INTEGER,
+        awake_ms INTEGER,
+        sleep_need_ms INTEGER,
+        performance REAL,
+        efficiency REAL,
+        consistency REAL,
+        respiratory_rate REAL,
+        disturbances INTEGER,
+        cycles INTEGER,
+        nap BOOLEAN,
+        need_from_baseline_ms INTEGER,
+        need_from_debt_ms INTEGER,
+        need_from_strain_ms INTEGER,
+        need_from_nap_ms INTEGER,
+        start_local TEXT,
+        end_local TEXT,
+        raw JSON,
+        PRIMARY KEY (user_id, sleep_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_garmin_sleep_user_date ON garmin_sleep(user_id, date DESC);
+      CREATE TABLE IF NOT EXISTS garmin_daily_summary (
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        date TEXT NOT NULL,
+        recovery_score INTEGER,
+        hrv_ms REAL,
+        resting_hr INTEGER,
+        sleep_hours REAL,
+        sleep_efficiency REAL,
+        sleep_performance INTEGER,
+        day_strain REAL,
+        max_hr INTEGER,
+        avg_hr INTEGER,
+        kilojoules REAL,
+        workouts_count INTEGER,
+        computed_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (user_id, date)
+      );
+    `);
+
     // WHOOP steps are totals for physiological cycles, not calendar days.
     // A user may have multiple cycles with the same local display date, so
     // the stable WHOOP cycle ID (with tenant ID) is the primary key.
@@ -1215,9 +1290,9 @@ function migrateSchema(db: DB): void {
     // `pr_stats_triggers` marks that the triggers exist; readers refuse to
     // cache without it. KEEP THIS LAST: the table rebuilds above DROP/RENAME
     // recovery and sleep, which would silently take their triggers with them.
-    // The Apple Health daily tables feed the same stats (for users whose main
-    // device is Apple Health), so they bump the same per-tenant counter.
-    for (const table of ["recovery", "sleep", "apple_recovery", "apple_sleep"]) {
+    // The Apple Health and Garmin daily tables feed the same stats (for users whose main
+    // device is Apple Health or Garmin), so they bump the same per-tenant counter.
+    for (const table of ["recovery", "sleep", "apple_recovery", "apple_sleep", "garmin_recovery", "garmin_sleep"]) {
       for (const [event, ref] of [["INSERT", "NEW"], ["UPDATE", "NEW"], ["DELETE", "OLD"]] as const) {
         db.exec(`
           CREATE TRIGGER IF NOT EXISTS trg_pr_stats_version_${table}_${event.toLowerCase()}

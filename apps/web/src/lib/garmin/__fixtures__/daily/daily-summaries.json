@@ -1,0 +1,590 @@
+{
+ "data": [
+  {
+   "calendarDate": "2025-03-10",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": false,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-10T00:00:00.0",
+    "startTimestampLocal": "2025-03-10T00:00:00.0",
+    "endTimestampGmt": "2025-03-11T00:00:00.0",
+    "endTimestampLocal": "2025-03-11T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000,
+     "value": 1200,
+     "distanceInMeters": 1200
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 0,
+    "burnedTotal": 1800
+   },
+   "heartRate": {
+    "minValue": 52,
+    "maxValue": 100,
+    "restingValue": 58
+   },
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 0,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "minValue": 20,
+    "maxValue": 85,
+    "chargedValue": 70,
+    "drainedValue": 55,
+    "latestValue": 30,
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-10T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  },
+  {
+   "calendarDate": "2025-03-11",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": false,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-11T00:00:00.0",
+    "startTimestampLocal": "2025-03-11T00:00:00.0",
+    "endTimestampGmt": "2025-03-12T00:00:00.0",
+    "endTimestampLocal": "2025-03-12T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000,
+     "value": 4000,
+     "distanceInMeters": 4000
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 12,
+    "burnedTotal": 1812
+   },
+   "heartRate": {
+    "minValue": 54,
+    "maxValue": 105,
+    "restingValue": 60
+   },
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 0,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "minValue": 25,
+    "maxValue": 80,
+    "chargedValue": 40,
+    "drainedValue": 50,
+    "latestValue": 35,
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-11T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  },
+  {
+   "calendarDate": "2025-03-12",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": true,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-12T00:00:00.0",
+    "startTimestampLocal": "2025-03-12T00:00:00.0",
+    "endTimestampGmt": "2025-03-13T00:00:00.0",
+    "endTimestampLocal": "2025-03-13T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000,
+     "value": 12000,
+     "distanceInMeters": 12000
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 80,
+    "burnedTotal": 1880
+   },
+   "heartRate": {
+    "minValue": 50,
+    "maxValue": 170,
+    "restingValue": 61
+   },
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 10,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "minValue": 20,
+    "maxValue": 75,
+    "chargedValue": 50,
+    "drainedValue": 60,
+    "latestValue": 25,
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-12T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  },
+  {
+   "calendarDate": "2025-03-13",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": false,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-13T00:00:00.0",
+    "startTimestampLocal": "2025-03-13T00:00:00.0",
+    "endTimestampGmt": "2025-03-14T00:00:00.0",
+    "endTimestampLocal": "2025-03-14T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000,
+     "value": 500,
+     "distanceInMeters": 500
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 0,
+    "burnedTotal": 1800
+   },
+   "heartRate": {
+    "minValue": 55,
+    "maxValue": 90,
+    "restingValue": 59
+   },
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 0,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "minValue": 30,
+    "maxValue": 70,
+    "chargedValue": 35,
+    "drainedValue": 35,
+    "latestValue": 40,
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-13T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  },
+  {
+   "calendarDate": "2025-03-14",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": false,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-14T00:00:00.0",
+    "startTimestampLocal": "2025-03-14T00:00:00.0",
+    "endTimestampGmt": "2025-03-15T00:00:00.0",
+    "endTimestampLocal": "2025-03-15T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 0,
+    "burnedTotal": 1800
+   },
+   "heartRate": {},
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 0,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-14T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  },
+  {
+   "calendarDate": "2025-03-15",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": true,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-15T00:00:00.0",
+    "startTimestampLocal": "2025-03-15T00:00:00.0",
+    "endTimestampGmt": "2025-03-16T00:00:00.0",
+    "endTimestampLocal": "2025-03-16T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000,
+     "value": 15000,
+     "distanceInMeters": 15000
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 16,
+    "burnedTotal": 1816
+   },
+   "heartRate": {
+    "minValue": 52,
+    "maxValue": 160,
+    "restingValue": 60
+   },
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 5,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "minValue": 15,
+    "maxValue": 80,
+    "chargedValue": 60,
+    "drainedValue": 65,
+    "latestValue": 30,
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-15T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  },
+  {
+   "calendarDate": "2025-03-16",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": false,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-16T00:00:00.0",
+    "startTimestampLocal": "2025-03-16T00:00:00.0",
+    "endTimestampGmt": "2025-03-17T00:00:00.0",
+    "endTimestampLocal": "2025-03-17T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 0,
+    "burnedTotal": 1800
+   },
+   "heartRate": {},
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 0,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-16T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  },
+  {
+   "calendarDate": "2025-03-17",
+   "source": "garmin",
+   "includesWellnessData": true,
+   "includesActivityData": true,
+   "wellnessChronology": {
+    "startTimestampGmt": "2025-03-17T00:00:00.0",
+    "startTimestampLocal": "2025-03-17T00:00:00.0",
+    "endTimestampGmt": "2025-03-18T00:00:00.0",
+    "endTimestampLocal": "2025-03-18T00:00:00.0",
+    "totalDurationInMillis": 86400000
+   },
+   "movement": {
+    "steps": {
+     "goal": 10000,
+     "value": 14000,
+     "distanceInMeters": 14000
+    },
+    "pushes": {},
+    "floorsAscended": {
+     "goal": 10
+    },
+    "floorsDescended": {}
+   },
+   "calories": {
+    "burnedResting": 1800,
+    "burnedActive": 56,
+    "burnedTotal": 1856
+   },
+   "heartRate": {
+    "minValue": 51,
+    "maxValue": 165,
+    "restingValue": 62
+   },
+   "intensityMinutes": {
+    "goal": 150,
+    "moderate": 10,
+    "vigorous": 0
+   },
+   "stress": {
+    "avgLevel": 20,
+    "maxLevel": 70,
+    "restProportion": 0.3,
+    "activityProportion": 0.1,
+    "uncategorizedProportion": 0.5,
+    "lowStressProportion": 0.1,
+    "mediumStressProportion": 0,
+    "highStressProportion": 0,
+    "qualifier": "unknown",
+    "totalDurationInMillis": 86400000,
+    "restDurationInMillis": 25920000,
+    "activityDurationInMillis": 8640000,
+    "uncategorizedDurationInMillis": 43200000,
+    "lowStressDurationInMillis": 8640000,
+    "mediumStressDurationInMillis": 0
+   },
+   "bodyBattery": {
+    "minValue": 15,
+    "maxValue": 70,
+    "chargedValue": 55,
+    "drainedValue": 60,
+    "latestValue": 20,
+    "featureVersion": "3.0"
+   },
+   "hydration": {},
+   "respiration": {
+    "avgValue": 15,
+    "maxValue": 20,
+    "minValue": 10,
+    "latestValue": 14,
+    "latestTimestampGmt": "2025-03-17T20:00:00.0",
+    "algorithmVersion": 200
+   },
+   "pulseOx": {},
+   "jetLag": {}
+  }
+ ]
+}

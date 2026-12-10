@@ -121,6 +121,31 @@
   font: var(--type-week-heading);
 }
 
+/* A single-line field: a hairline under the text, no box. */
+.field {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 360px;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--ink-3);
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font: var(--type-row-label);
+}
+
+.field:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.capsule:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* A device to choose: a .feature line that is a button. */
 .device {
   display: flex;

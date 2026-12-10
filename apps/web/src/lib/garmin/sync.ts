@@ -24,6 +24,8 @@ import {
   VO2_MAX_WINDOW_DAYS,
   type GarminToken,
 } from "./client";
+import { syncGarminDaily, clearGarminDailyState } from "./daily-sync";
+import { refreshGarminDailySummaries } from "./daily-store";
 import { parseFitActivity } from "./fit";
 import { normalizeGarminActivity } from "./match";
 import {
@@ -74,6 +76,7 @@ const vo2BackfillAttempt = new Map<number, number>();
 export function clearGarminTokenCache(): void {
   tokenCache.clear();
   vo2BackfillAttempt.clear();
+  clearGarminDailyState();
 }
 
 async function getBearer(
@@ -144,6 +147,8 @@ export type GarminSyncResult = {
   files_pending: number;
   /** VO2 max day-rows written this run (new or refreshed). */
   vo2_synced: number;
+  /** Garmin daily-wellness days (sleep, HRV, resting HR) written this run. */
+  daily_synced: number;
   backfill: boolean;
   duration_ms: number;
 };
@@ -160,6 +165,7 @@ function emptyResult(extra: Partial<GarminSyncResult> = {}): GarminSyncResult {
     files_failed: 0,
     files_pending: 0,
     vo2_synced: 0,
+    daily_synced: 0,
     backfill: false,
     duration_ms: 0,
     ...extra,
@@ -427,6 +433,14 @@ export async function runGarminSync(opts: {
     // Created / removed rows change a day's workout count.
     for (const date of touchedDates) recomputeDailySummary(date, userId);
 
+    // Daily wellness (sleep, overnight HRV, resting HR, Body Battery) into the
+    // garmin_* daily tables, for everyone with a Garmin key so that choosing
+    // Garmin as the main device shows history at once. After the activities so
+    // each day's workout count includes this run's. Never fails the sync.
+    const daily = await syncGarminDaily({ userId, accessToken, fetchImpl, now: opts.now });
+    result.daily_synced = daily.days;
+    refreshGarminDailySummaries(touchedDates, userId);
+
     // VO2 max history. Cheap (one request when nothing is new), and like the
     // file phase it can never fail the sync.
     const vo2 = await syncVo2Max({ userId, accessToken, fetchImpl, now: opts.now });
@@ -465,6 +479,7 @@ export async function runGarminSync(opts: {
         files_failed: result.files_failed,
         files_pending: result.files_pending,
         vo2_synced: result.vo2_synced,
+        daily_synced: result.daily_synced,
       }),
       partial: false,
     });

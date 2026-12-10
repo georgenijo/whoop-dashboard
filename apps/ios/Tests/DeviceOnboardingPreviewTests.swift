@@ -50,6 +50,13 @@ final class DeviceOnboardingPreviewTests: XCTestCase {
         XCTAssertEqual(Tripwire.seen, [])
     }
 
+    func testPreviewGarminAcceptsAnyKeyWithoutAnyRequest() async {
+        let actions = DeviceOnboardingMode.preview.actions(api: trippedClient())
+        let outcome = await actions.connectGarmin(key: "anything at all")
+        XCTAssertEqual(outcome, .finished)
+        XCTAssertEqual(Tripwire.seen, [])
+    }
+
     func testPreviewLaterDoesNotChangeTheStoredSkippedState() {
         let actions = DeviceOnboardingMode.preview.actions(api: trippedClient())
         actions.later()

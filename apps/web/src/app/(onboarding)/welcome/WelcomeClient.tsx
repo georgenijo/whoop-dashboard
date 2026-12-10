@@ -4,11 +4,22 @@ import { useCallback, useEffect, useState } from "react";
 import styles from "@/components/entry/entry.module.css";
 import { COACH_GOAL_IDS, COACH_GOAL_LABELS } from "@/lib/coach/goals";
 
-type Stage = "welcome" | "device" | "apple" | "connect" | "sync";
+type Stage = "welcome" | "device" | "apple" | "garmin" | "connect" | "sync";
+
+/** Garmin's own page for creating a personal API key. */
+export const GARMIN_KEY_URL = "https://connect.garmin.com/app/settings/personalApiToken";
+
+const GARMIN_ERRORS: Record<string, string> = {
+  invalid_key: "That doesn’t look like a Garmin API key. Paste the whole key, with no spaces.",
+  key_rejected: "Garmin didn’t accept that key. Check you copied all of it and that it hasn’t expired.",
+  garmin_unreachable: "Couldn’t reach Garmin. Try again in a moment.",
+};
 
 type WelcomeClientProps = {
   initialStage: Stage;
   initialGoals: string[];
+  /** The Garmin connector is on: offer Garmin as a device on the device step. */
+  garminEnabled?: boolean;
   /** MULTI_DEVICE: ask "What do you wear?" before the Whoop-specific steps. */
   multiDevice?: boolean;
   /**
@@ -37,10 +48,16 @@ const FEATURES: readonly { label: string; caption: string }[] = [
 export default function WelcomeClient({
   initialStage,
   initialGoals,
+  garminEnabled = false,
   multiDevice = false,
   preview = false,
 }: WelcomeClientProps) {
   const [stage, setStage] = useState<Stage>(initialStage);
+  const [garminKey, setGarminKey] = useState("");
+  const [garminBusy, setGarminBusy] = useState(false);
+  const [garminError, setGarminError] = useState<string | null>(null);
+  // Garmin connected but could not be made the main device: let them go on.
+  const [garminNeedsContinue, setGarminNeedsContinue] = useState(false);
   const [goals, setGoals] = useState<Set<string>>(new Set(initialGoals));
 
   // The one place the wizard talks to the server. In preview it is inert, so
@@ -141,6 +158,52 @@ export default function WelcomeClient({
     leave();
   }
 
+  // Validates the pasted key (the connector exchanges it with Garmin), runs the
+  // first sync, then makes Garmin the main device. In preview nothing is sent
+  // and any text advances.
+  async function connectGarmin(): Promise<void> {
+    if (garminBusy) return;
+    if (preview) {
+      setStage("sync");
+      return;
+    }
+    const key = garminKey.trim();
+    if (!key) {
+      setGarminError(GARMIN_ERRORS.invalid_key);
+      return;
+    }
+    setGarminBusy(true);
+    setGarminError(null);
+    try {
+      const res = await fetch("/api/connectors/garmin", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ api_key: key }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        setGarminError(GARMIN_ERRORS[body?.error ?? ""] ?? "Couldn’t connect Garmin. Try again.");
+        return;
+      }
+      setGarminKey("");
+      const main = await fetch("/api/me/devices", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ main_device: "garmin" }),
+      }).catch(() => null);
+      if (!main || !main.ok) {
+        setGarminError("Garmin is connected, but couldn’t be made your main device. Choose it in Settings.");
+        setGarminNeedsContinue(true);
+        return;
+      }
+      await handleSkipConnect();
+    } catch {
+      setGarminError("Couldn’t reach the server. Try again.");
+    } finally {
+      setGarminBusy(false);
+    }
+  }
+
   const previewNote = preview ? (
     <p className={styles.note} role="status" data-testid="preview-note">
       Preview &mdash; nothing is saved.{" "}
@@ -215,9 +278,70 @@ export default function WelcomeClient({
               <span className={styles.featureNote}>Connect from the iPhone app</span>
             </button>
           </li>
+          {garminEnabled ? (
+            <li>
+              <button type="button" className={styles.device} onClick={() => setStage("garmin")}>
+                <span className={styles.featureName}>Garmin</span>
+                <span className={styles.featureNote}>Connect with a Garmin API key</span>
+              </button>
+            </li>
+          ) : null}
         </ul>
         <button type="button" className={styles.link} onClick={() => void handleSkipConnect()}>
           I&apos;ll do this later &rarr;
+        </button>
+      </main>
+    );
+  }
+
+  if (stage === "garmin") {
+    return (
+      <main className={styles.screen}>
+        {previewNote}
+        <h1 className={styles.title}>Connect your Garmin</h1>
+        <p className={styles.lead}>
+          Garmin lets you create a personal API key for your own data. Sign in to Garmin Connect on the web, open
+          the personal API key page, create a key and copy it. Garmin shows it only once. Paste it here and we pull
+          your sleep, HRV, resting heart rate and workouts.
+        </p>
+        <a href={GARMIN_KEY_URL} target="_blank" rel="noopener noreferrer" className={styles.link}>
+          Open Garmin&apos;s API key page
+        </a>
+        <label className={styles.note} htmlFor="garmin-api-key">
+          Garmin API key
+        </label>
+        <input
+          id="garmin-api-key"
+          type="password"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={garminKey}
+          onChange={(e) => setGarminKey(e.target.value)}
+          disabled={garminBusy || garminNeedsContinue}
+          className={styles.field}
+        />
+        {garminError ? (
+          <p className={styles.error} role="alert">
+            {garminError}
+          </p>
+        ) : null}
+        {garminNeedsContinue ? (
+          <button type="button" className={styles.capsule} onClick={() => void handleSkipConnect()}>
+            Continue to dashboard
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={styles.capsule}
+            disabled={garminBusy || (!preview && garminKey.trim() === "")}
+            onClick={() => void connectGarmin()}
+          >
+            {garminBusy ? "Connecting…" : "Connect Garmin"}
+          </button>
+        )}
+        <button type="button" className={styles.link} onClick={() => setStage("device")}>
+          &larr; Choose a different device
         </button>
       </main>
     );

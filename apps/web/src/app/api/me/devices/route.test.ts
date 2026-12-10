@@ -113,7 +113,6 @@ describe("GET", () => {
 describe("PUT", () => {
   it("validates the device and the body", async () => {
     expect((await put({ main_device: "fitbit" })).status).toBe(400);
-    expect((await put({ main_device: "garmin" })).status).toBe(400);
     expect((await put({})).status).toBe(400);
     expect((await put(null, "not json")).status).toBe(400);
     expect((await put(null, "null")).status).toBe(400);
@@ -121,6 +120,8 @@ describe("PUT", () => {
     expect(notConnected.status).toBe(409);
     expect((await notConnected.json()).error).toBe("not_connected");
     expect((await put({ main_device: "apple_health" })).status).toBe(409);
+    // Garmin can be main but this user has no key.
+    expect((await put({ main_device: "garmin" })).status).toBe(409);
     expect(settings.getUserSettings(A)).toBeNull();
   });
 

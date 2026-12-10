@@ -98,6 +98,7 @@ export async function POST(req: Request) {
       linked: sync.linked,
       created: sync.created,
       hk_merged: sync.hk_merged,
+      daily_synced: sync.daily_synced,
       backfill: sync.backfill,
       error: sync.error ?? null,
     },

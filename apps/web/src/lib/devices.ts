@@ -6,10 +6,10 @@
 // Per-metric source picking is deliberately not supported.
 
 /** Devices that can be the main (daily-metrics) device. */
-export const PRIMARY_DEVICES = ["whoop", "oura", "apple_health"] as const;
+export const PRIMARY_DEVICES = ["whoop", "oura", "apple_health", "garmin"] as const;
 export type PrimaryDevice = (typeof PRIMARY_DEVICES)[number];
 
-/** Every device the dashboard knows about. Garmin is workouts/VO2 only. */
+/** Every device the dashboard knows about. */
 export const DEVICE_IDS = ["whoop", "garmin", "apple_health", "oura"] as const;
 export type DeviceId = (typeof DEVICE_IDS)[number];
 
@@ -21,8 +21,9 @@ export const DEVICE_LABELS: Record<DeviceId, string> = {
 };
 
 /**
- * Which HRV statistic a device's `hrv` numbers are. Whoop and Oura report
- * RMSSD; Apple Watch reports SDNN. The two are different statistics on
+ * Which HRV statistic a device's `hrv` numbers are. Whoop, Oura and Garmin
+ * (overnight HRV, the nightly average of RMSSD) report RMSSD; Apple Watch
+ * reports SDNN. The two are different statistics on
  * different scales (SDNN is typically larger), so they must not be compared
  * across devices or against RMSSD norms.
  */

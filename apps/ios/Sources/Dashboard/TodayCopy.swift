@@ -41,6 +41,13 @@ struct TodayFacts: Equatable {
     /// an Apple Health main device (it needs a few days of baseline) the hero
     /// leads with HRV or resting heart rate instead of an empty dash.
     var vitalsHero = false
+    /// The sentence after the vital when there is no score. Nil means Apple
+    /// Health's; Garmin's names Body Battery.
+    var vitalsNote: String?
+    /// What the score is when the main device's own number stands in for
+    /// recovery ("Body Battery" for Garmin). The hero then names it, shows it
+    /// with no percent sign and never calls it a recovery band.
+    var scoreName: String?
 
     /// Shown under a recovery score Coach calculated itself, so nobody
     /// mistakes it for a Whoop score. Nil for a Whoop score.
@@ -136,6 +143,17 @@ enum TodayCopy {
         let band = RecoveryZone(score: score).bandName
         let figure = context.number(score.rounded())
         let quiet = comparison(score: score, average: facts.recoveryAverage, context: context)
+        if let name = facts.scoreName {
+            // The device's own score (Garmin's Body Battery at wake), named as such.
+            if facts.isFallback {
+                let whose = facts.scoreDate.map { "\(context.weekday($0))’s" } ?? "the latest day’s"
+                return Hero(figure: figure, lead: "Today’s reading hasn’t arrived.",
+                            rest: "This is \(whose) \(name).", quiet: quiet, hasReading: true, unit: "",
+                            accessibilityLabel: "\(name), \(figure)")
+            }
+            return Hero(figure: figure, lead: "\(name) \(figure) at wake.", rest: drivers(facts, context: context),
+                        quiet: quiet, hasReading: true, unit: "", accessibilityLabel: "\(name), \(figure)")
+        }
         if facts.isFallback {
             let whose = facts.scoreDate.map { "\(context.weekday($0))’s" } ?? "the latest day’s"
             return Hero(figure: figure, lead: "Today’s reading hasn’t arrived.",
@@ -151,7 +169,7 @@ enum TodayCopy {
     static func vitalsHero(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Hero? {
         let hrv = facts.hrv.map { context.number($0.rounded()) }
         let rhr = facts.rhr.map { context.number($0.rounded()) }
-        let note = "Coach’s recovery score appears after a few days of Apple Watch data."
+        let note = facts.vitalsNote ?? "Coach’s recovery score appears after a few days of Apple Watch data."
         if let hrv {
             return Hero(figure: hrv, lead: "HRV \(hrv) ms.",
                         rest: rhr.map { "Resting heart rate \($0) bpm. \(note)" } ?? note,
