@@ -41,6 +41,17 @@ class NoRedirects(HTTPRedirectHandler):
 
 
 class API:
+    """App Store Connect over its REST API, signed with an API key.
+
+    A token lives 20 minutes, and a wait for a build (`ios-beta.py`) can run
+    far longer: one token signed at start failed mid-wait with HTTP 401. The
+    key is kept instead, and a token is signed again once it is within
+    `REFRESH_MARGIN` of expiring.
+    """
+
+    TOKEN_LIFETIME = 1200
+    REFRESH_MARGIN = 120
+
     def __init__(self):
         # Lazy import keeps offline tests dependency-free.
         import jwt
@@ -51,13 +62,34 @@ class API:
             key_path = Path(os.environ.get(
                 "ASC_KEY_PATH", str(Path.home() / ".appstoreconnect/private_keys" / f"AuthKey_{key_id}.p8")
             )).expanduser()
-            now = int(time.time())
-            self.token = jwt.encode(
-                {"iss": issuer, "iat": now, "exp": now + 1200, "aud": "appstoreconnect-v1"},
-                key_path.read_text(), algorithm="ES256", headers={"kid": key_id, "typ": "JWT"},
-            )
+            key = key_path.read_text()
+
+            def sign(now):
+                return jwt.encode(
+                    {"iss": issuer, "iat": now, "exp": now + self.TOKEN_LIFETIME, "aud": "appstoreconnect-v1"},
+                    key, algorithm="ES256", headers={"kid": key_id, "typ": "JWT"},
+                )
+
+            self._sign = sign
+            self.token  # signed now, so bad credentials fail here, not mid-run
         except (KeyError, OSError, ValueError) as error:
             raise CloudError("Set valid ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH credentials") from error
+
+    @property
+    def token(self):
+        sign = getattr(self, "_sign", None)
+        now = int(time.time())
+        if sign is not None and now >= getattr(self, "_expires", 0) - self.REFRESH_MARGIN:
+            self._token = sign(now)
+            self._expires = now + self.TOKEN_LIFETIME
+        return self._token
+
+    @token.setter
+    def token(self, value):
+        # A fixed token (offline tests): never signed again.
+        self._sign = None
+        self._token = value
+        self._expires = float("inf")
 
     def request(self, method, path, body=None):
         # Pagination URLs come from Apple; never send a bearer token off-origin.
