@@ -39,8 +39,10 @@ export default function SyncButton() {
     setSyncing(true);
     try {
       const r = await fetch("/api/sync", { method: "POST" });
-      const data = (await r.json()) as { ok?: boolean; skipped?: boolean; lastSyncAt?: string };
+      const data = (await r.json()) as { ok?: boolean; skipped?: boolean; lastSyncAt?: string; message?: string };
       if (!r.ok) console.error("Sync failed", data);
+      // An account with nothing for the server to pull (no Whoop or Garmin) says so.
+      else if (data.message) flash(data.message);
       else if (data.skipped && data.lastSyncAt) flash(`Synced ${formatAgo(data.lastSyncAt)}; wait before retrying`);
       router.refresh();
     } catch (e) {

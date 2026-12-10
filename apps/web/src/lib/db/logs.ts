@@ -297,6 +297,22 @@ export function getLastSuccessfulSyncAt(userId: number): Date | null {
   });
 }
 
+/** Latest successful Garmin pull for this tenant. Every pull, whatever
+ * started it (Sync now, Coach, the keepalive tick), logs `source = 'garmin'`. */
+export function getLastSuccessfulGarminSyncAt(userId: number): Date | null {
+  return safeQuery((db) => {
+    if (!hasTable(db, "sync_logs") || !hasColumn(db, "sync_logs", "user_id")) return null;
+    const row = db
+      .prepare(
+        `SELECT started_at FROM sync_logs
+         WHERE status = 'ok' AND user_id = ? AND source = 'garmin'
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(userId) as { started_at: string } | undefined;
+    return row ? new Date(row.started_at) : null;
+  });
+}
+
 /** Latest successfully handled Whoop resource webhook for this tenant.
  * Kept separate from full-sync freshness: a recovery event does not prove
  * that cycles, sleeps, and workouts have all been refreshed. */
