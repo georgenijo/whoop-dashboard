@@ -181,8 +181,22 @@ struct ThreadListView: View {
                 if previewThreads == nil, !isFresh { Task { await load() } }
             } else {
                 searchFocused = false
-                // A drawer put away mid-search comes back whole.
-                if !isPane { query = "" }
+            }
+        }
+        .onChange(of: isMounted) { _, mounted in
+            // A drawer put away mid-search comes back whole. Cleared once it
+            // is out of sight, not as it sets off: the results under the
+            // finger stay as they are while they slide away.
+            if !mounted, !isPane { query = "" }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+            // The rename field opens with the old title selected, as Files
+            // and Notes do, so typing replaces it. An alert's field takes no
+            // selection from SwiftUI.
+            guard renamingThread != nil, let field = note.object as? UITextField,
+                  ThreadListLogic.selectsWholeTitle(field: field.text, title: renameText) else { return }
+            DispatchQueue.main.async {
+                field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
             }
         }
         .refreshable { await load() }
@@ -415,6 +429,10 @@ struct ThreadListView: View {
                 .offset(y: -Self.footFade)
                 .allowsHitTesting(false)
         }
+        // One piece: when a keyboard goes down the row and its ground move
+        // together. Apart, the ground went to the bottom at once and the
+        // label travelled down over the rows with nothing behind it.
+        .geometryGroup()
     }
 
     private func row(_ thread: ChatThread) -> some View {
@@ -479,7 +497,8 @@ struct ThreadListView: View {
         .contextMenu {
             Button("Rename", systemImage: "pencil") { beginRename(thread) }
                 .disabled(!canRename)
-            Button("Delete conversation", systemImage: "trash", role: .destructive) {
+            // The same word as the swipe; the confirmation says what goes.
+            Button("Delete", systemImage: "trash", role: .destructive) {
                 deletingThread = thread
             }
             .disabled(locked)
@@ -497,7 +516,7 @@ struct ThreadListView: View {
             guard canRename else { return }
             beginRename(thread)
         }
-        .accessibilityAction(named: "Delete conversation") {
+        .accessibilityAction(named: "Delete") {
             guard !locked else { return }
             deletingThread = thread
         }
@@ -758,6 +777,13 @@ enum ThreadListLogic {
         guard !words.isEmpty else { return nil }
         let head = words.prefix(limit).joined(separator: " ")
         return words.count > limit ? head + "…" : head
+    }
+
+    /// Whether a text field that began editing is the rename alert's, still
+    /// holding the title it opened with.
+    static func selectsWholeTitle(field: String?, title: String) -> Bool {
+        guard let field, !field.isEmpty else { return false }
+        return field == title
     }
 
     /// The longest title a thread can be given; the server's limit.

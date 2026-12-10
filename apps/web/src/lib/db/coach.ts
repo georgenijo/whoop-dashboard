@@ -324,13 +324,25 @@ export function setChatThreadContext(
   }
 }
 
-export function setChatThreadTitle(threadId: number, title: string | null): void {
+/**
+ * Gives a thread its automatic title. It never replaces a title a person
+ * chose (`renameChatThread`): it writes only while the thread has no title,
+ * or still carries `replaces`, the earlier automatic title this one refines.
+ * A rename that lands while the first reply is streaming therefore survives
+ * the title generated once the reply has ended.
+ */
+export function setChatThreadTitle(
+  threadId: number,
+  title: string | null,
+  replaces: string | null = null
+): void {
   const db = openWrite();
   if (!db) return;
   try {
     db.prepare(
-      "UPDATE chat_threads SET title = ?, updated_at = datetime('now') WHERE id = ?"
-    ).run(title, threadId);
+      `UPDATE chat_threads SET title = ?, updated_at = datetime('now')
+       WHERE id = ? AND (title IS NULL OR title = '' OR title = ?)`
+    ).run(title, threadId, replaces);
   } finally {
     db.close();
   }

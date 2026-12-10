@@ -179,9 +179,11 @@ private struct ModelLineButtonStyle: ButtonStyle {
 /// caption names the model. "Check providers again" is the sheet's footer.
 ///
 /// On a compact width the sheet is as tall as its tallest provider's list
-/// and reasoning, so looking at another provider never resizes it. On iPhone Duo's open
-/// display, where a centred sheet straddles the hinge, it is two pages:
-/// providers and models before the crease, reasoning after.
+/// and reasoning, so looking at another provider never resizes it; reasoning
+/// follows straight under the listed models, and what a shorter list leaves
+/// over is at the sheet's end. On iPhone Duo's open display, where a centred
+/// sheet straddles the hinge, it is two pages: providers and models before
+/// the crease, reasoning after.
 struct CoachModelSheet: View {
     let store: CoachModelStore
 
@@ -194,6 +196,9 @@ struct CoachModelSheet: View {
     @State private var fold = SheetFold.Measure()
     /// What the sheet holds, measured, so it can be exactly that tall.
     @State private var fit = CoachModelSheetLayout.Fit()
+    /// Each provider's list, measured, the unlisted ones out of sight: the
+    /// sheet is sized for the tallest.
+    @State private var listHeights: [CoachModelProvider: CGFloat] = [:]
     /// The height under the bar.
     @State private var viewport: CGFloat = 0
     /// The provider page pushed over the models, if any.
@@ -226,8 +231,7 @@ struct CoachModelSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             // Two pages draw the title on the leading one; the bar's own
             // would sit on the crease.
-            .modifier(BarTitle(hidden: columns != nil))
-            .navigationDestination(for: CoachModelProvider.self) { provider in
+                .navigationDestination(for: CoachModelProvider.self) { provider in
                 Group {
                     if provider == .chatGPT {
                         ChatGPTConnectionSettings()
@@ -235,8 +239,7 @@ struct CoachModelSheet: View {
                         ProviderKeySettings(provider: provider)
                     }
                 }
-                .modifier(OnTrailingPage())
-                .modifier(PageOnSheetSurface())
+                .modifier(OnTrailingPage(title: provider.rawValue))
             }
             .toolbar {
                 if columns == nil {
@@ -250,12 +253,8 @@ struct CoachModelSheet: View {
                             .accessibilityAddTraits(.isHeader)
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .disabled(store.isSaving)
-                        .accessibilityIdentifier("coach-model-picker-close")
-                }
             }
+            .sheetDone(identifier: "coach-model-picker-close", enabled: !store.isSaving) { dismiss() }
         }
         // Measured on the stack, not its root page: a page pushed over the
         // root would leave it without a hinge to measure.
@@ -268,7 +267,7 @@ struct CoachModelSheet: View {
         .onChange(of: selection.selectedOption.provider) { _, provider in lens.provider = provider }
         .onAppear { lens.sheetAppeared() }
         .onDisappear { lens.sheetDisappeared() }
-        .presentationDetents(CoachModelSheetLayout.detents(fit: fit, searchable: isSearchable, pushed: !path.isEmpty))
+        .presentationDetents(CoachModelSheetLayout.detents(fit: sized, searchable: isSearchable, pushed: !path.isEmpty))
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)
     }
@@ -344,8 +343,18 @@ struct CoachModelSheet: View {
 
     // MARK: Layout
 
-    /// One column. Reasoning stays at the foot while the models scroll, unless
-    /// it would leave them a strip (a short sheet, or large text): then it
+    /// The measurements with the room the tallest provider's list needs over
+    /// the listed one's.
+    private var sized: CoachModelSheetLayout.Fit {
+        var sized = fit
+        sized.slack = CoachModelSheetLayout.slack(heights: listHeights, listed: lensProvider, searching: isSearching)
+        return sized
+    }
+
+    /// One column. Reasoning follows the listed models, so a provider with
+    /// few of them leaves no hole in the middle of the sheet. Only when the
+    /// models have to scroll does it stay at the sheet's foot, unless it
+    /// would leave them a strip (a short sheet, or large text): then it
     /// scrolls with them.
     private var column: some View {
         let pinsFoot = CoachModelSheetLayout.pinsFoot(
@@ -433,9 +442,9 @@ struct CoachModelSheet: View {
     }
 
     /// The providers and the chosen one's models, or every match of a search.
-    /// Every provider's list is laid out, the others unseen, so the block is
-    /// as tall as the tallest: choosing a provider swaps the list under a
-    /// control that stays where it is, and the sheet keeps its height.
+    /// The other providers' lists are measured out of sight, so the sheet
+    /// can be as tall as the tallest: choosing a provider swaps the list
+    /// under a control that stays where it is, and the sheet keeps its height.
     @ViewBuilder
     private var catalog: some View {
         if let message = store.errorMessage { errorBanner(message) }
@@ -444,14 +453,17 @@ struct CoachModelSheet: View {
         } else {
             let listed = lensProvider
             providerControl
-            ZStack(alignment: .topLeading) {
-                ForEach(providers.filter { $0 != listed }, id: \.self) { provider in
-                    providerPage(provider)
-                        .hidden()
-                        .accessibilityHidden(true)
+            providerPage(listed)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeights[listed] = $0 }
+                .background(alignment: .topLeading) {
+                    ForEach(providers.filter { $0 != listed }, id: \.self) { provider in
+                        providerPage(provider)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeights[provider] = $0 }
+                            .hidden()
+                            .accessibilityHidden(true)
+                    }
                 }
-                providerPage(listed)
-            }
         }
     }
 
@@ -822,36 +834,48 @@ enum CoachModelSheetLayout {
         var foot: CGFloat = 0
         /// Reasoning and the recheck as the second of two pages.
         var aside: CGFloat = 0
+        /// How much taller the tallest provider's list is than the listed
+        /// one's: room the sheet keeps, under everything, so it is the same
+        /// height whichever provider is listed.
+        var slack: CGFloat = 0
 
         /// All of it; nil until it has been measured. Two pages are as
         /// tall as the taller one.
         var height: CGFloat? {
             guard bar > 0, catalog > 0 else { return nil }
-            return (bar + max(catalog + foot, aside)).rounded(.up)
+            return (bar + max(catalog + slack + foot, aside)).rounded(.up)
         }
+    }
+
+    /// The room the tallest provider's list needs over the listed one's. A
+    /// search lists matches, not a provider, and keeps none.
+    static func slack(heights: [CoachModelProvider: CGFloat], listed: CoachModelProvider, searching: Bool) -> CGFloat {
+        guard !searching, let listedHeight = heights[listed], let tallest = heights.values.max() else { return 0 }
+        return max(0, tallest - listedHeight)
     }
 
     /// The sheet's height before it has been measured: about what a provider
     /// with three models and a reasoning choice comes to.
     static let estimate: CGFloat = 420
 
-    /// The sheet is as tall as what it holds, so no empty band sits between
-    /// the models and reasoning; the system caps it at the screen, and the
-    /// list scrolls from there. A catalog long enough to search takes the
+    /// The sheet is as tall as its tallest provider's list and reasoning;
+    /// the system caps it at the screen, and the list scrolls from there. A catalog long enough to search takes the
     /// whole height: its list is the point. So does a provider's page
     /// pushed over the models, which is a page of its own.
     static func detents(fit: Fit, searchable: Bool, pushed: Bool = false) -> Set<PresentationDetent> {
         searchable || pushed ? [.large] : [.height(fit.height ?? estimate)]
     }
 
-    /// Whether reasoning stays at the sheet's foot while the models scroll.
-    /// It does when everything fits anyway, or when it takes no more than a
-    /// third of the sheet; a taller foot would leave the models a strip, so
-    /// it scrolls with them. At accessibility text sizes it always scrolls.
+    /// Whether reasoning is held at the sheet's foot while the models
+    /// scroll. When the listed models and reasoning all fit, reasoning simply
+    /// follows the models, so a short list leaves no hole above it. When they
+    /// don't, it is held at the foot if it takes no more than a third of the
+    /// sheet; a taller foot would leave the models a strip, so it scrolls
+    /// with them. At accessibility text sizes it always scrolls.
     static func pinsFoot(fit: Fit, viewport: CGFloat, accessibilitySize: Bool) -> Bool {
-        guard !accessibilitySize else { return false }
-        guard viewport > 0, fit.foot > 0 else { return true }
-        return fit.catalog + fit.foot <= viewport + 1 || fit.foot <= viewport / 3
+        guard !accessibilitySize, viewport > 0, fit.foot > 0 else { return false }
+        guard fit.catalog + fit.foot > viewport + 1 else { return false }
+        return fit.foot <= viewport / 3
     }
 }
 
@@ -860,14 +884,21 @@ enum ChoiceControlRules {
     /// More choices than this are a pop-up button on any width: a longer
     /// row of segments is hard to scan and to hit.
     static let maxSegments = 5
+    /// A name's inset from its segment's edges. The segments share out
+    /// whatever room is left, so in a wide column the names sit further in.
+    static let labelInset: CGFloat = 8
+    /// The inset tried before equal segments are given up for uneven ones.
+    static let tightInset: CGFloat = 4
 
     static func allowsSegments(count: Int) -> Bool { count <= maxSegments }
 }
 
 /// A few fixed choices. Up to five whose names fit on one line are the app's
-/// segmented control, as wide as its column; when equal segments don't fit,
-/// each is as wide as its own name. Otherwise (more choices, or large text)
-/// it is one pop-up button on the same track.
+/// segmented control, as wide as its column, in equal segments; a column
+/// that is tight for them sets the names closer to their segments' edges
+/// first, and only then lets each segment be as wide as its own name.
+/// Otherwise (more choices, or large text) it is one pop-up button on the
+/// same track.
 struct ChoiceControl<Option: Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
@@ -882,8 +913,9 @@ struct ChoiceControl<Option: Hashable>: View {
     var body: some View {
         if ChoiceControlRules.allowsSegments(count: options.count) {
             ViewThatFits(in: .horizontal) {
-                segments(equal: true)
-                segments(equal: false)
+                segments(equal: true, inset: ChoiceControlRules.labelInset)
+                segments(equal: true, inset: ChoiceControlRules.tightInset)
+                segments(equal: false, inset: ChoiceControlRules.labelInset)
                 popUp
             }
         } else {
@@ -891,8 +923,8 @@ struct ChoiceControl<Option: Hashable>: View {
         }
     }
 
-    private func segments(equal: Bool) -> some View {
-        ChoiceSegments(options: options, selection: $selection, equal: equal,
+    private func segments(equal: Bool, inset: CGFloat) -> some View {
+        ChoiceSegments(options: options, selection: $selection, equal: equal, inset: inset,
                        title: title, mark: mark, identifier: identifier)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(name)
@@ -911,6 +943,8 @@ private struct ChoiceSegments<Option: Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
     let equal: Bool
+    /// Each name's inset from its segment's edges.
+    let inset: CGFloat
     let title: (Option) -> String
     let mark: (Option) -> LensMark?
     let identifier: (Option) -> String?
@@ -935,7 +969,7 @@ private struct ChoiceSegments<Option: Hashable>: View {
                             label(option, mark: mark, weight: selected ? .semibold : .regular)
                                 .foregroundStyle(selected ? Theme.Palette.ink : Theme.Palette.ink2)
                         }
-                        .padding(.horizontal, equal ? Metrics.labelInset : 8)
+                        .padding(.horizontal, inset)
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, minHeight: Metrics.trackHeight)
                         .background {
@@ -1090,36 +1124,43 @@ private struct BarTitle: ViewModifier {
     }
 }
 
-/// A Settings page pushed inside a sheet. Those pages paint the app's canvas,
-/// which in Dark Mode is darker than a sheet's surface, so the sheet would
-/// turn black for as long as the page is up. Here the page is drawn over the
-/// sheet's surface keeping only what is lighter than it: its canvas becomes
-/// the surface, while its groups and text are unchanged. Light, the canvas
-/// already is the surface.
-private struct PageOnSheetSurface: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        ZStack {
-            SheetSurface.color.ignoresSafeArea()
-            content
-                .compositingGroup()
-                .blendMode(colorScheme == .dark ? .lighten : .normal)
-        }
-    }
-}
-
 /// A page pushed inside a sheet that a hinge crosses keeps to the page after
-/// the hinge, so none of its lines runs across the crease. It measures the
-/// hinge itself: a pushed page is not redrawn when the sheet under it changes.
+/// the hinge, so none of its lines runs across the crease. That goes for its
+/// name too: the bar would centre it on the crease, so it is drawn on the
+/// page before the hinge, where the sheet's own title is. It measures the hinge itself: a pushed page is
+/// not redrawn when the sheet under it changes. The page stands on the
+/// sheet's surface by its own means (`SettingsPane`); the empty page beside
+/// it is given the same.
+///
+/// It is one column on one page, not two around the hinge: `SettingsPane`
+/// places its pages for a pane that rests on the window's leading edge
+/// (`FoldGeometry.hinge(in:)`), which a centred sheet does not.
 private struct OnTrailingPage: ViewModifier {
+    let title: String
     @State private var fold = SheetFold.Measure()
 
     func body(content: Content) -> some View {
-        content
-            .padding(.leading, SheetFold.columns(fold).map { $0.trailing.lowerBound - SheetFold.hingeGap } ?? 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .onGeometryChange(for: SheetFold.Measure.self) { SheetFold.measure($0) } action: { fold = $0 }
+        let columns = SheetFold.columns(fold)
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .padding(.leading, columns.map { $0.trailing.lowerBound - SheetFold.hingeGap } ?? 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(SheetSurface.color.ignoresSafeArea())
+        .overlay(alignment: .topLeading) {
+            if let columns {
+                Text(title)
+                    .typeRole(.pageTitle)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilitySortPriority(1)
+                    .frame(width: columns.leading.upperBound - columns.leading.lowerBound, alignment: .leading)
+                    .padding(.leading, columns.leading.lowerBound)
+                    .padding(.top, SheetFold.top)
+            }
+        }
+        .modifier(BarTitle(hidden: columns != nil))
+        .onGeometryChange(for: SheetFold.Measure.self) { SheetFold.measure($0) } action: { fold = $0 }
     }
 }
 

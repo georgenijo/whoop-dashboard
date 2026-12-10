@@ -77,10 +77,15 @@ final class ChatTranscriptCache: @unchecked Sendable {
     static let capacity = 24
     /// How many of the newest conversations are fetched ahead of a first open.
     static let prefetchCount = 3
-    /// How long a picked conversation may wait for its transcript before it
-    /// is opened without one. Long enough for a quick fetch to land, short
-    /// enough that the tap never feels ignored.
-    static let holdLimit: Duration = .milliseconds(300)
+    /// How long a tap on a conversation may go unanswered while its
+    /// transcript is fetched: a fetch already under way (started on touch
+    /// down, or ahead) usually lands inside it, and it is too short to feel.
+    static let holdLimit: Duration = .milliseconds(120)
+    /// How long, from the tap, the pane waits for a transcript before the
+    /// conversation is opened without one and loads itself.
+    static let arrivalLimit: Duration = .milliseconds(600)
+    /// How many conversations are fetched ahead at once.
+    static let prefetchWidth = 3
 
     private let lock = NSLock()
     private var recent = RecentCache<Int, ChatThreadDetail>(capacity: ChatTranscriptCache.capacity)
@@ -164,15 +169,21 @@ final class ChatTranscriptCache: @unchecked Sendable {
     }
 
     /// Fetches the conversations in `threads` that are not cached yet,
-    /// quietly and one at a time, so the first open of a likely conversation
-    /// is as fast as a return to it. A failure here is not an error: the
-    /// conversation loads itself when it is opened.
+    /// quietly and a few at a time in the order given, so the first open of
+    /// a likely conversation is as fast as a return to it. A failure here is
+    /// not an error: the conversation loads itself when it is opened.
     func prefetch(_ threads: [Int], api: APIClient) async {
-        for id in threads {
+        for batch in Self.batches(threads.filter { !contains($0) }) {
             guard !Task.isCancelled else { return }
-            guard !contains(id) else { continue }
-            _ = await fetch(id, api: api).value
+            let fetches = batch.map { fetch($0, api: api) }
+            for fetch in fetches { _ = await fetch.value }
         }
+    }
+
+    /// `threads` in the order given, `prefetchWidth` at a time.
+    static func batches(_ threads: [Int], width: Int = prefetchWidth) -> [[Int]] {
+        guard width > 0 else { return [] }
+        return stride(from: 0, to: threads.count, by: width).map { Array(threads[$0 ..< min($0 + width, threads.count)]) }
     }
 
     /// Starts fetching one conversation now, ahead of the others: the row

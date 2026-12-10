@@ -119,6 +119,28 @@ describe("PATCH /api/threads/[id]", () => {
     expect(db.getChatThreadById(1, threadId)?.title).toBe(title);
   });
 
+  it("keeps a person's title when the automatic title arrives after it", async () => {
+    const fresh = db.createChatThread(1, null)!.id;
+    // The turn is stored: the thread gets the title derived from the question.
+    db.setChatThreadTitle(fresh, "How did I sleep?");
+    expect(db.getChatThreadById(1, fresh)?.title).toBe("How did I sleep?");
+    // The person renames it while the reply is still streaming.
+    expect((await rename(fresh, { title: "Sleep debt" })).status).toBe(200);
+    // The generated title lands afterwards, as does a late derived one.
+    db.setChatThreadTitle(fresh, "Sleep quality review", "How did I sleep?");
+    db.setChatThreadTitle(fresh, "How did I sleep?");
+    expect(db.getChatThreadById(1, fresh)?.title).toBe("Sleep debt");
+  });
+
+  it("lets the generated title replace the derived one, and only that", async () => {
+    const fresh = db.createChatThread(1, null)!.id;
+    db.setChatThreadTitle(fresh, "How did I sleep?");
+    db.setChatThreadTitle(fresh, "Something else", "Not the title");
+    expect(db.getChatThreadById(1, fresh)?.title).toBe("How did I sleep?");
+    db.setChatThreadTitle(fresh, "Sleep quality review", "How did I sleep?");
+    expect(db.getChatThreadById(1, fresh)?.title).toBe("Sleep quality review");
+  });
+
   it("answers 400 for a body that is not JSON, and for a bad id", async () => {
     expect((await rename(threadId, null, "{nope")).status).toBe(400);
     expect((await rename("abc", { title: "x" })).status).toBe(400);

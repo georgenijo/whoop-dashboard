@@ -462,16 +462,21 @@ final class DeviceChecksUITests: XCTestCase {
 
             // c. Another provider's list keeps reasoning on the chosen model,
             // under the same label, names that model in its caption, and
-            // leaves the sheet and both controls exactly where they were.
+            // leaves the control under the finger exactly where it was.
+            // Reasoning follows straight under the listed provider's rows:
+            // a shorter list leaves its spare room at the sheet's end.
             let controlBefore = element("coach-provider-cursor", in: app).frame
-            let reasoningBefore = reasoning.frame
             element("coach-provider-cursor", in: app).tap()
             let fix = element("coach-provider-fix-cursor", in: app)
             XCTAssertTrue(fix.waitForExistence(timeout: 5), "no fix link for Cursor's usage")
             Thread.sleep(forTimeInterval: 0.6)
             XCTAssertEqual(element("coach-provider-cursor", in: app).frame, controlBefore, "the control moved under the finger")
-            XCTAssertEqual(reasoning.frame, reasoningBefore, "the sheet resized with the listed provider")
             XCTAssertLessThan(fix.frame.maxY, reasoning.frame.minY, "the fix is not with its provider")
+            let lastRow = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH 'coach-model-cursor:'")).allElementsBoundByIndex
+                .filter(\.isHittable).map(\.frame.maxY).max() ?? fix.frame.maxY
+            XCTAssertLessThan(reasoning.frame.minY - lastRow, 80,
+                              "a hole between the listed models and reasoning: \(lastRow) \(reasoning.frame)")
             XCTAssertTrue(app.staticTexts["Reasoning"].exists, "the label changed with the provider")
             let caption = element("coach-reasoning-caption", in: app)
             XCTAssertTrue(caption.label.contains("Claude Fable 5.2"), "the caption does not name its model: \(caption.label)")

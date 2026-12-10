@@ -259,6 +259,13 @@ struct CoachView: View {
     /// so the pane is never emptied between two conversations.
     @State private var arriving: Int?
     @State private var arrival: Task<Void, Never>?
+    /// The page is drawn empty: the drawer has gone and the page is sliding
+    /// home ahead of a transcript still on its way. It comes back with the
+    /// transcript, at its end, rather than showing the conversation before
+    /// it or one that fills in and scrolls while the page is moving.
+    @State private var veiled = false
+    /// A software keyboard is on screen (the drawer's search).
+    @State private var keyboardUp = false
 
     /// One container at every width. On a regular width the list is a sidebar
     /// beside the conversation; on a compact one it is a drawer under it.
@@ -270,7 +277,11 @@ struct CoachView: View {
             drawer: drawer,
             selection: openConversation,
             highlightedThreadId: highlightedThreadId,
-            chat: { chat(for: selection ?? .new(id: blankChat, draft: nil)) },
+            chat: {
+                chat(for: selection ?? .new(id: blankChat, draft: nil))
+                    .opacity(veiled ? 0 : 1)
+                    .accessibilityHidden(veiled)
+            },
             newChat: startNewChat,
             onPick: bringConversationForward,
             showsSettings: showsSettings,
@@ -283,7 +294,19 @@ struct CoachView: View {
         .task { consumeComposeRequest() }
         .onChange(of: navigation.composeRequest) { _, _ in consumeComposeRequest() }
         .onChange(of: ObjectIdentifier(api)) { _, _ in transcripts.removeAll() }
-        .onDisappear { arrival?.cancel() }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        // On its way down counts as gone: layout no longer makes room for
+        // it, which is what a conversation put on the page then is given.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardUp = false
+        }
+        .onDisappear {
+            arrival?.cancel()
+            arriving = nil
+            veiled = false
+        }
         .onChange(of: selection) { old, new in
             // Once the blank conversation has been used and left, the next
             // empty conversation must be a genuinely new chat.
@@ -321,6 +344,7 @@ struct CoachView: View {
         arrival?.cancel()
         arrival = nil
         arriving = nil
+        veiled = false
         selection = conversation
     }
 
@@ -332,23 +356,66 @@ struct CoachView: View {
     }
 
     /// Opens what the list picked. A thread whose transcript is in memory
-    /// is shown at once. Any other is fetched first, for at most
-    /// `ChatTranscriptCache.holdLimit`, with the conversation on screen left
-    /// where it is: the list's highlight moves now, and the pane changes
-    /// once, to a transcript, instead of to an empty page and then to one.
+    /// is shown at once. Any other is fetched first, and the list's
+    /// highlight moves now. For `ChatTranscriptCache.holdLimit` nothing else
+    /// does, which is where a fetch begun on touch down lands. After that a
+    /// drawer goes at once, and its page slides home empty until the
+    /// transcript is there; beside a sidebar the conversation on screen
+    /// stays. Either way the pane changes once, to a transcript at its end.
+    /// One that has not come by `arrivalLimit` is opened without it and
+    /// loads itself.
+    ///
+    /// Picked from the drawer's search, with the keyboard up, the page also
+    /// slides home empty, and the conversation is put on it once layout has
+    /// stopped making room for the keyboard: one laid out over a keyboard
+    /// arrives at its top and scrolls its whole length as the page moves.
     private func open(_ conversation: CoachSelection?) {
-        guard case .thread(let id, _) = conversation, conversation != selection,
-              !transcripts.contains(id) else {
+        guard case .thread(let id, _) = conversation, conversation != selection else {
+            show(conversation)
+            return
+        }
+        let overKeyboard = CoachArrival.waitsForKeyboard(drawerOpen: drawer.isOpen, keyboardUp: keyboardUp)
+        guard overKeyboard || !transcripts.contains(id) else {
             show(conversation)
             return
         }
         arrival?.cancel()
         arriving = id
-        arrival = Task { [transcripts, api] in
-            _ = await transcripts.transcript(for: id, api: api, within: ChatTranscriptCache.holdLimit)
-            guard !Task.isCancelled else { return }
-            show(conversation)
+        if overKeyboard {
+            veiled = true
             drawer.close()
+        }
+        arrival = Task { [transcripts, api] in
+            var detail = await transcripts.transcript(for: id, api: api, within: ChatTranscriptCache.holdLimit)
+            guard !Task.isCancelled else { return }
+            if detail == nil {
+                if drawer.isOpen {
+                    veiled = true
+                    drawer.close()
+                }
+                detail = await transcripts.transcript(
+                    for: id, api: api, within: ChatTranscriptCache.arrivalLimit - ChatTranscriptCache.holdLimit)
+                guard !Task.isCancelled else { return }
+            }
+            if overKeyboard {
+                let started = ContinuousClock.now
+                while keyboardUp, ContinuousClock.now - started < CoachArrival.keyboardLimit {
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                guard !Task.isCancelled else { return }
+            }
+            guard veiled else {
+                show(conversation)
+                drawer.close()
+                return
+            }
+            // The conversation is laid out, at its end, before it is seen.
+            arriving = nil
+            selection = conversation
+            try? await Task.sleep(for: CoachArrival.layout)
+            guard !Task.isCancelled else { return }
+            arrival = nil
+            withAnimation(.easeOut(duration: 0.15)) { veiled = false }
         }
     }
 
@@ -390,6 +457,19 @@ struct CoachView: View {
                 .id(id)
         }
     }
+}
+
+/// When a conversation picked in the drawer is put on its page.
+enum CoachArrival {
+    /// How long the page waits for a keyboard to start down.
+    static let keyboardLimit: Duration = .milliseconds(600)
+    /// Between putting a conversation on a page drawn empty and showing it:
+    /// two frames, for its first layout.
+    static let layout: Duration = .milliseconds(34)
+
+    /// Whether a pick waits for the keyboard to go: only the drawer's search
+    /// has one up over the list.
+    static func waitsForKeyboard(drawerOpen: Bool, keyboardUp: Bool) -> Bool { drawerOpen && keyboardUp }
 }
 
 /// The list and the conversation, placed for the width. Separate from
@@ -511,8 +591,14 @@ private struct CoachPanes<Chat: View>: View {
         )
     }
 
+    /// Settings is pushed over the conversation. The drawer is put away in
+    /// the same step, without a slide: sliding it shut under the push drew
+    /// the list's rows over the incoming page and held both up. The push is
+    /// the one motion.
     private func openSettings() {
-        drawer.close()
+        var still = Transaction(animation: nil)
+        still.disablesAnimations = true
+        withTransaction(still) { drawer.reset() }
         showsSettings.wrappedValue = true
     }
 
@@ -750,7 +836,7 @@ private struct DrawerPage: ViewModifier {
             // The drawer's search brings up a keyboard; the page behind must
             // not lift its composer over it into the strip left in view, nor
             // on its way home while that keyboard is still going down.
-            .ignoresSafeArea(.keyboard, edges: open || holds ? .bottom : [])
+            .ignoresSafeArea(.keyboard, edges: open || holds ? .all : [])
             .toolbar(hidesBar ? .hidden : .automatic, for: .tabBar)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
                 bottomInset = inset

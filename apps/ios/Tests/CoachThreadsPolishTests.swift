@@ -254,13 +254,33 @@ final class CoachThreadsPolishTests: XCTestCase {
         XCTAssertEqual(ThreadStubProtocol.requests.filter { $0.path == "/api/threads/6" }.count, 1)
     }
 
-    func testRowsInViewAreFetchedInOrderAndAFailureIsNotAnError() async throws {
+    func testRowsAreFetchedAheadAFewAtATimeInOrder() {
+        XCTAssertEqual(ChatTranscriptCache.batches([1, 2, 3, 4, 5, 6, 7], width: 3), [[1, 2, 3], [4, 5, 6], [7]])
+        XCTAssertEqual(ChatTranscriptCache.batches([], width: 3), [])
+        XCTAssertEqual(ChatTranscriptCache.batches([1, 2], width: 0), [])
+        XCTAssertEqual(ChatTranscriptCache.prefetchWidth, 3)
+    }
+
+    func testOnlyAPickOverTheDrawersKeyboardWaitsForIt() {
+        XCTAssertTrue(CoachArrival.waitsForKeyboard(drawerOpen: true, keyboardUp: true))
+        XCTAssertFalse(CoachArrival.waitsForKeyboard(drawerOpen: true, keyboardUp: false))
+        XCTAssertFalse(CoachArrival.waitsForKeyboard(drawerOpen: false, keyboardUp: true),
+                       "beside a sidebar the conversation has its own room and is not behind a drawer")
+        XCTAssertLessThanOrEqual(CoachArrival.keyboardLimit, .milliseconds(600), "a keyboard that never reports is not waited on")
+    }
+
+    func testATapIsAnsweredWellBeforeTheTranscriptIsGivenUpOn() {
+        XCTAssertLessThanOrEqual(ChatTranscriptCache.holdLimit, .milliseconds(120), "an unanswered tap is felt past this")
+        XCTAssertGreaterThan(ChatTranscriptCache.arrivalLimit, ChatTranscriptCache.holdLimit)
+    }
+
+    func testRowsInViewAreFetchedAndAFailureIsNotAnError() async throws {
         let api = Self.api()
         ThreadStubProtocol.reset(failing: [8])
         let cache = ChatTranscriptCache()
         cache.store(Self.detail(7), for: 7)
         await cache.prefetch([7, 8, 9], api: api)
-        XCTAssertEqual(ThreadStubProtocol.requests.map(\.path), ["/api/threads/8", "/api/threads/9"],
+        XCTAssertEqual(ThreadStubProtocol.requests.map(\.path).sorted(), ["/api/threads/8", "/api/threads/9"],
                        "a cached conversation is not fetched again")
         XCTAssertFalse(cache.contains(8), "it loads itself when it is opened")
         XCTAssertTrue(cache.contains(9))
@@ -293,10 +313,15 @@ final class CoachThreadsPolishTests: XCTestCase {
         XCTAssertEqual(CoachModelSheetLayout.detents(fit: fit, searchable: false),
                        [.height(CoachModelSheetLayout.estimate)])
 
-        // One column: the bar, the models, and reasoning pinned under them.
+        // One column: the bar, the models, and reasoning under them.
         fit = .init(bar: 56, catalog: 232.4, foot: 148)
         XCTAssertEqual(fit.height, 437)
         XCTAssertEqual(CoachModelSheetLayout.detents(fit: fit, searchable: false), [.height(437)])
+
+        // A provider with a shorter list keeps the sheet as tall as the
+        // tallest one's, the room left over under everything.
+        fit = .init(bar: 56, catalog: 100.4, foot: 148, slack: 132)
+        XCTAssertEqual(fit.height, 437)
 
         // Two pages: as tall as the taller one.
         fit = .init(bar: 56, catalog: 300, foot: 0, aside: 180)
@@ -319,11 +344,30 @@ final class CoachThreadsPolishTests: XCTestCase {
         XCTAssertTrue(CoachModelSheet.needsRecheck(stale: true, working: [true, true]))
     }
 
-    func testReasoningStaysAtTheFootOnlyWhileTheModelsKeepTheirRoom() {
+    func testTheSheetKeepsRoomForTheTallestProvidersList() {
         typealias Layout = CoachModelSheetLayout
-        XCTAssertTrue(Layout.pinsFoot(fit: .init(), viewport: 0, accessibilitySize: false), "until measured")
-        XCTAssertTrue(Layout.pinsFoot(fit: .init(bar: 56, catalog: 280, foot: 150), viewport: 430, accessibilitySize: false),
-                      "everything fits")
+        let heights: [CoachModelProvider: CGFloat] = [.anthropic: 220, .cursor: 132, .chatGPT: 88]
+        XCTAssertEqual(Layout.slack(heights: heights, listed: .anthropic, searching: false), 0)
+        XCTAssertEqual(Layout.slack(heights: heights, listed: .cursor, searching: false), 88)
+        XCTAssertEqual(Layout.slack(heights: heights, listed: .chatGPT, searching: false), 132)
+        XCTAssertEqual(Layout.slack(heights: heights, listed: .chatGPT, searching: true), 0, "a search lists matches")
+        XCTAssertEqual(Layout.slack(heights: [:], listed: .cursor, searching: false), 0, "nothing measured yet")
+        // Whichever provider is listed, the sheet is one height.
+        let total = Set(heights.keys.map { listed -> CGFloat? in
+            Layout.Fit(bar: 56, catalog: 60 + (heights[listed] ?? 0), foot: 148,
+                       slack: Layout.slack(heights: heights, listed: listed, searching: false)).height
+        })
+        XCTAssertEqual(total, [484])
+    }
+
+    func testReasoningFollowsTheModelsAndIsHeldAtTheFootOnlyWhileTheyScroll() {
+        typealias Layout = CoachModelSheetLayout
+        XCTAssertFalse(Layout.pinsFoot(fit: .init(), viewport: 0, accessibilitySize: false), "until measured")
+        XCTAssertFalse(Layout.pinsFoot(fit: .init(bar: 56, catalog: 280, foot: 150), viewport: 430, accessibilitySize: false),
+                       "everything fits: reasoning comes straight after the models, with no hole above it")
+        XCTAssertFalse(Layout.pinsFoot(fit: .init(bar: 56, catalog: 90, foot: 150, slack: 190), viewport: 430,
+                                       accessibilitySize: false),
+                       "a provider with few models leaves its spare room under reasoning")
         XCTAssertTrue(Layout.pinsFoot(fit: .init(bar: 56, catalog: 900, foot: 150), viewport: 600, accessibilitySize: false),
                       "a long list scrolls over a short foot")
         XCTAssertFalse(Layout.pinsFoot(fit: .init(bar: 56, catalog: 420, foot: 380), viewport: 600, accessibilitySize: false),
@@ -331,7 +375,17 @@ final class CoachThreadsPolishTests: XCTestCase {
         XCTAssertFalse(Layout.pinsFoot(fit: .init(bar: 56, catalog: 280, foot: 150), viewport: 430, accessibilitySize: true))
     }
 
+    func testTheRenameFieldOpensWithTheOldTitleSelected() {
+        XCTAssertTrue(ThreadListLogic.selectsWholeTitle(field: "Easy week plan", title: "Easy week plan"))
+        XCTAssertFalse(ThreadListLogic.selectsWholeTitle(field: "run", title: "Easy week plan"),
+                       "another field (the list's search) is left alone")
+        XCTAssertFalse(ThreadListLogic.selectsWholeTitle(field: nil, title: "Easy week plan"))
+        XCTAssertFalse(ThreadListLogic.selectsWholeTitle(field: "", title: ""))
+    }
+
     func testFewChoicesAreSegmentsAndManyAreAPopUp() {
+        XCTAssertLessThan(ChoiceControlRules.tightInset, ChoiceControlRules.labelInset,
+                          "equal segments are tried closer set before uneven ones")
         XCTAssertTrue(ChoiceControlRules.allowsSegments(count: 3), "Low, Medium, High")
         XCTAssertTrue(ChoiceControlRules.allowsSegments(count: 5))
         XCTAssertFalse(ChoiceControlRules.allowsSegments(count: 6), "None to Max is one pop-up, never a second checklist")
