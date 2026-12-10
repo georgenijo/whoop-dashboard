@@ -1,4 +1,14 @@
-import { RANGE_PAGES } from "@/lib/ui/palette";
+/**
+ * Pages whose server component honours `?range=`: the metric histories, which
+ * read 30d, 90d and 1y (a shorter range shows 30 days, `all` shows the year).
+ * Today is one day: no range.
+ */
+const RANGE_PAGES: ReadonlySet<string> = new Set([
+  "/history/recovery",
+  "/history/sleep",
+  "/history/strain",
+  "/history/steps",
+]);
 
 /**
  * The app's navigation as data, shared by the rail (wide screens) and the tab

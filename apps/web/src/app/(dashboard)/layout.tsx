@@ -5,9 +5,7 @@ import { Suspense } from "react";
 import Rail from "@/components/chrome/Rail";
 import TopBar from "@/components/chrome/TopBar";
 import TabBar from "@/components/chrome/TabBar";
-import { moreItems, type NavFlags } from "@/components/chrome/nav-model";
-import CommandPalette from "@/components/chrome/CommandPalette";
-import { isCommandPaletteEnabled } from "@/lib/ui/command-palette-flag";
+import type { NavFlags } from "@/components/chrome/nav-model";
 import ClientLogBootstrap from "@/components/ClientLogBootstrap";
 import WebVitalsReporter from "@/components/WebVitalsReporter";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -158,16 +156,7 @@ export default async function RootLayout({
         <WebVitalsReporter />
         <div className="app">
           <Suspense fallback={null}>
-            <Rail
-              {...navFlags}
-              palette={
-                isCommandPaletteEnabled() ? (
-                  // COMMAND_PALETTE=1 only: flag off never references the client
-                  // component, so no chunk, key listener or trigger button.
-                  <CommandPalette extra={moreItems(navFlags).map(({ href, label }) => ({ href, label }))} />
-                ) : null
-              }
-            />
+            <Rail {...navFlags} />
           </Suspense>
           <main className="main">
             <Suspense fallback={null}>

@@ -29,7 +29,6 @@ import { isSleepRegularityEnabled } from "./sleep-regularity-flag";
 import { isTrainingLoadEnabled } from "./training-load-flag";
 import { isWeeklyReviewEnabled } from "./weekly-flag";
 import { yearReviewEnabled } from "./year-review-flag";
-import { isCommandPaletteEnabled } from "./ui/command-palette-flag";
 import { isDataExportEnabled } from "./export/flag";
 import { isGarminEnabled } from "./garmin-flag";
 import { isRecoveryOutlookEnabled } from "./analytics/recoveryOutlook";
@@ -52,7 +51,6 @@ const GATES: [FeatureFlagKey, () => boolean][] = [
   ["TRAINING_LOAD", isTrainingLoadEnabled],
   ["WEEKLY_REVIEW", isWeeklyReviewEnabled],
   ["YEAR_REVIEW", yearReviewEnabled],
-  ["COMMAND_PALETTE", () => isCommandPaletteEnabled()],
   ["DATA_EXPORT", isDataExportEnabled],
   ["GARMIN", isGarminEnabled],
   // Pure analytics gates: overrides arrive through the globalThis hook that
