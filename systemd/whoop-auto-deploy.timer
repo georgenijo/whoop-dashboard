@@ -1,0 +1,14 @@
+[Unit]
+Description=Check for a deployable main every 2 minutes (#763)
+
+[Timer]
+OnBootSec=3min
+# First tick a minute after the timer is (re)started, e.g. right after install.
+OnActiveSec=1min
+# Measured from the END of the previous run, so a long deploy never overlaps
+# the next tick (systemd also never starts a oneshot that is still active).
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15
+
+[Install]
+WantedBy=timers.target
