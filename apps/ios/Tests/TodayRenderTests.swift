@@ -85,7 +85,7 @@ final class TodayRenderTests: XCTestCase {
     }
 
     private func today(_ pose: Pose, facts: TodayFacts, workouts: [StrainPayload.TodayWorkout]? = nil,
-                       trend: [TrendPoint]? = nil, loading: Bool = false) -> some View {
+                       trend: [TrendPoint]? = nil, loading: Bool = false, whoopReconnect: Bool = false) -> some View {
         let trend = trend ?? self.trend()
         let calendar = self.calendar
         let now = self.now
@@ -93,7 +93,7 @@ final class TodayRenderTests: XCTestCase {
             let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
             TodayScreen(
                 facts: facts, trend: trend, workouts: workouts,
-                analysisTitle: "Last analysis, Dec 3", loading: loading, now: now, pane: pane,
+                analysisTitle: "Last analysis, Dec 3", whoopReconnect: whoopReconnect, loading: loading, now: now, pane: pane,
                 context: TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar))
         }
         .ignoresSafeArea(.container, edges: .bottom)
@@ -215,6 +215,17 @@ final class TodayRenderTests: XCTestCase {
                    name: "today-land-workouts-dark")
         try render(today(port, facts: facts(), workouts: todaysWorkouts), pose: port, dark: false,
                    name: "today-port-workouts")
+    }
+
+    /// The Whoop connection lapsed: one quiet line under the date, in every pose.
+    func testRenderWhoopReconnect() throws {
+        _ = try outputDirectory()
+        for pose in [land, port, outer] {
+            for dark in [false, true] {
+                try render(today(pose, facts: facts(), workouts: todaysWorkouts, whoopReconnect: true), pose: pose, dark: dark,
+                           name: "whoop-reconnect-\(pose.name)\(dark ? "-dark" : "")")
+            }
+        }
     }
 
     func testRenderStates() throws {

@@ -20,6 +20,10 @@ struct TodayScreen: View {
     let analysisTitle: String?
     /// Why the last refresh failed, while the page still shows older readings.
     var refreshFailure: LoadFailure?
+    /// The Whoop connection has lapsed: one quiet line under the date says so
+    /// and opens the Whoop page, as the web's Today does. A refresh failure,
+    /// which is about this page's own readings, takes the line first.
+    var whoopReconnect = false
     /// Waiting for the first load: the page is drawn as it will stand, every
     /// figure a quiet dash and no sentence, so nothing claims a reading is missing.
     var loading = false
@@ -37,6 +41,10 @@ struct TodayScreen: View {
     var onReview: () -> Void = {}
     var onOpenAnalysis: () -> Void = {}
     var onRetry: () -> Void = {}
+    var onReconnectWhoop: () -> Void = {}
+
+    /// The line under the date while the Whoop connection needs renewing.
+    static let whoopReconnectLine = "Your Whoop connection expired. Reconnect"
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// How far the folded page is scrolled; the ground sinks away with it.
@@ -294,6 +302,12 @@ struct TodayScreen: View {
             if let refreshFailure {
                 InkLink(title: refreshFailure.refreshLine, chevron: false, action: onRetry)
                     .accessibilityHint("Refreshes today’s readings")
+            } else if whoopReconnect {
+                // It goes somewhere (the Whoop page), so it keeps its chevron.
+                InkLink(title: Self.whoopReconnectLine, action: onReconnectWhoop)
+                    .accessibilityHint("Opens your Whoop connection in Settings")
+                    .accessibilityIdentifier("today-whoop-reconnect")
+                    .allowsHitTesting(interactive)
             }
         }
     }

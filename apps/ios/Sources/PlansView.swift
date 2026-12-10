@@ -76,6 +76,7 @@ struct PlansView: View {
         PlansScreen(
             plans: result.plans, recovery: result.recovery, facts: result.facts, buildOn: result.buildOn,
             miles: DistanceUnitPreference.usesMiles(), now: Date(), pane: pane, interactive: interactive,
+            scheduled: PlansScheduled.rows(result.scheduled),
             onBuild: { CoachCompose.request(PlansPresentation.newPlanDraft) },
             onOpenGuide: { showsGuide = true })
     }

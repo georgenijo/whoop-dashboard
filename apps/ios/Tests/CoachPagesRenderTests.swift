@@ -363,11 +363,21 @@ final class CoachPagesRenderTests: XCTestCase {
         """)
     }
 
-    private func plans(_ pose: Pose, saved: Bool) throws -> some View {
+    /// Three workouts Coach scheduled, one in each delivery state.
+    private var scheduled: [PlansScheduled.Row] {
+        PlansScheduled.rows([
+            GarminScheduledWorkout(id: 1, date: "2026-12-08", name: "Easy run", deliveryState: "sent", sentToDevice: true),
+            GarminScheduledWorkout(id: 2, date: "2026-12-10", name: "Tempo", deliveryState: "scheduled"),
+            GarminScheduledWorkout(id: 3, date: "2026-12-13", name: "Long run", deliveryState: "scheduled", lastError: "x"),
+        ], locale: Locale(identifier: "en_US"))
+    }
+
+    private func plans(_ pose: Pose, saved: Bool, withScheduled: Bool = false) throws -> some View {
         let context = TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar)
         let all = saved ? [try runningPlan(), try liftingPlan()] : []
         return PlansScreen(plans: all, recovery: recovery(), facts: facts, buildOn: try buildOn(), miles: true, now: now,
-                           pane: pose.pane, interactive: saved, context: context)
+                           pane: pose.pane, interactive: saved, context: context,
+                           scheduled: withScheduled ? scheduled : [])
             .environment(\.foldGeometry, pose.fold)
             .environment(\.horizontalSizeClass, pose.regular ? .regular : .compact)
     }
@@ -378,6 +388,20 @@ final class CoachPagesRenderTests: XCTestCase {
             for dark in [false, true] {
                 try render(plans(pose, saved: false), pose: pose, dark: dark, name: "plans-empty-\(pose.name)\(dark ? "-dark" : "")")
                 try render(plans(pose, saved: true), pose: pose, dark: dark, name: "plans-saved-\(pose.name)\(dark ? "-dark" : "")")
+            }
+        }
+    }
+
+    /// "On your watch" under saved plans, and under the empty state.
+    func testRenderPlansScheduled() throws {
+        _ = try outputDirectory()
+        for pose in [land, port, outer] {
+            for dark in [false, true] {
+                let suffix = "\(pose.name)\(dark ? "-dark" : "")"
+                try render(plans(pose, saved: true, withScheduled: true), pose: pose, dark: dark,
+                           name: "plans-scheduled-saved-\(suffix)")
+                try render(plans(pose, saved: false, withScheduled: true), pose: pose, dark: dark,
+                           name: "plans-scheduled-empty-\(suffix)")
             }
         }
     }

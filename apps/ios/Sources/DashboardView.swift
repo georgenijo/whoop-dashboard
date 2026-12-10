@@ -23,6 +23,10 @@ struct DashboardView: View {
     /// The devices, when Multiple devices is on (the route 404s otherwise, and
     /// this stays nil, so Today is exactly as before).
     @State private var devices: ConnectedDevices?
+    /// The Whoop connection needs renewing (`/api/connectors/whoop` says
+    /// `needs_reconnect`). A failed read leaves it as it was.
+    @State private var whoopNeedsReconnect = false
+    @Environment(\.appNavigation) private var navigation
     @State private var showsDeviceOnboarding = false
     /// Today's Fuel row (Coach Lab only); nil until it loads, and in Coach.
     @State private var fuel: FuelDay?
@@ -145,6 +149,7 @@ struct DashboardView: View {
             workouts: workouts,
             analysisTitle: Self.analysisTitle(payload.aiInsight),
             refreshFailure: interactive ? refreshError : nil,
+            whoopReconnect: interactive && whoopNeedsReconnect,
             now: now, pane: pane, interactive: interactive,
             fuel: fuel,
             onOpen: { detail = $0 },
@@ -155,7 +160,13 @@ struct DashboardView: View {
                                                 userInfo: CoachComposeRequest.sendsOnOpen)
             },
             onOpenAnalysis: { analysis = payload.aiInsight },
-            onRetry: { Task { await load(showSpinner: false) } })
+            onRetry: { Task { await load(showSpinner: false) } },
+            // Settings opens on this tab with the Whoop page on top, as a
+            // reconnect push does; its Reconnect button is there.
+            onReconnectWhoop: {
+                navigation.settingsRequest = .whoop
+                showsSettings.wrappedValue = true
+            })
         .sensoryFeedback(.selection, trigger: detail)
     }
 
@@ -240,6 +251,7 @@ struct DashboardView: View {
             refreshError = nil
             lastFetched = Date()
             Task { await probeDevices(generation: generation) }
+            Task { await probeWhoop(generation: generation) }
             Task { await loadFuel() }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
@@ -307,6 +319,17 @@ struct DashboardView: View {
             let loaded = try await DevicesService(api: api).load()
             guard loads.isCurrent(generation) else { return }
             devices = loaded
+        } catch {}
+    }
+
+    /// Whether the Whoop connection has lapsed. Any failure leaves the line as
+    /// it was: Today never says it couldn't check.
+    @MainActor
+    private func probeWhoop(generation: Int) async {
+        do {
+            let connector = try await WhoopConnectorService(api: api).fetch()
+            guard loads.isCurrent(generation) else { return }
+            whoopNeedsReconnect = connector.status == .needsReconnect
         } catch {}
     }
 

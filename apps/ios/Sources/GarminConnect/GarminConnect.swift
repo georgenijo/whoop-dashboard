@@ -105,19 +105,24 @@ struct GarminScheduledWorkout: Decodable, Equatable, Identifiable {
     /// "pending", "created", "scheduled", "sent" or "failed".
     let deliveryState: String
     let sentToDevice: Bool
+    /// Why the last step toward the watch failed; nil once a step succeeds.
+    let lastError: String?
 
     enum CodingKeys: String, CodingKey {
         case id, date, name
         case deliveryState = "delivery_state"
         case sentToDevice = "sent_to_device"
+        case lastError = "last_error"
     }
 
-    init(id: Int, date: String, name: String, deliveryState: String, sentToDevice: Bool = false) {
+    init(id: Int, date: String, name: String, deliveryState: String, sentToDevice: Bool = false,
+         lastError: String? = nil) {
         self.id = id
         self.date = date
         self.name = name
         self.deliveryState = deliveryState
         self.sentToDevice = sentToDevice
+        self.lastError = lastError
     }
 
     init(from decoder: Decoder) throws {
@@ -127,6 +132,7 @@ struct GarminScheduledWorkout: Decodable, Equatable, Identifiable {
         name = try c.decode(String.self, forKey: .name)
         deliveryState = (try? c.decode(String.self, forKey: .deliveryState)) ?? "pending"
         sentToDevice = (try? c.decode(Bool.self, forKey: .sentToDevice)) ?? false
+        lastError = try? c.decodeIfPresent(String.self, forKey: .lastError)
     }
 
     /// Plain words for where this workout is on its way to the watch.

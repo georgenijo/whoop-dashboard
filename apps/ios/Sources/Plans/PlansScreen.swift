@@ -28,6 +28,8 @@ struct PlansScreen: View {
     let pane: PaneGeometry
     var interactive = true
     var context = TodayCopyContext.current
+    /// Garmin workouts Coach scheduled ("On your watch"), under the plans; none shows nothing.
+    var scheduled: [PlansScheduled.Row] = []
 
     var onBuild: () -> Void = {}
     var onOpenGuide: () -> Void = {}
@@ -182,18 +184,23 @@ struct PlansScreen: View {
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
             .padding(.top, pane.titleTop)
             ScrollView {
-                Group {
+                VStack(alignment: .leading, spacing: 0) {
                     if plans.isEmpty {
                         emptyRows(leading: split.leading, compact: true)
                     } else {
                         savedRows
                     }
+                    scheduledRows
                 }
                 .padding(.bottom, 24)
                 .frame(width: widthOne, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: widthOne, height: max(0, groundTop - 12 - lowerTop), alignment: .topLeading)
+            // Plans and the workouts on their way to the watch can run past
+            // the window: the last row fades out instead of being sliced, as
+            // Today's day rows do.
+            .fadesBottomEdge()
             .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
             .padding(.top, lowerTop)
             if plans.isEmpty, !split.trailing.isEmpty {
@@ -388,12 +395,39 @@ struct PlansScreen: View {
     /// row starts where the page's content starts.
     private var rightPage: some View { rightPage(rows: allBuildOnRows) }
 
-    @ViewBuilder
     private func rightPage(rows: [TodayCopy.Row]) -> some View {
-        if plans.isEmpty {
-            emptyRows(leading: rows, compact: false)
-        } else {
-            savedRows
+        VStack(alignment: .leading, spacing: 0) {
+            if plans.isEmpty {
+                emptyRows(leading: rows, compact: false)
+            } else {
+                savedRows
+            }
+            scheduledRows
+        }
+    }
+
+    /// The Garmin workouts Coach scheduled, under a head of their own, each
+    /// dated by its day of the month over its weekday as the training log is.
+    /// Nothing at all when there are none.
+    @ViewBuilder
+    private var scheduledRows: some View {
+        if !scheduled.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(PlansScheduled.title)
+                    .typeRole(.heroCaption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(scheduled) { row in
+                        MarginRow(figure: .day(row.dayNumber, row.weekday), label: row.name, note: row.note,
+                                  quiet: row.pending)
+                    }
+                }
+                .padding(.top, pane.pose == .folded ? Theme.Spacing.md : Theme.Spacing.xl)
+            }
+            .padding(.top, Theme.Spacing.xxl)
+            .accessibilityIdentifier("plans-scheduled")
         }
     }
 
