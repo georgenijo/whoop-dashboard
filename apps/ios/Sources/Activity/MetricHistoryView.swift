@@ -203,7 +203,7 @@ struct MetricHistoryView: View {
                     message("No \(kind.title.lowercased()) readings in this window yet.", pane: pane)
                 case .failed(let failure):
                     LoadFailurePage(title: kind.title, failure: failure, subject: kind.historySubject, pane: pane) {
-                        Task { await load() }
+                        await load(retrying: true)
                     } accessory: {
                         Lens(options: MetricWindow.allCases, selection: $window, title: \.title).padding(.top, -10)
                     }
@@ -228,10 +228,11 @@ struct MetricHistoryView: View {
     }
 
     @MainActor
-    private func load() async {
+    private func load(retrying: Bool = false) async {
         generation += 1
         let mine = generation
-        phase = .loading
+        // A retry keeps the failure up, its button busy, until the answer is in.
+        if !retrying { phase = .loading }
         do {
             let loaded = try await MetricHistoryLoader.load(kind: kind, window: window, api: api)
             guard mine == generation else { return }

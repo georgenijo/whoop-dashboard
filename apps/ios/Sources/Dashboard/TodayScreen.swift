@@ -18,7 +18,8 @@ struct TodayScreen: View {
     let workouts: [StrainPayload.TodayWorkout]?
     /// Title of the quiet link to the last analysis; nil when there is none.
     let analysisTitle: String?
-    var refreshFailed = false
+    /// Why the last refresh failed, while the page still shows older readings.
+    var refreshFailure: LoadFailure?
     /// Waiting for the first load: the page is drawn as it will stand, every
     /// figure a quiet dash and no sentence, so nothing claims a reading is missing.
     var loading = false
@@ -283,8 +284,9 @@ struct TodayScreen: View {
             Text(dateText)
                 .typeRole(.date)
                 .foregroundStyle(Theme.Palette.ink2)
-            if refreshFailed {
-                InkLink(title: "Couldn’t refresh. \(LoadFailure.retryTitle)", chevron: false, action: onRetry)
+            if let refreshFailure {
+                InkLink(title: refreshFailure.refreshLine, chevron: false, action: onRetry)
+                    .accessibilityHint("Refreshes today’s readings")
             }
         }
     }

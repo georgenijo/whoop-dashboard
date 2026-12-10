@@ -7,24 +7,33 @@ import SwiftUI
 /// capsule grows from its 50 pt to hold it.
 struct InkCapsule: View {
     let title: String
+    /// Set while the action runs ("Trying Again…"): the capsule shows it
+    /// beside a spinner and takes no taps.
+    var busyTitle: String? = nil
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .typeRole(.capsule)
-                .foregroundStyle(Theme.Palette.buttonInk)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Theme.Spacing.xl)
-                .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xs : 0)
-                .frame(minHeight: 50)
-                .background(Theme.Palette.button, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+            HStack(spacing: Theme.Spacing.xs) {
+                if busyTitle != nil {
+                    ProgressView().tint(Theme.Palette.buttonInk)
+                }
+                Text(busyTitle ?? title)
+                    .typeRole(.capsule)
+                    .foregroundStyle(Theme.Palette.buttonInk)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, Theme.Spacing.xl)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xs : 0)
+            .frame(minHeight: 50)
+            .background(Theme.Palette.button, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
         }
         .buttonStyle(CapsulePressStyle())
+        .disabled(busyTitle != nil)
     }
 }
 

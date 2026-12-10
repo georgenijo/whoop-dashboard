@@ -75,6 +75,7 @@ enum UIFixtures {
         #if DEBUG
         if scale, let body = scaleBody(for: path, query: query) { return body }
         if let richer = DeviceCheckFixtures.body(for: path) { return richer }
+        if let history = historyBody(for: path, query: query) { return history }
         #endif
         switch path {
         case "/api/ios/dashboard": return dashboard
@@ -129,6 +130,19 @@ enum UIFixtures {
     }
 
     #if DEBUG
+    /// A metric's history (the page a figure on Today opens). Every fixture
+    /// account has one, the small fixtures included, so no figure opens onto
+    /// a failure.
+    private static func historyBody(for path: String, query: [String: String]) -> String? {
+        switch path {
+        case "/api/ios/steps": return ScaleFixtures.steps(range: query["range"])
+        case "/api/ios/recovery": return ScaleFixtures.recovery(range: query["range"])
+        case "/api/ios/sleep": return ScaleFixtures.sleep(range: query["range"])
+        case "/api/ios/strain": return ScaleFixtures.strain(range: query["range"])
+        default: return nil
+        }
+    }
+
     /// The routes whose payloads grow with an account's history.
     private static func scaleBody(for path: String, query: [String: String]) -> String? {
         switch path {
@@ -136,10 +150,6 @@ enum UIFixtures {
         case "/api/ios/activity":
             return ScaleFixtures.activity(weeks: Int(query["weeks"] ?? "") ?? 6, before: query["before"])
         case "/api/threads": return ScaleFixtures.threads
-        case "/api/ios/steps": return ScaleFixtures.steps(range: query["range"])
-        case "/api/ios/recovery": return ScaleFixtures.recovery(range: query["range"])
-        case "/api/ios/sleep": return ScaleFixtures.sleep(range: query["range"])
-        case "/api/ios/strain": return ScaleFixtures.strain(range: query["range"])
         default:
             if path.hasPrefix("/api/threads/"), let id = Int(path.dropFirst("/api/threads/".count)) {
                 return ScaleFixtures.threadDetail(id: id)
@@ -265,6 +275,29 @@ enum UIFixtures {
         let raw = ProcessInfo.processInfo.environment["COACH_UI_SIGN_IN_FAILURE"]
             ?? UserDefaults.standard.string(forKey: "COACH_UI_SIGN_IN_FAILURE")
         return raw.flatMap(AuthFailure.init(rawValue:))
+        #else
+        return nil
+        #endif
+    }
+
+    /// `-COACH_UI_LOAD_FAILURE offline|server|missing` fails every read whose
+    /// path starts with `-COACH_UI_LOAD_FAILURE_PATH` (default `/api/ios/`):
+    /// no connection, a 500, or a 404. It is how a test or a capture reaches a
+    /// page's failure state (`LoadFailureView`) without a network to cut.
+    static func loadFailure(for path: String, method: String?) -> LoadFailure? {
+        #if DEBUG
+        guard isOn, (method ?? "GET") == "GET" else { return nil }
+        func value(_ key: String) -> String? {
+            ProcessInfo.processInfo.environment[key] ?? UserDefaults.standard.string(forKey: key)
+        }
+        let prefix = value("COACH_UI_LOAD_FAILURE_PATH") ?? "/api/ios/"
+        guard path.hasPrefix(prefix) else { return nil }
+        switch value("COACH_UI_LOAD_FAILURE") {
+        case "offline": return .offline
+        case "server": return .server
+        case "missing": return .notFound
+        default: return nil
+        }
         #else
         return nil
         #endif
@@ -488,6 +521,19 @@ final class FixtureProtocol: URLProtocol {
                                            statusCode: 204, httpVersion: "HTTP/1.1", headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        if let failure = UIFixtures.loadFailure(for: path, method: request.httpMethod) {
+            if failure == .offline {
+                client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            } else {
+                let response = HTTPURLResponse(url: request.url ?? URL(string: "https://fixture.invalid")!,
+                                               statusCode: failure == .notFound ? 404 : 500, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "application/json"])!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data("{}".utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
             return
         }
         if request.httpMethod == "POST", path == "/api/settings" { UIFixtures.save(settings: Self.bodyData(of: request)) }

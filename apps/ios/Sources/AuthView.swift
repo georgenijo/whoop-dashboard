@@ -186,15 +186,29 @@ enum AuthFailure: String, Equatable {
     /// The session could not be saved on this device.
     case storage
 
-    var message: String {
+    /// What happened, the semibold first sentence.
+    var lead: String {
         switch self {
-        case .apple: return "Sign in with Apple didn’t finish. Try again."
-        case .connection: return "Couldn’t sign you in. Check your connection and try again."
-        case .server: return "Couldn’t sign you in. Coach isn’t answering right now. Try again in a moment."
-        case .rejected: return "Couldn’t sign you in. Sign in with Apple once more."
-        case .storage: return "Couldn’t save your sign-in on this iPhone. Sign in again."
+        case .apple: return "Sign in with Apple didn’t finish."
+        case .connection, .server, .rejected: return "Couldn’t sign you in."
+        case .storage: return "Couldn’t save your sign-in on this iPhone."
         }
     }
+
+    /// What to do, the quiet line under it. The same words a failed load uses
+    /// for the same reason (`LoadFailure.advice`).
+    var advice: String {
+        switch self {
+        case .apple: return "Try again."
+        case .connection: return LoadFailure.offline.advice("")
+        case .server: return LoadFailure.server.advice("")
+        case .rejected: return "Sign in with Apple once more."
+        case .storage: return "Sign in again."
+        }
+    }
+
+    /// Both sentences, as VoiceOver speaks them.
+    var message: String { "\(lead) \(advice)" }
 
     /// True when sending the same Apple token again can succeed. A failure of
     /// Apple's sheet, or a token Coach refused, needs a new sign-in instead.
@@ -245,7 +259,7 @@ enum AuthLayout {
     /// Between a failure's sentence and the button under it, in both poses.
     static let noticeGap: CGFloat = 16
     /// The least time "Signing you in…" shows before a failure replaces it.
-    static let minimumAttempt: Duration = .milliseconds(600)
+    static let minimumAttempt: Duration = LoadRetry.minimumAttempt
 
     /// The name's size, the same folded and open: the inner display gives the
     /// name more room, not more size.
@@ -548,16 +562,15 @@ private struct PendingSignIn: ViewModifier {
     }
 }
 
-/// What went wrong and what to do, in one sentence. The button under it is
-/// the one way to act on it.
+/// What went wrong and what to do, set as every failure in the app is
+/// (`LoadFailureView`): a semibold sentence, then a quiet one. The button
+/// under it is the one way to act on it.
 private struct AuthFailureNote: View {
     let failure: AuthFailure
 
     var body: some View {
-        Text(failure.message)
-            .typeRole(.rowNote)
-            .foregroundStyle(Theme.Palette.ink)
-            .fixedSize(horizontal: false, vertical: true)
+        HeroCaptionView(lead: failure.lead, quiet: failure.advice)
+            .accessibilityLabel(failure.message)
             .accessibilityIdentifier("sign-in-error")
     }
 }

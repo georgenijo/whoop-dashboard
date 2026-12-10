@@ -70,7 +70,8 @@ struct PlansView: View {
             screen(result, pane: pane, interactive: true)
         case .error(let failure):
             LoadFailurePage(title: "Plans", failure: failure, subject: "your plans", pane: pane) {
-                Task { await load(showSpinner: true) }
+                // No spinner: the failure stays up, its button busy, until this returns.
+                await load(showSpinner: false)
             }
         }
     }
@@ -100,7 +101,7 @@ struct PlansView: View {
         } catch {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
             guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
-            if !hadData { phase = .error(LoadFailure(error)) }
+            if !hadData { phase = .error(LoadFailure(error, canBeMissing: false)) }
         }
     }
 }

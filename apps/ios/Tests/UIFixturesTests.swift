@@ -157,6 +157,19 @@ final class UIFixturesTests: XCTestCase {
         XCTAssertLessThan(abs(first[1]), 0.01)
     }
 
+    /// The small fixtures answer every figure's history, so no figure on
+    /// Today opens onto a failure.
+    func testEveryMetricHistoryRouteAnswersInTheSmallFixtures() {
+        for path in ["/api/ios/recovery", "/api/ios/sleep", "/api/ios/strain", "/api/ios/steps"] {
+            XCTAssertNotNil(UIFixtures.body(for: path, query: ["range": "30d"], scale: false), path)
+        }
+    }
+
+    /// No failure is staged unless a run asks for one.
+    func testNoLoadFailureIsStagedByDefault() {
+        XCTAssertNil(UIFixtures.loadFailure(for: "/api/ios/dashboard", method: "GET"))
+    }
+
     func testUnknownRoutesAre404() {
         XCTAssertNil(UIFixtures.body(for: "/api/nope"))
     }

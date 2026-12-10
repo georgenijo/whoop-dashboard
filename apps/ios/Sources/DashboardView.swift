@@ -110,7 +110,8 @@ struct DashboardView: View {
                 case .error(let failure):
                     LoadFailurePage(title: "Today", subtitle: TodayScreen.dateText(now), failure: failure,
                                     subject: "today’s readings", pane: pane) {
-                        Task { await load(showSpinner: true) }
+                        // No spinner: the failure stays up, its button busy, until this returns.
+                        await load(showSpinner: false)
                     }
                 }
             }
@@ -136,7 +137,7 @@ struct DashboardView: View {
             trend: payload.recoveryTrend,
             workouts: workouts,
             analysisTitle: Self.analysisTitle(payload.aiInsight),
-            refreshFailed: interactive && refreshError != nil,
+            refreshFailure: interactive ? refreshError : nil,
             now: now, pane: pane, interactive: interactive,
             onOpen: { detail = $0 },
             onReview: { NotificationCenter.default.post(name: .coachComposeRequested, object: brief.prompt) },
@@ -231,7 +232,7 @@ struct DashboardView: View {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
             return
         } catch {
-            failure = LoadFailure(error)
+            failure = LoadFailure(error, canBeMissing: false)
         }
         guard loads.shouldSurfaceFailure(token: generation, polling: polling) else { return }
         if hadLoadedData {

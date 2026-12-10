@@ -17,22 +17,29 @@ enum LoadFailure: String, Equatable, CaseIterable {
     /// a page shows until it does.
     case signedOut
 
-    init(_ error: Error) {
+    /// `canBeMissing` is false for a page every account has (Today, Plans,
+    /// Activity): a "not found" there is Coach's fault, not a missing item.
+    init(_ error: Error, canBeMissing: Bool = true) {
+        let reason = Self.reason(error)
+        self = reason == .notFound && !canBeMissing ? .server : reason
+    }
+
+    private static func reason(_ error: Error) -> LoadFailure {
         switch error {
         case APIError.unauthorized:
-            self = .signedOut
+            return .signedOut
         case APIError.network(let underlying):
-            self = Self.transport(underlying)
+            return transport(underlying)
         case APIError.serverError(let status):
             switch status {
-            case 404, 410: self = .notFound
-            case 408, 504: self = .timeout
-            default: self = .server
+            case 404, 410: return .notFound
+            case 408, 504: return .timeout
+            default: return .server
             }
         case APIError.conflict, APIError.decode, APIError.badResponse:
-            self = .server
+            return .server
         default:
-            self = error is URLError ? Self.transport(error) : .server
+            return error is URLError ? transport(error) : .server
         }
     }
 
@@ -45,36 +52,89 @@ enum LoadFailure: String, Equatable, CaseIterable {
     /// loaded, as it reads after "load": "your recovery history", "your plans".
     func lead(_ subject: String) -> String {
         switch self {
-        case .offline, .timeout, .server: return "Couldn’t load \(subject)."
-        case .notFound: return "Couldn’t find \(subject)."
+        case .offline, .timeout, .server, .notFound: return "Couldn’t load \(subject)."
         case .signedOut: return "You’ve been signed out."
         }
     }
 
-    /// What to do about it.
-    func advice(_ subject: String) -> String {
+    /// What to do about it, or, when nothing can be done, why. `missing` is a
+    /// page's own sentence for `notFound` ("This workout may have been deleted.").
+    func advice(_ subject: String, missing: String? = nil) -> String {
         switch self {
         case .offline: return "Check your connection and try again."
         case .timeout: return "It’s taking too long. Try again in a moment."
-        case .server: return "Something went wrong on Coach’s end. Try again in a moment."
-        case .notFound: return "It isn’t available right now. Try again in a moment."
+        case .server: return "Coach isn’t answering right now. Try again in a moment."
+        case .notFound: return missing ?? "It isn’t available on Coach yet."
         case .signedOut: return "Sign in again to see \(subject)."
         }
     }
 
     /// Both sentences, as VoiceOver speaks them.
-    func message(_ subject: String) -> String {
-        "\(lead(subject)) \(advice(subject))"
+    func message(_ subject: String, missing: String? = nil) -> String {
+        "\(lead(subject)) \(advice(subject, missing: missing))"
     }
+
+    /// The one quiet line a page that still shows older data carries when a
+    /// refresh fails. It is a sentence that is also the link, so it is set in
+    /// sentence case, unlike the button's title.
+    var refreshLine: String {
+        switch self {
+        case .offline: return "You’re offline. Try again."
+        case .signedOut: return "You’ve been signed out."
+        case .timeout, .server, .notFound: return "Couldn’t refresh. Try again."
+        }
+    }
+
+    /// False when asking again cannot change the answer: the page then shows
+    /// no button, and Back is the way out.
+    var offersRetry: Bool { self != .notFound }
 
     /// The one title a retry control carries, everywhere.
     static let retryTitle = "Try Again"
+    /// The same control while the retry runs.
+    static let retryingTitle = "Trying Again…"
+}
+
+/// One retry at a time, and one that can be seen. A retry that fails at once
+/// (no connection) would otherwise put the same sentence back before the next
+/// frame, as if the button did nothing: so the button stays busy for at least
+/// `minimumAttempt`, and a retry that ends with the failure still showing is
+/// counted, which the view answers with the error haptic and VoiceOver.
+@MainActor
+@Observable
+final class LoadRetry {
+    /// The least time an attempt shows as running. Sign-in uses the same.
+    nonisolated static let minimumAttempt: Duration = .milliseconds(600)
+
+    private(set) var isRunning = false
+    /// Attempts that have ended. The view that counts them is only still on
+    /// screen when the attempt failed.
+    private(set) var finished = 0
+
+    nonisolated init() {}
+
+    /// Runs `load` unless one is already running. Returns whether it ran.
+    @discardableResult
+    func run(minimum: Duration = LoadRetry.minimumAttempt, _ load: () async -> Void) async -> Bool {
+        guard !isRunning else { return false }
+        isRunning = true
+        let started = ContinuousClock.now
+        await load()
+        try? await Task.sleep(until: started + minimum, clock: .continuous)
+        isRunning = false
+        finished += 1
+        return true
+    }
 }
 
 /// A failed load: what is missing and what to do, then the one way to try
 /// again. The sentence is set like a hero caption (a semibold first clause, a
 /// quiet second line) and the control is the page's ink capsule, since on a
 /// page with nothing else on it trying again is the primary action.
+///
+/// The view owns the retry: `retry` is awaited while the capsule reads
+/// "Trying Again…" and takes no taps, so the page must keep showing this view
+/// until `retry` returns (never swap it for a loading page in between).
 ///
 /// It is 356 pt wide at most, the hero caption's measure, so it stays on the
 /// leading page of iPhone Duo's open display. Place it where the page's hero
@@ -83,28 +143,54 @@ struct LoadFailureView: View {
     let failure: LoadFailure
     /// What was being loaded, as it reads after "load": "your plans".
     let subject: String
-    let retry: () -> Void
+    /// The page's own sentence when the thing does not exist.
+    var missing: String?
+    let retry: () async -> Void
+
+    @State private var attempt = LoadRetry()
+    @State private var announced = false
 
     /// The hero caption's measure.
     static let maxWidth: CGFloat = 356
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
-            HeroCaptionView(lead: failure.lead(subject), quiet: failure.advice(subject))
+            HeroCaptionView(lead: failure.lead(subject), quiet: failure.advice(subject, missing: missing))
+                .accessibilityLabel(message)
                 .accessibilityIdentifier("load-failure-message")
-            InkCapsule(title: LoadFailure.retryTitle, action: retry)
+            if failure.offersRetry {
+                InkCapsule(title: LoadFailure.retryTitle,
+                           busyTitle: attempt.isRunning ? LoadFailure.retryingTitle : nil) {
+                    Task { await attempt.run(retry) }
+                }
                 .accessibilityIdentifier("load-failure-retry")
+            }
         }
         .frame(maxWidth: Self.maxWidth, alignment: .leading)
+        .sensoryFeedback(.error, trigger: attempt.finished)
         // The page changed under VoiceOver without moving its focus, so the
-        // sentence is spoken, again each time a retry fails.
-        .onAppear { AccessibilityNotification.Announcement(failure.message(subject)).post() }
+        // sentence is spoken: once when the failure first shows (not each time
+        // its tab comes back), and again each time a retry fails.
+        .onAppear {
+            guard !announced else { return }
+            announced = true
+            announce()
+        }
+        .onChange(of: attempt.finished) { announce() }
+    }
+
+    private var message: String { failure.message(subject, missing: missing) }
+
+    private func announce() {
+        AccessibilityNotification.Announcement(message).post()
     }
 }
 
 /// A whole page that failed to load: the page's own title where it always
-/// sits, then `LoadFailureView` on the leading page. It scrolls when large
-/// text makes it taller than the display, and never crosses the fold.
+/// sits, then `LoadFailureView` 24 pt under the title block's last line,
+/// whatever that line is (a bare title, Today's date, a history page's lens).
+/// It scrolls when large text makes it taller than the display, and never
+/// crosses the fold.
 struct LoadFailurePage<Accessory: View>: View {
     /// The page's title, or nil on a pushed page that has none (a workout).
     var title: String?
@@ -112,32 +198,38 @@ struct LoadFailurePage<Accessory: View>: View {
     var subtitle: String?
     let failure: LoadFailure
     let subject: String
+    /// The page's own sentence when the thing does not exist.
+    var missing: String?
     let pane: PaneGeometry
-    let retry: () -> Void
+    let retry: () async -> Void
     /// What sits under the title on the loaded page and still works without
     /// its data (a history page's range lens).
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if let title {
-                    PageTitleView(title: title, subtitle: subtitle, accessory: accessory)
-                        .frame(minHeight: pane.titleBlockHeight, alignment: .topLeading)
-                } else {
-                    Color.clear.frame(height: pane.titleBlockHeight)
-                }
-                LoadFailureView(failure: failure, subject: subject, retry: retry)
-                    .padding(.top, Theme.Spacing.xl)
-            }
-            .frame(width: pane.leftWidth, alignment: .leading)
-            .padding(.leading, pane.leadingEdge)
-            .padding(.top, titleTop)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset + pane.bottomBar)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            column
         }
         .scrollBounceBehavior(.basedOnSize)
         .accessibilityIdentifier("load-failure-page")
+    }
+
+    /// The page without its scroll view.
+    var column: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                PageTitleView(title: title, subtitle: subtitle, accessory: accessory)
+            } else {
+                Color.clear.frame(height: pane.titleBlockHeight)
+            }
+            LoadFailureView(failure: failure, subject: subject, missing: missing, retry: retry)
+                .padding(.top, Theme.Spacing.xl)
+        }
+        .frame(width: pane.leftWidth, alignment: .leading)
+        .padding(.leading, pane.leadingEdge)
+        .padding(.top, titleTop)
+        .padding(.bottom, PaneGeometry.capsuleBottomInset + pane.bottomBar)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     /// Where the loaded page draws its title, so the title does not move when
@@ -148,9 +240,10 @@ struct LoadFailurePage<Accessory: View>: View {
 }
 
 extension LoadFailurePage where Accessory == EmptyView {
-    init(title: String?, subtitle: String? = nil, failure: LoadFailure, subject: String, pane: PaneGeometry,
-         retry: @escaping () -> Void) {
-        self.init(title: title, subtitle: subtitle, failure: failure, subject: subject, pane: pane, retry: retry) {
+    init(title: String?, subtitle: String? = nil, failure: LoadFailure, subject: String, missing: String? = nil,
+         pane: PaneGeometry, retry: @escaping () async -> Void) {
+        self.init(title: title, subtitle: subtitle, failure: failure, subject: subject, missing: missing, pane: pane,
+                  retry: retry) {
             EmptyView()
         }
     }

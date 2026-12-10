@@ -49,9 +49,8 @@ struct RootView: View {
                 .tabItem { Label("Plans", systemImage: "dumbbell.fill") }
                 .tag(Tab.plans)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .coachKeyboardCommand)) { note in
-            if let command = note.object as? KeyboardCommand { perform(command) }
-        }
+        // Hardware-keyboard commands go to the window in front, not to every window.
+        .focusedSceneValue(\.keyboardCommandTarget, KeyboardCommandTarget(perform: perform))
         #if DEBUG
         .overlay(alignment: .topLeading) {
             if UIFixtures.probesOn { MainThreadStallLabel() }
@@ -205,14 +204,24 @@ enum KeyboardCommand: CaseIterable {
         case .settings: ","
         }
     }
-
-    func send() {
-        NotificationCenter.default.post(name: .coachKeyboardCommand, object: self)
-    }
 }
 
-extension Notification.Name {
-    static let coachKeyboardCommand = Notification.Name("com.georgenijo.coach.keyboardCommand")
+/// The window that takes a keyboard command: its `RootView` publishes one as
+/// a focused scene value, so with two Coach windows open on iPad a shortcut
+/// acts in the key window only, and on sign-in (no `RootView`) there is none.
+struct KeyboardCommandTarget {
+    let perform: (KeyboardCommand) -> Void
+}
+
+private struct KeyboardCommandTargetKey: FocusedValueKey {
+    typealias Value = KeyboardCommandTarget
+}
+
+extension FocusedValues {
+    var keyboardCommandTarget: KeyboardCommandTarget? {
+        get { self[KeyboardCommandTargetKey.self] }
+        set { self[KeyboardCommandTargetKey.self] = newValue }
+    }
 }
 
 /// The app's keyboard shortcuts, as scene commands. They used to be invisible
@@ -222,7 +231,13 @@ extension Notification.Name {
 /// in the system's menu instead: the ⌘ overlay still lists them, and
 /// VoiceOver, Switch Control and UI automation meet only the real controls.
 struct KeyboardCommands: Commands {
+    /// The window in front, or nil when it has no tabs to act on (sign-in).
+    @FocusedValue(\.keyboardCommandTarget) private var target
+
     var body: some Commands {
+        // ⌘N has always been New Chat here, so it takes the system's New
+        // Window item's place; a second window still opens from the Dock and
+        // the app's window menu.
         CommandGroup(replacing: .newItem) { item(.newChat) }
         CommandGroup(replacing: .appSettings) { item(.settings) }
         CommandMenu("Go") {
@@ -231,7 +246,8 @@ struct KeyboardCommands: Commands {
     }
 
     private func item(_ command: KeyboardCommand) -> some View {
-        Button(command.title) { command.send() }
+        Button(command.title) { target?.perform(command) }
             .keyboardShortcut(command.key, modifiers: .command)
+            .disabled(target == nil)
     }
 }

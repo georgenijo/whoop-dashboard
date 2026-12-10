@@ -30,8 +30,9 @@ struct RunDetailView: View {
                         NotificationCenter.default.post(name: .coachComposeRequested, object: model.coachPrompt)
                     }
                 case .failed(let failure):
-                    LoadFailurePage(title: nil, failure: failure, subject: "this workout", pane: pane) {
-                        Task { await load(force: true) }
+                    LoadFailurePage(title: nil, failure: failure, subject: "this workout",
+                                    missing: "It may have been deleted.", pane: pane) {
+                        await load(force: true)
                     }
                 }
             }
@@ -54,7 +55,8 @@ struct RunDetailView: View {
     @MainActor
     private func load(force: Bool) async {
         if !force, case .loaded = phase { return }
-        phase = .loading
+        // A retry (`force`) keeps the failure up, its button busy, until the answer is in.
+        if !force { phase = .loading }
         let api = api
         let store = store
         async let detail = WorkoutDetailService(api: api).load(id: id)
