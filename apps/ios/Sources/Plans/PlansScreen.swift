@@ -33,6 +33,8 @@ struct PlansScreen: View {
     var onOpenGuide: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Where landscape's right page ends, measured: the capsule follows it in a dense pane.
+    @State private var rowsBottom: CGFloat = 0
 
     private var score: Double? { recovery?.today?.recoveryScore }
     private var band: RecoveryBand? {
@@ -122,11 +124,13 @@ struct PlansScreen: View {
     /// that ends above the capsule, which is pinned in Today's slot.
     private var landscape: some View {
         let right = pane.rightPage ?? pane.leftPage
+        let capsuleTop = pane.capsuleTop(underRowsEndingAt: rowsBottom)
+        let rowsWindow = capsuleTop < pane.capsuleTop ? capsuleTop - Theme.Spacing.xs : capsuleTop - 12
         return ZStack(alignment: .topLeading) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
-                    heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + 64) - 9)
+                    heroBlock.padding(.top, PlansLayout.landscapeSentenceGap(pane))
                 }
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.top, pane.titleTop)
@@ -137,17 +141,18 @@ struct PlansScreen: View {
             .frame(width: pane.leftPage.upperBound + PaneGeometry.pageGap, height: pane.size.height, alignment: .topLeading)
             ScrollView {
                 rightPage
-                    .padding(.top, PlansLayout.landscapeRightTop(hasPlans: !plans.isEmpty))
+                    .padding(.top, PlansLayout.landscapeRightTop(hasPlans: !plans.isEmpty, pane: pane))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsBottom = $0 }
                     .padding(.bottom, 24)
                     .frame(width: pane.rightWidth, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pane.rightWidth, height: pane.capsuleTop - 12, alignment: .topLeading)
+            .frame(width: pane.rightWidth, height: rowsWindow, alignment: .topLeading)
             .padding(.leading, right.lowerBound)
             actions
                 .frame(width: pane.rightWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
                 .padding(.leading, right.lowerBound)
-                .padding(.top, pane.capsuleTop)
+                .padding(.top, capsuleTop)
         }
     }
 
@@ -222,22 +227,20 @@ struct PlansScreen: View {
         .frame(width: pane.size.width, height: ridgeTop - 12, alignment: .topLeading)
     }
 
-    /// The accessibility-size fallback: one scroll, no ground.
+    /// The accessibility-size fallback: nothing pinned, no ground. Landscape
+    /// keeps the guidance on the left page and the plans on the right.
     private var flowing: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        FlowingPane(pane: pane) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
                 titleBlock
-                heroBlock.padding(.top, 24)
-                rightPage.padding(.top, 24)
-                actions.padding(.top, 24)
+                heroBlock
             }
-            .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, pane.titleTop)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
-            .frame(width: pane.size.width, alignment: .topLeading)
+        } trailing: {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+                rightPage
+                actions
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: Pieces
@@ -251,8 +254,8 @@ struct PlansScreen: View {
 
     /// The sentence's size: 56 on 60 in landscape, 64 on 68 in portrait, where
     /// it has the whole upper page, and 48 on 52 folded.
-    private var sentenceSize: CGFloat { PlansLayout.sentence(pane.pose).size }
-    private var sentenceLine: CGFloat { PlansLayout.sentence(pane.pose).line }
+    private var sentenceSize: CGFloat { PlansLayout.sentence(pane.pose, density: pane.density).size }
+    private var sentenceLine: CGFloat { PlansLayout.sentence(pane.pose, density: pane.density).line }
 
     private var heroBlock: some View {
         let size = Theme.TypeRole.heroFigure(size: sentenceSize).scaledSize(dynamicTypeSize)
@@ -299,7 +302,7 @@ struct PlansScreen: View {
     /// whole capsule is on the first screen.
     private var buildOnRows: [TodayCopy.Row] {
         let all = buildOn.map { PlansBuildOn.rows($0, miles: miles, locale: context.locale, calendar: context.calendar) } ?? []
-        return pane.pose == .folded ? Array(all.prefix(PlansLayout.foldedBuildOnRows)) : all
+        return pane.pose == .folded ? Array(all.prefix(PlansLayout.foldedBuildOnRows(pane))) : all
     }
 
     /// The head and rows of evidence. `compact` is portrait's left column, with

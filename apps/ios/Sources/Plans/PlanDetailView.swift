@@ -14,18 +14,13 @@ struct PlanDetailView: View {
     var buildOn: PlanBuildContext? = nil
     var miles = true
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showsGuide = false
 
     var body: some View {
-        GeometryReader { viewport in
-            let fold = FoldGeometry.measure(viewport)
-            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        PaneReader { pane in
             PlanDetailScreen(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles, pane: pane,
                              onOpenGuide: { showsGuide = true })
-                .environment(\.foldGeometry, fold)
         }
-        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .background(Theme.Palette.canvas)

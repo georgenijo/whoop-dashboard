@@ -62,8 +62,10 @@ final class PlansSettingsLayoutTests: XCTestCase {
         XCTAssertLessThan(portrait.titleTop + 64 + region, try XCTUnwrap(portrait.upperPageBottom))
     }
 
-    func testFoldedFirstScreenCarriesTwoRowsOfEvidence() {
-        XCTAssertEqual(PlansLayout.foldedBuildOnRows, 2)
+    func testFoldedFirstScreenCarriesTheEvidenceThatLeavesTheCapsuleWhole() {
+        let phone = PaneGeometry.resolve(size: CGSize(width: 402, height: 768), isRegular: false)
+        XCTAssertEqual(PlansLayout.foldedBuildOnRows(phone), 2)
+        XCTAssertEqual(PlansLayout.foldedBuildOnRows(folded), 1, "the outer display's first screen is compact")
     }
 
     // MARK: Plan detail

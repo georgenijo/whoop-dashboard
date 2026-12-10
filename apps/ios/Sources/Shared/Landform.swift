@@ -162,13 +162,13 @@ struct Landform: View {
                 }
                 if let startLabel {
                     label(startLabel, color: fill.labelColor, trailing: false,
-                          top: shape.layout.size.height - labelInset, in: shape)
+                          top: shape.layout.size.height - labelInset - shape.layout.labelLift, in: shape)
                         .opacity(hairlineCrosses(startLabel, trailing: false, in: shape) ? 0 : 1)
                         .animation(scrubAnimation(0.15, release: 0.25), value: hairlineCrosses(startLabel, trailing: false, in: shape))
                 }
                 if let endLabel {
                     label(endLabel, color: fill.labelColor, trailing: true,
-                          top: shape.layout.size.height - labelInset, in: shape)
+                          top: shape.layout.size.height - labelInset - shape.layout.labelLift, in: shape)
                         .opacity(hairlineCrosses(endLabel, trailing: true, in: shape) ? 0 : 1)
                         .animation(scrubAnimation(0.15, release: 0.25), value: hairlineCrosses(endLabel, trailing: true, in: shape))
                 }
@@ -350,7 +350,7 @@ struct LandformPointLabels: View {
                     .foregroundStyle(color)
                     .lineLimit(1)
                     .fixedSize()
-                    .position(x: layout.startX + CGFloat(index) * step, y: layout.size.height - centerFromBottom)
+                    .position(x: layout.startX + CGFloat(index) * step, y: layout.size.height - centerFromBottom - layout.labelLift)
                     .accessibilityIdentifier("landform-day-label")
             }
         }

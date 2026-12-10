@@ -8,7 +8,6 @@ struct PlansView: View {
     var onSignOut: () -> Void = {}
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var phase: Phase = .loading
     @State private var lastFetched: Date?
     @State private var isLoading = false
@@ -25,13 +24,9 @@ struct PlansView: View {
 
     var body: some View {
         NavigationStack {
-            GeometryReader { viewport in
-                let fold = FoldGeometry.measure(viewport)
-                let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+            PaneReader { pane in
                 content(pane)
-                    .environment(\.foldGeometry, fold)
             }
-            .ignoresSafeArea(.container, edges: .bottom)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .background(Theme.Palette.canvas)
@@ -86,7 +81,7 @@ struct PlansView: View {
             }
             .frame(width: pane.leftWidth, alignment: .leading)
             .padding(.leading, pane.leadingEdge)
-            .padding(.top, pane.titleTop + 64)
+            .padding(.top, pane.titleTop + pane.titleBlockHeight)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }

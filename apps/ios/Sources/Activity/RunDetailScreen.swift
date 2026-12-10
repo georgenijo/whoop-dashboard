@@ -49,6 +49,13 @@ struct RunDetailScreen: View {
     static let groundBand: CGFloat = 210
     /// Folded with no route, the ground along the bottom of the display is this tall.
     static let foldedGroundBand: CGFloat = 190
+    /// Landscape's ground band: in a dense pane it stands as tall as the
+    /// other pages' grounds, in the room the smaller type gave back.
+    private var landscapeGroundBand: CGFloat {
+        pane.density == .dense ? LandformShape.Layout.pane(pane, frame: pane.size).band : Self.groundBand
+    }
+    /// Folded's ground band, lifted with its heart-rate line clear of a bottom bar.
+    private var foldedBand: CGFloat { Self.foldedGroundBand + pane.groundLift }
     /// Folded with no route, this many rows stand on the first screen, above the ground.
     static let foldedFirstRows = 3
     /// Folded with no route, the page can always scroll this far, so the ground sinks clear of the capsule.
@@ -79,12 +86,13 @@ struct RunDetailScreen: View {
     // MARK: Landscape
 
     private var landscape: some View {
+        let followsRows = pane.density == .dense && !model.hasRoute
         let plateWidth = pane.bleedTrailing
         let plateLayout = layout(
             textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
             routeInsets: PlateInsets(top: 92, leading: 44, bottom: 24, trailing: plateWidth - 411),
             titleClear: CGRect(x: -40, y: -40, width: pane.leftPage.lowerBound + 330 + 40,
-                               height: 40 + pane.titleTop + 64 + 6))
+                               height: 40 + pane.titleTop + pane.titleBlockHeight + 6))
         return ZStack(alignment: .topLeading) {
             if model.hasRoute {
                 RoutePlate(model: model, layout: plateLayout)
@@ -94,13 +102,13 @@ struct RunDetailScreen: View {
                     .padding(.leading, pane.leftPage.lowerBound)
                     .padding(.top, pane.titleTop)
             } else {
-                groundBand(width: plateWidth, height: Self.groundBand)
+                groundBand(width: plateWidth, height: landscapeGroundBand)
                     .frame(width: plateWidth, height: pane.size.height, alignment: .bottomLeading)
                     .ignoresSafeArea(.container, edges: [.bottom, .leading])
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
-                    heroBlock(size: pane.heroFigureSize)
-                        .padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + 64))
+                    heroBlock(size: pageHeroSize)
+                        .padding(.top, pane.heroTop - (pane.titleTop + pane.titleBlockHeight))
                 }
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
@@ -110,13 +118,16 @@ struct RunDetailScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if model.hasRoute {
                         heroFigure(size: Self.plateHeroSize)
-                        heroCaption.padding(.top, 8)
-                        rows.padding(.top, 30)
+                        heroCaption.padding(.top, Theme.Spacing.xs)
+                        rows.padding(.top, Theme.Spacing.xxl)
                     } else {
-                        rows.padding(.top, PaneGeometry.landscapeRowsTop - pane.titleTop)
+                        rows.padding(.top, pane.rowsTop - pane.titleTop)
                     }
-                    zoneRows.padding(.top, 22)
-                    Spacer(minLength: 24)
+                    zoneRows.padding(.top, Theme.Spacing.xl)
+                    // The capsule rests in its slot at the foot of the page; in
+                    // a dense pane it follows the rows (`PaneGeometry.capsuleTop(underRowsEndingAt:)`).
+                    Spacer(minLength: followsRows ? Theme.Spacing.xxl : Theme.Spacing.xl)
+                        .frame(maxHeight: followsRows ? Theme.Spacing.xxl : .infinity)
                     askCoach
                 }
                 .padding(.top, pane.titleTop)
@@ -157,13 +168,13 @@ struct RunDetailScreen: View {
                         HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                             VStack(alignment: .leading, spacing: 0) {
                                 heroFigure(size: Self.plateHeroSize)
-                                heroCaption.padding(.top, 10)
-                                askCoach.padding(.top, 36)
+                                heroCaption.padding(.top, Theme.Spacing.xs)
+                                askCoach.padding(.top, Theme.Spacing.xxl)
                             }
                             .frame(width: widthOne, alignment: .topLeading)
                             VStack(alignment: .leading, spacing: 0) {
                                 rows
-                                zoneRows.padding(.top, 26)
+                                zoneRows.padding(.top, Theme.Spacing.xl)
                             }
                             .frame(width: widthOne, alignment: .topLeading)
                         }
@@ -189,7 +200,7 @@ struct RunDetailScreen: View {
                             heroFigure(size: Self.portraitHeroSize(figure: model.hero.figure)).fixedSize()
                             heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + 64))
+                        .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                     }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.top, pane.titleTop)
@@ -251,13 +262,13 @@ struct RunDetailScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
                     heroFigure(size: Self.foldedPlateHeroSize)
-                        .padding(.top, compact ? 4 : 10)
-                    heroCaption.padding(.top, 4)
+                        .padding(.top, compact ? Theme.Spacing.xxs : Theme.Spacing.xs)
+                    heroCaption.padding(.top, Theme.Spacing.xxs)
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                 .padding(.top, compact ? 20 : pane.titleTop)
-                .padding(.bottom, 22)
+                .padding(.bottom, Theme.Spacing.xl)
                 Color.clear
                     .frame(width: pane.size.width, height: plateHeight)
                     .background(alignment: .topLeading) {
@@ -268,9 +279,9 @@ struct RunDetailScreen: View {
                         .ignoresSafeArea(.container, edges: .horizontal)
                     }
                 VStack(alignment: .leading, spacing: 0) {
-                    rows.padding(.top, 8)
-                    zoneRows.padding(.top, 26)
-                    askCoach.padding(.top, 34)
+                    rows.padding(.top, Theme.Spacing.xs)
+                    zoneRows.padding(.top, Theme.Spacing.xl)
+                    askCoach.padding(.top, Theme.Spacing.xxl)
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
@@ -289,7 +300,7 @@ struct RunDetailScreen: View {
     /// two groups of rows.
     private var foldedGround: some View {
         let compact = pane.size.height < 700
-        let ridgeTop = pane.size.height - Self.foldedGroundBand
+        let ridgeTop = pane.size.height - foldedBand
         let scrolled = max(foldedScroll, 0)
         let sunk = min(scrolled * 3, pane.size.height)
         let first = Array(model.rows.prefix(Self.foldedFirstRows))
@@ -297,7 +308,7 @@ struct RunDetailScreen: View {
         return ZStack(alignment: .topLeading) {
             if pinsGround {
                 GeometryReader { proxy in
-                    groundBand(width: proxy.size.width, height: Self.foldedGroundBand)
+                    groundBand(width: proxy.size.width, height: foldedBand)
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomLeading)
                 }
                 .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
@@ -308,18 +319,18 @@ struct RunDetailScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         titleBlock
-                        heroFigure(size: pane.heroFigureSize)
-                            .padding(.top, compact ? 4 : 10)
-                        heroCaption.padding(.top, 4)
+                        heroFigure(size: pageHeroSize)
+                            .padding(.top, compact ? Theme.Spacing.xxs : Theme.Spacing.xs)
+                        heroCaption.padding(.top, Theme.Spacing.xxs)
                     }
-                    rowList(first).padding(.top, 24)
+                    rowList(first).padding(.top, Theme.Spacing.xl)
                     // Below the first screen: clipped above the ground, in the
                     // page's own coordinates (the page has scrolled by
                     // `scrolled`, the ground has sunk by `sunk`).
                     VStack(alignment: .leading, spacing: 0) {
                         rowList(rest)
-                        zoneRows.padding(.top, 26)
-                        askCoach.padding(.top, 34)
+                        zoneRows.padding(.top, Theme.Spacing.xl)
+                        askCoach.padding(.top, Theme.Spacing.xxl)
                     }
                     .mask {
                         GeometryReader { proxy in
@@ -363,12 +374,19 @@ struct RunDetailScreen: View {
         PageTitleView(title: model.title, subtitle: model.dateLine)
     }
 
+    /// The hero of a page with no plate: the pane's size, stepped down for a
+    /// distance too long for the text column with its unit ("16.15 mi").
+    private var pageHeroSize: CGFloat {
+        PaneGeometry.fittedHeroSize(figure: model.hero.figure, unit: model.hero.unit, size: pane.heroFigureSize,
+                                    width: pane.leftWidth)
+    }
+
     private func heroFigure(size: CGFloat) -> some View {
         HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: size)
     }
 
     private func heroBlock(size: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
+        VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
             heroFigure(size: size)
             heroCaption
         }
@@ -413,7 +431,7 @@ struct RunDetailScreen: View {
         let size = CGSize(width: width, height: height)
         if model.hasHeartRate {
             HeartRateGround(model: model, textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
-                            size: size)
+                            size: size, floor: HeartRateGround.floor + (pane.pose == .folded ? pane.groundLift : 0))
         } else if let ground = model.weekGround {
             WeekGroundView(ground: ground, pane: pane, size: size, textLeading: pane.leftPage.lowerBound,
                            textTrailing: pane.leftPage.upperBound)
@@ -428,23 +446,29 @@ struct RunDetailScreen: View {
 struct ZoneLine: View {
     let zone: RunDetailModel.ZoneRow
     @Environment(\.paneGeometry) private var pane
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    static let swatchWidth: CGFloat = 20
+    static let swatchGap: CGFloat = Theme.Spacing.sm
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text("\(zone.minutes)")
-                    .font(.system(size: 22, weight: .medium, design: .rounded).monospacedDigit())
+                    .font(.system(size: MarginRow.scaled(22, dynamicTypeSize), weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(Theme.Palette.ink)
                 Text("min")
                     .typeRole(.rowUnit)
                     .foregroundStyle(Theme.Palette.ink2)
             }
-            .frame(width: RunDetailScreen.figureColumn(pane), alignment: .leading)
+            // The swatch ends the figure column, so the zone's name starts on
+            // the same edge as the labels of the rows above it.
+            .frame(width: RunDetailScreen.figureColumn(pane) - Self.swatchWidth - Self.swatchGap, alignment: .leading)
             Capsule()
                 .fill(HeartRateZones.color(zone.zone))
-                .frame(width: 22, height: 5)
+                .frame(width: Self.swatchWidth, height: 5)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 6 }
-                .padding(.trailing, 10)
+                .padding(.trailing, Self.swatchGap)
             Text(zone.label)
                 .typeRole(.rowLabel)
                 .foregroundStyle(Theme.Palette.ink)

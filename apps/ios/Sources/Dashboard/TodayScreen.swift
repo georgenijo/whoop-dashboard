@@ -37,6 +37,8 @@ struct TodayScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// How far the folded page is scrolled; the ground sinks away with it.
     @State private var foldedScroll: CGFloat = 0
+    /// Where landscape's rows end, measured: the capsule follows them in a dense pane.
+    @State private var rowsBottom: CGFloat = 0
 
     private var hero: TodayCopy.Hero { TodayCopy.hero(facts, context: context) }
 
@@ -93,13 +95,16 @@ struct TodayScreen: View {
     private var landscape: some View {
         let right = pane.rightPage ?? pane.leftPage
         if pinsActions {
-            let capsuleTop = pane.size.height - PaneGeometry.capsuleBottomInset - PaneGeometry.actionsHeight
+            let capsuleTop = pane.capsuleTop(underRowsEndingAt: rowsBottom)
+            // Rows that reach the slot scroll in a window ending 12 pt above
+            // it; shorter rows are all there, with the capsule 32 pt under them.
+            let rowsWindow = capsuleTop < pane.capsuleTop ? capsuleTop - Theme.Spacing.xs : capsuleTop - 12
             ZStack(alignment: .topLeading) {
                 landformLayer
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         titleBlock
-                        heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + 64))
+                        heroBlock.padding(.top, pane.heroTop - (pane.titleTop + pane.titleBlockHeight))
                     }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.top, pane.titleTop)
@@ -110,14 +115,15 @@ struct TodayScreen: View {
                 .frame(width: pane.leftPage.upperBound + PaneGeometry.pageGap, height: pane.size.height, alignment: .topLeading)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        overnightRows.padding(.top, PaneGeometry.landscapeRowsTop)
-                        dayRows.padding(.top, 24)
+                        overnightRows.padding(.top, pane.rowsTop)
+                        dayRows.padding(.top, Theme.Spacing.xl)
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsBottom = $0 }
                     .padding(.bottom, 24)
                     .frame(width: pane.rightWidth, alignment: .topLeading)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(width: pane.rightWidth, height: capsuleTop - 12, alignment: .topLeading)
+                .frame(width: pane.rightWidth, height: rowsWindow, alignment: .topLeading)
                 .fadesBottomEdge()
                 .padding(.leading, right.lowerBound)
                 actions
@@ -151,7 +157,7 @@ struct TodayScreen: View {
                         heroFigure.frame(width: widthOne, alignment: .leading)
                         heroCaption.frame(width: widthOne, alignment: .leading)
                     }
-                    .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + 64))
+                    .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.titleTop)
@@ -177,23 +183,21 @@ struct TodayScreen: View {
         }
     }
 
-    /// The accessibility-size fallback for the inner poses: one scroll.
+    /// The accessibility-size fallback for the inner poses: nothing pinned.
+    /// Landscape keeps the hero on the left page and the rows on the right.
     private var flowing: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        FlowingPane(pane: pane) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
                 titleBlock
-                heroBlock.padding(.top, 24)
-                overnightRows.padding(.top, 24)
-                dayRows.padding(.top, 24)
-                actions.padding(.top, 24)
+                heroBlock
             }
-            .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, pane.titleTop)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
-            .frame(width: pane.size.width, alignment: .topLeading)
+        } trailing: {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+                overnightRows
+                dayRows
+                actions
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: Folded
@@ -227,13 +231,13 @@ struct TodayScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
-                    heroBlock.padding(.top, compact ? 16 : 30)
-                    overnightRows.padding(.top, compact ? 16 : 24)
+                    heroBlock.padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xxl)
+                    overnightRows.padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
                     // The rows under the first screen: clipped above the ground,
                     // in the page's own coordinates (the page has scrolled by
                     // `scrolled`, the ground has sunk by `sunk`).
                     VStack(alignment: .leading, spacing: 0) {
-                        dayRows.padding(.top, 24)
+                        dayRows.padding(.top, Theme.Spacing.xl)
                         actions.padding(.top, Self.foldedActionsGap)
                     }
                     .mask {
@@ -295,9 +299,10 @@ struct TodayScreen: View {
 
     /// Figure above, caption below (landscape and folded).
     private var heroBlock: some View {
-        VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
+        VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
             heroFigure
-            heroCaption.frame(maxWidth: 356, alignment: .leading)
+            // A large text size takes the page's whole measure.
+            heroCaption.frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 356, alignment: .leading)
         }
     }
 
@@ -402,7 +407,7 @@ struct TodayScreen: View {
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.top, 24)
+                    .padding(.top, Theme.Spacing.xl)
                     .accessibilityIdentifier("today-no-workouts")
             } else {
                 ForEach(workouts) { workout in

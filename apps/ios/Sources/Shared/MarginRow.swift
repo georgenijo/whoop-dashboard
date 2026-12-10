@@ -113,6 +113,9 @@ struct MarginRow: View {
         layout {
             figureView
                 .padding(.top, max(0, capOffset))
+                // The figure never touches the words: it keeps a gutter inside
+                // its column, and a long one ("15,418") shrinks to leave it.
+                .padding(.trailing, dynamicTypeSize.isAccessibilitySize || figure.isDay ? 0 : Self.figureGutter)
                 .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : column, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
                 firstLine
@@ -127,7 +130,7 @@ struct MarginRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if showsChevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: scaled(13), weight: .semibold))
                     .foregroundStyle(Theme.Palette.ink3)
                     .accessibilityHidden(true)
             }
@@ -196,12 +199,14 @@ struct MarginRow: View {
                 // A missing figure is a quiet dash, not a heavy mark.
                 .foregroundStyle(figure == .blank ? Color.clear : (figure.text == "—" ? Theme.Palette.ink3 : figureColor))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.6)
                 .accessibilityHidden(figure == .blank)
             if let unit = figure.unit {
                 Text(unit)
                     .typeRole(.rowUnit)
                     .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
     }
@@ -210,6 +215,8 @@ struct MarginRow: View {
 
     /// The stacked date: rounded semibold numeral over a medium weekday,
     /// both centered in a 38 pt box at the column's leading edge.
+    /// Clear space between a value figure (and its unit) and the label column.
+    static let figureGutter: CGFloat = Theme.Spacing.xs
     static let dayNumberSize: CGFloat = 21
     static let weekdaySize: CGFloat = 11.5
     static let dayBlockWidth: CGFloat = 38
@@ -244,11 +251,12 @@ struct MarginRow: View {
         return labelCapTop - numberCapTop
     }
 
-    /// A size from the design scaled with Dynamic Type on the body curve,
-    /// the curve the label follows, so the two keep their proportion.
+    /// A size from the design at the window's density, scaled with Dynamic
+    /// Type on the body curve, the curve the label follows, so the two keep
+    /// their proportion.
     static func scaled(_ size: CGFloat, _ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         UIFontMetrics(forTextStyle: .body).scaledValue(
-            for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory))
+            for: Theme.TypeScale.size(size), compatibleWith: UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory))
     }
 
     private func scaled(_ size: CGFloat) -> CGFloat { Self.scaled(size, dynamicTypeSize) }

@@ -41,19 +41,31 @@ struct LandformShape: Equatable {
         /// Thickness of ground at the bottom of the scale: 12% of the range
         /// below the lowest point, so a low day is still a landform and never a line.
         var floor: CGFloat
+        /// How far the labels along the ground's foot are raised from their
+        /// usual place, to clear a bar over the pane's bottom edge.
+        var labelLift: CGFloat = 0
 
         /// The spec's landform for a pane. It bleeds 24 pt off the leading
         /// edge and ends 7 pt inside the trailing text edge of the page it sits on
         /// (the left page in landscape). The ridge spans y 452…600 of 670 in
         /// landscape, 772…856 of 941 in portrait and 512…598 of 667 folded.
+        ///
+        /// A dense landscape pane's type is a step smaller and ends higher up
+        /// the page, so its ground stands taller (ridge 373…557 of 669) and
+        /// takes the room the type gave back. Under a bottom bar the whole
+        /// ground is lifted with its labels (`PaneGeometry.groundLift`).
         static func pane(_ geometry: PaneGeometry, frame: CGSize) -> Layout {
-            let band: CGFloat, floor: CGFloat
+            var band: CGFloat, floor: CGFloat
             switch geometry.pose {
-            case .landscape: (band, floor) = (218, 70)
+            case .landscape: (band, floor) = geometry.density == .dense ? (296, 112) : (218, 70)
             case .portrait: (band, floor) = (169, 85)
             case .folded: (band, floor) = (155, 69)
             }
-            return Layout(size: frame, startX: -24, nowX: geometry.leftPage.upperBound - 7, band: band, floor: floor)
+            let lift = geometry.pose == .folded ? geometry.groundLift : 0
+            band += lift
+            floor += lift
+            return Layout(size: frame, startX: -24, nowX: geometry.leftPage.upperBound - 7, band: band, floor: floor,
+                          labelLift: lift)
         }
     }
 

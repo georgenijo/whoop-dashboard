@@ -406,4 +406,33 @@ final class RunDetailTests: XCTestCase {
         XCTAssertFalse(clear.trailing)
         XCTAssertEqual(clear.y, rule - 22)
     }
+
+    func testTheAverageLabelSeesTheLineBetweenTwoReadings() {
+        // Two readings far apart: the segment between them runs through the
+        // leading corner above the rule, though neither reading is inside it.
+        let line = [CGPoint(x: 0, y: 470), CGPoint(x: 240, y: 500), CGPoint(x: 431, y: 560)]
+        XCTAssertEqual(HeartRateGround.lineExtent(line, from: 26, to: 220)?.lowerBound ?? 0, 473.25, accuracy: 0.01)
+        let spot = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: line, ruleY: 500,
+                                             textLeading: 32, textTrailing: 431)
+        XCTAssertFalse(spot.trailing == false && spot.y == 478, "the leading corner above the rule is crossed")
+    }
+
+    func testTheAverageLabelLeavesTheRuleWhenTheLineCrossesEveryCorner() {
+        // A line that swings through the rule across the whole width.
+        let line = (0...100).map { i -> CGPoint in
+            let x = 32 + CGFloat(i) * 4
+            return CGPoint(x: x, y: 500 + 45 * sin(CGFloat(i) / 8))
+        }
+        let rule: CGFloat = 500
+        let label = "Average 138 bpm, Whoop"
+        let spot = HeartRateGround.labelSpot(label: label, line: line, ruleY: rule, textLeading: 32, textTrailing: 431,
+                                             limits: 400 ... 600)
+        let x0 = spot.trailing ? 431 - spot.width : 32
+        let extent = try? XCTUnwrap(HeartRateGround.lineExtent(line, from: x0, to: x0 + spot.width))
+        let rect = spot.y ... spot.y + 20
+        XCTAssertFalse(rect.overlaps(extent ?? 0 ... 0), "the line passes clear of the label")
+        XCTAssertFalse(rect.contains(rule), "and the label is not on the dotted rule")
+        XCTAssertGreaterThanOrEqual(spot.y, 400)
+        XCTAssertLessThanOrEqual(spot.y + 20, 600)
+    }
 }

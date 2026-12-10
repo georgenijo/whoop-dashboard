@@ -244,6 +244,7 @@ struct ChatView: View {
             }
             .trackScreen("coach.chat", tab: "coach")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .canvasBackground()
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     // While checking, the reply shows as the usual inline

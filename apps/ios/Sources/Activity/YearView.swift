@@ -53,7 +53,7 @@ struct YearScreen: View {
                 if index > 0 {
                     Canvas { context, _ in
                         var tick = Path()
-                        tick.move(to: CGPoint(x: x, y: height - 78))
+                        tick.move(to: CGPoint(x: x, y: height - 78 - layout.labelLift))
                         tick.addLine(to: CGPoint(x: x, y: height))
                         context.stroke(tick, with: .color(Theme.Palette.ink3),
                                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0.1, 5]))
@@ -62,7 +62,7 @@ struct YearScreen: View {
                 Text(mark.letter)
                     .typeRole(.chartLabel)
                     .foregroundStyle(Theme.Palette.ink2)
-                    .offset(x: index == 0 ? layout.startX : x + 8, y: height - 45)
+                    .offset(x: index == 0 ? layout.startX : x + 8, y: height - 45 - layout.labelLift)
             }
         }
         .allowsHitTesting(false)
@@ -79,7 +79,7 @@ struct YearScreen: View {
                 HStack(alignment: .top, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         PageTitleView(title: "Year", subtitle: yearText)
-                        heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + 64))
+                        heroBlock.padding(.top, pane.heroTop - (pane.titleTop + pane.titleBlockHeight))
                     }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.top, pane.titleTop)
@@ -92,7 +92,7 @@ struct YearScreen: View {
                             rows(model.consistency).padding(.top, model.records.isEmpty ? 0 : 24)
                         }
                     }
-                    .padding(.top, PaneGeometry.landscapeRowsTop)
+                    .padding(.top, pane.rowsTop)
                     .padding(.bottom, 32)
                     .frame(width: pane.rightWidth, alignment: .topLeading)
                     .padding(.trailing, pane.size.width - (pane.rightPage?.upperBound ?? pane.size.width))
@@ -126,7 +126,7 @@ struct YearScreen: View {
                     caption.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(width: pane.leftWidth, alignment: .leading)
-                .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + 64))
+                .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                     rows(columnRows.0).frame(width: widthOne, alignment: .topLeading)
                     rows(columnRows.1).frame(width: widthOne, alignment: .topLeading)
@@ -206,7 +206,7 @@ struct YearScreen: View {
     }
 
     private var heroBlock: some View {
-        VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
+        VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
             HeroFigureView(figure: model.hero.figure, unit: nil, size: pane.activityHeroSize(for: model.hero.figure))
             caption.frame(maxWidth: 356, alignment: .leading)
         }
@@ -231,13 +231,10 @@ struct YearView: View {
     let store: ActivityStore
 
     @Environment(\.api) private var api
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: YearModel?
 
     var body: some View {
-        GeometryReader { viewport in
-            let fold = FoldGeometry.measure(viewport)
-            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        PaneReader { pane in
             Group {
                 if let model {
                     YearScreen(model: model, pane: pane)
@@ -245,10 +242,8 @@ struct YearView: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .environment(\.foldGeometry, fold)
         }
         .background(Theme.Palette.canvas)
-        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .trackScreen("activity.year", tab: "activity")

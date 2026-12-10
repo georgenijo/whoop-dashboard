@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The design system's geometry (`docs/design/coach-design-system.md`,
 /// "Geometry"): every pane has exactly two text edges, and nothing crosses the
@@ -34,6 +35,13 @@ struct PaneGeometry: Equatable, Sendable {
     var leftPage: ClosedRange<CGFloat>
     /// Landscape's right page.
     var rightPage: ClosedRange<CGFloat>?
+    /// The type density the pane is set at (`Theme.Density`). A dense pane
+    /// keeps every text edge and tightens the vertical rhythm to its smaller type.
+    var density: Theme.Density = .standard
+    /// Height of a system bar floating over the pane's bottom edge (an
+    /// iPhone's tab bar), measured from the display's bottom. Zero beside
+    /// iPhone Duo's rail and on iPad, where no bar covers the page's foot.
+    var bottomBar: CGFloat = 0
 
     // MARK: Spec constants
 
@@ -62,6 +70,24 @@ struct PaneGeometry: Equatable, Sendable {
     /// with or without a link (y 556 of 670 in landscape).
     var capsuleTop: CGFloat { size.height - Self.capsuleBottomInset - Self.actionsHeight }
 
+    /// Top of the capsule under a landscape page's rows, which end at
+    /// `rowsBottom`. A dense pane's smaller type leaves a short page well
+    /// short of the pinned slot, and a capsule held down there left a hole in
+    /// the middle of the page: it follows the rows instead, 32 pt under them
+    /// on the 8 pt grid, and stops at the slot once the rows reach that far
+    /// (they then scroll above it). Other panes keep the slot.
+    func capsuleTop(underRowsEndingAt rowsBottom: CGFloat) -> CGFloat {
+        guard isDenseLandscape, rowsBottom > 0 else { return capsuleTop }
+        let following = ((rowsBottom + Theme.Spacing.xxl) / 8).rounded(.up) * 8
+        return min(capsuleTop, following)
+    }
+
+    /// How far a pane-high ground and its axis labels are lifted so the
+    /// labels sit clear above a bottom bar instead of under its glass. The
+    /// labels' foot is normally 29 pt above the pane bottom; over a bar it
+    /// rests 8 pt above the bar. The fill still bleeds under the bar.
+    var groundLift: CGFloat { bottomBar > 0 ? max(0, bottomBar + 8 - 29) : 0 }
+
     /// A right page's head ("No plans yet", the session's name) starts here in
     /// landscape, and its rows from `landscapeBodyTop`, level with the left
     /// page's rows.
@@ -72,7 +98,14 @@ struct PaneGeometry: Equatable, Sendable {
     /// - Parameters:
     ///   - fold: width, height and fold bands of the container.
     ///   - isRegular: whether the horizontal size class is regular. Compact is always `.folded`.
-    static func resolve(fold: FoldGeometry, isRegular: Bool) -> PaneGeometry {
+    static func resolve(fold: FoldGeometry, isRegular: Bool,
+                        density: Theme.Density = Theme.TypeScale.shared.density) -> PaneGeometry {
+        var pane = resolveEdges(fold: fold, isRegular: isRegular)
+        pane.density = density
+        return pane
+    }
+
+    private static func resolveEdges(fold: FoldGeometry, isRegular: Bool) -> PaneGeometry {
         let size = CGSize(width: fold.width, height: fold.height)
         guard isRegular else {
             return PaneGeometry(
@@ -97,8 +130,9 @@ struct PaneGeometry: Equatable, Sendable {
     }
 
     static func resolve(size: CGSize, hinge: ClosedRange<CGFloat>? = nil, band: ClosedRange<CGFloat>? = nil,
-                        isRegular: Bool) -> PaneGeometry {
-        resolve(fold: FoldGeometry(width: size.width, hinge: hinge, height: size.height, band: band), isRegular: isRegular)
+                        isRegular: Bool, density: Theme.Density = Theme.TypeScale.shared.density) -> PaneGeometry {
+        resolve(fold: FoldGeometry(width: size.width, hinge: hinge, height: size.height, band: band),
+                isRegular: isRegular, density: density)
     }
 
     // MARK: Derived edges
@@ -169,11 +203,31 @@ struct PaneGeometry: Equatable, Sendable {
     /// First row of the right page starts at the hero figure's cap height.
     static let landscapeRowsTop: CGFloat = 152
 
-    /// Hero figure point size: 140 landscape, 168 portrait, 136 folded, or 108
-    /// on the compact folded first screen (a display shorter than 700 pt).
+    /// Top of the hero figure in landscape: 138, or 124 in a dense pane, which
+    /// keeps the same 40 pt of air under its shorter title block.
+    var heroTop: CGFloat { isDenseLandscape ? 124 : Self.landscapeHeroTop }
+    /// First row of landscape's right page, at the hero figure's cap height
+    /// (a tenth of the figure's size under its top): 152, or 136 dense.
+    var rowsTop: CGFloat { isDenseLandscape ? 136 : Self.landscapeRowsTop }
+    /// Height of a page title with its date line: 41 + 1 + 22, or 36 + 1 + 19 dense.
+    var titleBlockHeight: CGFloat { density == .dense ? 56 : 64 }
+    /// Height of a page title with a `Lens` under it. The lens row is a 44 pt
+    /// tap target that reaches 10 pt up into the title's line box.
+    var lensBlockHeight: CGFloat { (density == .dense ? 36 : 41) + 1 + 44 - 10 }
+
+    private var isDenseLandscape: Bool { density == .dense && pose == .landscape }
+
+    /// Between a hero figure's frame and its caption. The frame is one em
+    /// tall and the digits' baseline sits inside it, so the folded column
+    /// needs less than the inner display's pages.
+    var heroCaptionGap: CGFloat { pose == .folded ? Theme.Spacing.xxs : Theme.Spacing.xs }
+
+    /// Hero figure point size: 140 landscape (120 dense), 168 portrait, 136
+    /// folded, or 108 on the compact folded first screen (a display shorter
+    /// than 700 pt).
     var heroFigureSize: CGFloat {
         switch pose {
-        case .landscape: return 140
+        case .landscape: return density == .dense ? 120 : 140
         case .portrait: return 168
         case .folded: return size.height < 700 ? 108 : 136
         }
@@ -185,8 +239,13 @@ struct PaneGeometry: Equatable, Sendable {
     /// in portrait, 52 otherwise. The date block is 38 wide, so the label
     /// starts 14 pt after it (10 in portrait).
     var dayFigureColumn: CGFloat { pose == .portrait ? 48 : 52 }
-    /// Minimum `MarginRow` height; 56 on the compact folded first screen.
-    var rowMinHeight: CGFloat { (pose == .folded && size.height < 700) ? 56 : 58 }
+    /// Minimum `MarginRow` height: 58, or 56 on the compact folded first
+    /// screen and in a dense pane, where a label and its note are 6 pt
+    /// shorter: the row pitch stays on the 8 pt grid.
+    var rowMinHeight: CGFloat {
+        if density == .dense { return 56 }
+        return (pose == .folded && size.height < 700) ? 56 : 58
+    }
 }
 
 private extension CGFloat {
@@ -194,6 +253,111 @@ private extension CGFloat {
     func centered(in length: CGFloat) -> ClosedRange<CGFloat> {
         let lower = (length - self) / 2
         return lower ... lower + self
+    }
+}
+
+// MARK: - Reading the pane
+
+extension PaneGeometry {
+    /// Beside iPhone Duo's rail, a top inset shorter than a navigation bar is
+    /// the band an inline bar reserves after its items have moved to the rail.
+    static let emptyBarMaximumInset: CGFloat = 40
+
+    /// How much of a top safe-area inset a page keeps clear. Under a status bar
+    /// or a real navigation bar, all of it. Beside iPhone Duo's rail the status
+    /// bar is on the rail and the bar is empty, so the page starts at the top of
+    /// the display: without this, a tab with toolbar items sat 23 pt lower than
+    /// one without. Only the rail reclaims it: an iPad's 24 pt status bar is kept.
+    static func keptTopInset(_ safeAreaTop: CGFloat, besideRail: Bool) -> CGFloat {
+        besideRail && safeAreaTop < emptyBarMaximumInset ? 0 : safeAreaTop
+    }
+
+    /// The bar a bottom safe-area inset holds, if any: a floating tab bar is
+    /// taller than a home indicator's inset (`ChatLayoutRules.bottomBarMinimumInset`).
+    static func bottomBar(_ safeAreaBottom: CGFloat) -> CGFloat {
+        safeAreaBottom >= ChatLayoutRules.bottomBarMinimumInset ? safeAreaBottom : 0
+    }
+}
+
+/// Measures the pane a page is drawn in and hands it to `content`: from under
+/// the status bar (or from the display's top edge beside iPhone Duo's rail,
+/// see `keptTopInset`) down to the display's bottom edge, with the fold in its
+/// coordinates. Every page of the design system starts from one of these, so
+/// their titles and text edges agree.
+struct PaneReader<Content: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @ViewBuilder var content: (PaneGeometry) -> Content
+
+    var body: some View {
+        // The outer reader only reads the top inset; a reader that ignores the
+        // safe area reports none.
+        GeometryReader { safeArea in
+            let insets = safeArea.safeAreaInsets
+            let besideRail = ChatLayoutRules.hasSideRail(
+                insets: insets, regularWidth: sizeClass == .regular,
+                isPad: UIDevice.current.userInterfaceIdiom == .pad)
+            let reclaimsTop = PaneGeometry.keptTopInset(insets.top, besideRail: besideRail) == 0
+            GeometryReader { viewport in
+                let fold = FoldGeometry.measure(viewport)
+                content(pane(fold: fold, bottomBar: PaneGeometry.bottomBar(insets.bottom)))
+                    .environment(\.foldGeometry, fold)
+            }
+            .ignoresSafeArea(.container, edges: reclaimsTop ? [.top, .bottom] : .bottom)
+        }
+    }
+}
+
+private extension PaneReader {
+    func pane(fold: FoldGeometry, bottomBar: CGFloat) -> PaneGeometry {
+        var pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        pane.bottomBar = bottomBar
+        return pane
+    }
+}
+
+/// The accessibility-size page of the inner display: nothing is pinned and
+/// the ground is left out. Landscape keeps its two pages, each scrolling on
+/// its own, so the right page is not left empty beside one long column;
+/// portrait is one scroll.
+struct FlowingPane<Leading: View, Trailing: View>: View {
+    let pane: PaneGeometry
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        if pane.pose == .landscape, let right = pane.rightPage {
+            HStack(alignment: .top, spacing: 0) {
+                page(width: pane.leftWidth) { leading }
+                    .padding(.leading, pane.leftPage.lowerBound)
+                page(width: right.upperBound - right.lowerBound) { trailing }
+                    .padding(.leading, right.lowerBound - pane.leftPage.upperBound)
+            }
+            .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+                    leading
+                    trailing
+                }
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+                .padding(.top, pane.titleTop)
+                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .frame(width: pane.size.width, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func page<Page: View>(width: CGFloat, @ViewBuilder _ content: () -> Page) -> some View {
+        ScrollView {
+            content()
+                .padding(.top, pane.titleTop)
+                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .frame(width: width, alignment: .topLeading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width)
     }
 }
 

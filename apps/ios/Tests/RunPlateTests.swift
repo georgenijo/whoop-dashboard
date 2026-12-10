@@ -98,9 +98,11 @@ final class RunPlateTests: XCTestCase {
             UIColor(color).resolvedColor(with: dark).getRed(&r, green: &g, blue: &b, alpha: &a)
             return 0.2126 * r + 0.7152 * g + 0.0722 * b
         }
-        XCTAssertLessThan(luminance(Theme.Palette.plate), 0.08, "no gray slab under the charts")
-        XCTAssertGreaterThan(luminance(Theme.Palette.plate), luminance(Theme.Palette.canvas), "the elevation edge still reads")
-        XCTAssertGreaterThan(luminance(Theme.Palette.ground), 0.1, "ground itself is unchanged for the landforms")
+        let lift = luminance(Theme.Palette.plate) - luminance(Theme.Palette.canvas)
+        XCTAssertGreaterThan(lift, 0, "the elevation edge still reads")
+        XCTAssertLessThan(lift, 0.04, "a breath above the canvas: no gray slab under the charts")
+        XCTAssertGreaterThan(luminance(Theme.Palette.ground), luminance(Theme.Palette.plate) + 0.03,
+                             "ground stays a clear step above it for the landforms")
         let light = UITraitCollection(userInterfaceStyle: .light)
         XCTAssertEqual(UIColor(Theme.Palette.plate).resolvedColor(with: light), UIColor(Theme.Palette.ground).resolvedColor(with: light))
     }

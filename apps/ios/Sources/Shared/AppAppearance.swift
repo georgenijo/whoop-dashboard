@@ -11,7 +11,7 @@ enum AppAppearance {
     private static func configureNavigationBar() {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
-        appearance.backgroundColor = UIColor.black.withAlphaComponent(0.0)
+        appearance.backgroundColor = .clear
         appearance.shadowColor = .clear
 
         let titleColor = UIColor(Theme.Palette.fg0)
