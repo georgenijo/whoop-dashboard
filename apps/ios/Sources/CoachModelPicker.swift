@@ -194,6 +194,10 @@ struct CoachModelSheet: View {
     @State private var fold = SheetFold.Measure()
     /// What the sheet holds, measured, so it can be exactly that tall.
     @State private var fit = CoachModelSheetLayout.Fit()
+    /// The height the sheet takes: decided from `sized` once per state of
+    /// what it shows, never once per frame of its own movement
+    /// (`FittedDetent`; build 328 resized itself until it was killed).
+    @State private var decided = FittedDetent<CoachModelSheetLayout.FitKey>()
     /// Each provider's list, measured, the unlisted ones out of sight: the
     /// sheet is sized for the tallest.
     @State private var listHeights: [CoachModelProvider: CGFloat] = [:]
@@ -281,7 +285,15 @@ struct CoachModelSheet: View {
         .onChange(of: selection.selectedOption.provider) { _, provider in lens.provider = provider }
         .onAppear { lens.sheetAppeared() }
         .onDisappear { lens.sheetDisappeared() }
-        .presentationDetents(CoachModelSheetLayout.detents(fit: sized, searchable: isSearchable, pushed: !path.isEmpty))
+        // Decided once the measurements have been still for a moment: a
+        // height read mid-animation is noise, and a new measurement cancels
+        // the pending decision.
+        .task(id: CoachModelSheetLayout.FitInputs(height: sized.height, key: fitKey)) {
+            do { try await Task.sleep(for: CoachModelSheetLayout.settleDelay) } catch { return }
+            if let height = sized.height { _ = decided.propose(height, for: fitKey) }
+        }
+        .presentationDetents(CoachModelSheetLayout.detents(height: decided.height, searchable: isSearchable,
+                                                           pushed: !path.isEmpty))
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)
     }
@@ -324,6 +336,15 @@ struct CoachModelSheet: View {
     private var selection: CoachModelSelection { store.selection }
 
     private var isSearchable: Bool { selection.options.count > Self.searchThreshold }
+
+    /// What the sheet shows, as far as its height goes. Only a new key lets
+    /// the height change freely.
+    private var fitKey: CoachModelSheetLayout.FitKey {
+        CoachModelSheetLayout.FitKey(
+            lens: lensProvider, showsOlder: showsOlder, searching: isSearching, twoPages: SheetFold.columns(fold) != nil,
+            placeholder: store.showsPlaceholder, loaded: store.hasLoadedSettings, loading: store.isLoading,
+            hasError: store.errorMessage != nil, selected: selection.selectedOption.id)
+    }
 
     private var isSearching: Bool {
         !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -945,8 +966,35 @@ enum CoachModelSheetLayout {
     /// whole height: its list is the point. So does a provider's page
     /// pushed over the models, which is a page of its own.
     static func detents(fit: Fit, searchable: Bool, pushed: Bool = false) -> Set<PresentationDetent> {
-        searchable || pushed ? [.large] : [.height(fit.height ?? estimate)]
+        detents(height: fit.height, searchable: searchable, pushed: pushed)
     }
+
+    /// The same, from a decided height (`FittedDetent`) rather than the
+    /// latest measurement.
+    static func detents(height: CGFloat?, searchable: Bool, pushed: Bool = false) -> Set<PresentationDetent> {
+        searchable || pushed ? [.large] : [.height(height ?? estimate)]
+    }
+
+    /// What the sheet shows, as far as its height goes.
+    struct FitKey: Hashable {
+        var lens: CoachModelProvider
+        var showsOlder: Set<CoachModelProvider>
+        var searching: Bool
+        var twoPages: Bool
+        var placeholder: Bool
+        var loaded: Bool
+        var loading: Bool
+        var hasError: Bool
+        var selected: String
+    }
+
+    struct FitInputs: Equatable {
+        var height: CGFloat?
+        var key: FitKey
+    }
+
+    /// Measurements unchanged this long have settled.
+    static let settleDelay: Duration = .milliseconds(120)
 
     /// Whether reasoning is held at the sheet's foot while the models
     /// scroll. When the listed models and reasoning all fit, reasoning simply
