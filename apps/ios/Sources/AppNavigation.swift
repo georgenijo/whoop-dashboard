@@ -16,6 +16,9 @@ struct CoachComposeRequest: Equatable {
 @Observable
 final class AppNavigation {
     var composeRequest: CoachComposeRequest?
+    /// Set by a screen that wants Settings opened (the Coach sidebar's
+    /// Settings row); the root view opens it and clears the flag.
+    var settingsRequested = false
     nonisolated init() {}
 }
 

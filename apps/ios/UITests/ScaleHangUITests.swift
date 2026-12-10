@@ -157,26 +157,29 @@ final class ScaleHangUITests: CoachUITestCase {
         let app = launch()
         let label = stallLabel(in: app)
         measure("first visit to Coach", in: app, label: label) { go("Coach", in: app) }
-        // The newest conversation is the 60-message one: the first row. Found
-        // as a row of the list, or by its title where the list shows no rows to
-        // the accessibility tree (a collapsed split view), and tapped by a point
-        // inside the window, because a split view's sidebar can report a frame
-        // that starts left of the screen.
+        // The newest conversation is the 60-message one, found by its title
+        // (the list's first rows are "New chat" and a day heading) and tapped
+        // by a point inside the window.
         func firstRowFrame() -> CGRect? {
-            let cell = app.cells.element(boundBy: 0)
-            if cell.exists, cell.frame.width > 1 { return cell.frame }
-            return app.descendants(matching: .any)
+            app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label BEGINSWITH %@", "Easy week plan")).allElementsBoundByIndex
                 .first { $0.frame.width > 1 && $0.frame.maxX > 0 }?.frame
         }
-        let deadline = Date().addingTimeInterval(8)
-        while firstRowFrame().map({ $0.minX < 0 }) ?? true, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+        // Coach opens on a blank conversation. The list is beside it on a
+        // regular width; on a compact one it is a drawer the threads button opens.
+        func showList() {
+            let deadline = Date().addingTimeInterval(4)
+            while firstRowFrame() == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+            guard firstRowFrame() == nil else { return }
+            let threads = app.buttons["coach-threads"].firstMatch
+            if threads.waitForExistence(timeout: 5) { threads.tap() }
+            let opened = Date().addingTimeInterval(6)
+            while firstRowFrame() == nil, Date() < opened { Thread.sleep(forTimeInterval: 0.25) }
+        }
+        showList()
         guard let row = firstRowFrame(), row.minX >= 0 else {
-            // Regular width keeps the list in a sidebar that starts hidden, and
-            // a simulator run has no way to open it that this test trusts. The
-            // folded layout, where the list is the whole screen, runs the rest.
             finish()
-            throw XCTSkip("the thread list is a hidden sidebar at this width; first visit measured, threads skipped")
+            return XCTFail("the thread list never came into view:\n\(app.debugDescription.prefix(5000))")
         }
         func openLongThread() {
             guard let frame = firstRowFrame() else { return }

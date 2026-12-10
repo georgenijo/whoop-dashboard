@@ -121,12 +121,11 @@ final class PaneGeometryTests: XCTestCase {
         XCTAssertEqual([landscape.titleTop, portrait.titleTop, folded.titleTop], [28, 28, 22])
     }
 
-    // MARK: Pinning the Coach list to the hinge
+    // MARK: The Coach list sits on the hinge
 
-    func testCoachListIsPinnedToTheHingeWhenThereIsOne() throws {
-        let layout = try XCTUnwrap(CoachPaneLayout.compute(fold: FoldGeometry(width: 867, hinge: 455 ... 495), regular: true))
-        XCTAssertEqual(layout.minWidth, 495)
-        XCTAssertEqual(layout.idealWidth, 495)
-        XCTAssertEqual(layout.maxWidth, 495, "a flexible range let the sidebar straddle the crease (#626)")
+    func testCoachListSitsOnTheHingeWhenThereIsOne() throws {
+        let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: 455 ... 495))
+        XCTAssertEqual(metrics.defaultWidth, 495, "the conversation starts where the fold ends")
+        XCTAssertEqual(metrics.range.upperBound, 495, "a wider sidebar would lay its rows across the crease (#626)")
     }
 }

@@ -19,6 +19,9 @@ struct RootView: View {
     @State private var tab: Tab = .home
     @State private var showsSettings = false
     @State private var navigation = AppNavigation()
+    /// The tab that asked for Settings (`AppNavigation.settingsRequested`), to
+    /// go back to when Settings closes.
+    @State private var settingsReturnTab: Tab?
     @Environment(\.api) private var api
     /// "What do you wear?" for a new person (Multiple devices on, no main device).
     @State private var showsDeviceOnboarding = false
@@ -84,6 +87,18 @@ struct RootView: View {
             showsDeviceOnboarding = true
         }
         .onChange(of: tab) { _, new in ScreenTracker.shared.select(tab: new.telemetryName) }
+        .onChange(of: navigation.settingsRequested) { _, requested in
+            guard requested else { return }
+            navigation.settingsRequested = false
+            settingsReturnTab = tab
+            tab = .home
+            showsSettings = true
+        }
+        .onChange(of: showsSettings) { _, shown in
+            guard !shown, let origin = settingsReturnTab else { return }
+            settingsReturnTab = nil
+            tab = origin
+        }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
             applyPendingPushRoute()
         }

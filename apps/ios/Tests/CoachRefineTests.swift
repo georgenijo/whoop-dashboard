@@ -22,28 +22,60 @@ final class CoachRefineTests: XCTestCase {
 
     // MARK: Thread list
 
-    func testThreadDaysShowTheDayOnlyOnTheFirstThreadOfEachDay() {
+    func testThreadsAreGroupedUnderDayHeadingsNewestFirst() {
         let now = date("2026-11-14T15:00:00Z")
-        let items = ThreadDays.items([
+        let sections = ThreadSections.sections([
             thread(1, "Today A", "2026-11-14T08:00:00Z"),
             thread(2, "Yesterday", "2026-11-13T23:30:00Z"),
             thread(3, "Three days", "2026-11-11T10:00:00Z"),
             thread(4, "Old", "2026-10-01T10:00:00Z"),
             thread(5, "Today B", "2026-11-14T12:00:00Z"),
-        ], now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
-        XCTAssertEqual(items.map(\.thread.id), [5, 1, 2, 3, 4], "newest first")
-        XCTAssertEqual(items[0].day, ThreadDays.DayFigure(number: "14", unit: "Sat"))
-        XCTAssertNil(items[1].day, "the second thread of a day has no figure")
-        XCTAssertEqual(items[2].day, ThreadDays.DayFigure(number: "13", unit: "Fri"))
-        XCTAssertEqual(items[3].day, ThreadDays.DayFigure(number: "11", unit: "Wed"))
-        XCTAssertEqual(items[4].day, ThreadDays.DayFigure(number: "1", unit: "Oct"), "older than a week reads as the month")
+            thread(6, "Three weeks", "2026-10-24T10:00:00Z"),
+        ], now: now, calendar: calendar)
+        XCTAssertEqual(sections.map(\.bucket), [.today, .yesterday, .previousWeek, .previousMonth, .older],
+                       "only headings that have a conversation, in order")
+        XCTAssertEqual(sections.map { $0.threads.map(\.id) }, [[5, 1], [2], [3], [6], [4]], "newest first in each")
+        XCTAssertEqual(sections.map(\.bucket.title),
+                       ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"])
     }
 
-    func testThreadDaysFigureSwitchesToTheMonthAfterSixDays() {
-        let now = date("2026-11-14T15:00:00Z")
-        let locale = Locale(identifier: "en_US")
-        XCTAssertEqual(ThreadDays.figure(date("2026-11-08T10:00:00Z"), now: now, calendar: calendar, locale: locale).unit, "Sun")
-        XCTAssertEqual(ThreadDays.figure(date("2026-11-07T10:00:00Z"), now: now, calendar: calendar, locale: locale).unit, "Nov")
+    func testThreadHeadingsTurnOverOnCalendarDays() {
+        let now = date("2026-11-14T00:30:00Z")
+        func bucket(_ iso: String) -> ThreadSections.Bucket {
+            ThreadSections.bucket(for: date(iso), now: now, calendar: calendar)
+        }
+        XCTAssertEqual(bucket("2026-11-14T00:05:00Z"), .today)
+        XCTAssertEqual(bucket("2026-11-13T23:55:00Z"), .yesterday, "35 minutes ago, but the day before")
+        XCTAssertEqual(bucket("2026-11-12T23:59:00Z"), .previousWeek)
+        XCTAssertEqual(bucket("2026-11-07T00:00:00Z"), .previousWeek, "seven days back is still the week")
+        XCTAssertEqual(bucket("2026-11-06T23:59:00Z"), .previousMonth)
+        XCTAssertEqual(bucket("2026-10-15T12:00:00Z"), .previousMonth, "thirty days back")
+        XCTAssertEqual(bucket("2026-10-14T12:00:00Z"), .older)
+        XCTAssertEqual(bucket("2026-11-15T09:00:00Z"), .today, "a clock that runs ahead is not a new heading")
+        XCTAssertTrue(ThreadSections.sections([], now: now, calendar: calendar).isEmpty)
+    }
+
+    func testPlainPreviewIsOneLineWithoutMarkdown() {
+        XCTAssertEqual(
+            ThreadListLogic.plainPreview("## Sleep\n\n- You slept **6.1 h** against a need of `8.4`.\n| a | b |\n|---|---|"),
+            "Sleep You slept 6.1 h against a need of 8.4.")
+        XCTAssertEqual(ThreadListLogic.plainPreview("> See [your plan](https://example.com/p) and *rest*."),
+                       "See your plan and rest.")
+        XCTAssertEqual(ThreadListLogic.plainPreview("Use query_sleep and 3 * 4 reps"), "Use query_sleep and 3 * 4 reps",
+                       "an underscore inside a word and a lone asterisk are not emphasis")
+        XCTAssertNil(ThreadListLogic.plainPreview("  \n```\n"))
+        XCTAssertNil(ThreadListLogic.plainPreview(nil))
+        let long = String(repeating: "word ", count: 400)
+        XCTAssertLessThanOrEqual(ThreadListLogic.plainPreview(long)?.count ?? 0, ThreadListLogic.previewCharacters * 4)
+    }
+
+    func testSearchUsesThePreparedPreviews() {
+        let threads = [thread(1, "Leg day", "2026-11-13T08:00:00Z", preview: "Back **squat** 5x5")]
+        let previews = ThreadListLogic.previews(threads)
+        XCTAssertEqual(previews[1], "Back squat 5x5")
+        XCTAssertEqual(ThreadListLogic.filter(threads, query: "squat 5", previews: previews).map(\.id), [1])
+        XCTAssertTrue(ThreadListLogic.filter(threads, query: "squat", previews: [:]).isEmpty,
+                      "a prepared table is the whole truth: nothing is worked out again")
     }
 
     func testSearchMatchesTitleAndPreviewIgnoringCaseAndAccents() {
@@ -79,36 +111,12 @@ final class CoachRefineTests: XCTestCase {
 
     // MARK: Pane layout
 
-    func testListIsPinnedToTheFold() throws {
-        let layout = try XCTUnwrap(CoachPaneLayout.compute(
-            fold: FoldGeometry(width: 867, hinge: 455 ... 495), regular: true))
-        XCTAssertEqual(layout.idealWidth, 495, "the conversation starts where the fold ends")
-        XCTAssertEqual(layout.minWidth, 495, "pinned: a flexible range straddled the crease (#626)")
-        XCTAssertEqual(layout.maxWidth, 495)
-    }
-
     func testListRowsStopAtTheFoldOnlyWhenThePaneEndsInIt() {
         let hinge: ClosedRange<CGFloat> = 455 ... 495
-        XCTAssertEqual(CoachPaneLayout.listTrailingInset(listWidth: 495, hinge: hinge), 40)
-        XCTAssertEqual(CoachPaneLayout.listTrailingInset(listWidth: 400, hinge: hinge), 0)
-        XCTAssertEqual(CoachPaneLayout.listTrailingInset(listWidth: 560, hinge: hinge), 0)
-        XCTAssertEqual(CoachPaneLayout.listTrailingInset(listWidth: 495, hinge: nil), 0)
-    }
-
-    func testCompactWidthHasNoPaneLayout() {
-        XCTAssertNil(CoachPaneLayout.compute(fold: FoldGeometry(width: 382, hinge: nil), regular: false))
-        XCTAssertNil(CoachPaneLayout.compute(fold: .none, regular: true))
-    }
-
-    func testRegularWidthWithoutFoldUsesBoundedSidebar() throws {
-        let layout = try XCTUnwrap(CoachPaneLayout.compute(fold: FoldGeometry(width: 900, hinge: nil), regular: true))
-        XCTAssertEqual(layout.idealWidth, 360)
-    }
-
-    func testHingeThatStarvesAPaneFallsBack() throws {
-        let layout = try XCTUnwrap(CoachPaneLayout.compute(
-            fold: FoldGeometry(width: 867, hinge: 700 ... 740), regular: true))
-        XCTAssertEqual(layout.idealWidth, 346.8, accuracy: 0.01)
+        XCTAssertEqual(CoachSidebarLayout.listTrailingInset(listWidth: 495, hinge: hinge), 40)
+        XCTAssertEqual(CoachSidebarLayout.listTrailingInset(listWidth: 400, hinge: hinge), 0)
+        XCTAssertEqual(CoachSidebarLayout.listTrailingInset(listWidth: 560, hinge: hinge), 0)
+        XCTAssertEqual(CoachSidebarLayout.listTrailingInset(listWidth: 495, hinge: nil), 0)
     }
 
     func testSideRailDropsTheBottomInset() {

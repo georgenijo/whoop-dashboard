@@ -368,23 +368,15 @@ final class CoachPagesTests: XCTestCase {
 
     // MARK: Thread list
 
-    func testThreadTimeIsRelativeTodayAndTheTimeOfDayBefore() {
-        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 12))!
-        func time(_ date: Date) -> String {
-            // Newer ICU puts a narrow no-break space before "PM".
-            ThreadListLogic.relativeTime(date, now: now, calendar: calendar, locale: us)
-                .replacingOccurrences(of: "\u{202F}", with: " ")
-        }
-        XCTAssertEqual(time(now.addingTimeInterval(-20)), "Now")
-        XCTAssertEqual(time(now.addingTimeInterval(-12 * 60)), "12 min ago")
-        XCTAssertEqual(time(now.addingTimeInterval(-(3 * 3600 + 46 * 60))), "3 h ago")
-        let yesterday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 19, minute: 40))!
-        XCTAssertEqual(time(yesterday), "7:40 PM")
-    }
-
-    func testPinnedNewChatSitsInTheCapsuleSlotOrAboveATabBar() {
-        XCTAssertEqual(ThreadListLogic.capsuleBottomPadding(hasBottomBar: false), 64,
-                       "the capsule's 14 pt and link line, then 32 pt to the pane bottom")
-        XCTAssertEqual(ThreadListLogic.capsuleBottomPadding(hasBottomBar: true), 16)
+    func testThreadListTextEdgesFollowThePaneAndStopBeforeTheFold() {
+        let hinge: ClosedRange<CGFloat> = 455 ... 495
+        XCTAssertEqual(ThreadListEdges.resolve(pose: .landscape, width: 495, hinge: hinge),
+                       ThreadListEdges(leading: 32, trailing: 64), "text runs 32…431 on the left page")
+        XCTAssertEqual(ThreadListEdges.resolve(pose: .landscape, width: 360, hinge: hinge),
+                       ThreadListEdges(leading: 32, trailing: 24), "a sidebar that ends before the fold needs no extra inset")
+        XCTAssertEqual(ThreadListEdges.resolve(pose: .portrait, width: 300, hinge: nil),
+                       ThreadListEdges(leading: 24, trailing: 24))
+        XCTAssertEqual(ThreadListEdges.resolve(pose: nil, width: 330, hinge: nil),
+                       ThreadListEdges(leading: 24, trailing: 24), "the drawer")
     }
 }

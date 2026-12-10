@@ -61,6 +61,9 @@ struct ChatView: View {
     @State private var retriedFailedTurns: Set<Int> = []
     @State private var retryingFailedTurn: Int?
     @State private var didLoadInitial = false
+    /// The first frame showed a cached transcript (`ChatTranscriptCache`).
+    @State private var openedFromCache = false
+    @Environment(\.chatTranscripts) private var transcripts
     /// The first history load. Not tied to the view's `.task`: the split view
     /// can re-host this view as it collapses, cancelling that task mid-request,
     /// and a cancelled first load used to leave the conversation blank (canvas
@@ -137,12 +140,19 @@ struct ChatView: View {
     }
 
     init(threadId: Int?, initialTitle: String?, initialDraft: String? = nil, conversation: UUID? = nil,
-         seed: Seed? = nil, onComposerInteraction: (() -> Void)? = nil) {
+         seed: Seed? = nil, cached: ChatThreadDetail? = nil, onComposerInteraction: (() -> Void)? = nil) {
         self.initialTitle = initialTitle
         self.conversation = conversation
         self.onComposerInteraction = onComposerInteraction
         self._threadId = State(initialValue: threadId)
         self._input = State(initialValue: initialDraft ?? "")
+        if seed == nil, let cached {
+            // A transcript opened before: shown in the first frame, then
+            // refreshed by the usual history load.
+            self._rows = State(initialValue: Self.historyRows(cached.messages))
+            self._currentTitle = State(initialValue: cached.thread.title)
+            self._openedFromCache = State(initialValue: true)
+        }
         if let seed {
             var seeded = seed.messages.map { ChatRow.persisted($0) }
             if let question = seed.pendingQuestion {
@@ -559,6 +569,7 @@ struct ChatView: View {
                             }
                         }
                         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows.count)
+                        .onAppear { ThreadSwitchTrace.transcriptAppeared(thread: threadId, cached: openedFromCache) }
                         // Only a one-turn conversation can show follow-ups, so a
                         // long transcript never writes state as it is estimated.
                         .onGeometryChange(for: CGFloat.self) { [single = Self.turns(rows).count <= 1] proxy in
@@ -1137,8 +1148,14 @@ struct ChatView: View {
         defer { reloadsInFlight -= 1 }
         loadError = nil
         do {
+            ThreadSwitchTrace.mark("history requested", thread: threadId)
             let detail = try await ChatService(api: api).threadDetail(id: threadId)
-            rows = Self.historyRows(detail.messages, placeholders: stopState.placeholders(in: detail.messages))
+            ThreadSwitchTrace.mark("history decoded", thread: threadId)
+            transcripts.store(detail, for: threadId)
+            // A refresh that matches what is shown (a cached transcript) must
+            // not redraw it.
+            let fresh = Self.historyRows(detail.messages, placeholders: stopState.placeholders(in: detail.messages))
+            if fresh != rows { rows = fresh }
             // A turn still running server-side is not persisted yet; keep the
             // user's own message visible until history catches up.
             if !isSending,
