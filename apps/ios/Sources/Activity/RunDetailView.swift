@@ -30,7 +30,7 @@ struct RunDetailView: View {
                         NotificationCenter.default.post(name: .coachComposeRequested, object: model.coachPrompt)
                     }
                 case .failed(let failure):
-                    LoadFailurePage(title: nil, failure: failure, subject: "this workout",
+                    LoadFailurePage(title: "Workout", failure: failure, subject: "this workout",
                                     missing: "It may have been deleted.", pane: pane) {
                         await load(force: true)
                     }

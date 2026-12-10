@@ -22,12 +22,16 @@ struct ActivityView: View {
                     // The account button keeps its slot on every tab; Year takes the next one.
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         TabBarActions(openSettings: { showsSettings.wrappedValue = true }) {
-                            Button { path.append(.year) } label: {
-                                Label("Year", systemImage: "calendar")
-                                    .labelStyle(.iconOnly)
-                                    .frame(minWidth: 44, minHeight: 44)
+                            // The year is drawn from the loaded log: without one it
+                            // would report a year of no sessions.
+                            if store.phase == .loaded {
+                                Button { path.append(.year) } label: {
+                                    Label("Year", systemImage: "calendar")
+                                        .labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityIdentifier("activity-year")
                             }
-                            .accessibilityIdentifier("activity-year")
                         }
                     }
                 }

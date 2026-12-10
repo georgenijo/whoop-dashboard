@@ -7,25 +7,27 @@ import SwiftUI
 /// capsule grows from its 50 pt to hold it.
 struct InkCapsule: View {
     let title: String
-    /// Set while the action runs ("Trying Again…"): the capsule shows it
-    /// beside a spinner and takes no taps.
+    /// Set while the action runs ("Trying Again…"): the capsule keeps its
+    /// size, shows a spinner in place of the title, takes no taps, and
+    /// VoiceOver reads this instead of the title.
     var busyTitle: String? = nil
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Theme.Spacing.xs) {
-                if busyTitle != nil {
-                    ProgressView().tint(Theme.Palette.buttonInk)
+            Text(title)
+                .typeRole(.capsule)
+                .foregroundStyle(Theme.Palette.buttonInk)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .opacity(busyTitle == nil ? 1 : 0)
+                .overlay {
+                    if busyTitle != nil {
+                        ProgressView().tint(Theme.Palette.buttonInk)
+                    }
                 }
-                Text(busyTitle ?? title)
-                    .typeRole(.capsule)
-                    .foregroundStyle(Theme.Palette.buttonInk)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             .padding(.horizontal, Theme.Spacing.xl)
             .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xs : 0)
             .frame(minHeight: 50)
@@ -34,6 +36,7 @@ struct InkCapsule: View {
         }
         .buttonStyle(CapsulePressStyle())
         .disabled(busyTitle != nil)
+        .accessibilityLabel(busyTitle ?? title)
     }
 }
 

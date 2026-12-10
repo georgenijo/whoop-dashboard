@@ -61,6 +61,19 @@ struct HeroCaptionView: View {
         .foregroundStyle(Theme.Palette.ink)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Self.spoken([[lead, rest].compactMap { $0 }.joined(separator: " "), badge, quiet]))
+    }
+
+    /// The caption as VoiceOver reads it. Combining the lines would join
+    /// them with ", " even after a full stop ("readings., Check"): a line
+    /// that ends its own sentence is followed by a space, any other by a comma.
+    static func spoken(_ lines: [String?]) -> String {
+        lines.compactMap { $0 }.filter { !$0.isEmpty }.reduce(into: "") { spoken, line in
+            if let last = spoken.last {
+                spoken += ".!?…".contains(last) ? " " : ", "
+            }
+            spoken += line
+        }
     }
 
     private var firstLine: Text {

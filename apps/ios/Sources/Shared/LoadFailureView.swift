@@ -62,12 +62,17 @@ enum LoadFailure: String, Equatable, CaseIterable {
     func advice(_ subject: String, missing: String? = nil) -> String {
         switch self {
         case .offline: return "Check your connection and try again."
-        case .timeout: return "It’s taking too long. Try again in a moment."
-        case .server: return "Coach isn’t answering right now. Try again in a moment."
+        case .timeout: return "It’s taking too long. \(Self.inAMoment)"
+        case .server: return "Coach isn’t answering. \(Self.inAMoment)"
         case .notFound: return missing ?? "It isn’t available on Coach yet."
         case .signedOut: return "Sign in again to see \(subject)."
         }
     }
+
+    /// "in a moment." is bound with no-break spaces, so a narrow column
+    /// breaks before it and never leaves "a moment." or "moment." alone on
+    /// the last line.
+    private static let inAMoment = "Try again in\u{00A0}a\u{00A0}moment."
 
     /// Both sentences, as VoiceOver speaks them.
     func message(_ subject: String, missing: String? = nil) -> String {
@@ -91,7 +96,7 @@ enum LoadFailure: String, Equatable, CaseIterable {
 
     /// The one title a retry control carries, everywhere.
     static let retryTitle = "Try Again"
-    /// The same control while the retry runs.
+    /// What VoiceOver calls the same control while the retry runs.
     static let retryingTitle = "Trying Again…"
 }
 
@@ -132,8 +137,8 @@ final class LoadRetry {
 /// quiet second line) and the control is the page's ink capsule, since on a
 /// page with nothing else on it trying again is the primary action.
 ///
-/// The view owns the retry: `retry` is awaited while the capsule reads
-/// "Trying Again…" and takes no taps, so the page must keep showing this view
+/// The view owns the retry: `retry` is awaited while the capsule shows a
+/// spinner and takes no taps, so the page must keep showing this view
 /// until `retry` returns (never swap it for a loading page in between).
 ///
 /// It is 356 pt wide at most, the hero caption's measure, so it stays on the
@@ -156,7 +161,6 @@ struct LoadFailureView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
             HeroCaptionView(lead: failure.lead(subject), quiet: failure.advice(subject, missing: missing))
-                .accessibilityLabel(message)
                 .accessibilityIdentifier("load-failure-message")
             if failure.offersRetry {
                 InkCapsule(title: LoadFailure.retryTitle,
@@ -192,8 +196,9 @@ struct LoadFailureView: View {
 /// It scrolls when large text makes it taller than the display, and never
 /// crosses the fold.
 struct LoadFailurePage<Accessory: View>: View {
-    /// The page's title, or nil on a pushed page that has none (a workout).
-    var title: String?
+    /// The page's title. A pushed page whose title comes with its data (a
+    /// workout's sport) names what it is instead: "Workout".
+    let title: String
     /// The line under the title, when the page has one (Today's date).
     var subtitle: String?
     let failure: LoadFailure
@@ -217,11 +222,7 @@ struct LoadFailurePage<Accessory: View>: View {
     /// The page without its scroll view.
     var column: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let title {
-                PageTitleView(title: title, subtitle: subtitle, accessory: accessory)
-            } else {
-                Color.clear.frame(height: pane.titleBlockHeight)
-            }
+            PageTitleView(title: title, subtitle: subtitle, accessory: accessory)
             LoadFailureView(failure: failure, subject: subject, missing: missing, retry: retry)
                 .padding(.top, Theme.Spacing.xl)
         }
@@ -240,7 +241,7 @@ struct LoadFailurePage<Accessory: View>: View {
 }
 
 extension LoadFailurePage where Accessory == EmptyView {
-    init(title: String?, subtitle: String? = nil, failure: LoadFailure, subject: String, missing: String? = nil,
+    init(title: String, subtitle: String? = nil, failure: LoadFailure, subject: String, missing: String? = nil,
          pane: PaneGeometry, retry: @escaping () async -> Void) {
         self.init(title: title, subtitle: subtitle, failure: failure, subject: subject, missing: missing, pane: pane,
                   retry: retry) {

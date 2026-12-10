@@ -92,9 +92,9 @@ final class LoadFailureTests: XCTestCase {
         XCTAssertEqual(LoadFailure.offline.message("your recovery history"),
                        "Couldn’t load your recovery history. Check your connection and try again.")
         XCTAssertEqual(LoadFailure.timeout.message("your plans"),
-                       "Couldn’t load your plans. It’s taking too long. Try again in a moment.")
+                       "Couldn’t load your plans. It’s taking too long. Try again in\u{00A0}a\u{00A0}moment.")
         XCTAssertEqual(LoadFailure.server.message("today’s readings"),
-                       "Couldn’t load today’s readings. Coach isn’t answering right now. Try again in a moment.")
+                       "Couldn’t load today’s readings. Coach isn’t answering. Try again in\u{00A0}a\u{00A0}moment.")
         XCTAssertEqual(LoadFailure.notFound.message("this workout"),
                        "Couldn’t load this workout. It isn’t available on Coach yet.")
         XCTAssertEqual(LoadFailure.signedOut.message("your activity"),
@@ -282,6 +282,38 @@ final class LoadFailureTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(bareGap - datedGap), 8, "\(bareGap) against \(datedGap)")
         // The titles start at the same height.
         XCTAssertEqual(bare[0].lowerBound, dated[0].lowerBound, accuracy: 2)
+    }
+
+    /// A pushed page whose own title comes with its data still starts with a
+    /// title, on the line every other page's title sits on: no empty band.
+    @MainActor
+    func testAFailedWorkoutStartsWithATitleWhereEveryTitleSits() throws {
+        let workout = try ink(LoadFailurePage(title: "Workout", failure: .notFound, subject: "this workout",
+                                              missing: "It may have been deleted.", pane: Self.folded, retry: {}),
+                              size: Self.folded.size).rows
+        let plans = try ink(LoadFailurePage(title: "Plans", failure: .offline, subject: "your plans",
+                                            pane: Self.folded, retry: {}), size: Self.folded.size).rows
+        XCTAssertEqual(workout[0].lowerBound, plans[0].lowerBound, accuracy: 3)
+        XCTAssertEqual(workout[1].lowerBound, plans[1].lowerBound, accuracy: 3)
+    }
+
+    /// "in a moment." cannot be split, so a narrow column never ends on
+    /// "a moment." alone. Sign-in shows the same words.
+    func testInAMomentStaysTogether() {
+        for advice in [LoadFailure.server.advice("x"), LoadFailure.timeout.advice("x"), AuthFailure.server.advice] {
+            XCTAssertTrue(advice.hasSuffix("Try again in\u{00A0}a\u{00A0}moment."), advice)
+        }
+    }
+
+    /// VoiceOver reads a caption's lines as sentences: a space after a full
+    /// stop, a comma only after a line that does not end one.
+    func testACaptionIsSpokenWithoutACommaAfterAFullStop() {
+        XCTAssertEqual(HeroCaptionView.spoken(["Couldn’t load your plans.", nil, "Check your connection and try again."]),
+                       "Couldn’t load your plans. Check your connection and try again.")
+        XCTAssertEqual(HeroCaptionView.spoken(["Longest run", "PB", "8.4 mi on Sunday."]),
+                       "Longest run, PB, 8.4 mi on Sunday.")
+        XCTAssertEqual(HeroCaptionView.spoken([AuthLayout.promise, AuthLayout.tagline]),
+                       "Your recovery, sleep and training. Explained every morning by your AI coach.")
     }
 
     /// Something that is not there shows its sentence and no button.

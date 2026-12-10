@@ -130,18 +130,38 @@ enum UIFixtures {
     }
 
     #if DEBUG
-    /// A metric's history (the page a figure on Today opens). Every fixture
-    /// account has one, the small fixtures included, so no figure opens onto
-    /// a failure.
+    /// A metric's history (the page a figure on Today opens) and a workout
+    /// (the page an Activity row opens). Every fixture account has them, the
+    /// small fixtures included, so nothing on screen opens onto a failure.
     private static func historyBody(for path: String, query: [String: String]) -> String? {
         switch path {
         case "/api/ios/steps": return ScaleFixtures.steps(range: query["range"])
         case "/api/ios/recovery": return ScaleFixtures.recovery(range: query["range"])
         case "/api/ios/sleep": return ScaleFixtures.sleep(range: query["range"])
         case "/api/ios/strain": return ScaleFixtures.strain(range: query["range"])
-        default: return nil
+        default:
+            guard path.hasPrefix("/api/ios/workouts/") else { return nil }
+            let id = String(path.dropFirst("/api/ios/workouts/".count))
+            return smallWorkouts.first { $0.id == id }.map(ScaleFixtures.workoutDetail)
         }
     }
+
+    /// The sessions the small Activity payload lists, so each row opens its
+    /// workout. Keep the two in step (a test reads the payload's ids).
+    private static let smallWorkouts: [ScaleFixtures.Workout] = [
+        .init(id: "run-a", date: "2026-12-06", start: "2026-12-06T07:10:00", sport: "running",
+              durationSec: 4260, distanceM: 8369, strain: 16.4, avgHr: 152, hasRoute: true),
+        .init(id: "soc-a", date: "2026-12-06", start: "2026-12-06T17:30:00", sport: "soccer",
+              durationSec: 3780, distanceM: nil, strain: 12.1, avgHr: 141, hasRoute: false),
+        .init(id: "run-b", date: "2026-12-03", start: "2026-12-03T06:50:00", sport: "running",
+              durationSec: 3600, distanceM: 7080, strain: 14.0, avgHr: 149, hasRoute: false),
+        .init(id: "walk-a", date: "2026-12-01", start: "2026-12-01T12:15:00", sport: "walking",
+              durationSec: 2280, distanceM: nil, strain: 4.6, avgHr: 98, hasRoute: false),
+        .init(id: "run-c", date: "2026-11-28", start: "2026-11-28T07:05:00", sport: "running",
+              durationSec: 2400, distanceM: 5000, strain: 11.0, avgHr: 146, hasRoute: false),
+        .init(id: "walk-b", date: "2026-11-26", start: "2026-11-26T18:20:00", sport: "walking",
+              durationSec: 1800, distanceM: nil, strain: 3.0, avgHr: 95, hasRoute: false),
+    ]
 
     /// The routes whose payloads grow with an account's history.
     private static func scaleBody(for path: String, query: [String: String]) -> String? {

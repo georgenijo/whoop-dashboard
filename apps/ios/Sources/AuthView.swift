@@ -265,6 +265,7 @@ enum AuthLayout {
     /// name more room, not more size.
     static let nameSize: CGFloat = 96
     /// Who does the reading: Coach is software, and the page says so.
+    static let promise = "Your recovery, sleep and training."
     static let tagline = "Explained every morning by your AI coach."
     /// How far a rounded capital's curve sits inside its own left edge, as a
     /// share of the type size. The name is pulled back by this much so its
@@ -505,18 +506,22 @@ private struct AuthIdentity: View {
                 }
                 .padding(.leading, -AuthLayout.nameSize * AuthLayout.nameSideBearing)
                 .padding(.top, 12)
-            Text("Your recovery, sleep and training.")
-                .typeRole(.heroCaption)
-                .fontWeight(.semibold)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(AuthLayout.tagline)
-                .typeRole(.heroCaption)
-                .foregroundStyle(Theme.Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
+            // "Coach" is the page's heading by itself; the two sentences
+            // under it are one element, read without a comma between them.
+            VStack(alignment: .leading, spacing: 0) {
+                Text(AuthLayout.promise)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.Palette.ink)
+                Text(AuthLayout.tagline)
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
+            .typeRole(.heroCaption)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(HeroCaptionView.spoken([AuthLayout.promise, AuthLayout.tagline]))
+            .accessibilityAddTraits(.isStaticText)
         }
         .frame(maxWidth: AuthLayout.actionWidth, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     /// The app icon itself, in its own colors in both appearances: the tile
@@ -570,7 +575,6 @@ private struct AuthFailureNote: View {
 
     var body: some View {
         HeroCaptionView(lead: failure.lead, quiet: failure.advice)
-            .accessibilityLabel(failure.message)
             .accessibilityIdentifier("sign-in-error")
     }
 }

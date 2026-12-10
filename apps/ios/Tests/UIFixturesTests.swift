@@ -165,6 +165,17 @@ final class UIFixturesTests: XCTestCase {
         }
     }
 
+    /// Every session the small Activity log lists opens its workout.
+    func testEveryWorkoutInTheSmallFixturesOpens() throws {
+        let sessions = try decode(ActivityPayload.self, "/api/ios/activity").weeks.flatMap(\.sessions)
+        XCTAssertEqual(sessions.count, 6)
+        for session in sessions {
+            let detail = try decode(WorkoutDetail.self, "/api/ios/workouts/\(session.id)")
+            XCTAssertEqual(detail.sport, session.sport, session.id)
+        }
+        XCTAssertNil(UIFixtures.body(for: "/api/ios/workouts/no-such-workout", scale: false))
+    }
+
     /// No failure is staged unless a run asks for one.
     func testNoLoadFailureIsStagedByDefault() {
         XCTAssertNil(UIFixtures.loadFailure(for: "/api/ios/dashboard", method: "GET"))
