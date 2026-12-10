@@ -338,8 +338,17 @@ struct MainThreadStallLabel: View {
 final class FixtureModelChoice: @unchecked Sendable {
     private let lock = NSLock()
     // The device checks' model sheet opens on a working Claude catalog.
-    private var model = DeviceCheckFixtures.isOn ? "anthropic:claude-fable-5-2" : "cursor:gemini-4-neon"
-    private var effort = DeviceCheckFixtures.isOn ? "medium" : "high"
+    private var model = FixtureModelChoice.deviceChecksOn ? "anthropic:claude-fable-5-2" : "cursor:gemini-4-neon"
+    private var effort = FixtureModelChoice.deviceChecksOn ? "medium" : "high"
+
+    /// The device checks exist only in DEBUG builds; the Coach Lab Release build has none.
+    private static var deviceChecksOn: Bool {
+        #if DEBUG
+        DeviceCheckFixtures.isOn
+        #else
+        false
+        #endif
+    }
 
     var value: (String, String) { lock.withLock { (model, effort) } }
 
