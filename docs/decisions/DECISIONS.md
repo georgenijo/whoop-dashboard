@@ -20,6 +20,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-10: Coach model sheet uses segmented controls and is two pages on iPhone Duo; threads can be renamed
+
+**Decision:** (1) The model sheet's providers and its reasoning levels are the app's segmented control. This replaces the row of provider words (`Lens`) and the stepped reasoning track of 2026-12-09. More than five choices (Anthropic's six reasoning levels), or names that don't fit on one line, are one pop-up button on the same track, not a row per choice: checked rows under the model list read as more models. The label is always "Reasoning" and one caption names the model. A broken provider is marked on its segment and its fix sits under its status caption; "Check providers again" is the footer and does not depend on the listed provider. (2) On a compact width the sheet is as tall as its content, measured over every provider's list so a provider tap never resizes it. On iPhone Duo's open display it is two pages around the hinge: providers and models, then reasoning; a provider page pushed inside it keeps to the second page. (3) A thread can be renamed: `PATCH /api/threads/[id]` with `{ "title" }`, owner-only, 1 to 120 characters after trimming, and it leaves `updated_at` alone so a rename never reorders the list. (4) Beside a fold the Coach sidebar keeps the 2026-11-15 behaviour restored in #783 (opens as the left page, hides, drags narrower). While its edge rests on the fold the crease is the divider (no hairline) and the whole fold band is the resize handle, so a drag that starts there moves the edge and never swipes a row; the list ends where the band starts, so swipe actions end with the row.
+
+**Rationale:** The round 2 audit found the provider words' only selected state was weight, the reasoning header read as three competing values ("High  Thorough" over "Low … High"), actions looked like model rows, 170 pt of empty sheet sat between the list and the track, and on the open Duo the sheet's title, selected row and track all ran across the crease. Titles are auto-generated and the list is the only place one appears, so there was no way to fix a bad one.
+
+**Status:** active; supersedes the model sheet's lens and track from 2026-12-09.
+
+**References:** `apps/ios/Sources/CoachModelPicker.swift`, `apps/ios/Sources/ThreadListView.swift`, `apps/ios/Sources/CoachView.swift`, `apps/ios/Sources/ChatTranscriptCache.swift`, `apps/web/src/app/api/threads/[id]/route.ts`, `docs/design/coach-design-system.md`
+
+---
+
 ## 2026-12-10: Coach workouts reach the Garmin watch through Garmin Connect's unofficial web API (a stopgap behind one adapter)
 
 **Decision:** The Coach can turn a training plan into structured Garmin workouts that appear on the user's watch. Garmin's official Personal API (the per-user key from 2026-12-02) is read-only, so delivery signs in to Garmin Connect the way the Garmin Connect apps do (the flow garth, python-garminconnect and garminconnect-js reproduce) and uses its private `workout-service` and `device-service` endpoints. The owner knows this is unofficial, can break without notice, and is against Garmin's terms; it stays until the official Training API (Startup developer tier) is approved. All of it sits behind one adapter, `apps/web/src/lib/garmin/connect-web/` (`WorkoutDeliveryAdapter` in `adapter.ts`); the official API replaces it by implementing the same interface (its `sendToDevice` can be a no-op). Nothing outside `workout-delivery.ts` and `garmin-workout-tools.ts` imports it.

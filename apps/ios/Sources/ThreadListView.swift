@@ -3,8 +3,10 @@ import SwiftUI
 /// The thread list: a search field, "New chat", then the conversations under
 /// quiet day headings ("Today", "Yesterday", "Previous 7 days"), each a title
 /// and one line of what was said last. The open conversation is highlighted,
-/// and Settings sits at the foot. It is the sidebar beside the conversation on
-/// a regular width and the drawer under it on a compact one.
+/// and Settings sits at the foot, search or no search: on a compact width it
+/// is Coach's only way there. A row is renamed or deleted from its swipe or
+/// its long press. It is the sidebar beside the conversation on a regular
+/// width and the drawer under it on a compact one.
 struct ThreadListView: View {
     @Binding var selection: CoachSelection?
     /// The conversation on screen, highlighted in the list.
@@ -15,8 +17,9 @@ struct ThreadListView: View {
     var previewThreads: [ChatThread]? = nil
     /// The clock the day headings are read against; tests and renders pin it.
     var now: Date? = nil
-    /// A conversation was tapped, including the one already open: the
-    /// container brings the conversation forward (closes the drawer).
+    /// A conversation was tapped, including the one already open, after
+    /// `selection` was set: the container brings the conversation forward
+    /// (closes the drawer).
     var onPick: () -> Void = {}
     /// Starts a new chat; the row is left out when nil.
     var onNewChat: (() -> Void)? = nil
@@ -37,6 +40,17 @@ struct ThreadListView: View {
     @State private var deletingThread: ChatThread?
     @State private var deleteError: String?
     @State private var isDeleting = false
+    @State private var renamingThread: ChatThread?
+    @State private var renameText = ""
+    @State private var renameError: String?
+    @State private var isRenaming = false
+    /// The rows in view, fetched ahead once the list has stopped moving.
+    @State private var inView = RowsInView()
+    @State private var inViewTask: Task<Void, Never>?
+    /// Finds the system list the rows sit in, to ask whether a row is swiped.
+    @State private var swipes = ListSwipeProbe.Handle()
+    /// The container's bottom inset: the home indicator, or a keyboard.
+    @State private var bottomInset: CGFloat = 0
     @State private var titleRefreshTask: Task<Void, Never>?
     @State private var prefetchTask: Task<Void, Never>?
     @State private var threads: [ChatThread] = []
@@ -60,6 +74,11 @@ struct ThreadListView: View {
     /// Rows fade out over this much above the foot: more than a line of
     /// preview, so no line is cut through its letters.
     private static let footFade: CGFloat = 32
+    /// The Settings row's height at the foot of the list.
+    private static let footRowHeight: CGFloat = 48
+    /// How long the rows in view stay put before they are fetched ahead, so
+    /// a list being flicked through fetches nothing.
+    private static let inViewSettle: Duration = .milliseconds(250)
     /// The width of the search field's clear button, kept free of typed text.
     private static let clearReach: CGFloat = 40
     /// The column the search, New chat and Settings symbols sit in, each on
@@ -69,6 +88,7 @@ struct ThreadListView: View {
     private var edges: ThreadListEdges {
         ThreadListEdges.resolve(pose: isPane ? pane?.pose : nil, width: width, hinge: isPane ? fold.hinge : nil)
     }
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -81,11 +101,13 @@ struct ThreadListView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Not while searching: the keyboard would lift it over the results.
-            if let onOpenSettings, isMounted, !searchFocused { settingsRow(onOpenSettings) }
+            // Through a search too, where it rides above the keyboard: on a
+            // compact width this row is Coach's only way to Settings.
+            if let onOpenSettings, isMounted { settingsRow(onOpenSettings) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .ignoresSafeArea(.container, edges: besideRail ? .bottom : [])
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
         .trackScreen("coach.list", tab: "coach")
         .background(Theme.Palette.canvas)
         .onReceive(NotificationCenter.default.publisher(for: .chatThreadListChanged)) { _ in
@@ -101,7 +123,26 @@ struct ThreadListView: View {
         .onDisappear {
             titleRefreshTask?.cancel()
             prefetchTask?.cancel()
+            inViewTask?.cancel()
         }
+        .alert("Rename conversation", isPresented: Binding(
+            get: { renamingThread != nil },
+            set: { if !$0 { renamingThread = nil } }
+        )) {
+            TextField("Title", text: $renameText)
+                .textInputAutocapitalization(.sentences)
+                .accessibilityIdentifier("thread-rename-field")
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if let thread = renamingThread { Task { await rename(thread, to: renameText) } }
+            }
+            .disabled(renamingThread.map {
+                ThreadListLogic.renamedTitle(renameText, current: $0.displayTitle) == nil
+            } ?? true)
+        }
+        .alert("Couldn’t rename conversation", isPresented: Binding(
+            get: { renameError != nil }, set: { if !$0 { renameError = nil } }
+        )) { Button("OK") { renameError = nil } } message: { Text(renameError ?? "") }
         .confirmationDialog("Delete conversation?", isPresented: Binding(
             get: { deletingThread != nil },
             set: { if !$0 { deletingThread = nil } }
@@ -195,7 +236,7 @@ struct ThreadListView: View {
                 .padding(.trailing, edges.trailing)
                 .padding(.top, 12)
         }
-        .padding(.top, showsSearch ? 0 : ThreadListEdges.top)
+        .padding(.top, showsSearch ? 0 : edges.top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -244,7 +285,7 @@ struct ThreadListView: View {
         }
         .padding(.leading, edges.leading - ThreadListEdges.rowBleed)
         .padding(.trailing, edges.trailing - ThreadListEdges.rowBleed)
-        .padding(.top, ThreadListEdges.top)
+        .padding(.top, edges.top)
         .padding(.bottom, 8)
     }
 
@@ -309,11 +350,16 @@ struct ThreadListView: View {
             .scrollDismissesKeyboard(.immediately)
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.bottom, Self.footFade - 8, for: .scrollContent)
+            // The list itself stops short of the fold, so a row's swipe
+            // actions, which the system pins to the list's edge, end where
+            // the row does and never reach the crease.
+            .padding(.trailing, edges.fold)
         }
     }
 
+    /// Row insets inside the list, which already ends `edges.fold` short.
     private var rowInsets: EdgeInsets {
-        EdgeInsets(top: 0, leading: edges.leading, bottom: 0, trailing: edges.trailing)
+        EdgeInsets(top: 0, leading: edges.leading, bottom: 0, trailing: edges.rowTrailing)
     }
 
     private func newChatRow(_ action: @escaping () -> Void) -> some View {
@@ -349,7 +395,7 @@ struct ThreadListView: View {
                     .lineLimit(1)
             }
             .foregroundStyle(Theme.Palette.ink)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Self.footRowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(MarginRowButtonStyle())
@@ -357,7 +403,9 @@ struct ThreadListView: View {
         .padding(.leading, edges.leading)
         .padding(.trailing, edges.trailing)
         .padding(.top, 4)
-        .padding(.bottom, settingsBottomInset)
+        .padding(.bottom, ThreadListEdges.footBottom(
+            besideRail: besideRail, folded: pane?.pose == .folded || !isPane,
+            rowHeight: Self.footRowHeight, bottomInset: bottomInset))
         .background(Theme.Palette.canvas.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) {
             // Rows scroll out under the foot through a short fade, not a rule.
@@ -369,40 +417,45 @@ struct ThreadListView: View {
         }
     }
 
-    /// Beside the rail the Settings foot ends as far above the display's
-    /// bottom as the conversation's composer does (`ChatView.composerBottomInset`),
-    /// so both panes end on one line. Elsewhere the home indicator's inset
-    /// is kept and 8 pt is enough.
-    private var settingsBottomInset: CGFloat {
-        guard besideRail else { return 8 }
-        return pane?.pose == .folded || !isPane ? PaneGeometry.foldedInset : PaneGeometry.capsuleBottomInset
-    }
-
     private func row(_ thread: ChatThread) -> some View {
         let isSelected = thread.id == highlightedThreadId
         let state = ThreadListLogic.rowState(for: thread.id, inFlight: inFlight.inFlight)
         let locked = isDeleting || state != .idle
+        let canRename = !isDeleting && !isRenaming
         return Button {
-            onPick()
+            // With a row's actions pulled out, a tap anywhere in the list
+            // only puts them away, as it does in a system list.
+            guard !swipes.consumeOpenSwipe() else { return }
             // Re-picking the conversation already on screen must not rebuild
             // it: a new chat mid-stream would lose its live reply.
-            guard !isSelected else { return }
-            ThreadSwitchTrace.begin(thread: thread.id)
-            selection = .thread(id: thread.id, title: thread.title)
+            if !isSelected {
+                ThreadSwitchTrace.begin(thread: thread.id)
+                selection = .thread(id: thread.id, title: thread.title)
+            }
+            onPick()
         } label: {
             ThreadRow(thread: thread, preview: previews[thread.id], state: state, now: now ?? .now)
         }
-        .buttonStyle(MarginRowButtonStyle())
+        .buttonStyle(ThreadRowButtonStyle {
+            // The finger is down: note whether a row is swiped before the
+            // system puts it away, and start on the transcript now, a
+            // moment before the tap completes.
+            swipes.notePress()
+            if !isSelected, !swipes.pressedWithOpenSwipe { transcripts?.warm(thread.id, api: api) }
+        })
+        .background(ListSwipeProbe(handle: swipes))
         .listRowInsets(rowInsets)
         .listRowSeparator(.hidden)
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(isSelected ? Theme.Palette.ground : Color.clear)
                 .padding(.leading, edges.leading - ThreadListEdges.rowBleed)
-                .padding(.trailing, edges.trailing - ThreadListEdges.rowBleed)
+                .padding(.trailing, edges.rowTrailing - ThreadListEdges.rowBleed)
                 .padding(.vertical, 1)
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .onAppear { rowCameIntoView(thread.id) }
+        .onDisappear { inView.ids.remove(thread.id) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if !locked {
                 Button(role: .destructive) {
@@ -414,16 +467,75 @@ struct ThreadListView: View {
                 // capsule with a white glyph.
                 .tint(.red)
             }
+            if canRename {
+                Button {
+                    beginRename(thread)
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                .tint(Color(.systemGray))
+            }
         }
         .contextMenu {
+            Button("Rename", systemImage: "pencil") { beginRename(thread) }
+                .disabled(!canRename)
             Button("Delete conversation", systemImage: "trash", role: .destructive) {
                 deletingThread = thread
             }
             .disabled(locked)
+        } preview: {
+            // What a long press lifts: the row on its own highlight, as wide
+            // as the highlight is. The whole cell is as wide as the list and
+            // ran past the drawer's edge once lifted.
+            ThreadRow(thread: thread, preview: previews[thread.id], state: state, now: now ?? .now)
+                .padding(.horizontal, ThreadListEdges.rowBleed)
+                .frame(width: edges.liftWidth(listWidth: width))
+                .background(Theme.Palette.ground)
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .accessibilityAction(named: "Rename") {
+            guard canRename else { return }
+            beginRename(thread)
         }
         .accessibilityAction(named: "Delete conversation") {
             guard !locked else { return }
             deletingThread = thread
+        }
+    }
+
+    /// A row scrolled into view. Once the list has been still for a moment,
+    /// the rows in view are fetched ahead, top down, so opening any
+    /// conversation the person can see is as quick as going back to one.
+    private func rowCameIntoView(_ id: Int) {
+        inView.ids.insert(id)
+        guard previewThreads == nil, let transcripts else { return }
+        inViewTask?.cancel()
+        inViewTask = Task(priority: .utility) { [api, inView] in
+            try? await Task.sleep(for: Self.inViewSettle)
+            guard !Task.isCancelled else { return }
+            let wanted = threads.map(\.id).filter { inView.ids.contains($0) }
+            await transcripts.prefetch(wanted, api: api)
+        }
+    }
+
+    private func beginRename(_ thread: ChatThread) {
+        renameText = thread.displayTitle
+        renamingThread = thread
+    }
+
+    @MainActor
+    private func rename(_ thread: ChatThread, to input: String) async {
+        guard !isRenaming, let title = ThreadListLogic.renamedTitle(input, current: thread.displayTitle) else { return }
+        isRenaming = true
+        defer { isRenaming = false }
+        do {
+            let saved = try await ChatService(api: api).renameThread(id: thread.id, title: title)
+            let shown = saved ?? title
+            show(threads.map { $0.id == thread.id ? $0.retitled(shown) : $0 })
+            transcripts?.remember(threads, loadedAt: lastLoaded ?? .now)
+            transcripts?.rename(thread.id, to: shown)
+        } catch {
+            renameError = "The title is unchanged. Check your connection and try again."
         }
     }
 
@@ -463,7 +575,7 @@ struct ThreadListView: View {
             transcripts?.remember(loaded, loadedAt: lastLoaded ?? .now)
             prefetchTask?.cancel()
             prefetchTask = Task(priority: .utility) { [transcripts, api] in
-                await transcripts?.prefetch(loaded, api: api)
+                await transcripts?.prefetch(ChatTranscriptCache.newest(loaded), api: api)
             }
         } catch is CancellationError {
             return
@@ -480,26 +592,145 @@ struct ThreadListView: View {
     }
 }
 
-/// The list's horizontal edges. Text sits on `leading` and `trailing`; the
-/// search field and a row's highlight reach `rowBleed` further out on each
-/// side, so their rounded ends hang in the margin and the words stay aligned.
+/// The list's edges. Text sits on `leading` and `trailing`; the search field
+/// and a row's highlight reach `rowBleed` further out on each side, so their
+/// rounded ends hang in the margin and the words stay aligned.
 struct ThreadListEdges: Equatable {
     var leading: CGFloat
     var trailing: CGFloat
+    /// The part of `trailing` that is the fold: a sidebar that ends in the
+    /// fold band keeps this much clear, and the scrolling list stops there.
+    var fold: CGFloat = 0
+    /// Space above the first element.
+    var top: CGFloat = ThreadListEdges.compactTop
+
+    /// The trailing text inset inside a list that already ends `fold` short.
+    var rowTrailing: CGFloat { trailing - fold }
+
+    /// How wide a row lifted by a long press is: its highlight, text edge to
+    /// text edge and `rowBleed` past each.
+    func liftWidth(listWidth: CGFloat) -> CGFloat {
+        max(0, listWidth - leading - trailing + 2 * ThreadListEdges.rowBleed)
+    }
 
     /// How far the search field and the highlight extend past the text edges.
     static let rowBleed: CGFloat = 12
-    /// Space above the first element.
-    static let top: CGFloat = 12
+    /// Space above the first element on a compact width.
+    static let compactTop: CGFloat = 12
+    /// The composer's one-line glass beside a sidebar: this tall, ending
+    /// `PaneGeometry.capsuleBottomInset` above the pane's bottom.
+    static let composerHeight = ChatComposerRules.controlHeight + 2 * ChatComposerRules.glassInset
+    /// Under the foot row everywhere else.
+    static let footBottom: CGFloat = 8
+    /// A bottom inset larger than this is a keyboard, not the home indicator.
+    static let keyboardInset: CGFloat = 100
 
     /// Beside the fold (a sidebar on the inner display, landscape) text starts
-    /// on the left page's edge and, when the sidebar ends in the fold band,
-    /// stops a page gap before the band. Everywhere else both edges are the
-    /// folded inset.
+    /// on the left page's edge, the first element starts where a page's title
+    /// does, and, when the sidebar ends in the fold band, text stops a page
+    /// gap before the band. Everywhere else both edges are the folded inset.
     static func resolve(pose: PaneGeometry.Pose?, width: CGFloat, hinge: ClosedRange<CGFloat>?) -> ThreadListEdges {
-        let leading = pose == .landscape ? PaneGeometry.landscapeLeading : PaneGeometry.foldedInset
+        let landscape = pose == .landscape
+        let leading = landscape ? PaneGeometry.landscapeLeading : PaneGeometry.foldedInset
         let fold = CoachSidebarLayout.listTrailingInset(listWidth: width, hinge: hinge)
-        return ThreadListEdges(leading: leading, trailing: PaneGeometry.foldedInset + fold)
+        return ThreadListEdges(leading: leading, trailing: PaneGeometry.foldedInset + fold, fold: fold,
+                               top: landscape ? PaneGeometry.landscapeTitleTop : compactTop)
+    }
+
+    /// Padding under the foot row. Beside iPhone Duo's side rail, where the
+    /// pane ignores the bottom inset, the row sits on the composer's centre
+    /// line: the composer ends `PaneGeometry.foldedInset` above the bottom
+    /// folded and `capsuleBottomInset` unfolded (`ChatView.composerBottomInset`),
+    /// so both panes end level. With a keyboard up (`bottomInset` is the safe
+    /// area under the row), and everywhere else, it is the plain 8 pt.
+    static func footBottom(besideRail: Bool, folded: Bool, rowHeight: CGFloat, bottomInset: CGFloat) -> CGFloat {
+        guard besideRail, bottomInset < keyboardInset else { return footBottom }
+        let composerBottom = folded ? PaneGeometry.foldedInset : PaneGeometry.capsuleBottomInset
+        return composerBottom + (composerHeight - rowHeight) / 2
+    }
+}
+
+/// The ids of the rows on screen. A reference, so rows coming and going
+/// redraw nothing.
+final class RowsInView {
+    var ids: Set<Int> = []
+}
+
+/// A thread row's press: dims like any margin row, and says when the finger
+/// first lands, a moment before the tap completes.
+private struct ThreadRowButtonStyle: ButtonStyle {
+    let onPress: () -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { onPress() }
+            }
+    }
+}
+
+/// Sits behind a list row to find the system list the row is in, which knows
+/// whether any row has its swipe actions pulled out. SwiftUI does not say.
+private struct ListSwipeProbe: UIViewRepresentable {
+    @MainActor
+    final class Handle {
+        private let anchors = NSHashTable<UIView>.weakObjects()
+        /// Whether a row was swiped when the finger last landed on a row.
+        private(set) var pressedWithOpenSwipe = false
+
+        func add(_ view: UIView) { anchors.add(view) }
+
+        /// The system list the rows are in, once one of them is on screen.
+        private var list: UICollectionView? {
+            for anchor in anchors.allObjects {
+                var node = anchor.superview
+                while let current = node, !(current is UICollectionView) { node = current.superview }
+                if let list = node as? UICollectionView { return list }
+            }
+            return nil
+        }
+
+        /// Whether any row of the list has its swipe actions showing.
+        var hasOpenSwipe: Bool {
+            list?.visibleCells.contains { $0.configurationState.isSwiped } ?? false
+        }
+
+        /// Slides a swiped row's actions away. A list entering edit mode
+        /// puts them away itself; it leaves edit mode again at once, and the
+        /// rows, which have no editing controls, show nothing of either.
+        private func closeSwipe() {
+            guard let list, hasOpenSwipe else { return }
+            list.isEditing = true
+            list.isEditing = false
+        }
+
+        /// Called as a finger lands on a row, before the system has put a
+        /// swiped row away.
+        func notePress() { pressedWithOpenSwipe = hasOpenSwipe }
+
+        /// Whether the tap now completing only puts a swiped row away, as a
+        /// tap does in a system list; it must not also open a conversation.
+        func consumeOpenSwipe() -> Bool {
+            defer { pressedWithOpenSwipe = false }
+            guard pressedWithOpenSwipe || hasOpenSwipe else { return false }
+            closeSwipe()
+            return true
+        }
+    }
+
+    let handle: Handle
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        handle.add(view)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        handle.add(view)
     }
 }
 
@@ -527,6 +758,18 @@ enum ThreadListLogic {
         guard !words.isEmpty else { return nil }
         let head = words.prefix(limit).joined(separator: " ")
         return words.count > limit ? head + "…" : head
+    }
+
+    /// The longest title a thread can be given; the server's limit.
+    static let titleLimit = 120
+
+    /// What a typed title is saved as: trimmed, its runs of whitespace one
+    /// space each. Nil when there is nothing to save: empty, over the limit,
+    /// or the title the thread already has.
+    static func renamedTitle(_ input: String, current: String) -> String? {
+        let title = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !title.isEmpty, title.count <= titleLimit, title != current else { return nil }
+        return title
     }
 
     enum RowState: Equatable {

@@ -749,7 +749,7 @@ enum CoachProviderHealth: Equatable {
             return "Reconnect \(name) in Settings to use your plan in Coach."
         case .notConfigured:
             return provider == .chatGPT
-                ? "Connect ChatGPT in Settings to use your plan in Coach."
+                ? "ChatGPT isn’t connected."
                 : "Add a \(name) API key to use its models."
         case .unavailable:
             return provider == .chatGPT

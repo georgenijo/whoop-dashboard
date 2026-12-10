@@ -262,11 +262,13 @@ struct PaneGeometry: Equatable, Sendable {
 
     // MARK: Today's vertical rhythm
 
+    /// Top of the page title on the inner display.
+    static let landscapeTitleTop: CGFloat = 28
     /// Top of the page title: 28 on the inner display, 22 folded, and 4 under
     /// a phone's navigation bar, where 22 more left a band of empty page
     /// between the bar's buttons and the title.
     var titleTop: CGFloat {
-        guard pose == .folded else { return 28 }
+        guard pose == .folded else { return Self.landscapeTitleTop }
         return underToolbar ? Self.underToolbarTitleTop : 22
     }
     static let underToolbarTitleTop: CGFloat = 4

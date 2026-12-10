@@ -336,6 +336,37 @@ export function setChatThreadTitle(threadId: number, title: string | null): void
   }
 }
 
+/** The longest title a person can give a thread. */
+export const CHAT_THREAD_TITLE_MAX = 120;
+
+/**
+ * Renames a thread its owner picked a title for. Scoped to `userId`, so one
+ * account can never retitle another's thread. `updated_at` is left alone: a
+ * rename is not activity, and must not reorder the list.
+ */
+export function renameChatThread(
+  threadId: number,
+  userId: number,
+  title: string
+): ChatThread | null {
+  const db = openWrite();
+  if (!db) return null;
+  try {
+    const result = db
+      .prepare("UPDATE chat_threads SET title = ? WHERE id = ? AND user_id = ?")
+      .run(title, threadId, userId);
+    if (result.changes === 0) return null;
+    const row = db
+      .prepare(
+        "SELECT id, user_id, title, created_at, updated_at FROM chat_threads WHERE id = ? AND user_id = ? LIMIT 1"
+      )
+      .get(threadId, userId) as ChatThread | undefined;
+    return row ?? null;
+  } finally {
+    db.close();
+  }
+}
+
 export function deleteChatThread(threadId: number, userId: number): boolean {
   const db = openWrite();
   if (!db) return false;

@@ -88,6 +88,15 @@ struct ChatService {
         try await api.get("/api/threads/\(id)")
     }
 
+    /// Gives a thread the title its owner typed. The server trims it and
+    /// answers with the title as saved.
+    func renameThread(id: Int, title: String) async throws -> String? {
+        struct Rename: Encodable { let title: String }
+        struct Renamed: Decodable { let thread: ChatThreadDetail.ThreadInfo }
+        let saved: Renamed = try await api.patch("/api/threads/\(id)", body: Rename(title: title))
+        return saved.thread.title
+    }
+
     /// `expectedModel`: the model the person saw when they sent. The server
     /// refuses the turn (409 `model_changed`) if its saved model differs.
     /// Capture authorization at the call site before handing the draft to the stream task.

@@ -169,83 +169,87 @@ private struct ModelLineButtonStyle: ButtonStyle {
 
 /// Choosing Coach's model, from the chat's model line or Settings.
 ///
-/// A row of provider words (Anthropic, Cursor, ChatGPT) over one flat list of
-/// that provider's models: no dividers, no surfaces, each with its maker's
-/// mark. A provider that can't answer says why under the lens, with the one
-/// tap that fixes it, and carries a small mark on its word. Searching swaps the
-/// lens for one list of every match. Reasoning is pinned at the bottom and is
-/// always about the chosen model: a stepped track, a switch, or one quiet line.
+/// The providers are one segmented control over a flat list of the chosen
+/// provider's models: no dividers, no surfaces, each with its maker's mark. A
+/// provider that can't answer carries a mark on its segment and says why in a
+/// caption under the control, with its fix as an ink text button right there.
+/// Searching swaps the control for one list of every match. Reasoning is
+/// always about the chosen model and always called "Reasoning": up to five
+/// levels are a segmented control, more are one pop-up button, and one
+/// caption names the model. "Check providers again" is the sheet's footer.
+///
+/// On a compact width the sheet is as tall as its tallest provider's list
+/// and reasoning, so looking at another provider never resizes it. On iPhone Duo's open
+/// display, where a centred sheet straddles the hinge, it is two pages:
+/// providers and models before the crease, reasoning after.
 struct CoachModelSheet: View {
     let store: CoachModelStore
 
     @Environment(\.api) private var api
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var search = ""
     @State private var showsOlder: Set<CoachModelProvider> = []
-    /// The provider word last tapped; nil follows the chosen model's provider.
-    @State private var chosenLens: CoachModelProvider?
-    /// The list's own height and the bars around it (title, reasoning,
-    /// search), so the sheet is as tall as what it holds.
-    @State private var listHeight: CGFloat = 0
-    @State private var chromeHeight: CGFloat = 0
-    /// The home indicator's inset: inside the bars' measure, but the sheet
-    /// adds it to a fitted height itself.
-    @State private var homeIndicator: CGFloat = 0
-    /// Follows the fitted height as the list changes ("older", search), so
-    /// the sheet never stays at a height it no longer offers.
-    @State private var detent: PresentationDetent = .medium
+    /// The sheet's width and where the hinge crosses it.
+    @State private var fold = SheetFold.Measure()
+    /// What the sheet holds, measured, so it can be exactly that tall.
+    @State private var fit = CoachModelSheetLayout.Fit()
+    /// The height under the bar.
+    @State private var viewport: CGFloat = 0
+    /// The provider page pushed over the models, if any.
+    @State private var path: [CoachModelProvider] = []
 
     /// The one horizontal inset of everything in the sheet: the inline
     /// title's edge, which on the folded Duo is the 24 pt text edge.
-    private static let inset: CGFloat = 16
+    private static let inset = SheetSurface.margin
     /// The mark column every model label starts after.
     private static let logoSize: CGFloat = 20
     private static let logoGap: CGFloat = 12
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let message = store.errorMessage { errorBanner(message) }
-                    if isSearching {
-                        searchList
-                    } else {
-                        lensRow
-                        providerList(lensProvider)
-                    }
-                    if needsRecheck {
-                        Button("Check providers again") { Task { await store.load(api: api, force: true) } }
-                            .typeRole(.link)
-                            .foregroundStyle(Theme.Palette.ink)
-                            .frame(minHeight: 44)
-                            .disabled(store.isLoading || store.isSaving)
-                            .accessibilityIdentifier("coach-model-recheck")
-                    }
+        let columns = SheetFold.columns(fold)
+        NavigationStack(path: $path) {
+            Group {
+                // A sheet that changes layout as the device opens or folds
+                // forgets the other layout's measurements.
+                if let columns {
+                    pages(columns).onAppear { fit.foot = 0 }
+                } else {
+                    column.onAppear { fit.aside = 0 }
                 }
-                .padding(.horizontal, Self.inset)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { listHeight = $0 }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            // Read inside the bars: the title, reasoning and search bars and
-            // the home indicator are the scroll view's insets.
-            .onGeometryChange(for: CGFloat.self) {
-                ($0.safeAreaInsets.top + $0.safeAreaInsets.bottom).rounded(.up)
-            } action: { chromeHeight = $0 }
-            .safeAreaInset(edge: .bottom, spacing: 0) { reasoningBar }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { fit.bar = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             .sheetSurface()
-            .modifier(SearchWhenLong(enabled: store.selection.options.count > Self.searchThreshold, text: $search))
+            .modifier(SearchWhenLong(enabled: isSearchable, text: $search))
             .navigationTitle("Model")
             .navigationBarTitleDisplayMode(.inline)
+            // Two pages draw the title on the leading one; the bar's own
+            // would sit on the crease.
+            .modifier(BarTitle(hidden: columns != nil))
             .navigationDestination(for: CoachModelProvider.self) { provider in
-                if provider == .chatGPT {
-                    ChatGPTConnectionSettings()
-                } else {
-                    ProviderKeySettings(provider: provider)
+                Group {
+                    if provider == .chatGPT {
+                        ChatGPTConnectionSettings()
+                    } else {
+                        ProviderKeySettings(provider: provider)
+                    }
                 }
+                .modifier(OnTrailingPage())
+                .modifier(PageOnSheetSurface())
             }
             .toolbar {
+                if columns == nil {
+                    // Progress hangs off the title, so it comes and goes
+                    // without moving the title or the controls.
+                    ToolbarItem(placement: .principal) {
+                        Text("Model")
+                            .font(.headline)
+                            .foregroundStyle(Theme.Palette.ink)
+                            .overlay(alignment: .trailing) { statusMark.offset(x: 28) }
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .disabled(store.isSaving)
@@ -253,36 +257,20 @@ struct CoachModelSheet: View {
                 }
             }
         }
+        // Measured on the stack, not its root page: a page pushed over the
+        // root would leave it without a hinge to measure.
+        .onGeometryChange(for: SheetFold.Measure.self) { SheetFold.measure($0) } action: { fold = $0 }
         // Opening the sheet, from the chat or from Settings, checks the
         // providers again quietly; an answer from the last 30 seconds (the
         // chat line's own refresh on tap) is reused, not asked twice.
         .task { await store.load(api: api, maxAge: 30) }
-        // The lens follows the chosen model when its provider changes.
-        .onChange(of: selection.selectedOption.provider) { _, provider in chosenLens = provider }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom.rounded(.up) } action: { homeIndicator = $0 }
-        .presentationDetents(detents, selection: $detent)
-        .onChange(of: fittedHeight) { _, height in detent = height.map { .height($0) } ?? .medium }
+        // The control follows the chosen model when its provider changes.
+        .onChange(of: selection.selectedOption.provider) { _, provider in lens.provider = provider }
+        .onAppear { lens.sheetAppeared() }
+        .onDisappear { lens.sheetDisappeared() }
+        .presentationDetents(CoachModelSheetLayout.detents(fit: fit, searchable: isSearchable, pushed: !path.isEmpty))
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)
-    }
-
-    /// As tall as the list and its bars, so a short catalog does not leave a
-    /// band of empty sheet above Reasoning on a regular iPhone, and the sheet
-    /// floats clear of the display's edges with corners that follow it. A
-    /// list taller than the display is a full sheet that scrolls.
-    private var detents: Set<PresentationDetent> {
-        [fittedHeight.map { .height($0) } ?? .medium, .large]
-    }
-
-    private var fittedHeight: CGFloat? {
-        Self.fittedHeight(list: listHeight, chrome: chromeHeight, homeIndicator: homeIndicator)
-    }
-
-    /// The list and its bars, once both are measured; nil before. A height
-    /// detent is measured above the home indicator, so its inset comes off.
-    static func fittedHeight(list: CGFloat, chrome: CGFloat, homeIndicator: CGFloat) -> CGFloat? {
-        guard list > 0, chrome > homeIndicator else { return nil }
-        return list + chrome - homeIndicator
     }
 
     /// "Saving…", "Loading models…" or "Checking providers…"; nil when idle.
@@ -305,61 +293,237 @@ struct CoachModelSheet: View {
         return CoachModelProvider.allCases.flatMap { provider in matches.filter { $0.provider == provider } }
     }
 
-    /// The provider the lens shows: the one tapped, else the chosen model's.
-    /// ChatGPT is only a choice while its word is on the lens.
+    /// The provider whose models are listed: the one picked, else the chosen
+    /// model's. ChatGPT is only a choice while it is on the control.
     static func lensProvider(chosen: CoachModelProvider?, selected: CoachModelProvider,
                              showsChatGPT: Bool) -> CoachModelProvider {
         guard let chosen, chosen != .chatGPT || showsChatGPT else { return selected }
         return chosen
     }
 
+    /// The one line under the reasoning control: what the chosen level
+    /// means, and the model it applies to, whichever provider is listed.
+    static func reasoningCaption(model: String, note: String?) -> String {
+        guard let note, !note.isEmpty else { return "Applies to \(model)." }
+        return "\(note). Applies to \(model)."
+    }
+
     private var selection: CoachModelSelection { store.selection }
+
+    private var isSearchable: Bool { selection.options.count > Self.searchThreshold }
 
     private var isSearching: Bool {
         !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Which provider the control shows. Kept outside the sheet's own state:
+    /// the model button that presents the sheet is rebuilt when iPhone Duo
+    /// opens, and the sheet with it.
+    private var lens: CoachModelSheetLens { .shared }
+
+    private var providers: [CoachModelProvider] {
+        CoachModelProvider.allCases.filter { $0 != .chatGPT || selection.showsChatGPTSection }
+    }
+
     private var lensProvider: CoachModelProvider {
-        Self.lensProvider(chosen: chosenLens, selected: selection.selectedOption.provider,
+        Self.lensProvider(chosen: lens.provider, selected: selection.selectedOption.provider,
                           showsChatGPT: selection.showsChatGPTSection)
     }
 
-    /// Offered under a provider that isn't working (any provider while
-    /// searching), or while the sheet has nothing current to show.
+    /// Offered while any provider isn't working, or while the sheet has
+    /// nothing current to show. It is about every provider, so it does not
+    /// come and go with the one listed.
     private var needsRecheck: Bool {
-        if store.needsRefresh || !store.hasLoadedSettings { return true }
-        guard isSearching else { return !selection.health(lensProvider).isWorking }
-        return !selection.health(.anthropic).isWorking || !selection.health(.cursor).isWorking
-            || (selection.showsChatGPTSection && !selection.health(.chatGPT).isWorking)
+        Self.needsRecheck(stale: store.needsRefresh || !store.hasLoadedSettings,
+                          working: providers.map { selection.health($0).isWorking })
     }
 
-    // MARK: Provider lens
+    static func needsRecheck(stale: Bool, working: [Bool]) -> Bool {
+        stale || working.contains(false)
+    }
 
-    private var lensRow: some View {
-        HStack(spacing: 8) {
-            Lens(
-                options: CoachModelProvider.allCases.filter { $0 != .chatGPT || selection.showsChatGPTSection },
-                selection: Binding(get: { lensProvider }, set: { chosenLens = $0 }),
-                title: { $0.rawValue },
-                mark: { brokenMark($0) },
-                identifier: { "coach-provider-\($0.rawValue.lowercased())" }
-            )
-            Spacer(minLength: 0)
-            // A fixed frame: progress comes and goes without moving anything.
-            ZStack {
-                if let status = Self.status(isSaving: store.isSaving, isLoading: store.isLoading,
-                                            hasLoaded: store.hasLoadedSettings) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel(status)
-                        .accessibilityIdentifier("coach-model-status")
-                }
+    // MARK: Layout
+
+    /// One column. Reasoning stays at the foot while the models scroll, unless
+    /// it would leave them a strip (a short sheet, or large text): then it
+    /// scrolls with them.
+    private var column: some View {
+        let pinsFoot = CoachModelSheetLayout.pinsFoot(
+            fit: fit, viewport: viewport, accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) { catalog }
+                    .padding(.horizontal, Self.inset)
+                    .padding(.top, SheetFold.top)
+                    .padding(.bottom, 12)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fit.catalog = $0 }
+                if !pinsFoot, !store.showsPlaceholder { foot }
             }
-            .frame(width: 20, height: 20)
+            .frame(maxWidth: SheetFold.readableWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if pinsFoot, !store.showsPlaceholder {
+                foot.background(SheetSurface.color)
+            }
         }
     }
 
-    /// A broken provider's word carries its state; a working one says nothing.
+    /// Reasoning and the recheck, under the models.
+    private var foot: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            reasoning(for: selection.selectedOption)
+            recheck
+        }
+        .padding(.horizontal, Self.inset)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .frame(maxWidth: SheetFold.readableWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fit.foot = $0 }
+    }
+
+    /// Two pages, one each side of the hinge. Each scrolls by itself if it
+    /// has to, so nothing is ever laid across the crease.
+    private func pages(_ columns: (leading: ClosedRange<CGFloat>, trailing: ClosedRange<CGFloat>)) -> some View {
+        let leadingWidth = columns.leading.upperBound - columns.leading.lowerBound
+        let trailingWidth = columns.trailing.upperBound - columns.trailing.lowerBound
+        return HStack(alignment: .top, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Model")
+                            .typeRole(.pageTitle)
+                            .foregroundStyle(Theme.Palette.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        statusMark
+                    }
+                    .padding(.bottom, 12)
+                    catalog
+                }
+                .frame(width: leadingWidth, alignment: .leading)
+                .padding(.leading, columns.leading.lowerBound)
+                .padding(.top, SheetFold.top)
+                .padding(.bottom, SheetFold.bottom)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fit.catalog = $0 }
+            }
+            .frame(width: columns.leading.upperBound, alignment: .leading)
+            .readAsOnePage(first: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !store.showsPlaceholder {
+                        reasoning(for: selection.selectedOption)
+                        recheck
+                    }
+                }
+                .frame(width: trailingWidth, alignment: .leading)
+                // The first line's capitals start level with the title's.
+                .padding(.top, SheetFold.top + SheetFold.capDrop(leading: .pageTitle, trailing: .sectionLabel, dynamicTypeSize))
+                .padding(.bottom, SheetFold.bottom)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fit.aside = $0 }
+            }
+            .frame(width: trailingWidth, alignment: .leading)
+            .padding(.leading, columns.trailing.lowerBound - columns.leading.upperBound)
+            .readAsOnePage(first: false)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// The providers and the chosen one's models, or every match of a search.
+    /// Every provider's list is laid out, the others unseen, so the block is
+    /// as tall as the tallest: choosing a provider swaps the list under a
+    /// control that stays where it is, and the sheet keeps its height.
+    @ViewBuilder
+    private var catalog: some View {
+        if let message = store.errorMessage { errorBanner(message) }
+        if isSearching {
+            searchList
+        } else {
+            let listed = lensProvider
+            providerControl
+            ZStack(alignment: .topLeading) {
+                ForEach(providers.filter { $0 != listed }, id: \.self) { provider in
+                    providerPage(provider)
+                        .hidden()
+                        .accessibilityHidden(true)
+                }
+                providerPage(listed)
+            }
+        }
+    }
+
+    /// A small spinner while the sheet saves or checks, in a fixed frame:
+    /// progress comes and goes without moving anything.
+    private var statusMark: some View {
+        ZStack {
+            if let status = Self.status(isSaving: store.isSaving, isLoading: store.isLoading,
+                                        hasLoaded: store.hasLoadedSettings) {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(status)
+                    .accessibilityIdentifier("coach-model-status")
+            }
+        }
+        .frame(width: 20, height: 44)
+    }
+
+    // MARK: Providers
+
+    private var providerControl: some View {
+        ChoiceControl(
+            options: providers,
+            selection: Binding(get: { lensProvider }, set: { lens.provider = $0 }),
+            name: "Provider",
+            title: { $0.rawValue },
+            mark: { brokenMark($0) },
+            identifier: { "coach-provider-\($0.rawValue.lowercased())" }
+        )
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("coach-provider")
+    }
+
+    /// What one provider lists: why it can't answer and its fix, if it
+    /// can't, then its models.
+    private func providerPage(_ provider: CoachModelProvider) -> some View {
+        let health = selection.health(provider)
+        let broken = store.hasLoadedSettings && !health.isWorking
+        let fix = broken ? (provider == .chatGPT ? health.chatGPTActionLabel : health.keyActionLabel) : nil
+        return VStack(alignment: .leading, spacing: 0) {
+            if broken {
+                Text(health.detail(provider))
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 2)
+                    .padding(.bottom, fix == nil ? 10 : 0)
+                    .accessibilityIdentifier("coach-provider-status")
+            }
+            if let fix {
+                NavigationLink(value: provider) {
+                    HStack(spacing: 4) {
+                        Text(fix).typeRole(.rowLabel)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Theme.Palette.ink)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityIdentifier("coach-provider-fix-\(provider.rawValue.lowercased())")
+            }
+            providerList(provider)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A broken provider's mark beside its name, on the control and in a
+    /// search result.
     private func brokenMark(_ provider: CoachModelProvider) -> LensMark? {
         guard store.hasLoadedSettings else { return nil }
         let health = selection.health(provider)
@@ -377,7 +541,6 @@ struct CoachModelSheet: View {
             ? (latest: all, older: [])
             : ModelFamilies.split(all, selected: selection.modelPref)
         return VStack(alignment: .leading, spacing: 0) {
-            if store.hasLoadedSettings, !health.isWorking { providerNotice(provider, health: health) }
             ForEach(split.latest) { modelRow($0) }
             if !split.older.isEmpty {
                 Button {
@@ -405,34 +568,6 @@ struct CoachModelSheet: View {
                     .frame(minHeight: 44, alignment: .leading)
             }
         }
-    }
-
-    /// What is wrong with a provider and, when a key fixes it, the way there.
-    private func providerNotice(_ provider: CoachModelProvider, health: CoachProviderHealth) -> some View {
-        let keyAction = provider == .chatGPT ? health.chatGPTActionLabel : health.keyActionLabel
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(health.detail(provider))
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 8)
-            if let action = keyAction {
-                NavigationLink(value: provider) {
-                    HStack(spacing: 4) {
-                        Text(action).typeRole(.link)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .accessibilityHidden(true)
-                    }
-                    .foregroundStyle(Theme.Palette.ink)
-                    .frame(minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(MarginRowButtonStyle())
-                .accessibilityIdentifier("coach-provider-fix-\(provider.rawValue.lowercased())")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Search
@@ -464,7 +599,7 @@ struct CoachModelSheet: View {
                 }
                 .frame(width: Self.logoSize, height: Self.logoSize)
                 Text(option.label)
-                    .font(.system(size: 17, weight: selected ? .semibold : .regular))
+                    .typeRole(selected ? .rowLabel : .value)
                     .foregroundStyle(selectable ? Theme.Palette.ink : Theme.Palette.ink2)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -507,95 +642,114 @@ struct CoachModelSheet: View {
         .accessibilityElement(children: .ignore)
     }
 
-    // MARK: Reasoning, pinned under the list
+    // MARK: Reasoning
 
-    /// About the chosen model, whichever provider the lens shows.
-    @ViewBuilder
-    private var reasoningBar: some View {
-        if !store.showsPlaceholder {
-            VStack(alignment: .leading, spacing: 0) {
-                reasoning(for: selection.selectedOption)
-            }
-            .padding(.horizontal, Self.inset)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(SheetSurface.color)
-        }
-    }
-
+    /// About the chosen model, whichever provider is listed: the label never
+    /// changes, and the caption names the model.
     @ViewBuilder
     private func reasoning(for option: CoachModelOption) -> some View {
-        let title = !isSearching && lensProvider == option.provider ? "Reasoning" : "For \(option.label)"
         let efforts = selection.supportedEfforts
-        if option.provider == .anthropic, !efforts.isEmpty {
-            let current = selection.effectiveEffort
-            reasoningHeader(title, level: current.label, note: current.detail)
-            ReasoningTrack(stops: efforts.map(\.label), selected: efforts.firstIndex(of: current) ?? 0,
-                           enabled: store.canChoose) { index in
-                Task { await store.selectEffort(efforts[index], api: api) }
-            }
-        } else if let model = selection.cursorModel(for: option),
-                  let parameter = model.reasoningParameter, parameter.values.count > 1 {
-            let chosen = selection.cursorParameters(for: model).first { $0.id == parameter.id }?.value
-            reasoningHeader(title, level: chosen.map { parameter.displayLabel(for: $0) } ?? "Model default",
-                            note: chosen.map(CursorReasoningWording.detail))
-            if let boolean = parameter.booleanValues {
-                Toggle("Reasoning", isOn: Binding(
-                    get: { chosen == boolean.on.value },
-                    set: { on in
-                        Task {
-                            await store.selectCursorValue(on ? boolean.on.value : boolean.off.value,
-                                                          model: model, parameter: parameter, api: api)
-                        }
-                    })
-                )
-                .labelsHidden()
-                .tint(Theme.Palette.run)
-                .disabled(!store.canChoose)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
-                .accessibilityIdentifier("coach-cursor-reasoning-\(model.id)")
-            } else {
-                ReasoningTrack(stops: parameter.values.map { parameter.displayLabel(for: $0.value) },
-                               selected: parameter.values.firstIndex { $0.value == chosen } ?? 0,
-                               enabled: store.canChoose) { index in
-                    Task {
-                        await store.selectCursorValue(parameter.values[index].value, model: model,
-                                                      parameter: parameter, api: api)
-                    }
-                }
-            }
-        } else {
-            Text("\(option.label) has no reasoning setting.")
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        }
-    }
-
-    /// "Reasoning" or "For <model>" on the left; the level and its note on the right.
-    private func reasoningHeader(_ title: String, level: String, note: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Reasoning")
                 .typeRole(.sectionLabel)
                 .foregroundStyle(Theme.Palette.ink2)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                Text(level)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.ink)
-                if let note {
-                    Text(note)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.Palette.ink2)
+                .accessibilityAddTraits(.isHeader)
+                .frame(minHeight: 22)
+            if option.provider == .anthropic, !efforts.isEmpty {
+                let current = selection.effectiveEffort
+                reasoningLevels(
+                    stops: efforts.map { ReasoningStop(id: $0.rawValue, label: $0.label) },
+                    selected: current.rawValue
+                ) { id in
+                    guard let effort = efforts.first(where: { $0.rawValue == id }) else { return }
+                    Task { await store.selectEffort(effort, api: api) }
                 }
+                reasoningCaption(model: option.label, note: current.detail)
+            } else if let model = selection.cursorModel(for: option),
+                      let parameter = model.reasoningParameter, parameter.values.count > 1 {
+                let chosen = selection.cursorParameters(for: model).first { $0.id == parameter.id }?.value
+                if let boolean = parameter.booleanValues {
+                    Toggle(isOn: Binding(
+                        get: { chosen == boolean.on.value },
+                        set: { on in
+                            Task {
+                                await store.selectCursorValue(on ? boolean.on.value : boolean.off.value,
+                                                              model: model, parameter: parameter, api: api)
+                            }
+                        })
+                    ) {
+                        Text("Reason before answering")
+                            .typeRole(.value)
+                            .foregroundStyle(Theme.Palette.ink)
+                    }
+                    .tint(Theme.Palette.run)
+                    .disabled(!store.canChoose)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("coach-cursor-reasoning-\(model.id)")
+                } else {
+                    reasoningLevels(
+                        stops: parameter.values.map {
+                            ReasoningStop(id: $0.value, label: parameter.displayLabel(for: $0.value))
+                        },
+                        selected: chosen
+                    ) { value in
+                        Task {
+                            await store.selectCursorValue(value, model: model, parameter: parameter, api: api)
+                        }
+                    }
+                }
+                reasoningCaption(model: option.label,
+                                 note: chosen.map(CursorReasoningWording.detail) ?? "Model default")
+            } else {
+                Text("\(option.label) has no reasoning setting.")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
-            .lineLimit(1)
-            .fixedSize()
         }
-        .frame(minHeight: 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The levels as one tappable choice. Nothing is chosen while the model
+    /// runs on its own default.
+    private func reasoningLevels(stops: [ReasoningStop], selected: String?,
+                                 commit: @escaping (String) -> Void) -> some View {
+        ChoiceControl(
+            options: stops.map(\.id),
+            selection: Binding(get: { selected ?? "" }, set: { if $0 != selected { commit($0) } }),
+            name: "Reasoning",
+            placeholder: "Model default",
+            title: { id in stops.first { $0.id == id }?.label ?? id },
+            identifier: { "coach-reasoning-\($0.lowercased())" }
+        )
+        .disabled(!store.canChoose)
+        .opacity(store.canChoose ? 1 : 0.5)
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("coach-reasoning")
+    }
+
+    private func reasoningCaption(model: String, note: String?) -> some View {
+        Text(Self.reasoningCaption(model: model, note: note))
+            .typeRole(.rowNote)
+            .foregroundStyle(Theme.Palette.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("coach-reasoning-caption")
+    }
+
+    // MARK: Actions
+
+    /// Asking the providers again: the sheet's one action of its own, apart
+    /// from the models and never set like one.
+    @ViewBuilder
+    private var recheck: some View {
+        if needsRecheck {
+            InkTextButton("Check providers again") { Task { await store.load(api: api, force: true) } }
+                .disabled(store.isLoading || store.isSaving)
+                .padding(.top, 8)
+                .accessibilityIdentifier("coach-model-recheck")
+        }
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -615,6 +769,357 @@ struct CoachModelSheet: View {
             }
         }
         .padding(.vertical, 8)
+    }
+}
+
+/// One level of a model's reasoning: what it is saved as and its name.
+private struct ReasoningStop {
+    let id: String
+    let label: String
+}
+
+/// The provider the model sheet's control shows. Held outside the sheet: the
+/// model button that presents it is rebuilt when iPhone Duo opens, and a
+/// sheet presented again must not jump back to another provider. A sheet the
+/// person closed starts from the chosen model's provider next time.
+@MainActor
+@Observable
+final class CoachModelSheetLens {
+    static let shared = CoachModelSheetLens()
+
+    /// The provider last picked on the control; nil follows the chosen model's.
+    var provider: CoachModelProvider?
+    private var dismissal: Task<Void, Never>?
+
+    /// How long a sheet may be gone before its provider is forgotten: longer
+    /// than a re-presentation, shorter than closing a sheet and opening it.
+    static let grace: Duration = .milliseconds(400)
+
+    func sheetAppeared() {
+        dismissal?.cancel()
+        dismissal = nil
+    }
+
+    func sheetDisappeared() {
+        dismissal?.cancel()
+        dismissal = Task { [weak self] in
+            try? await Task.sleep(for: Self.grace)
+            guard !Task.isCancelled else { return }
+            self?.provider = nil
+        }
+    }
+}
+
+/// How tall the model sheet is on a compact width.
+enum CoachModelSheetLayout {
+    /// The measured parts of the sheet.
+    struct Fit: Equatable {
+        /// The navigation bar, grabber included.
+        var bar: CGFloat = 0
+        /// The providers and the tallest provider's models.
+        var catalog: CGFloat = 0
+        /// Reasoning and the recheck, under them in one column.
+        var foot: CGFloat = 0
+        /// Reasoning and the recheck as the second of two pages.
+        var aside: CGFloat = 0
+
+        /// All of it; nil until it has been measured. Two pages are as
+        /// tall as the taller one.
+        var height: CGFloat? {
+            guard bar > 0, catalog > 0 else { return nil }
+            return (bar + max(catalog + foot, aside)).rounded(.up)
+        }
+    }
+
+    /// The sheet's height before it has been measured: about what a provider
+    /// with three models and a reasoning choice comes to.
+    static let estimate: CGFloat = 420
+
+    /// The sheet is as tall as what it holds, so no empty band sits between
+    /// the models and reasoning; the system caps it at the screen, and the
+    /// list scrolls from there. A catalog long enough to search takes the
+    /// whole height: its list is the point. So does a provider's page
+    /// pushed over the models, which is a page of its own.
+    static func detents(fit: Fit, searchable: Bool, pushed: Bool = false) -> Set<PresentationDetent> {
+        searchable || pushed ? [.large] : [.height(fit.height ?? estimate)]
+    }
+
+    /// Whether reasoning stays at the sheet's foot while the models scroll.
+    /// It does when everything fits anyway, or when it takes no more than a
+    /// third of the sheet; a taller foot would leave the models a strip, so
+    /// it scrolls with them. At accessibility text sizes it always scrolls.
+    static func pinsFoot(fit: Fit, viewport: CGFloat, accessibilitySize: Bool) -> Bool {
+        guard !accessibilitySize else { return false }
+        guard viewport > 0, fit.foot > 0 else { return true }
+        return fit.catalog + fit.foot <= viewport + 1 || fit.foot <= viewport / 3
+    }
+}
+
+/// When a few fixed choices are segments and when they are a pop-up.
+enum ChoiceControlRules {
+    /// More choices than this are a pop-up button on any width: a longer
+    /// row of segments is hard to scan and to hit.
+    static let maxSegments = 5
+
+    static func allowsSegments(count: Int) -> Bool { count <= maxSegments }
+}
+
+/// A few fixed choices. Up to five whose names fit on one line are the app's
+/// segmented control, as wide as its column; when equal segments don't fit,
+/// each is as wide as its own name. Otherwise (more choices, or large text)
+/// it is one pop-up button on the same track.
+struct ChoiceControl<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    /// What the choice is, for VoiceOver.
+    let name: String
+    /// Shown on the pop-up while the selection is none of the options.
+    var placeholder = ""
+    let title: (Option) -> String
+    var mark: (Option) -> LensMark? = { _ in nil }
+    var identifier: (Option) -> String? = { _ in nil }
+
+    var body: some View {
+        if ChoiceControlRules.allowsSegments(count: options.count) {
+            ViewThatFits(in: .horizontal) {
+                segments(equal: true)
+                segments(equal: false)
+                popUp
+            }
+        } else {
+            popUp
+        }
+    }
+
+    private func segments(equal: Bool) -> some View {
+        ChoiceSegments(options: options, selection: $selection, equal: equal,
+                       title: title, mark: mark, identifier: identifier)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(name)
+    }
+
+    private var popUp: some View {
+        ChoicePopUp(options: options, selection: $selection, name: name, placeholder: placeholder,
+                    title: title, mark: mark, identifier: identifier)
+    }
+}
+
+/// The app's segmented control (the look of `SettingsSegmented`) filling its
+/// column: equal segments where they fit, otherwise each as wide as its own
+/// name. A segment can carry a small mark after its name.
+private struct ChoiceSegments<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let equal: Bool
+    let title: (Option) -> String
+    let mark: (Option) -> LensMark?
+    let identifier: (Option) -> String?
+
+    @Namespace private var thumb
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private typealias Metrics = SettingsSegmentedMetrics
+
+    var body: some View {
+        SegmentRow(equal: equal) {
+            ForEach(options, id: \.self) { option in
+                let selected = option == selection
+                let mark = mark(option)
+                Button { selection = option } label: {
+                    // The semibold name reserves the width, so choosing a
+                    // segment never changes the control's size.
+                    label(option, mark: mark, weight: .semibold)
+                        .hidden()
+                        .overlay {
+                            label(option, mark: mark, weight: selected ? .semibold : .regular)
+                                .foregroundStyle(selected ? Theme.Palette.ink : Theme.Palette.ink2)
+                        }
+                        .padding(.horizontal, equal ? Metrics.labelInset : 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: Metrics.trackHeight)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(colorScheme == .dark ? Theme.Palette.ink.opacity(0.18) : Theme.Palette.canvas)
+                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.08), radius: 2, y: 1)
+                                    .padding(.vertical, Metrics.thumbInset)
+                                    .matchedGeometryEffect(id: "thumb", in: thumb)
+                            }
+                        }
+                        .padding(.vertical, Metrics.hitOutset)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, -Metrics.hitOutset)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(ChoiceSegments.spoken(title(option), mark: mark))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier(identifier(option) ?? "")
+            }
+        }
+        .padding(.horizontal, Metrics.thumbInset)
+        .background(Theme.Palette.ink.opacity(colorScheme == .dark ? 0.08 : 0.06),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection)
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+
+    private func label(_ option: Option, mark: LensMark?, weight: Theme.FontStyle.Weight) -> some View {
+        HStack(spacing: 4) {
+            Text(title(option))
+                .font(Theme.FontStyle.sans(13, weight: weight))
+                .lineLimit(1)
+            if let mark {
+                Image(systemName: mark.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(mark.color)
+            }
+        }
+        .fixedSize()
+    }
+
+    /// "Anthropic, Key rejected": a marked choice says what its mark means.
+    static func spoken(_ title: String, mark: LensMark?) -> String {
+        guard let mark else { return title }
+        return "\(title), \(mark.accessibilityText)"
+    }
+}
+
+/// One row of segments across the whole width offered. `equal` makes each as
+/// wide as the widest; otherwise each keeps its own width. Room left over is
+/// shared out evenly.
+struct SegmentRow: Layout {
+    let equal: Bool
+
+    /// Each segment's width for the names' `ideal` widths in `offered`.
+    static func widths(ideal: [CGFloat], equal: Bool, offered: CGFloat?) -> [CGFloat] {
+        guard !ideal.isEmpty else { return [] }
+        let natural = equal ? Array(repeating: ideal.max() ?? 0, count: ideal.count) : ideal
+        let total = natural.reduce(0, +)
+        guard let offered, offered.isFinite, offered > total else { return natural }
+        let extra = (offered - total) / CGFloat(natural.count)
+        return natural.map { $0 + extra }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widths = Self.widths(ideal: ideal.map(\.width), equal: equal, offered: proposal.width)
+        return CGSize(width: widths.reduce(0, +), height: ideal.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let widths = Self.widths(ideal: ideal, equal: equal, offered: bounds.width)
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width
+        }
+    }
+}
+
+/// The choices as one pop-up button on the segmented control's track: the
+/// chosen one's name and the system's up-down chevrons.
+private struct ChoicePopUp<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let name: String
+    let placeholder: String
+    let title: (Option) -> String
+    let mark: (Option) -> LensMark?
+    let identifier: (Option) -> String?
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private typealias Metrics = SettingsSegmentedMetrics
+
+    var body: some View {
+        let current = options.contains(selection) ? title(selection) : placeholder
+        Menu {
+            Picker(name, selection: $selection) {
+                ForEach(options, id: \.self) { option in
+                    Text(ChoiceSegments<Option>.spoken(title(option), mark: mark(option)))
+                        .tag(option)
+                        .accessibilityIdentifier(identifier(option) ?? "")
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 6) {
+                Text(current)
+                    .font(Theme.FontStyle.sans(13, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.ink)
+                    .multilineTextAlignment(.leading)
+                if options.contains(selection), let mark = mark(selection) {
+                    Image(systemName: mark.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(mark.color)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
+            .padding(.horizontal, Metrics.labelInset + Metrics.thumbInset)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: Metrics.trackHeight, alignment: .leading)
+            .background(Theme.Palette.ink.opacity(colorScheme == .dark ? 0.08 : 0.06),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.vertical, Metrics.hitOutset)
+            .contentShape(Rectangle())
+            .padding(.vertical, -Metrics.hitOutset)
+        }
+        .sensoryFeedback(.selection, trigger: selection)
+        .accessibilityLabel(name)
+        .accessibilityValue(current)
+    }
+}
+
+/// Hides the bar's own title where the page draws it.
+private struct BarTitle: ViewModifier {
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.toolbar(removing: hidden ? .title : nil)
+        } else {
+            content
+        }
+    }
+}
+
+/// A Settings page pushed inside a sheet. Those pages paint the app's canvas,
+/// which in Dark Mode is darker than a sheet's surface, so the sheet would
+/// turn black for as long as the page is up. Here the page is drawn over the
+/// sheet's surface keeping only what is lighter than it: its canvas becomes
+/// the surface, while its groups and text are unchanged. Light, the canvas
+/// already is the surface.
+private struct PageOnSheetSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        ZStack {
+            SheetSurface.color.ignoresSafeArea()
+            content
+                .compositingGroup()
+                .blendMode(colorScheme == .dark ? .lighten : .normal)
+        }
+    }
+}
+
+/// A page pushed inside a sheet that a hinge crosses keeps to the page after
+/// the hinge, so none of its lines runs across the crease. It measures the
+/// hinge itself: a pushed page is not redrawn when the sheet under it changes.
+private struct OnTrailingPage: ViewModifier {
+    @State private var fold = SheetFold.Measure()
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, SheetFold.columns(fold).map { $0.trailing.lowerBound - SheetFold.hingeGap } ?? 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .onGeometryChange(for: SheetFold.Measure.self) { SheetFold.measure($0) } action: { fold = $0 }
     }
 }
 

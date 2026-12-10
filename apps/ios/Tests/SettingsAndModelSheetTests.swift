@@ -511,20 +511,6 @@ final class SettingsAndModelSheetTests: XCTestCase {
 
     // MARK: Model sheet
 
-    func testReasoningTrackPicksTheNearestStopAndClampsAtTheEnds() {
-        // Six stops on a 338 pt track: stops sit 63.2 pt apart from x = 11.
-        XCTAssertEqual(ReasoningTrack.index(at: 11, width: 338, count: 6), 0)
-        XCTAssertEqual(ReasoningTrack.index(at: 327, width: 338, count: 6), 5)
-        XCTAssertEqual(ReasoningTrack.index(at: 11 + 63.2 * 3, width: 338, count: 6), 3)
-        XCTAssertEqual(ReasoningTrack.index(at: 11 + 63.2 * 2 + 30, width: 338, count: 6), 2)
-        XCTAssertEqual(ReasoningTrack.index(at: 11 + 63.2 * 2 + 33, width: 338, count: 6), 3)
-        XCTAssertEqual(ReasoningTrack.index(at: -50, width: 338, count: 6), 0)
-        XCTAssertEqual(ReasoningTrack.index(at: 900, width: 338, count: 6), 5)
-        XCTAssertEqual(ReasoningTrack.index(at: 200, width: 338, count: 1), 0)
-        XCTAssertEqual(ReasoningTrack.index(at: 200, width: 338, count: 0), 0)
-        XCTAssertEqual(ReasoningTrack.index(at: 300, width: 10, count: 3), 2)
-    }
-
     func testSearchListsEveryMatchAcrossProvidersInProviderOrder() {
         func option(_ id: String, _ label: String, _ provider: CoachModelProvider) -> CoachModelOption {
             CoachModelOption(id: id, label: label, detail: nil, provider: provider)
