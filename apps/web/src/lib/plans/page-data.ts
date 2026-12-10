@@ -20,6 +20,8 @@ import { plansHero, type PlanBuildContext, type PlansHero } from "./guidance";
  * read is scoped to `userId`.
  */
 export type PlansPageData = {
+  /** The user's local date, YYYY-MM-DD: which day of a plan is today. */
+  today: string;
   hero: PlansHero;
   /** Latest scored reading in the window, used to color the week plot. */
   score: number | null;
@@ -130,6 +132,7 @@ export function loadPlansPage(
   }
 
   return {
+    today,
     hero: plansHero(score, facts, staleDate),
     score,
     plans: getWorkoutPlans(userId),

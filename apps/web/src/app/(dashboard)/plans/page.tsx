@@ -28,7 +28,7 @@ export default async function PlansPage({ searchParams }: { searchParams: Promis
   const plan = Number.isInteger(requested) ? data.plans.find((p) => p.id === requested) : undefined;
 
   if (plan) {
-    return <PlanDetailScreen plan={plan} buildContext={data.buildContext} distanceUnit={data.distanceUnit} />;
+    return <PlanDetailScreen plan={plan} buildContext={data.buildContext} distanceUnit={data.distanceUnit} today={data.today} />;
   }
   return <PlansScreen data={data} />;
 }

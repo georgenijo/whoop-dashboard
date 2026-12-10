@@ -846,6 +846,66 @@ describe("save_workout_plan tool", () => {
     ).rejects.toThrow(/intensity must be one of/i);
   });
 
+  it("keeps the goal, dated phases and guidelines in the saved plan", async () => {
+    saveWorkoutPlanMock.mockReturnValue(makeStoredPlan());
+    await executeTool(
+      "save_workout_plan",
+      {
+        ...validInput,
+        goal: "  Half marathon at 10:00/mi in April ",
+        end_date: "2027-04-11",
+        phases: [
+          { name: "Base", start_date: "2026-12-14", sessions: [{ day: "Push", detail: "4 × 6 min @ 10:45/mi" }] },
+          { name: "Build", start_date: "2027-01-11", sessions: [] },
+        ],
+        guidelines: [{ title: "Taper", detail: "Cut 30–40% over the last 2 weeks." }],
+      },
+      { userId: 1, turnState: newToolTurnState() },
+    );
+    const [, inputArg] = saveWorkoutPlanMock.mock.calls[0];
+    expect(inputArg.plan.goal).toBe("Half marathon at 10:00/mi in April");
+    expect(inputArg.plan.end_date).toBe("2027-04-11");
+    expect(inputArg.plan.phases).toEqual([
+      { name: "Base", start_date: "2026-12-14", sessions: [{ day: "Push", detail: "4 × 6 min @ 10:45/mi" }] },
+      { name: "Build", start_date: "2027-01-11", sessions: [] },
+    ]);
+    expect(inputArg.plan.guidelines).toEqual([{ title: "Taper", detail: "Cut 30–40% over the last 2 weeks." }]);
+  });
+
+  it("leaves empty phases and guidelines out of the saved plan", async () => {
+    saveWorkoutPlanMock.mockReturnValue(makeStoredPlan());
+    await executeTool("save_workout_plan", { ...validInput, phases: [], guidelines: [] }, { userId: 1, turnState: newToolTurnState() });
+    const [, inputArg] = saveWorkoutPlanMock.mock.calls[0];
+    expect(inputArg.plan).not.toHaveProperty("phases");
+    expect(inputArg.plan).not.toHaveProperty("guidelines");
+  });
+
+  it.each([
+    ["a phase without a real start date", { phases: [{ name: "Base", start_date: "Dec 14", sessions: [] }] }, /real date/],
+    [
+      "phases out of order",
+      {
+        phases: [
+          { name: "Build", start_date: "2027-01-11", sessions: [] },
+          { name: "Base", start_date: "2026-12-14", sessions: [] },
+        ],
+      },
+      /phases must be in order/,
+    ],
+    [
+      "an end date before the last phase",
+      { end_date: "2026-12-01", phases: [{ name: "Base", start_date: "2026-12-14", sessions: [] }] },
+      /end_date must be on or after/,
+    ],
+    ["a session without detail", { phases: [{ name: "Base", start_date: "2026-12-14", sessions: [{ day: "Push" }] }] }, /non-empty day and detail/],
+    ["a guideline without a title", { guidelines: [{ detail: "Sleep more" }] }, /non-empty title and detail/],
+  ])("throws ToolInputError on %s", async (_label, extra, message) => {
+    await expect(
+      executeTool("save_workout_plan", { ...validInput, ...extra }, { userId: 1, turnState: newToolTurnState() }),
+    ).rejects.toThrow(message);
+    expect(saveWorkoutPlanMock).not.toHaveBeenCalled();
+  });
+
   it("throws ToolInputError when a non-rest day has no exercises", async () => {
     const turnState = newToolTurnState();
     await expect(

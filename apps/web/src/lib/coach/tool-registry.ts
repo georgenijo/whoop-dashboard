@@ -140,8 +140,9 @@ export const COACH_TOOL_REGISTRY = [
     description:
       "List the user's saved workout plans (Coach-authored, recovery-tuned). " +
       "Returns each plan's id, title, tag, description, created_by, is_active, " +
-      "the structured plan (days -> exercises with scheme + intensity, plus an " +
-      "optional 'why' rationale), an optional recovery_context snapshot, and " +
+      "the structured plan (days -> exercises with scheme + intensity, plus " +
+      "optional why, goal, end_date, dated phases and guidelines), an optional " +
+      "recovery_context snapshot, and " +
       "ISO-8601 timestamps. Use before save_workout_plan to reference or update " +
       "an existing plan instead of creating a duplicate.",
     input_schema: EMPTY_INPUT_SCHEMA,
@@ -158,8 +159,12 @@ export const COACH_TOOL_REGISTRY = [
       "ordered list of training days (each with an intensity scaled to the " +
       "user's recovery: hard / moderate / reduced / rest, and a list of " +
       "exercises with set x rep schemes), and optionally a tag, description, " +
-      "and a 'why' note explaining how the prescription maps to their recovery " +
-      "/ HRV trend. Set make_active:true to make this the user's active plan " +
+      "a 'why' note explaining how the prescription maps to their recovery " +
+      "/ HRV trend, a goal, dated phases (how days change over the weeks, " +
+      "with end_date for race day) and guidelines (weekly volume, taper, " +
+      "check-ins). The Plans page is where the user reads the plan, so put " +
+      "everything you tell them about it in these fields. " +
+      "Set make_active:true to make this the user's active plan " +
       "(deactivates any other active plan). Returns the saved plan. Re-submitting " +
       "an identical plan in the same turn is a no-op (returns the already-saved id).",
     input_schema: SAVE_WORKOUT_PLAN_SCHEMA,

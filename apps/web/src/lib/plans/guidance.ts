@@ -1,6 +1,6 @@
 import { comparison, type TodayFacts } from "@/lib/coach-ds/today-copy";
 import type { DistanceUnit } from "@/lib/coach/distance-unit";
-import type { PlanDay, WorkoutPlan } from "@/lib/db/plans";
+import type { PlanDay, PlanPhase, PlanPhaseSession, PlanStructure, WorkoutPlan } from "@/lib/db/plans";
 
 /**
  * The sentences on Plans, as pure functions of plain values so every state is
@@ -313,10 +313,12 @@ export function splitScheme(scheme: string): SchemeParts {
   if (!match) return { figure: null, unit: null, rest: trimmed === "" ? null : trimmed };
   const compact = match[1].replaceAll(" ", "");
   if (compact.length > MAX_FIGURE_LENGTH) return { figure: null, unit: null, rest: trimmed };
-  // "5x5" reads "5 × 5".
-  const figure = compact.replace(/[x×]/g, " × ");
+  // "5x5" reads "5 × 5"; a single set reads as its amount ("1 × 3 mi" is "3 mi").
+  const figure = compact.replace(/^1[x×](?=\d)/, "").replace(/[x×]/g, " × ");
   let unit = match[2]?.trim() || null;
   let rest = (match[3] ?? "").replace(/^[ ,;]+|[ ,;]+$/g, "") || null;
+  // "1 game", "1 night": a lone one counts the words after it, so the scheme reads whole in the note.
+  if (figure === "1" && !unit && rest) return { figure: null, unit: null, rest: trimmed };
   // "3x12/leg": the unit would run into the label, so it reads in the note ("per leg").
   if (unit?.startsWith("/")) {
     const per = `per ${unit.slice(1)}`;
@@ -339,4 +341,149 @@ export function exerciseRow(exercise: { name: string; scheme: string; note?: str
     label: exercise.name,
     note: note === "" ? null : note,
   };
+}
+
+// MARK: A plan over time
+
+const WEEKDAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const WEEKDAY_PREFIX = /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?(?![a-z])/i;
+const MONTH_DAY = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/i;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** 0 (Sunday) to 6 for a name that starts with a weekday ("Wednesday – Quality", "Thu Dec 10"), else null. */
+export function weekdayOf(name: string): number | null {
+  const match = WEEKDAY_PREFIX.exec(name.trim());
+  if (!match) return null;
+  const word = match[0].toLowerCase().replace(".", "");
+  const index = WEEKDAY_NAMES.findIndex((day) => day.startsWith(word.slice(0, 3)) && day.startsWith(word));
+  return index === -1 ? null : index;
+}
+
+const weekdayIndex = (day: string) => dateOf(day).getUTCDay();
+const addDays = (day: string, n: number) => {
+  const d = dateOf(day);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const daysBetween = (a: string, b: string) => Math.round((dateOf(b).getTime() - dateOf(a).getTime()) / 86_400_000);
+
+/**
+ * Which of a plan's days is today: the one named for today's weekday, or, for
+ * a day named with its date ("Thu Dec 10"), only on that date. Null when no
+ * day, or more than one, fits.
+ */
+export function todayDayIndex(days: readonly PlanDay[], today: string): number | null {
+  const weekday = weekdayIndex(today);
+  const month = dateOf(today).getUTCMonth();
+  const date = dateOf(today).getUTCDate();
+  const hits = days.flatMap((day, index) => {
+    if (weekdayOf(day.name) !== weekday) return [];
+    const dated = MONTH_DAY.exec(day.name);
+    if (dated && (MONTHS.indexOf(dated[1].toLowerCase()) !== month || Number(dated[2]) !== date)) return [];
+    return [index];
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** The day a phase session changes: its name copied exactly, else the one day whose name starts with it. */
+export function sessionDayIndex(days: readonly PlanDay[], session: PlanPhaseSession): number | null {
+  const want = session.day.trim().toLowerCase();
+  const exact = days.findIndex((day) => day.name.trim().toLowerCase() === want);
+  if (exact !== -1) return exact;
+  const prefixed = days.flatMap((day, index) => {
+    const name = day.name.trim().toLowerCase();
+    return name.startsWith(want) || want.startsWith(name) ? [index] : [];
+  });
+  return prefixed.length === 1 ? prefixed[0] : null;
+}
+
+export type PhaseState = "done" | "now" | "next" | "later";
+
+export type PhaseView = {
+  phase: PlanPhase;
+  number: number;
+  state: PhaseState;
+  /** "Dec 14 to Jan 10, 4 weeks" or "From Feb 22". */
+  dates: string;
+};
+
+export type PlanTimeline = {
+  phases: PhaseView[];
+  /** The phase today falls in, or the first one before the plan starts; null once it has ended. */
+  current: PhaseView | null;
+  /** "Base, week 2 of 4. Build starts Jan 11." / "Starts Monday, Dec 14, with Base." / "Ended Apr 12." */
+  status: string;
+};
+
+const weeksWord = (n: number) => `${n} ${n === 1 ? "week" : "weeks"}`;
+
+/** Where today falls in a plan's phases. Null for a plan without phases. */
+export function planTimeline(plan: PlanStructure, today: string): PlanTimeline | null {
+  const sorted = [...(plan.phases ?? [])].sort((a, b) => a.start_date.localeCompare(b.start_date));
+  if (sorted.length === 0) return null;
+  const end = plan.end_date ?? null;
+  const lastDay = (index: number) => (index + 1 < sorted.length ? addDays(sorted[index + 1].start_date, -1) : end);
+  const ended = end !== null && today > end;
+  const started = today >= sorted[0].start_date;
+  let currentIndex = -1;
+  if (!ended) {
+    currentIndex = started ? sorted.findLastIndex((phase) => phase.start_date <= today) : 0;
+  }
+
+  const phases = sorted.map((phase, index): PhaseView => {
+    const last = lastDay(index);
+    const dates = last
+      ? `${monthDay(phase.start_date)} to ${monthDay(last)}, ${weeksWord(Math.ceil((daysBetween(phase.start_date, last) + 1) / 7))}`
+      : `From ${monthDay(phase.start_date)}`;
+    let state: PhaseState;
+    if (index === currentIndex) state = started ? "now" : "next";
+    else if (ended || index < currentIndex) state = "done";
+    else state = "later";
+    return { phase, number: index + 1, state, dates };
+  });
+
+  const current = currentIndex === -1 ? null : phases[currentIndex];
+  let status: string;
+  if (ended && end) {
+    status = `Ended ${monthDay(end)}.`;
+  } else if (!started) {
+    const start = sorted[0].start_date;
+    const inDays = daysBetween(today, start);
+    const when = inDays <= 6 ? `${weekdayName(start)}, ${monthDay(start)}` : monthDay(start);
+    status = `Starts ${when}, with ${sorted[0].name}.`;
+  } else {
+    const phase = sorted[currentIndex];
+    const last = lastDay(currentIndex);
+    const week = Math.floor(daysBetween(phase.start_date, today) / 7) + 1;
+    const of = last ? ` of ${Math.ceil((daysBetween(phase.start_date, last) + 1) / 7)}` : "";
+    const next = sorted[currentIndex + 1];
+    const after = next ? ` ${next.name} starts ${monthDay(next.start_date)}.` : last ? ` Ends ${monthDay(last)}.` : "";
+    status = `${phase.name}, week ${week}${of}.${after}`;
+  }
+  return { phases, current, status };
+}
+
+/** The current phase's version of each day, by day index: what that day is right now. */
+export function phaseDetailByDay(days: readonly PlanDay[], phase: PlanPhase | null | undefined): Map<number, string> {
+  const byDay = new Map<number, string>();
+  for (const session of phase?.sessions ?? []) {
+    const index = sessionDayIndex(days, session);
+    if (index !== null && !byDay.has(index)) byDay.set(index, session.detail);
+  }
+  return byDay;
+}
+
+/** "Wed" for a session on a weekday-named day, for the figure column; null otherwise. */
+export function sessionWeekday(days: readonly PlanDay[], session: PlanPhaseSession): string | null {
+  const index = sessionDayIndex(days, session);
+  const weekday = weekdayOf(index !== null ? days[index].name : session.day);
+  if (weekday === null) return null;
+  const name = WEEKDAY_NAMES[weekday];
+  return `${name[0].toUpperCase()}${name.slice(1, 3)}`;
+}
+
+/** "Session 2 of 5. Hard intensity. Intervals." / "Rest day.": the line under a day. */
+export function dayLine(day: PlanDay, number: number | null, sessions: number): string {
+  const base = day.intensity === "rest" ? "Rest day." : sessionSummary(day, number, sessions);
+  return day.focus ? `${base} ${day.focus[0].toUpperCase()}${day.focus.slice(1)}.` : base;
 }

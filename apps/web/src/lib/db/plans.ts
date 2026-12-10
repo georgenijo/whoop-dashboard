@@ -24,9 +24,38 @@ export interface PlanDay {
   exercises: PlanExercise[];
 }
 
+/** How one day of the weekly template changes during a phase. */
+export interface PlanPhaseSession {
+  /** The `PlanDay.name` it changes, as written there ("Wednesday – Quality"). */
+  day: string;
+  /** What that day is during the phase ("4 × 6 min @ 10:45–11:15/mi, 2 min jog between"). */
+  detail: string;
+}
+
+/** A block of the plan. It runs from `start_date` until the next phase starts; the last runs to `PlanStructure.end_date`. */
+export interface PlanPhase {
+  name: string;
+  /** YYYY-MM-DD. */
+  start_date: string;
+  sessions: PlanPhaseSession[];
+}
+
+/** A standing rule or check-in that goes with the plan ("Weekly miles", "Taper", "5K time trial"). */
+export interface PlanGuideline {
+  title: string;
+  detail: string;
+}
+
 export interface PlanStructure {
   days: PlanDay[];
   why?: string;
+  /** What the plan builds to, in one line ("Half marathon at 10:00/mi (2:11) in April"). */
+  goal?: string;
+  /** YYYY-MM-DD: race day, or the plan's last day. */
+  end_date?: string;
+  /** In start order. */
+  phases?: PlanPhase[];
+  guidelines?: PlanGuideline[];
 }
 
 export interface PlanRecoveryContext {
