@@ -124,37 +124,80 @@ struct PlansView: View {
     }
 }
 
-/// How Coach reads recovery: the three bands and what each asks for.
+/// How Coach reads recovery: the three bands and what each asks for. Nothing
+/// is cut short: the title and each band's guidance wrap, and the page
+/// scrolls above its one action when the detent or the type size is too
+/// small to hold it.
 struct RecoveryGuideSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Height of the page and of its action bar, once laid out.
+    @State private var pageHeight: CGFloat = 0
+    @State private var barHeight: CGFloat = 0
+
+    private static let bands: [RecoveryBand] = [.high, .mid, .low]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("How Coach reads recovery")
-                .typeRole(.pageTitle)
-                .foregroundStyle(Theme.Palette.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text("Yesterday’s strain and a short night move the guidance down a step.")
-                .typeRole(.heroCaption)
-                .foregroundStyle(Theme.Palette.ink2)
-                .padding(.top, 8)
+        ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach([RecoveryBand.high, .mid, .low], id: \.range) { band in
-                    MarginRow(figure: .value(band.range), label: band.ruleLabel, note: band.guidance,
-                              figureColumn: 112)
+                Text("How Coach reads recovery")
+                    .typeRole(.weekHeading)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Yesterday’s strain and a short night move the guidance down a step.")
+                    .typeRole(.heroCaption)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Theme.Spacing.xs)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Self.bands, id: \.range) { band in
+                        MarginRow(figure: .value(band.range), label: band.ruleLabel, note: band.guidance,
+                                  figureColumn: Self.figureColumn(dynamicTypeSize))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .padding(.top, Theme.Spacing.xl)
             }
-            .padding(.top, 24)
-            Spacer(minLength: 24)
-            InkCapsule(title: "Done") { dismiss() }
+            .padding(.horizontal, Theme.Spacing.xl)
+            .padding(.top, Theme.Spacing.xxl)
+            .padding(.bottom, Theme.Spacing.md)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 32)
-        .padding(.bottom, 32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            InkCapsule(title: "Done") { dismiss() }
+                .padding(.horizontal, Theme.Spacing.xl)
+                .padding(.top, Theme.Spacing.xs)
+                .padding(.bottom, Theme.Spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Opaque, so a band that scrolls at a short detent passes
+                // behind the action, not through it.
+                .background(SheetSurface.color)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+        }
         .sheetSurface()
-        .presentationDetents([.medium, .large])
+        .presentationDetents(detents)
         .presentationDragIndicator(.visible)
+    }
+
+    /// The sheet is as tall as what it says, so all three bands show without
+    /// scrolling on any display that has the room (a half sheet hid the last
+    /// band on iPhone Duo's outer display); taller than the display, it is a
+    /// full sheet that scrolls.
+    private var detents: Set<PresentationDetent> {
+        pageHeight > 0 ? [.height(pageHeight + barHeight), .large] : [.medium, .large]
+    }
+
+    /// The figure column: as wide as the widest range at the current type
+    /// size, plus the row's gutter and 8 pt, so "67–100%" never shrinks and
+    /// the guidance keeps the rest of the measure.
+    static func figureColumn(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let role = Theme.TypeRole.rowFigure
+        let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
+        let widest = bands.map { ($0.range as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return (widest + MarginRow.figureGutter + Theme.Spacing.xs).rounded(.up)
     }
 }
 

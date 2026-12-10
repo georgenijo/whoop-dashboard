@@ -188,13 +188,50 @@ enum DeviceCheckFixtures {
     // MARK: Plans
 
     /// A week of recovery, so Plans draws its ground and its seven day labels.
+    /// `-COACH_UI_PLANS saved` adds two saved plans, for the saved list and
+    /// plan detail; without it the page is the empty state.
     private static func plans() -> String {
         let scores = [58, 66, 72, 49, 63, 69, 71]
         let week = (0..<7).map { index in
             #"{"date": "\#(day(6 - index))", "recovery_score": \#(scores[index])}"#
         }.joined(separator: ", ")
+        let saved = UserDefaults.standard.string(forKey: "COACH_UI_PLANS") == "saved" ? savedPlans : ""
         return """
-        {"plans": [], "recovery": {"today": {"date": "\(day(0))", "recovery_score": 71, "band": "high"}, "week": [\(week)]}}
+        {"plans": [\(saved)], "recovery": {"today": {"date": "\(day(0))", "recovery_score": 71, "band": "high"}, "week": [\(week)]}}
+        """
+    }
+
+    /// Two made-up plans: a four-day strength split and a two-session running week.
+    private static var savedPlans: String {
+        """
+        {"id": 11, "title": "Lower body, heavy", "tag": "strength", "description": "A four day strength split.",
+         "created_by": "coach", "is_active": true,
+         "plan": {"days": [
+           {"name": "Lower body, heavy", "focus": "legs", "intensity": "hard", "exercises": [
+             {"name": "Back squat", "scheme": "5x5 @ 80%", "note": "Reset between reps"},
+             {"name": "Romanian deadlift", "scheme": "4x8", "note": null},
+             {"name": "Walking lunge", "scheme": "3x12/leg", "note": null},
+             {"name": "Calf raise", "scheme": "4x20", "note": null}]},
+           {"name": "Upper body, push", "focus": "chest, shoulders", "intensity": "moderate", "exercises": [
+             {"name": "Bench press", "scheme": "4x6", "note": null},
+             {"name": "Overhead press", "scheme": "4x8", "note": null}]},
+           {"name": "Active recovery", "focus": "mobility", "intensity": "reduced", "exercises": [
+             {"name": "Zone 2 bike", "scheme": "30 min", "note": "Keep the heart rate under 140"}]},
+           {"name": "Rest", "focus": null, "intensity": "rest", "exercises": []}],
+          "why": "Recovery is high, so the hard leg day moved up. Target strain 14 to 16."},
+         "recovery_context": {"recovery_score": 84.0, "hrv_trend_pct": 18.0, "note": "HRV is up 18%, a green light for a hard session."},
+         "created_at": "\(day(12))T08:00:00.000Z", "updated_at": "\(day(5))T08:00:00.000Z"},
+        {"id": 12, "title": "Easy week", "tag": "running", "description": "Two runs around a rest day.",
+         "created_by": "coach", "is_active": false,
+         "plan": {"days": [
+           {"name": "Easy run", "focus": "aerobic", "intensity": "moderate", "exercises": [
+             {"name": "Run", "scheme": "40 min easy", "note": "Talking pace"}]},
+           {"name": "Tempo", "focus": "threshold", "intensity": "hard", "exercises": [
+             {"name": "Warm up", "scheme": "10 min", "note": null},
+             {"name": "Tempo", "scheme": "3 x 8 min", "note": "2 min easy between"}]}],
+          "why": "A lighter week after the long run."},
+         "recovery_context": null,
+         "created_at": "\(day(20))T08:00:00.000Z", "updated_at": "\(day(20))T08:00:00.000Z"}
         """
     }
 

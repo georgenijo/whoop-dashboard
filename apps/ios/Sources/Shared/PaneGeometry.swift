@@ -67,8 +67,12 @@ struct PaneGeometry: Equatable, Sendable {
 
     /// Top of the capsule slot: the capsule, its 14 pt and its link line end
     /// 32 pt above the pane bottom, so a page's capsule sits at the same height
-    /// with or without a link (y 556 of 670 in landscape).
-    var capsuleTop: CGFloat { size.height - Self.capsuleBottomInset - Self.actionsHeight }
+    /// with or without a link (y 556 of 670 in landscape). Under a bottom bar
+    /// the slot ends 16 pt above the bar instead of beneath its glass.
+    var capsuleTop: CGFloat {
+        let inset = bottomBar > 0 ? bottomBar + Theme.Spacing.md : Self.capsuleBottomInset
+        return size.height - inset - Self.actionsHeight
+    }
 
     /// Top of the capsule under a landscape page's rows, which end at
     /// `rowsBottom`. A dense pane's smaller type leaves a short page well
@@ -203,11 +207,37 @@ struct PaneGeometry: Equatable, Sendable {
     /// First row of the right page starts at the hero figure's cap height.
     static let landscapeRowsTop: CGFloat = 152
 
-    /// Top of the hero figure in landscape: 138, or 124 in a dense pane, which
-    /// keeps the same 40 pt of air under its shorter title block.
-    var heroTop: CGFloat { isDenseLandscape ? 124 : Self.landscapeHeroTop }
-    /// First row of landscape's right page, at the hero figure's cap height
-    /// (a tenth of the figure's size under its top): 152, or 136 dense.
+    /// Top of the hero figure in landscape: 138, or, in a dense pane, where
+    /// its digits' cap height is level with the capitals of the right page's
+    /// first row label (about 131).
+    var heroTop: CGFloat {
+        guard isDenseLandscape else { return Self.landscapeHeroTop }
+        return (rowsTop + Self.rowLabelCapInset(density) - Self.heroCapInset(size: heroFigureSize)).rounded()
+    }
+
+    /// How far under a hero figure's frame its digits' cap height starts. The
+    /// frame is one em tall and the taller line is centered in it.
+    static func heroCapInset(size: CGFloat) -> CGFloat {
+        let font = Theme.TypeRole.heroFigure(size: size).uiFont(pointSize: size)
+        return font.ascender - font.capHeight - (font.lineHeight - size) / 2
+    }
+
+    /// How far under a `MarginRow`'s top its label's capitals start. The
+    /// figure and the label share a first baseline, set by whichever line
+    /// reaches higher above it.
+    static func rowLabelCapInset(_ density: Theme.Density) -> CGFloat {
+        func line(_ role: Theme.TypeRole) -> (baseline: CGFloat, capHeight: CGFloat) {
+            let size = role.designSize(density)
+            let font = role.uiFont(pointSize: size)
+            let target = ((role.lineHeight ?? size) * size / role.size).rounded()
+            return (max(0, target - font.lineHeight) / 2 + font.ascender, font.capHeight)
+        }
+        let figure = line(.rowFigure), label = line(.rowLabel)
+        return max(figure.baseline, label.baseline) - label.capHeight
+    }
+
+    /// First row of landscape's right page, beside the hero figure's cap
+    /// height: 152, or 136 dense.
     var rowsTop: CGFloat { isDenseLandscape ? 136 : Self.landscapeRowsTop }
     /// Height of a page title with its date line: 41 + 1 + 22, or 36 + 1 + 19 dense.
     var titleBlockHeight: CGFloat { density == .dense ? 56 : 64 }
@@ -272,6 +302,11 @@ extension PaneGeometry {
         besideRail && safeAreaTop < emptyBarMaximumInset ? 0 : safeAreaTop
     }
 
+    /// How far the page dims toward the canvas under system glass in Dark
+    /// Mode (`ChromeScrim`), and the length it takes to get there.
+    static let chromeScrimOpacity: Double = 0.6
+    static let chromeScrimFeather: CGFloat = 16
+
     /// The bar a bottom safe-area inset holds, if any: a floating tab bar is
     /// taller than a home indicator's inset (`ChatLayoutRules.bottomBarMinimumInset`).
     static func bottomBar(_ safeAreaBottom: CGFloat) -> CGFloat {
@@ -303,6 +338,58 @@ struct PaneReader<Content: View>: View {
                     .environment(\.foldGeometry, fold)
             }
             .ignoresSafeArea(.container, edges: reclaimsTop ? [.top, .bottom] : .bottom)
+            .overlay {
+                ChromeScrim(bottomBar: PaneGeometry.bottomBar(insets.bottom),
+                            rail: besideRail && sizeClass != .regular ? insets.trailing : 0)
+            }
+        }
+    }
+}
+
+/// Keeps the system's glass legible over a ground in Dark Mode. A ground's
+/// fill is light and runs under the tab bar and iPhone Duo's rail, whose
+/// glyphs are white there: white on the green is 2.3:1. Under the glass the
+/// page dims toward the canvas, so the fill arrives at the bar already dark
+/// (white on it passes 4.5:1) and the ground still reaches the display's
+/// edge. Light Mode needs none: its glyphs are dark on the same fill.
+private struct ChromeScrim: View {
+    @Environment(\.colorScheme) private var colorScheme
+    /// Height of a bar over the display's bottom edge, or 0.
+    let bottomBar: CGFloat
+    /// Width of a rail over the display's trailing edge, or 0.
+    let rail: CGFloat
+
+    var body: some View {
+        if colorScheme == .dark, bottomBar > 0 || rail > 0 {
+            let dim = Theme.Palette.canvas.opacity(PaneGeometry.chromeScrimOpacity)
+            ZStack(alignment: .bottomTrailing) {
+                if bottomBar > 0 {
+                    let feather = PaneGeometry.chromeScrimFeather
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [dim.opacity(0), dim], startPoint: .top, endPoint: .bottom)
+                            .frame(height: feather)
+                        dim
+                    }
+                    .frame(height: bottomBar + feather / 2)
+                    .frame(maxWidth: .infinity)
+                }
+                if rail > 0 {
+                    // From the trailing text edge, so the ground eases into
+                    // the rail's column instead of meeting a hard edge.
+                    let feather = PaneGeometry.foldedInset + PaneGeometry.chromeScrimFeather / 2
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [dim.opacity(0), dim], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: feather)
+                        dim
+                    }
+                    .frame(width: rail + PaneGeometry.foldedInset)
+                    .frame(maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }

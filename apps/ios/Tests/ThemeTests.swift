@@ -42,15 +42,15 @@ final class ThemeTests: XCTestCase {
     }
 
     func testDarkSurfacesClimbOneLadder() {
-        let ladder = [Theme.Palette.canvas, Theme.Palette.plate, Theme.Palette.ground, Theme.Palette.raised]
+        let ladder = [Theme.Palette.canvas, Theme.Palette.plate, Theme.Palette.elevated, Theme.Palette.ground, Theme.Palette.raised]
         let levels = ladder.map { luminance($0, over: $0, .dark) }
-        XCTAssertEqual(levels, levels.sorted(), "canvas < plate < ground < raised")
+        XCTAssertEqual(levels, levels.sorted(), "canvas < plate < elevated < ground < raised")
         XCTAssertEqual(Set(levels).count, levels.count, "each step is its own gray")
     }
 
     func testBodyTextMeetsAAOnEverySurface() {
         for style in [UIUserInterfaceStyle.light, .dark] {
-            for surface in [Theme.Palette.canvas, Theme.Palette.plate, Theme.Palette.ground, Theme.Palette.raised] {
+            for surface in [Theme.Palette.canvas, Theme.Palette.plate, Theme.Palette.elevated, Theme.Palette.ground, Theme.Palette.raised] {
                 XCTAssertGreaterThanOrEqual(contrast(Theme.Palette.ink, on: surface, style), 7, "ink, style \(style.rawValue)")
                 XCTAssertGreaterThanOrEqual(contrast(Theme.Palette.ink2, on: surface, style), 4.5, "ink2, style \(style.rawValue)")
             }
@@ -67,6 +67,52 @@ final class ThemeTests: XCTestCase {
             let separator = contrast(Theme.Palette.separator, on: Theme.Palette.ground, style)
             XCTAssertGreaterThan(separator, 1.15)
             XCTAssertLessThan(separator, contrast(Theme.Palette.ink3, on: Theme.Palette.ground, style))
+        }
+    }
+
+    func testIncreaseContrastStrengthensTextMarksAndGround() {
+        func contrast(_ color: Color, on backdrop: Color, _ traits: UITraitCollection) -> Double {
+            func rgba(_ color: Color) -> (Double, Double, Double, Double) {
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                UIColor(color).resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+                return (Double(r), Double(g), Double(b), Double(a))
+            }
+            func channel(_ value: Double) -> Double {
+                value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            let top = rgba(color), under = rgba(backdrop)
+            func luminance(_ c: (Double, Double, Double, Double), alpha: Double) -> Double {
+                0.2126 * channel(c.0 * alpha + under.0 * (1 - alpha)) + 0.7152 * channel(c.1 * alpha + under.1 * (1 - alpha))
+                    + 0.0722 * channel(c.2 * alpha + under.2 * (1 - alpha))
+            }
+            let a = luminance(top, alpha: top.3), b = luminance(under, alpha: 1)
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let normal = UITraitCollection(userInterfaceStyle: style)
+            let high = normal.modifyingTraits { $0.accessibilityContrast = .high }
+            for token in [Theme.Palette.ink2, Theme.Palette.ink3, Theme.Palette.separator, Theme.Palette.ground] {
+                XCTAssertGreaterThan(contrast(token, on: Theme.Palette.canvas, high),
+                                     contrast(token, on: Theme.Palette.canvas, normal), "style \(style.rawValue)")
+            }
+            XCTAssertGreaterThanOrEqual(contrast(Theme.Palette.ink2, on: Theme.Palette.ground, high), 7)
+        }
+    }
+
+    func testWhiteChromeGlyphsReadOverAScrimmedFillInDarkMode() {
+        // A ground's fill under the tab bar or the rail, dimmed toward the canvas.
+        let canvas = resolved(Theme.Palette.canvas, .dark)
+        let k = PaneGeometry.chromeScrimOpacity
+        func channel(_ value: Double) -> Double {
+            value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        for fill in [Theme.Palette.stateHigh, Theme.Palette.stateModerate, Theme.Palette.stateLow, Theme.Palette.run] {
+            let c = resolved(fill, .dark)
+            let dimmed = 0.2126 * channel(c.r * (1 - k) + canvas.r * k) + 0.7152 * channel(c.g * (1 - k) + canvas.g * k)
+                + 0.0722 * channel(c.b * (1 - k) + canvas.b * k)
+            XCTAssertGreaterThanOrEqual(1.05 / (dimmed + 0.05), 4.5)
+            let bare = 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+            XCTAssertLessThan(1.05 / (bare + 0.05), 4.5 + (fill == Theme.Palette.run ? 1 : 0), "the fill alone is too light for white glyphs")
         }
     }
 
@@ -129,9 +175,11 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(dense.heroFigureSize, 120)
         XCTAssertEqual(standard.heroTop, PaneGeometry.landscapeHeroTop)
         XCTAssertEqual(standard.rowsTop, PaneGeometry.landscapeRowsTop)
-        // 40 pt of air between the title block and the figure, against 46 at phone sizes.
-        XCTAssertEqual(dense.heroTop - (dense.titleTop + dense.titleBlockHeight),
-                       standard.heroTop - (standard.titleTop + standard.titleBlockHeight) - 6, accuracy: 0.001)
+        // Across the fold, the figure's cap height is level with the first row label's capitals.
+        XCTAssertEqual(dense.heroTop + PaneGeometry.heroCapInset(size: dense.heroFigureSize),
+                       dense.rowsTop + PaneGeometry.rowLabelCapInset(.dense), accuracy: 0.5)
+        XCTAssertLessThan(dense.heroTop, standard.heroTop)
+        XCTAssertGreaterThanOrEqual(dense.heroTop - (dense.titleTop + dense.titleBlockHeight), 32, "air under the title block")
         XCTAssertLessThan(dense.rowsTop, standard.rowsTop)
         XCTAssertEqual(dense.rowMinHeight, 56, "the row pitch stays on the 8 pt grid")
         XCTAssertEqual(dense.rowsTop.truncatingRemainder(dividingBy: 8), 0)
@@ -187,13 +235,29 @@ final class ThemeTests: XCTestCase {
         XCTAssertEqual(29 + lifted.labelLift, 83 + 8)
         XCTAssertEqual(lifted.band - bare.band, lifted.labelLift, "the ground rises with its labels")
         XCTAssertEqual(lifted.floor - bare.floor, lifted.labelLift)
+        // A pinned capsule's slot ends above the bar too, not beneath its glass.
+        XCTAssertEqual(phone.capsuleTop + PaneGeometry.actionsHeight, phone.size.height - 83 - 16)
     }
 
     func testTheFoldedLogRestsOnTheLastWholeRow() {
-        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306, 420, 476], available: 450), 420)
-        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306], available: 306), 306)
-        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [], available: 450), 450, "nothing measured yet")
-        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [500], available: 450), 450, "one row taller than the window")
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306, 420, 476], available: 450, rowPitch: 56), 420)
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306], available: 306, rowPitch: 56), 306)
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [], available: 450, rowPitch: 56), 450, "nothing measured yet")
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [500], available: 450, rowPitch: 56), 450, "one row taller than the window")
+    }
+
+    func testTheFoldedLogNeverGivesUpMoreThanOneRow() {
+        // A phone with a tab bar: one row, a week's heading, then a row that
+        // does not fit. Resting on the first row left 165 pt empty.
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [362, 520, 600], available: 640, rowPitch: 58), 600)
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [362, 520, 700], available: 640, rowPitch: 58), 640,
+                       "the heading is too far up: the window keeps its height and fades")
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [362, 600, 700], available: 640, rowPitch: 58), 600,
+                       "a heading's bottom is a resting place")
+        XCTAssertTrue(WholeRows.cutsContent(rowBottoms: [362, 520, 700], height: 640, available: 640))
+        XCTAssertFalse(WholeRows.cutsContent(rowBottoms: [362, 600, 700], height: 600, available: 640))
+        XCTAssertFalse(WholeRows.cutsContent(rowBottoms: [362, 640], height: 640, available: 640))
+        XCTAssertFalse(WholeRows.cutsContent(rowBottoms: [362], height: 640, available: 640), "nothing below the window")
     }
 
     // MARK: Figures

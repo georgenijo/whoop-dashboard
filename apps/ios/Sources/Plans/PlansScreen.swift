@@ -168,7 +168,7 @@ struct PlansScreen: View {
         let actionsTop = PlansLayout.portraitActionsTop(pane)
         let groundTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
         let trailingX = columns?.trailing.lowerBound ?? pane.leftPage.lowerBound
-        let split = PlansLayout.buildOnSplit(buildOnRows)
+        let split = PlansLayout.buildOnSplit(allBuildOnRows)
         return ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 0) {
                 titleBlock
@@ -205,26 +205,49 @@ struct PlansScreen: View {
         }
     }
 
-    /// One column in a window that ends just above the ridge, so what scrolls
-    /// up disappears behind the ground rather than over it.
+    /// One column in a window that ends above the ridge, so what scrolls up
+    /// disappears behind the ground rather than over it. With no saved plans
+    /// the first screen carries as many rows of evidence as leave the capsule
+    /// and its link whole above the ridge: the column is measured against the
+    /// window, never cut by it. What cannot fit even then (saved plans, larger
+    /// type) scrolls under a short fade.
     private var folded: some View {
-        let compact = pane.size.height < 700
-        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                titleBlock
-                heroBlock.padding(.top, compact ? 8 : 14)
-                rightPage.padding(.top, compact ? 16 : 22)
-                actions.padding(.top, 20)
+        let ridgeTop = LandformShape.Layout.ridgeTop(pane)
+        let window = max(0, ridgeTop - PlansLayout.foldedRidgeClearance)
+        let fitting = plans.isEmpty ? PlansLayout.foldedBuildOnCounts(available: allBuildOnRows.count) : []
+        return ViewThatFits(in: .vertical) {
+            ForEach(fitting, id: \.self) { count in
+                foldedColumn(rows: Array(allBuildOnRows.prefix(count)))
             }
-            .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, compact ? 20 : pane.titleTop)
-            .padding(.bottom, 24)
-            .frame(width: pane.size.width, alignment: .topLeading)
+            ScrollView {
+                foldedColumn(rows: Array(allBuildOnRows.prefix(fitting.last ?? 0)))
+                    .padding(.bottom, Theme.Spacing.xl)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Theme.Spacing.lg)
+                }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: pane.size.width, height: ridgeTop - 12, alignment: .topLeading)
+        .frame(width: pane.size.width, height: window, alignment: .topLeading)
+    }
+
+    private func foldedColumn(rows: [TodayCopy.Row]) -> some View {
+        let compact = pane.size.height < 700
+        return VStack(alignment: .leading, spacing: 0) {
+            titleBlock
+            heroBlock.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.md)
+            rightPage(rows: rows).padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
+            // A row's minimum height already leaves air under its one line.
+            actions.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.lg)
+        }
+        .padding(.leading, pane.leftPage.lowerBound)
+        .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+        .padding(.top, compact ? 20 : pane.titleTop)
+        .frame(width: pane.size.width, alignment: .topLeading)
     }
 
     /// The accessibility-size fallback: nothing pinned, no ground. Landscape
@@ -289,27 +312,27 @@ struct PlansScreen: View {
     /// The saved plans, or what a plan would build on.
     /// Nothing is reserved for a head that saved plans don't have: their first
     /// row starts where the page's content starts.
+    private var rightPage: some View { rightPage(rows: allBuildOnRows) }
+
     @ViewBuilder
-    private var rightPage: some View {
+    private func rightPage(rows: [TodayCopy.Row]) -> some View {
         if plans.isEmpty {
-            emptyRows(leading: buildOnRows, compact: false)
+            emptyRows(leading: rows, compact: false)
         } else {
             savedRows
         }
     }
 
-    /// The evidence a plan would build on. Folded, only the first rows, so the
-    /// whole capsule is on the first screen.
-    private var buildOnRows: [TodayCopy.Row] {
-        let all = buildOn.map { PlansBuildOn.rows($0, miles: miles, locale: context.locale, calendar: context.calendar) } ?? []
-        return pane.pose == .folded ? Array(all.prefix(PlansLayout.foldedBuildOnRows(pane))) : all
+    /// The evidence a plan would build on.
+    private var allBuildOnRows: [TodayCopy.Row] {
+        buildOn.map { PlansBuildOn.rows($0, miles: miles, locale: context.locale, calendar: context.calendar) } ?? []
     }
 
     /// The head and rows of evidence. `compact` is portrait's left column, with
     /// a tighter figure column and head-to-rows gap; the rows it doesn't carry
     /// go in the right column (`buildOnList`).
     private func emptyRows(leading rows: [TodayCopy.Row], compact: Bool) -> some View {
-        let hasRows = !buildOnRows.isEmpty
+        let hasRows = !allBuildOnRows.isEmpty
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("No plans yet")

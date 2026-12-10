@@ -81,15 +81,7 @@ struct ActivityRowView: View {
         .frame(maxWidth: .infinity, minHeight: pane?.rowMinHeight ?? 58, alignment: .topLeading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .background {
-            // The folded log's window rests on a whole row (`WholeRowWindow`).
-            if pane?.pose == .folded {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: RowBottomsKey.self,
-                                           value: [proxy.frame(in: .named(WholeRows.contentSpace)).maxY])
-                }
-            }
-        }
+        .reportsRestingBottom(pane?.pose == .folded)
     }
 
     @ViewBuilder
@@ -288,10 +280,13 @@ struct ActivityWeekView: View {
     var interactive = true
     var onAppear: () -> Void = {}
 
+    @Environment(\.paneGeometry) private var pane
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ActivityHeadingView(heading: week.heading, interactive: interactive)
-                .padding(.bottom, 12)
+                .reportsRestingBottom(pane?.pose == .folded)
+                .padding(.bottom, Theme.Spacing.sm)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(week.rows) { ActivityRowView(row: $0, interactive: interactive) }
             }
@@ -547,12 +542,15 @@ struct ActivityScreen: View {
             : pane.size.height - 16
         let windowTop = foldedWindowTop
         let heroInset = (compact ? 20 : pane.titleTop) + pane.lensBlockHeight + (compact ? 8 : 20) - windowTop
-        return WholeRowWindow(height: max(0, bottom - windowTop)) {
+        // The window spans the page and insets what it scrolls, so a hero
+        // figure's optical overhang left of the text edge is not clipped.
+        return WholeRowWindow(height: max(0, bottom - windowTop), rowPitch: pane.rowMinHeight) {
             foldedLog(pageModel, heroInset: max(0, heroInset), compact: compact)
+                .frame(width: pane.leftWidth, alignment: .topLeading)
+                .padding(.leading, pane.leftPage.lowerBound)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-            .frame(width: pane.leftWidth, alignment: .topLeading)
             .padding(.top, windowTop)
-            .padding(.leading, pane.leftPage.lowerBound)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(alignment: .topLeading) {
                 if hasGround {
@@ -887,10 +885,29 @@ final class HorizontalPanRules: NSObject, UIGestureRecognizerDelegate {
 
 // MARK: - The folded window
 
-/// The bottoms of the rows on screen, in the scrolled content's coordinates.
+/// The bottoms of the rows and week headings on screen, in the scrolled
+/// content's coordinates.
 private struct RowBottomsKey: PreferenceKey {
     static let defaultValue: [CGFloat] = []
     static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) { value.append(contentsOf: nextValue()) }
+}
+
+extension View {
+    /// Marks this view's bottom edge as a place the folded log's window may
+    /// rest (`WholeRowWindow`).
+    @ViewBuilder
+    func reportsRestingBottom(_ active: Bool) -> some View {
+        if active {
+            background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: RowBottomsKey.self,
+                                           value: [proxy.frame(in: .named(WholeRows.contentSpace)).maxY])
+                }
+            }
+        } else {
+            self
+        }
+    }
 }
 
 /// The rule the folded log's window rests by.
@@ -899,20 +916,36 @@ enum WholeRows {
     /// The longest fade at either end of the window.
     static let fade: CGFloat = 20
 
-    /// The window's height at rest: down to the lowest row bottom that fits
-    /// in `available`. With no row that fits (or none measured), all of it.
-    static func restHeight(rowBottoms: [CGFloat], available: CGFloat) -> CGFloat {
-        rowBottoms.filter { $0 > 0 && $0 <= available }.max() ?? available
+    /// The window's height at rest: down to the lowest row or heading bottom
+    /// that fits in `available`. With none that fits (or none measured), all
+    /// of it. Resting there may give up at most one `rowPitch`: when the next
+    /// resting place is further up than that (a tall row, a week's gap), the
+    /// window keeps all of `available` and ends in its fade instead, rather
+    /// than leave an empty band above the ground.
+    static func restHeight(rowBottoms: [CGFloat], available: CGFloat, rowPitch: CGFloat) -> CGFloat {
+        guard let rest = rowBottoms.filter({ $0 > 0 && $0 <= available }).max(),
+              available - rest <= rowPitch else { return available }
+        return rest
+    }
+
+    /// Whether a window resting at `height` cuts through what it scrolls: it
+    /// took all of `available` and that is not a resting place.
+    static func cutsContent(rowBottoms: [CGFloat], height: CGFloat, available: CGFloat) -> Bool {
+        height >= available && !rowBottoms.contains { abs($0 - available) < 0.5 }
+            && rowBottoms.contains { $0 > available }
     }
 }
 
 /// The folded log's scroll window above the ground. Unscrolled, it ends on
 /// the last row that fits whole, so the first screen never shows a row sliced
-/// through its letters just above the ground's label. Once the page moves,
-/// rows pass under a short fade at each end rather than a hard cut.
+/// through its letters just above the ground's label. When no row ends near
+/// enough, or once the page moves, rows pass under a short fade rather than a
+/// hard cut.
 struct WholeRowWindow<Content: View>: View {
     /// The most the window may take: down to the ground's text floor.
     let height: CGFloat
+    /// The most the window gives up to rest on a whole row.
+    let rowPitch: CGFloat
     @ViewBuilder var content: Content
 
     @State private var rowBottoms: [CGFloat] = []
@@ -921,6 +954,7 @@ struct WholeRowWindow<Content: View>: View {
 
     var body: some View {
         let fade = min(WholeRows.fade, max(0, scrolled))
+        let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: restHeight ?? height, available: height)
         ScrollView {
             content
                 .coordinateSpace(name: WholeRows.contentSpace)
@@ -936,7 +970,8 @@ struct WholeRowWindow<Content: View>: View {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
                 Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: fade)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: cut ? WholeRows.fade : fade)
             }
         }
         .frame(height: restHeight ?? height, alignment: .top)
@@ -948,7 +983,7 @@ struct WholeRowWindow<Content: View>: View {
     /// moved, the rows on screen are other rows, and the window keeps its height.
     private func settle() {
         guard scrolled <= 0 else { return }
-        let rest = WholeRows.restHeight(rowBottoms: rowBottoms, available: height)
+        let rest = WholeRows.restHeight(rowBottoms: rowBottoms, available: height, rowPitch: rowPitch)
         if restHeight != rest { restHeight = rest }
     }
 }

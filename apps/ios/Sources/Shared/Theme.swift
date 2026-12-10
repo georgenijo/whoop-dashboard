@@ -8,25 +8,37 @@ import UIKit
 /// layer are the recovery state fills, running blue and the heart-rate zones.
 enum Theme {
     enum Palette {
-        /// Semantic colors resolve with the system appearance.
-        private static func adaptive(_ light: String, _ dark: String) -> Color {
+        /// Semantic colors resolve with the system appearance. `highContrast`
+        /// replaces the dark value under Increase Contrast, and
+        /// `lightHighContrast` the light one.
+        private static func adaptive(_ light: String, _ dark: String,
+                                     lightHighContrast: String? = nil, highContrast: String? = nil) -> Color {
             Color(uiColor: UIColor { traits in
-                UIColor(Color(hex: traits.userInterfaceStyle == .dark ? dark : light))
+                let high = traits.accessibilityContrast == .high
+                let hex = traits.userInterfaceStyle == .dark
+                    ? (high ? highContrast : nil) ?? dark
+                    : (high ? lightHighContrast : nil) ?? light
+                return UIColor(Color(hex: hex))
             })
         }
 
-        /// Like `adaptive`, with an alpha per appearance.
-        private static func adaptive(_ light: String, _ lightAlpha: Double, _ dark: String, _ darkAlpha: Double) -> Color {
+        /// Like `adaptive`, with an alpha per appearance. `highContrastAlpha`
+        /// replaces both under Increase Contrast.
+        private static func adaptive(_ light: String, _ lightAlpha: Double, _ dark: String, _ darkAlpha: Double,
+                                     highContrastAlpha: Double? = nil) -> Color {
             Color(uiColor: UIColor { traits in
                 let isDark = traits.userInterfaceStyle == .dark
-                return UIColor(Color(hex: isDark ? dark : light)).withAlphaComponent(isDark ? darkAlpha : lightAlpha)
+                let alpha = (traits.accessibilityContrast == .high ? highContrastAlpha : nil)
+                    ?? (isDark ? darkAlpha : lightAlpha)
+                return UIColor(Color(hex: isDark ? dark : light)).withAlphaComponent(alpha)
             })
         }
 
         // MARK: Tokens
 
         // The surfaces, lowest first: `canvas` < `plate` < `ground` < `raised`,
-        // then Liquid Glass for system chrome. Dark Mode is a soft, slightly
+        // then Liquid Glass for system chrome. A sheet or a panel floating
+        // over the page is `elevated`, the canvas one step forward. Dark Mode is a soft, slightly
         // warm gray rather than black, so each step up is a lighter gray and
         // glass has something to refract. Contrast on `canvas`, dark: `ink`
         // 15.9:1, `ink2` 7.3:1; `ink2` on `ground` 5.9:1 and on `raised`
@@ -37,22 +49,26 @@ enum Theme {
         /// Text and numerals.
         static let ink = adaptive("#1C1B19", "#F5F3F0")
         /// Secondary text (5.4:1 on white, 7.3:1 on the dark canvas).
-        static let ink2 = adaptive("#6D6A66", "#AAA6A1")
+        static let ink2 = adaptive("#6D6A66", "#AAA6A1", lightHighContrast: "#3A3835", highContrast: "#DEDAD5")
         /// Non-text marks: dotted average lines, rulers. A mark that carries
         /// data needs 3:1 (3.3:1 on white, 3.6:1 on the dark canvas) and
         /// stays quieter than `ink2`.
-        static let ink3 = adaptive("#1C1B19", 0.50, "#F5F3F0", 0.40)
+        static let ink3 = adaptive("#1C1B19", 0.50, "#F5F3F0", 0.40, highContrastAlpha: 0.62)
         /// A hairline between two rows on one surface. Quieter than `ink3`,
         /// which marks data.
-        static let separator = adaptive("#1C1B19", 0.14, "#F5F3F0", 0.14)
+        static let separator = adaptive("#1C1B19", 0.14, "#F5F3F0", 0.14, highContrastAlpha: 0.32)
         /// Neutral landform, the plate under a route map, and a grouped
         /// surface (a Settings group).
-        static let ground = adaptive("#EDECE8", "#2B2A28")
+        static let ground = adaptive("#EDECE8", "#2B2A28", lightHighContrast: "#D9D7D1", highContrast: "#3F3D3A")
         /// What a route plate is made of under its map and charts. Light, it is
         /// `ground`. Dark, it sits a breath above the canvas, so the map
         /// dissolves into the page instead of ending on a gray slab; the
         /// elevation edge is still visible against it.
         static let plate = adaptive("#EDECE8", "#201F1D")
+        /// The page of a sheet or a panel that floats over the canvas. Dark, it
+        /// is a step lighter than the canvas, so the sheet comes forward by
+        /// more than the dimming behind it; light, depth is the dimming's.
+        static let elevated = adaptive("#FFFFFF", "#242321")
         /// A surface lifted off `ground` or the canvas: a control on a group,
         /// a floating panel that is not glass.
         static let raised = adaptive("#FFFFFF", "#373533")
@@ -594,6 +610,12 @@ extension View {
         } else {
             background(Theme.Palette.canvas.ignoresSafeArea())
         }
+    }
+
+    /// Put on a sheet's root view: the sheet's page is `elevated`, a step
+    /// forward of the canvas it covers.
+    func sheetBackground() -> some View {
+        presentationBackground(Theme.Palette.elevated)
     }
 
     /// Put on the app's root view: sets type one step smaller in a short

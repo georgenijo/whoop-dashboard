@@ -104,8 +104,12 @@ struct MarginRow: View {
     private var minHeight: CGFloat { minHeightOverride ?? pane?.rowMinHeight ?? 58 }
 
     var body: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        // Stacked at accessibility sizes: a figure sits close over its own
+        // label, and the rows stand apart, so it never reads as the caption
+        // of the row above.
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.xxs))
             : AnyLayout(HStackLayout(alignment: figure.isDay ? .top : .firstTextBaseline, spacing: 0))
         // A day figure and the label meet on cap height: whichever's cap sits
         // higher moves down by the difference.
@@ -136,6 +140,7 @@ struct MarginRow: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+        .padding(.bottom, stacked ? Theme.Spacing.md : 0)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

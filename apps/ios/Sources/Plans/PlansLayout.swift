@@ -84,12 +84,16 @@ enum PlansLayout {
         return max(0, bottom - top)
     }
 
-    /// How many rows of evidence the folded first screen carries: two on a
-    /// phone, one on the compact first screen (iPhone Duo's outer display),
-    /// where a three-line sentence and two rows left the capsule cut in half
-    /// by the ground.
-    static func foldedBuildOnRows(_ pane: PaneGeometry) -> Int {
-        pane.size.height < 700 ? 1 : 2
+    /// The folded column ends this far above the highest the ridge can reach.
+    static let foldedRidgeClearance: CGFloat = Theme.Spacing.md
+
+    /// How many rows of evidence the folded first screen may carry, most
+    /// first: two, then one. The screen takes the first count whose column,
+    /// capsule and link included, fits whole above the ridge. A display's
+    /// height does not decide it: a phone's tab bar lifts the ground, and two
+    /// rows there ran the link's line into the window's edge.
+    static func foldedBuildOnCounts(available: Int) -> [Int] {
+        available >= 2 ? [2, 1] : (available == 1 ? [1] : [0])
     }
 
     // MARK: Plan detail

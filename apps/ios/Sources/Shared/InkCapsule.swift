@@ -12,7 +12,11 @@ struct InkCapsule: View {
             Text(title)
                 .typeRole(.capsule)
                 .foregroundStyle(Theme.Palette.buttonInk)
-                .padding(.horizontal, 24)
+                // At the largest text sizes a long title steps down to fit
+                // its page rather than ending in an ellipsis.
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, Theme.Spacing.xl)
                 .frame(height: 50)
                 .background(Theme.Palette.button, in: Capsule())
                 .contentShape(Capsule())

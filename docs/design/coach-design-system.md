@@ -32,7 +32,7 @@ These are the tells that made earlier rounds read as "vibe coded". Don't reintro
 | `zone1`…`zone5` | `#3F9FD8` `#2653D6` `#0B9B72` `#F0850F` `#DE2F5D` | `#4AA6D8` `#4468EC` `#19A67E` `#E2831F` `#EE4A78` | Heart-rate zones, only on a workout's route, heart-rate line and zone rows. Each zone always carries a text label too. |
 | `button` / `buttonInk` | ink / white | `#F5F3F0` / `#141312` | The single primary capsule. |
 
-Dark surfaces climb one ladder, each a lighter gray: `canvas` < `plate` < `ground` < `raised`, then Liquid Glass for system chrome. `ThemeTests` holds the ladder and the WCAG AA contrast of `ink` and `ink2` on every step.
+Dark surfaces climb one ladder, each a lighter gray: `canvas` < `plate` < `elevated` < `ground` < `raised`, then Liquid Glass for system chrome. `elevated` (`#242321` dark, white light) is the page of a sheet or floating panel; a sheet takes it with `sheetBackground()`. Under Increase Contrast `ink2`, `ink3`, `separator` and `ground` strengthen in both appearances. `ThemeTests` holds the ladder and the WCAG AA contrast of `ink` and `ink2` on every step.
 
 Color rules:
 - **Recovery state colors** appear only as the fill of a recovery landform.
@@ -110,7 +110,8 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 - **Row figures:** a figure keeps 8 pt clear of the label column and shrinks to do so ("15,418" used to touch "Most steps").
 - **Bottom alignment:** the `InkCapsule` bottom-aligns 32 pt above the pane bottom, with its one link line (82 pt in all) reserved under it whether or not there is a link.
 - **Canvas everywhere:** a screen whose content is clear (a scroll view with its background hidden, sign-in) uses `canvasBackground()`, and the launch screen is the `LaunchCanvas` asset, so nothing falls back to the system's black.
-- **Under a bottom bar:** on an iPhone the tab bar floats over the pane's foot. `PaneGeometry.bottomBar` measures it and a folded ground rises with its axis labels (`groundLift`), so the labels rest 8 pt above the glass while the fill still bleeds under it. Beside iPhone Duo's rail there is no bar and nothing moves.
+- **Under a bottom bar:** on an iPhone the tab bar floats over the pane's foot. `PaneGeometry.bottomBar` measures it and a folded ground rises with its axis labels (`groundLift`), so the labels rest 8 pt above the glass while the fill still bleeds under it. Beside iPhone Duo's rail there is no bar and nothing moves. A pinned capsule's slot ends 16 pt above the bar. In Dark Mode the page dims 60% toward the canvas under the tab bar and under iPhone Duo's folded rail (`ChromeScrim` in `PaneReader`), so the glass's white glyphs keep 4.5:1 over a ground's fill; the tab bar's icon and title colors are left to the system.
+- **Folded first screens are measured, not clipped:** Activity's window rests on the last whole row or week heading when that gives up no more than one row pitch, and otherwise keeps its height and ends in a 20 pt fade. Plans carries two rows of evidence, or one, whichever leaves the capsule and link whole 16 pt above the ridge.
 - **Large text:** at accessibility sizes nothing is pinned and the ground is left out; landscape keeps its two pages (`FlowingPane`), each scrolling on its own.
 - **Pinning:** the capsule and its link are pinned outside the scroll view, rows scroll above them, and a `Landform` is fixed to the pane bottom; it never scrolls with the rows. Folded, the ground sinks away as the page scrolls and the rows are clipped above it, so no band of ground sits between two groups of rows.
 - **Line height:** each type role sets its line height (caption 23, label 22, note 20), half above and half below, so the pitch matches the spec.

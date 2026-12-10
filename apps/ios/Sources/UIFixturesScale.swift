@@ -280,7 +280,11 @@ enum ScaleFixtures {
             "recovery_hero": ["score": 71, "hrv_ms": 64.2, "rhr_bpm": 52, "updated_at": "\(today)T07:30:00Z"] as [String: Any],
             "ai_insight": ["text": "A steady week. Keep the easy days easy.", "created_at": "\(today)T07:35:00Z",
                            "is_stale": false] as [String: Any],
-            "insight_refreshing": false, "kpi": [Any](), "prs": [String: Any](),
+            "insight_refreshing": false,
+            // A scored night, so Today's sleep row carries a reading and opens its history.
+            "kpi": [["key": "sleep", "label": "Sleep", "value": 6.9, "unit": "h", "precision": 1, "delta": NSNull(),
+                     "href": "/sleep", "color_hex": "#000000"] as [String: Any]],
+            "prs": [String: Any](),
             "recovery_trend": trend,
             "today": ["date": today, "workouts": todays] as [String: Any],
             "brief": [

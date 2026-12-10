@@ -521,8 +521,8 @@ struct PlanSessionPage: View {
                     PlanExerciseRows(day: day).padding(.top, 20)
                 }
                 .padding(.horizontal, inset)
-                .padding(.top, 22)
-                .padding(.bottom, 16)
+                .padding(.top, Theme.Spacing.xl)
+                .padding(.bottom, Theme.Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
