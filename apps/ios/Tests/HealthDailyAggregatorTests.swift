@@ -296,3 +296,65 @@ final class HealthDailyAggregatorTests: XCTestCase {
         XCTAssertNil(HealthKitService.sleepStage(rawValue: 99))
     }
 }
+
+/// HealthSyncWindow: how far back each HealthKit upload reads.
+final class HealthSyncWindowTests: XCTestCase {
+    private let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/New_York")!
+        return c
+    }()
+
+    private func at(_ day: Int, _ hour: Int, month: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
+    }
+
+    private func days(_ lastUpload: Date?, _ now: Date, overlap: Int = 4) -> Int {
+        HealthSyncWindow.days(
+            lastUpload: lastUpload, now: now, overlapDays: overlap, maxDays: 90, calendar: calendar
+        )
+    }
+
+    /// First day the window reads, for a window of `days` ending today.
+    private func firstDay(_ days: Int, _ now: Date) -> Date {
+        calendar.date(byAdding: .day, value: -(days - 1), to: calendar.startOfDay(for: now))!
+    }
+
+    func testNoRecordedUploadBackfillsTheMaximum() {
+        XCTAssertEqual(days(nil, at(10, 9)), 90)
+    }
+
+    func testSameDayUploadsResendTheOverlap() {
+        // Opened at 1 pm, again at 6 pm: the usual short re-send.
+        XCTAssertEqual(days(at(10, 13), at(10, 18)), 4)
+    }
+
+    func testDailyUseCoversYesterdayAndTheOverlapBeforeIt() {
+        let n = days(at(9, 22), at(10, 8))
+        XCTAssertEqual(n, 5)
+        XCTAssertEqual(firstDay(n, at(10, 8)), calendar.date(byAdding: .day, value: -3, to: at(9, 0))!)
+    }
+
+    func testAWeekAwayCatchesUpEveryMissedDay() {
+        // Opened Monday Dec 7, then not again until Monday Dec 14. The old
+        // fixed 4-day window read Dec 11-14 and never sent Dec 8-10.
+        let lastUpload = at(7, 20)
+        let now = at(14, 9)
+        let n = days(lastUpload, now)
+        XCTAssertEqual(n, 11)
+        XCTAssertLessThanOrEqual(firstDay(n, now), calendar.startOfDay(for: lastUpload))
+    }
+
+    func testLongGapsAreCappedAtTheMaximum() {
+        XCTAssertEqual(days(at(1, 9, month: 3), at(10, 9)), 90)
+    }
+
+    func testAClockThatWentBackwardsStillResendsTheOverlap() {
+        XCTAssertEqual(days(at(12, 9), at(10, 9)), 4)
+    }
+
+    func testStepsUseTheirOwnOverlap() {
+        XCTAssertEqual(days(at(10, 7), at(10, 18), overlap: 14), 14)
+        XCTAssertEqual(days(at(1, 7), at(10, 18), overlap: 14), 23)
+    }
+}

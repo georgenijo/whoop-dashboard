@@ -12,7 +12,12 @@ actor HealthKitService {
     private static let batchSize = 25
     private static let targetMaxPoints = 600
     private static let baseIntervalSec = 5
-    private static let stepsLookbackDays = 14
+    /// Steps re-send the last 14 days on every run (late Watch syncs revise
+    /// them) and catch up after a gap, up to 90 days (HealthSyncWindow).
+    private static let stepsRollingDays = 14
+    private static let stepsMaxDays = 90
+    private static let stepsBatchSize = 30
+    private static let stepsLastUploadKey = "com.georgenijo.coach.healthkit.stepsLastUpload"
 
     private static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -110,9 +115,19 @@ actor HealthKitService {
     }
 
     private func syncSteps() async {
+        let defaults = UserDefaults.standard
+        let lastUpload = defaults.object(forKey: Self.stepsLastUploadKey) as? Date
+        let now = Date()
+        let days = HealthSyncWindow.days(
+            lastUpload: lastUpload,
+            now: now,
+            overlapDays: Self.stepsRollingDays,
+            maxDays: Self.stepsMaxDays,
+            calendar: Calendar.current
+        )
         let daily: [HealthKitIngestDaily]
         do {
-            daily = try await fetchDailySteps()
+            daily = try await fetchDailySteps(days: days)
         } catch {
             if Self.isLockedDeviceError(error) { return }
             ClientLogger.shared.warn(
@@ -123,21 +138,33 @@ actor HealthKitService {
         }
         guard !daily.isEmpty else { return }
 
-        do {
-            let _: HealthKitIngestResponse = try await api.post(
-                "/api/ingest/healthkit",
-                body: HealthKitIngestRequest(workouts: [], daily: daily)
-            )
-            ClientLogger.shared.lifecycle(
-                "healthkit_steps_sync",
-                details: ["uploaded": daily.count]
-            )
-        } catch {
-            ClientLogger.shared.warn(
-                "healthkit_steps_upload_failed",
-                details: ["error": String(describing: error)]
-            )
+        // The server takes at most 60 step days per request.
+        var index = 0
+        while index < daily.count {
+            let end = min(index + Self.stepsBatchSize, daily.count)
+            do {
+                let _: HealthKitIngestResponse = try await api.post(
+                    "/api/ingest/healthkit",
+                    body: HealthKitIngestRequest(workouts: [], daily: Array(daily[index..<end]))
+                )
+            } catch {
+                ClientLogger.shared.warn(
+                    "healthkit_steps_upload_failed",
+                    details: [
+                        "error": String(describing: error),
+                        "uploaded": index,
+                        "remaining": daily.count - index,
+                    ]
+                )
+                return
+            }
+            index = end
         }
+        defaults.set(now, forKey: Self.stepsLastUploadKey)
+        ClientLogger.shared.lifecycle(
+            "healthkit_steps_sync",
+            details: ["uploaded": daily.count, "days": days]
+        )
     }
 
     /// HealthKit refuses reads while the device is locked
@@ -263,9 +290,11 @@ actor HealthKitService {
     /// Daily step totals, each with the day's walking + running distance
     /// when Health has one. A distance read that fails (or is not yet
     /// authorized) still sends the steps.
-    private func fetchDailySteps() async throws -> [HealthKitIngestDaily] {
-        let steps = try await dailySums(of: HKQuantityType(.stepCount), unit: .count())
-        let meters = (try? await dailySums(of: HKQuantityType(.distanceWalkingRunning), unit: .meter())) ?? [:]
+    private func fetchDailySteps(days: Int) async throws -> [HealthKitIngestDaily] {
+        let steps = try await dailySums(of: HKQuantityType(.stepCount), unit: .count(), days: days)
+        let meters = (try? await dailySums(
+            of: HKQuantityType(.distanceWalkingRunning), unit: .meter(), days: days
+        )) ?? [:]
         return steps.keys.sorted().compactMap { date in
             let count = Int((steps[date] ?? 0).rounded())
             guard count > 0 else { return nil }
@@ -273,15 +302,15 @@ actor HealthKitService {
         }
     }
 
-    /// One cumulative sum per local day over the lookback window, keyed by
+    /// One cumulative sum per local day over the last `days` days, keyed by
     /// `yyyy-MM-dd`.
-    private func dailySums(of type: HKQuantityType, unit: HKUnit) async throws -> [String: Double] {
+    private func dailySums(of type: HKQuantityType, unit: HKUnit, days: Int) async throws -> [String: Double] {
         let calendar = Calendar.current
         let end = calendar.startOfDay(for: Date())
         guard
             let start = calendar.date(
                 byAdding: .day,
-                value: -(Self.stepsLookbackDays - 1),
+                value: -(days - 1),
                 to: end
             )
         else {
