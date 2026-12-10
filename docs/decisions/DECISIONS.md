@@ -24,6 +24,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-09: Auto-deploy green `main` from a pull-based deployer on opti (#763)
+
+**Decision:** `main` deploys itself. A systemd timer on opti (`whoop-auto-deploy.timer`, every ~2 min) runs `scripts/auto-deploy`, which deploys main's HEAD with `scripts/deploy --ref <sha>` once that sha's newest **Web CI** run concluded `success`. It never deploys a pending, failed or cancelled run; it backs off a sha that failed to deploy (no retry loop) and opens a GitHub issue; it does not redeploy a sha prod was rolled back from; `~/.local/state/whoop-auto-deploy/paused` pauses it; it skips while the on-box deploy lock is held. History lands in `deploys.jsonl` on opti, shown by `scripts/coach deploys`. `scripts/deploy` itself is unchanged and stays the manual path.
+
+**Rationale:** Prod sat four commits behind `main` on 2026-12-09 (#743, #759, #757, #761), the same invisible-drift failure the 2026-07-28 "Deploys must be verified" entry was about. Of the options in #763, pull-based wins because the repo is public: a self-hosted runner would let a workflow change in a PR run code on the box, and a GitHub Action pushing over Tailscale needs a tailnet credential stored on GitHub plus a fleet-free deploy rewrite. Pulling needs no inbound access and no new secrets (opti's existing `gh` login and `fleet`), and only code that is on `main` and green can reach prod. Only HEAD is considered: Web CI's `cancel-in-progress` on `main` means two quick merges leave one green run, the newest (confirmed on 2026-12-09: the main runs for #759, #761 and #741 were cancelled by the next push; #762 went green).
+
+**Status:** active
+
+**References:** #763, `scripts/auto-deploy`, `systemd/whoop-auto-deploy.{service,timer}`, `tests/test_auto_deploy.py`, `scripts/coach deploys`, `docs/operations/environment-and-deploy.md`; builds on the 2026-07-28 verified-deploys entry.
+
+---
+
 ## 2026-12-09: Each Coach account brings its own inference
 
 **Decision:** Every account other than the operator uses its own credentials for Coach: a personal Anthropic or Cursor key, or its own ChatGPT plan connected from Settings on the web or iPhone. The shared `ANTHROPIC_API_KEY` and `CURSOR_API_KEY` serve only the `ADMIN_APPLE_SUB` account by default (`COACH_SHARED_KEYS=all` restores the old shared behavior for single-user installs and local dev). In-app ChatGPT grants are stored encrypted per user in `user_settings.chatgpt_connection`. The server starts the OAuth attempt and keeps the PKCE verifier. OpenAI's sign-in only redirects to `127.0.0.1`, so the iPhone app listens on loopback during the sign-in sheet and the web asks the person to paste the unreachable callback address. Sign-up stays open. Without the server keys, a new account can't spend the operator's money.
@@ -1156,7 +1168,7 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 
 **Rationale:** George could not find his way around the undivided Settings column, and a rejected Anthropic key and an exhausted Cursor plan were invisible until a send failed. A catalog alone cannot say a plan is out of usage (Cursor still lists its models), so the signal has to come from the last real turn; a later successful turn on the same provider clears it. The 2026-12-08 rule that a loading thread shows only the canvas assumed loads finish quickly; a slow or cancelled load looked the same as a broken thread.
 
-**Status:** active
+**Status:** active, except the model sheet layout ("Now using", provider surfaces, reasoning inline under the chosen model), superseded by 2026-12-09 "The model sheet is a provider lens over one list, with reasoning pinned at the bottom"
 
 **References:** `apps/ios/Sources/SettingsView.swift`, `apps/ios/Sources/CoachModelPicker.swift`, `apps/ios/Sources/CoachModelStore.swift`, `apps/web/src/lib/db/logs.ts`, `docs/design/coach-design-system.md`
 
@@ -1183,3 +1195,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/web/src/components/page-kit/`, `apps/web/src/components/plans/`, `apps/web/src/styles/coach.css`, `apps/web/src/app/(dashboard)/settings/settings.module.css`
+
+---
+
+## 2026-12-09: The model sheet is a provider lens over one list, with reasoning pinned at the bottom
+
+**Decision:** The iOS model sheet (`CoachModelSheet`, opened from the chat's model button and from Settings) is a `Lens` of provider words (Anthropic, Cursor, ChatGPT when it's set up) over one flat list of that provider's models. The rows are 44 pt with no dividers or surfaces: the maker's mark in one aligned column (blank for a model with no known mark), then the name, which is semibold with a check when chosen. Older versions still fold behind "N older". The lens opens on the chosen model's provider. A working provider says nothing. A broken one carries its symbol on its lens word, and its list opens with the reason and the one-tap fix. "Check providers again" is offered only there. Reasoning is a stepped track (`ReasoningTrack`) pinned to the bottom of the sheet, always for the chosen model. It is named "For <model>" while another provider's list is shown. It saves once, when the finger lifts. A Cursor on/off parameter is a switch in the same place, and a model with no setting gets one quiet line. Searching swaps the lens for one list of every match across providers, older versions included, each naming its provider. "Now using", the status row, the inset-group surfaces and the reasoning chips are gone. The sheet's content inset is the inline title's (16 pt in the sheet, the 24 pt text edge on the folded Duo).
+
+**Rationale:** George found the old sheet "vibe coded": a "Now using" block repeated the selection, providers were headed sections on surfaces with a hairline under every 56 pt row, and the reasoning chips opened under the chosen model and pushed the list down. Choosing among the current Claude models took a full screen, and Cursor and ChatGPT took two more. Of three mockups (lens and track; one list with providers in a margin column; a system menu with no sheet), he chose the lens and track with the margin list's maker marks. Choosing a model and its reasoning now fits on the folded screen with nothing to scroll. The track is custom because the deployment target is iOS 17, before stepped `Slider` ticks.
+
+**Status:** active
+
+**References:** `apps/ios/Sources/CoachModelPicker.swift`, `apps/ios/Sources/ReasoningTrack.swift`, `apps/ios/Sources/Shared/Lens.swift`, `apps/ios/UITests/DeviceChecksUITests.swift` (`testModelSheet`), `docs/design/coach-design-system.md`

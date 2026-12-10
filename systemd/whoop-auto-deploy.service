@@ -1,0 +1,26 @@
+[Unit]
+Description=Whoop auto-deploy: deploy main to prod once Web CI is green (#763)
+After=network-online.target
+Wants=network-online.target
+# No dependency on whoop-web.service: this restarts it (through scripts/deploy)
+# and must keep working while it is down.
+
+[Service]
+Type=oneshot
+User=george
+Environment=HOME=/home/george
+# fleet lives in ~/.local/bin; gh, git, curl in /usr/bin. scripts/deploy drives
+# opti through `fleet exec opti`, which works from opti itself.
+Environment=PATH=/home/george/.local/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/home/george
+# The script ships in the prod checkout, which every deploy resets to the
+# deployed sha, so this always runs the newest deployed version. It parses
+# itself fully before running (see its main()), so the reset mid-run is safe.
+ExecStart=/home/george/Documents/whoop-dashboard/scripts/auto-deploy
+# A full deploy (snapshot, npm ci, next build, restart, verify) runs well under
+# 30 minutes; scripts/deploy's own ceilings are 15 min each for install and
+# build. Give it room rather than killing a deploy mid-build.
+TimeoutStartSec=45min
+# Never let systemd kill the detached build/install scripts/deploy starts:
+# they belong to fleet's session, but be explicit.
+KillMode=process
