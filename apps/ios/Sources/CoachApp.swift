@@ -203,6 +203,7 @@ struct CoachApp: App {
         CoachProfile.firstName = nil
         InstructionsDraft.forgetAccount()
         chatInFlight.inFlight.removeAll()
+        ChatHandoff.shared.clear()
         #if DEBUG || COACH_LAB
         if isDemo {
             // Leaving the demo forgets it: the fake account and its devices go,

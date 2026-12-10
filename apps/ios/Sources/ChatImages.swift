@@ -78,6 +78,47 @@ enum ChatLayoutRules {
         guard !isPad, insets.bottom < bottomBarMinimumInset else { return false }
         return regularWidth || max(insets.leading, insets.trailing) >= sideRailMinimumInset
     }
+
+    /// True when no bar runs along the top to carry the conversation's name,
+    /// so the page names itself. Unlike `hasSideRail` this never reads the
+    /// bottom inset: the keyboard raises that one, and the name must not
+    /// change places each time the composer is focused.
+    static func namesItsOwnPage(insets: EdgeInsets, regularWidth: Bool, isPad: Bool = false) -> Bool {
+        guard !isPad else { return false }
+        return regularWidth || max(insets.leading, insets.trailing) >= sideRailMinimumInset
+    }
+}
+
+/// Where the system bars sit around a conversation, as its layout reads it.
+struct ChatChrome: Equatable {
+    /// The bars are on a side rail, so the bottom inset holds nothing.
+    var hasSideRail = false
+    /// No bar runs along the top, so the page draws the conversation's name.
+    var namesItsOwnPage = false
+
+    static func measured(insets: EdgeInsets, regularWidth: Bool, isPad: Bool = false) -> ChatChrome {
+        ChatChrome(
+            hasSideRail: ChatLayoutRules.hasSideRail(insets: insets, regularWidth: regularWidth, isPad: isPad),
+            namesItsOwnPage: ChatLayoutRules.namesItsOwnPage(insets: insets, regularWidth: regularWidth, isPad: isPad)
+        )
+    }
+
+    /// What the conversation on screen last measured. The next one to open
+    /// starts from it: a conversation that began from nothing would lay its
+    /// first frame out for a phone, then move its header, composer and
+    /// transcript one frame later when its own measurement arrived.
+    @MainActor static var last = ChatChrome()
+}
+
+/// The width a conversation is given and where it sits in the window.
+struct ChatColumn: Equatable {
+    var minX: CGFloat = 0
+    var width: CGFloat = 0
+
+    /// What the conversation on screen last measured, for the next one's
+    /// first frame (see `ChatChrome.last`): laid out at no width its lines
+    /// wrap differently, and the transcript opens short of or past its end.
+    @MainActor static var last = ChatColumn()
 }
 
 enum ChatComposerRules {
@@ -161,6 +202,27 @@ enum ChatComposerRules {
     static let fieldPadding: CGFloat = 8
     /// Attach, the model and Send are 44 pt targets.
     static let controlHeight: CGFloat = 44
+    /// The round controls' drawn size at the default text size.
+    static let controlDiameter: CGFloat = 36
+    /// The most the controls grow with the text size: half again, a 54 pt
+    /// circle. Past that they would crowd the draft out of the composer.
+    static let maximumControlScale: CGFloat = 1.5
+    /// Clear space around a round control inside its target.
+    static let controlMargin: CGFloat = 4
+
+    /// The round controls' drawn size for body text scaled by `textScale`
+    /// (1 at the default size). They never shrink below the default. In a
+    /// one-line `row` shared with the draft they also stay inside it.
+    static func controlDiameter(textScale: CGFloat, row: CGFloat?) -> CGFloat {
+        let scaled = (controlDiameter * min(max(textScale, 1), maximumControlScale)).rounded()
+        guard let row else { return scaled }
+        return max(controlDiameter, min(scaled, row - 2 * controlMargin))
+    }
+
+    /// A control's touch target: 44 pt, or more once the control outgrows it.
+    static func controlTarget(diameter: CGFloat) -> CGFloat {
+        max(controlHeight, diameter + 2 * controlMargin)
+    }
 
     /// Height of the composer's one-line row. The controls take this height
     /// and stay beside the last line as a draft grows, so their centers are

@@ -72,6 +72,7 @@ enum UIFixtures {
     /// The JSON body for a request path, or nil for "no such route" (404).
     static func body(for path: String, query: [String: String] = [:], scale: Bool = isScale) -> String? {
         if DemoSession.isActive, let demo = DemoFixtures.body(for: path) { return demo }
+        if path == "/api/threads/\(FixtureChatReply.threadId)", let answered = chatReply.thread { return answered }
         #if DEBUG
         if scale, let body = scaleBody(for: path, query: query) { return body }
         if let richer = DeviceCheckFixtures.body(for: path) { return richer }
@@ -334,6 +335,18 @@ enum UIFixtures {
         return raw.flatMap(TimeInterval.init)
     }
 
+    /// `-COACH_UI_CHAT_REPLY <seconds>`: a chat request is answered, the
+    /// reply streaming over that many seconds, instead of the 404 a fixture
+    /// session otherwise gives a send. The conversation is then thread
+    /// `FixtureChatReply.threadId`.
+    static var chatReplySeconds: TimeInterval? {
+        let raw = ProcessInfo.processInfo.environment["COACH_UI_CHAT_REPLY"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_CHAT_REPLY")
+        return raw.flatMap(TimeInterval.init)
+    }
+
+    static let chatReply = FixtureChatReply()
+
     /// POST /api/settings: remember new instructions, model, reasoning or distance unit for this run, so
     /// a choice made in one screen is what the server answers everywhere.
     static func save(settings body: Data?) {
@@ -500,6 +513,52 @@ final class FixtureModelChoice: @unchecked Sendable {
     }
 }
 
+/// The one conversation a fixture session answers (`-COACH_UI_CHAT_REPLY`):
+/// the question as it was sent, and a made-up answer to it.
+final class FixtureChatReply: @unchecked Sendable {
+    static let threadId = 900
+    static let answer = "Recovery is **high** today, 7 above your 30-day average, so this is a day you can train.\n\n"
+        + "- Keep the session you planned\n- Sleep is the reading still missing\n\n"
+        + "Check back once last night is recorded."
+
+    private let lock = NSLock()
+    private var question: String?
+
+    /// POST /api/chat: remember what was asked.
+    func ask(_ body: Data?) {
+        guard let body, let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let messages = sent["messages"] as? [[String: Any]],
+              let content = messages.last?["content"] as? String else { return }
+        lock.withLock { question = content }
+    }
+
+    /// The answered conversation as history returns it; nil before a question.
+    var thread: String? {
+        guard let question = lock.withLock({ question }) else { return nil }
+        let detail: [String: Any] = [
+            "thread": ["id": Self.threadId, "title": "Today's review"] as [String: Any],
+            "messages": [
+                ["id": 9001, "role": "user", "content": question, "created_at": "2026-12-10T08:00:00Z"],
+                ["id": 9002, "role": "assistant", "content": Self.answer, "created_at": "2026-12-10T08:00:20Z"],
+            ],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: detail)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// The reply as server-sent events: the answer in pieces, then `done`.
+    static var events: [String] {
+        func event(_ name: String, _ payload: [String: Any]) -> String {
+            let data = (try? JSONSerialization.data(withJSONObject: payload)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            return "event: \(name)\ndata: \(data)\n\n"
+        }
+        let words = answer.split(separator: " ", omittingEmptySubsequences: false)
+        let pieces = stride(from: 0, to: words.count, by: 4).map { start in
+            words[start ..< min(start + 4, words.count)].joined(separator: " ") + (start + 4 < words.count ? " " : "")
+        }
+        return pieces.map { event("text_delta", ["text": $0]) } + [event("done", ["reply": answer])]
+    }
+}
+
 final class FixtureProtocol: URLProtocol {
     static let clientLogPath = "/api/log/client"
 
@@ -581,7 +640,22 @@ final class FixtureProtocol: URLProtocol {
             self.client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
             self.client?.urlProtocolDidFinishLoading(self)
         }
-        if request.httpMethod == "POST", path == "/api/chat", let delay = UIFixtures.refuseChat {
+        if request.httpMethod == "POST", path == "/api/chat", let seconds = UIFixtures.chatReplySeconds {
+            UIFixtures.chatReply.ask(Self.bodyData(of: request))
+            let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "text/event-stream", "x-thread-id": String(FixtureChatReply.threadId)])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            let events = FixtureChatReply.events
+            for (index, event) in events.enumerated() {
+                let last = index == events.count - 1
+                DispatchQueue.global().asyncAfter(deadline: .now() + seconds * Double(index + 1) / Double(events.count)) { [weak self] in
+                    guard let self else { return }
+                    self.client?.urlProtocol(self, didLoad: Data(event.utf8))
+                    if last { self.client?.urlProtocolDidFinishLoading(self) }
+                }
+            }
+        } else if request.httpMethod == "POST", path == "/api/chat", let delay = UIFixtures.refuseChat {
             let refuse = { [weak self] in
                 guard let self else { return }
                 let response = HTTPURLResponse(

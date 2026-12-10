@@ -140,7 +140,11 @@ struct DashboardView: View {
             refreshFailure: interactive ? refreshError : nil,
             now: now, pane: pane, interactive: interactive,
             onOpen: { detail = $0 },
-            onReview: { NotificationCenter.default.post(name: .coachComposeRequested, object: brief.prompt) },
+            // The button says Review, so the question is asked on the tap.
+            onReview: {
+                NotificationCenter.default.post(name: .coachComposeRequested, object: brief.prompt,
+                                                userInfo: CoachComposeRequest.sendsOnOpen)
+            },
             onOpenAnalysis: { analysis = payload.aiInsight },
             onRetry: { Task { await load(showSpinner: false) } })
         .sensoryFeedback(.selection, trigger: detail)
