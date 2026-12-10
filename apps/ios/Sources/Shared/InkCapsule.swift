@@ -32,7 +32,7 @@ struct InkLink: View {
             HStack(spacing: 6) {
                 Text(title).typeRole(.link)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(Theme.FontStyle.sans(11, weight: .semibold))
                     .opacity(0.7)
                     .accessibilityHidden(true)
             }

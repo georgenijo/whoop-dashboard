@@ -50,6 +50,11 @@ struct CoachPaneLayout: Equatable {
 }
 
 struct CoachView: View {
+    /// Settings is a page pushed onto Coach's own stack while the root says
+    /// so: over the list when a collapsed layout is showing the list, over
+    /// the conversation otherwise, so Back returns to what was in front.
+    var showsSettings: Binding<Bool> = .constant(false)
+    var onSignOut: () -> Void = {}
     @Environment(\.appNavigation) private var navigation
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -82,7 +87,9 @@ struct CoachView: View {
             highlightedThreadId: highlightedThreadId,
             blankChat: blankChat,
             chat: { chat(for: $0) },
-            newChat: { selection = .new(id: UUID(), draft: nil); compactColumn = .detail }
+            newChat: { selection = .new(id: UUID(), draft: nil); compactColumn = .detail },
+            showsSettings: showsSettings,
+            onSignOut: onSignOut
         )
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { paneTop = $0 }
         .environment(\.coachPaneTop, paneTop)
@@ -171,6 +178,8 @@ private struct CoachSplit<Chat: View>: View {
     let blankChat: UUID
     let chat: (CoachSelection) -> Chat
     let newChat: () -> Void
+    let showsSettings: Binding<Bool>
+    let onSignOut: () -> Void
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.foldGeometry) private var fold
 
@@ -187,6 +196,14 @@ private struct CoachSplit<Chat: View>: View {
             )
             .background(Theme.Palette.canvas)
             .modifier(SidebarWidth(layout: layout))
+            // Only a collapsed layout pushes from the list. Beside the
+            // conversation, a destination declared in this column would be
+            // shown in the detail column and compete with the one there.
+            .background {
+                if sizeClass == .compact {
+                    Color.clear.settingsDestination(isPresented: settings(onList: true), tab: "coach", onSignOut: onSignOut)
+                }
+            }
         } detail: {
             NavigationStack {
                 chat(selection ?? .new(id: blankChat, draft: nil))
@@ -201,6 +218,7 @@ private struct CoachSplit<Chat: View>: View {
                             .accessibilityIdentifier("coach-new-chat")
                         }
                     }
+                    .settingsDestination(isPresented: settings(onList: false), tab: "coach", onSignOut: onSignOut)
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -210,6 +228,18 @@ private struct CoachSplit<Chat: View>: View {
         .onChange(of: isPortraitPane, initial: true) { _, portrait in
             columnVisibility = portrait ? .detailOnly : .all
         }
+    }
+
+    /// `showsSettings` as one column sees it. A collapsed layout showing the
+    /// list pushes Settings over the list; every other layout pushes it over
+    /// the conversation.
+    private func settings(onList: Bool) -> Binding<Bool> {
+        let listInFront = sizeClass == .compact && compactColumn == .sidebar
+        return Binding(
+            get: { showsSettings.wrappedValue && listInFront == onList },
+            set: { shown in
+                if shown || listInFront == onList { showsSettings.wrappedValue = shown }
+            })
     }
 
     /// The inner display held portrait: a horizontal fold, no vertical one.

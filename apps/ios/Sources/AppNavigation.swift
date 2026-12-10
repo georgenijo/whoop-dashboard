@@ -10,12 +10,19 @@ struct CoachComposeRequest: Equatable {
     let draft: String?
 }
 
+/// A page under Settings that something outside it (a tapped push) asks for.
+enum SettingsRequest: Equatable {
+    case whoop
+}
+
 /// Keeps a compose request until the lazily created Coach tab can consume it.
 /// A transient notification alone can arrive before that tab is mounted.
 @MainActor
 @Observable
 final class AppNavigation {
     var composeRequest: CoachComposeRequest?
+    /// A page Settings should open on top of itself, kept until it does.
+    var settingsRequest: SettingsRequest?
     nonisolated init() {}
 }
 

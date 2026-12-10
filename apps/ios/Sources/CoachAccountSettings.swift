@@ -13,35 +13,52 @@ struct CoachAccountSettings: View {
     @State private var loading = false
     @State private var saving = false
     @State private var message: String?
+    @State private var savedCount = 0
+    @Environment(\.dismiss) private var dismiss
+
+    private var canSave: Bool {
+        loaded && !saving && instructions != originalInstructions && instructions.utf16.count <= 10_000
+    }
 
     var body: some View {
-        Form {
-            Section {
+        SettingsPage(title: "Instructions") {
+            SettingsNotedGroup(
+                title: "Personal instructions",
+                note: "These apply to future conversations alongside Coach’s own guidance. Up to 10,000 characters."
+            ) {
                 TextEditor(text: $instructions)
+                    .typeRole(.value)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .scrollContentBackground(.hidden)
                     .disabled(!loaded || saving)
                     .frame(minHeight: 180)
+                    // The editor insets its own text by 5 pt, and by 8 pt above.
+                    .padding(.horizontal, InsetGroupMetrics.rowInset - 5)
+                    .padding(.vertical, 6)
+                    .background(alignment: .topLeading) {
+                        if loaded, instructions.isEmpty {
+                            Text("Tell Coach about your goals and constraints. For example: I play soccer on Thursdays. Keep answers short.")
+                                .typeRole(.value)
+                                .foregroundStyle(Theme.Palette.ink3)
+                                .padding(.horizontal, InsetGroupMetrics.rowInset)
+                                .padding(.vertical, 14)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityLabel("Coach instructions")
-                Button(saving ? "Saving…" : "Save instructions") {
-                    Task { await save() }
-                }
-                .disabled(!loaded || saving || instructions == originalInstructions || instructions.utf16.count > 10_000)
-            } header: {
-                Text("Personal instructions")
-            } footer: {
-                Text("Tell Coach about your goals, preferences, or constraints. These instructions apply to future conversations alongside its coaching guidance. Up to 10,000 characters.")
+                    .accessibilityIdentifier("instructions-editor")
             }
             if let message {
-                Section { Text(message).foregroundStyle(Theme.Palette.ink2) }
+                SettingsNote(message, color: Theme.Palette.ink)
             }
             if !loaded {
-                Section {
-                    Button(loading ? "Loading instructions…" : "Retry loading instructions") { Task { await load() } }
-                        .disabled(loading)
+                SettingsPrimaryAction(title: loading ? "Loading…" : "Try again", enabled: !loading) {
+                    Task { await load() }
                 }
             }
         }
-        .navigationTitle("Instructions")
-        .navigationBarTitleDisplayMode(.inline)
+        .modifier(SettingsSaveToolbar(enabled: canSave, busy: saving) { Task { await save() } })
+        .sensoryFeedback(.success, trigger: savedCount)
         .task { if !loaded { await load() } }
     }
 
@@ -72,7 +89,12 @@ struct CoachAccountSettings: View {
             )
             instructions = saved.systemPrompt
             originalInstructions = saved.systemPrompt
-            message = "Instructions saved."
+            message = nil
+            NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
+            // Back to Settings, whose Instructions row now quotes the saved
+            // text: with the keyboard up, a note under the editor is hidden.
+            savedCount += 1
+            dismiss()
         } catch {
             message = "Couldn’t save. Your draft is still here; please try again."
         }
@@ -131,21 +153,44 @@ private struct ProviderKeyResult: Decodable { let ok: Bool; let code: String? }
 
 struct ProviderKeysView: View {
     var body: some View {
-        Form {
-            Section {
-                NavigationLink("ChatGPT") { ChatGPTConnectionSettings() }
-            } header: {
-                Text("Your ChatGPT plan")
-            } footer: {
-                Text("Sign in with your ChatGPT account to use your plan’s models.")
+        SettingsPage(title: "Provider keys") {
+            SettingsNotedGroup(title: "Your ChatGPT plan", note: "Sign in with your ChatGPT account to use your plan’s models.") {
+                NavigationLink { ChatGPTConnectionSettings() } label: { SettingsRow(title: "ChatGPT", chevron: true) }
+                    .buttonStyle(MarginRowButtonStyle())
             }
-            Section("Provider keys") {
-                NavigationLink("Anthropic") { ProviderKeySettings(provider: .anthropic) }
-                NavigationLink("Cursor") { ProviderKeySettings(provider: .cursor) }
+            InsetGroup(title: "Provider keys") {
+                NavigationLink { ProviderKeySettings(provider: .anthropic) } label: {
+                    SettingsRow(title: "Anthropic", chevron: true)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                InsetGroupDivider()
+                NavigationLink { ProviderKeySettings(provider: .cursor) } label: {
+                    SettingsRow(title: "Cursor", chevron: true)
+                }
+                .buttonStyle(MarginRowButtonStyle())
             }
         }
-        .navigationTitle("Provider keys")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// What a provider's own page says about its key, in the same words as its
+/// row in Settings.
+enum ProviderKeyWording {
+    /// Whose key answers for this provider.
+    static func title(_ state: ProviderKeyState) -> String {
+        state.present ? "Your key" : state.fallbackAvailable ? "Shared key" : "No key"
+    }
+
+    /// The masked key, or where the key comes from.
+    static func detail(_ state: ProviderKeyState) -> String {
+        if state.present { return state.masked ?? "Saved to your account" }
+        return state.fallbackAvailable ? "Coach is using the shared key" : "Add a key to use this provider’s models"
+    }
+
+    /// The sentence Settings shows on the provider's row when it can't answer.
+    static func problem(_ health: CoachProviderHealth?, provider: CoachModelProvider) -> String? {
+        guard let health, !health.isWorking, health != .notConfigured else { return nil }
+        return health.detail(provider)
     }
 }
 
@@ -157,52 +202,99 @@ struct ProviderKeySettings: View {
     @State private var busy = false
     @State private var message: String?
     @State private var confirmingRemoval = false
+    @State private var loadFailed = false
+    @State private var savedCount = 0
+    @FocusState private var keyFocused: Bool
 
     private var path: String {
         provider == .anthropic ? "/api/me/anthropic-key" : "/api/me/cursor-key"
     }
 
+    /// The provider's state as Settings shows it, once the models have loaded.
+    private var health: CoachProviderHealth? {
+        let store = CoachModelStore.shared
+        return store.hasLoadedSettings ? store.selection.health(provider) : nil
+    }
+
+    private var canSave: Bool {
+        !busy && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
-        Form {
-            Section("Connection") {
+        SettingsPage(title: provider.rawValue) {
+            InsetGroup(title: "Connection") {
                 if let state {
-                    Text(state.present ? "Personal key connected" : state.fallbackAvailable ? "Using the shared provider key" : "No key configured")
-                    if let masked = state.masked { Text(masked).font(.caption.monospaced()) }
+                    SettingsRow(title: ProviderKeyWording.title(state), detail: ProviderKeyWording.detail(state),
+                                value: health?.title,
+                                valueColor: health.map(ProviderHealthLabel.color) ?? Theme.Palette.ink2,
+                                valueSymbol: health?.symbol,
+                                problem: ProviderKeyWording.problem(health, provider: provider))
+                        .accessibilityIdentifier("provider-key-status")
+                } else if loadFailed {
+                    Button { Task { await load() } } label: {
+                        SettingsRow(title: "Status unavailable", detail: "Couldn’t load this provider’s key.",
+                                    value: "Retry", accessory: .refresh)
+                    }
+                    .buttonStyle(MarginRowButtonStyle())
+                    .disabled(busy)
                 } else {
-                    Text("Status unavailable")
-                    Button("Retry") { Task { await load() } }.disabled(busy)
+                    SettingsRow(title: "Checking…")
                 }
             }
-            Section {
-                SecureField("New API key", text: $key)
+        } aside: {
+            SettingsNotedGroup(
+                title: state?.present == true ? "Replace key" : "Add key",
+                note: "Your key is validated before it is saved to your account. Only a masked value is returned."
+            ) {
+                SecureField("API key", text: $key)
+                    .typeRole(.value)
+                    .foregroundStyle(Theme.Palette.ink)
                     .textContentType(.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($keyFocused)
+                    .onSubmit { if canSave { Task { await save() } } }
                     .disabled(busy)
-                Button(busy ? "Working…" : "Validate and save key") { Task { await save() } }
-                    .disabled(busy || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if state?.present == true {
-                    Button("Remove personal key", role: .destructive) { confirmingRemoval = true }
-                        .disabled(busy)
-                }
-            } footer: {
-                Text("Your key is validated before it is saved to your account. Only a masked value is returned. Removing a personal key uses the shared key if one is configured; it does not switch providers.")
+                    .padding(.horizontal, InsetGroupMetrics.rowInset)
+                    .frame(minHeight: 48)
+                    .accessibilityIdentifier("provider-key-field")
             }
-            if let message { Section { Text(message) } }
+            if let message {
+                SettingsNote(message, color: Theme.Palette.ink)
+                    .accessibilityIdentifier("provider-key-message")
+            }
+            if state?.present == true {
+                SettingsNotedGroup(
+                    title: nil,
+                    note: "Removing your key uses the shared key if one is configured. It does not switch providers."
+                ) {
+                    Button(role: .destructive) { confirmingRemoval = true } label: {
+                        SettingsRow(title: "Remove personal key", titleColor: Theme.Palette.danger)
+                    }
+                    .buttonStyle(MarginRowButtonStyle())
+                    .disabled(busy)
+                }
+            }
         }
-        .navigationTitle(provider.rawValue)
-        .navigationBarTitleDisplayMode(.inline)
+        .modifier(SettingsSaveToolbar(enabled: canSave, busy: busy) { Task { await save() } })
+        .sensoryFeedback(.success, trigger: savedCount)
         .task { await load() }
         .onDisappear { key = "" }
-        .confirmationDialog("Remove your \(provider.rawValue) key?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+        .alert("Remove your \(provider.rawValue) key?", isPresented: $confirmingRemoval) {
+            Button("Cancel", role: .cancel) {}
             Button("Remove key", role: .destructive) { Task { await remove() } }
         }
     }
 
     @MainActor
     private func load() async {
-        do { state = try await api.get(path) }
-        catch { message = "Couldn’t load provider status. Please try again." }
+        do {
+            state = try await api.get(path)
+            loadFailed = false
+        } catch {
+            if !APIError.isCancellation(error) { loadFailed = state == nil }
+        }
     }
 
     @MainActor
@@ -217,6 +309,9 @@ struct ProviderKeySettings: View {
                 return
             }
             key = ""
+            // The keyboard goes, so the note and the new status are in view.
+            keyFocused = false
+            savedCount += 1
             message = "Key saved."
             NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
             await load()
