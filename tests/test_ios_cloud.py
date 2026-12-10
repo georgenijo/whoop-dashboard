@@ -50,6 +50,66 @@ class CredentialBoundaryTests(unittest.TestCase):
                 self.assertEqual(transport.seen, [cloud.BASE + "/v1/ciProducts"])
 
 
+class TokenLifetimeTests(unittest.TestCase):
+    """A wait for a build outlives one 20-minute token; a stale one is a 401."""
+
+    def api_signing_at(self, clock):
+        api = cloud.API.__new__(cloud.API)
+        signed = []
+
+        def sign(now):
+            signed.append(now)
+            return f"token-{now}"
+
+        api._sign = sign
+        return api, signed
+
+    def test_token_is_reused_while_fresh(self):
+        clock = [1_000]
+        api, signed = self.api_signing_at(clock)
+        with patch.object(cloud.time, "time", side_effect=lambda: clock[0]):
+            first = api.token
+            clock[0] += cloud.API.TOKEN_LIFETIME - cloud.API.REFRESH_MARGIN - 1
+            self.assertEqual(api.token, first)
+        self.assertEqual(signed, [1_000])
+
+    def test_token_is_signed_again_before_it_expires(self):
+        clock = [1_000]
+        api, signed = self.api_signing_at(clock)
+        with patch.object(cloud.time, "time", side_effect=lambda: clock[0]):
+            first = api.token
+            clock[0] += cloud.API.TOKEN_LIFETIME - cloud.API.REFRESH_MARGIN
+            second = api.token
+            clock[0] += 3 * cloud.API.TOKEN_LIFETIME     # an hour-long wait
+            third = api.token
+        self.assertEqual(len({first, second, third}), 3)
+        self.assertEqual(len(signed), 3)
+
+    def test_requests_carry_the_current_token(self):
+        clock = [1_000]
+        api, _ = self.api_signing_at(clock)
+        sent = []
+
+        class Opener:
+            def open(self, req, timeout):
+                sent.append(req.get_header("Authorization"))
+                return BytesIO(b"{}")
+
+        opener = Opener()
+        with patch.object(cloud.time, "time", side_effect=lambda: clock[0]), \
+                patch.object(cloud, "build_opener", return_value=opener):
+            api.request("GET", "/v1/ciProducts")
+            clock[0] += cloud.API.TOKEN_LIFETIME
+            api.request("GET", "/v1/ciProducts")
+        self.assertEqual(sent, ["Bearer token-1000", f"Bearer token-{1_000 + cloud.API.TOKEN_LIFETIME}"])
+
+    def test_a_fixed_token_is_never_replaced(self):
+        api = cloud.API.__new__(cloud.API)
+        api.token = "offline-test-token"
+        with patch.object(cloud.time, "time", return_value=10**12):
+            self.assertEqual(api.token, "offline-test-token")
+
+
 class FakeAPI:
     def __init__(self):
         self.manifest = copy.deepcopy(MANIFEST)
