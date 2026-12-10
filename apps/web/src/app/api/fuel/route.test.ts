@@ -82,6 +82,10 @@ describe("first run", () => {
     const body = await res.json();
     expect(body).toMatchObject({ date: TODAY, profile: null, target: null, meals: [], history: [] });
     expect(body.suggestion).toMatchObject({ goal: "train", base_kcal: 2200, base_source: "A starting point" });
+    // Today's row asks for the summary only.
+    const summary = await (await day.GET(new Request("http://localhost/api/fuel?summary=1"))).json();
+    expect(summary).toMatchObject({ date: TODAY, profile: null, target: null, history: [] });
+    expect(summary.suggestion).toBeUndefined();
   });
 
   it("validates and saves the answers, then targets base plus today's run", async () => {

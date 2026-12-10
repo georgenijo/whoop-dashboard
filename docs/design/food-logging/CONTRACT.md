@@ -1,128 +1,75 @@
-# Fuel: data and API contract (proposal)
+# Fuel: data and API contract
 
-The iPhone screens, the web page that follows, and Coach's tools all depend on this. It is a proposal for review, not built yet. The open questions at the end need George's answers before implementation.
+This is how Fuel is built: the iOS screens (Coach Lab), the routes, and Coach's food tools. The decisions behind it are in `docs/decisions/2026-12-10-fuel-food-logging.md`.
 
 ## Schema
 
-Lazy-bootstrapped in `apps/web/src/lib/db/connection.ts` `openWrite()`, like the other app tables. It is tenant data, so every read goes through `forUser(userId)` (`lib/db/scoped.ts`).
+The tables are created lazily in `openWrite()` (`apps/web/src/lib/db/connection.ts`), like the other app tables. All three carry `user_id`. They are on the `scoped.test.ts` allowlist (their reads live in `lib/db/fuel.ts`) and in the account-merge lists in `auth.ts`. The value sets are checked in code rather than with `CHECK` constraints, so adding a value never needs a table rebuild.
 
-```sql
-CREATE TABLE IF NOT EXISTS food_entries (
-  id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id      INTEGER NOT NULL REFERENCES users(id),
-  date         TEXT    NOT NULL,   -- local YYYY-MM-DD, same tz rule as sync.ts
-  eaten_at     TEXT,               -- ISO 8601 UTC: photo time, else save time
-  meal         TEXT    NOT NULL CHECK (meal IN ('breakfast','lunch','dinner','snack')),
-  name         TEXT    NOT NULL,   -- "Hot slider"
-  quantity     REAL    NOT NULL DEFAULT 1,   -- 2, 0.5
-  unit         TEXT,               -- "slider", "regular", "cup"
-  kcal         REAL    NOT NULL,   -- totals for this row, quantity applied
-  protein_g    REAL    NOT NULL,
-  carbs_g      REAL    NOT NULL,
-  fat_g        REAL    NOT NULL,
-  source       TEXT    NOT NULL CHECK (source IN ('published','label','photo_estimate','typed')),
-  source_title TEXT,               -- "Dave's Hot Chicken nutrition information, rev. 3/16/26"
-  source_url   TEXT,
-  confidence   TEXT    CHECK (confidence IN ('high','medium','low')),
-  place        TEXT,               -- "Dave's Hot Chicken", when known
-  estimate_id  TEXT,               -- rows saved from one estimate; Undo deletes by it
-  origin       TEXT    NOT NULL DEFAULT 'sheet' CHECK (origin IN ('sheet','coach')),
-  created_at   TEXT    NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_food_entries_user_date ON food_entries(user_id, date);
-```
+| Table | Key | Holds |
+|---|---|---|
+| `fuel_profiles` | `user_id` | The first-run answers: `goal` (`train`, `lose`, `gain`, `track`), `base_kcal` (a day without training), `protein_g`, `fat_g`, `weight_kg`, `training_for`, and `base_source` (where the base came from, e.g. "Whoop measured"). |
+| `fuel_estimates` | `id` (UUID) | Every estimate, whether it came from the sheet or from Coach: `items_json`, `place`, `meal`, `date`, `eaten_at`, `note`, `origin`, and for Coach `thread_id` and `turn_id`. `logged_at` is set when the estimate is logged. Nothing in this table counts toward a day. |
+| `food_entries` | `id` | One logged food. Columns: `date` (local), `eaten_at`, `meal`, `name`, `quantity`, `unit`, totals with the quantity applied (`kcal`, `protein_g`, `carbs_g`, `fat_g`), `source` (`published`, `label`, `photo_estimate`, `typed`), `source_title`, `source_url`, `confidence`, `place`, `estimate_id`, and `origin` (`sheet` or `coach`). |
 
-Targets go in `user_settings` as lazy `ALTER`s: `fuel_base_kcal`, `fuel_protein_g` and `fuel_fat_g`. The proposed defaults are 2,150, 130 and 65, and George sets them in Settings → Preferences.
+## Targets (`lib/fuel/targets.ts`)
 
-- **Calorie target** = `fuel_base_kcal` + the energy of the day's workouts, from the same deduplicated sessions the Activity log shows (Whoop kJ ÷ 4.184, or Garmin's kcal).
-- **Carbs target** = (calorie target − 4 × protein − 9 × fat) ÷ 4. This is the split the reference tracker uses: 2,800 kcal becomes 130 g protein / 424 g carbs / 65 g fat.
+- **Calories** for a day are `base_kcal` plus the energy of that day's workouts. The workouts are the ones the Activity log counts: at least 3 minutes long, started on that local date, with HealthKit copies of another source's session dropped. Whoop energy converts at kJ ÷ 4.184.
+- **Protein and fat** are the profile's grams. **Carbs** take what is left: (kcal − 4 × protein − 9 × fat) ÷ 4.
+- **First-run suggestion** (`suggestFuel`), in order of preference:
+  - The device's measured burn: the median of at least 5 finished days with the workout energy taken out, labelled "<Device> measured".
+  - Else weight × 31, labelled "Estimated from your weight".
+  - Else 2,200, labelled "A starting point".
+- The goal then adjusts the base: lose −400, gain +300.
+  - Protein is 1.6–2.0 g per kg of body weight, depending on the goal, or 130 g when there is no weight.
+  - Fat is 27% of the base.
+  - The person sees every number and can change it before saving.
 
 ## Endpoints
 
-All of these use `requireAuth(req)`, with Bearer first and then the cookie, and one route serves both web and iOS. This follows the precedent `/api/plans` set.
+Every route uses `requireAuth(req)` (Bearer token, then cookie) and serves both web and iOS. Responses are `no-store`.
 
-### `GET /api/fuel?date=YYYY-MM-DD`
+| Route | Does |
+|---|---|
+| `GET /api/fuel?date=&summary=1` | The day in the account's time zone: `profile`, `target`, `totals`, `meals` (newest first, each with its `entries`), and `history` (the last 14 finished days that have entries; days with nothing logged are left out). With no profile it also returns a `suggestion`. `summary=1` (Today's row) leaves out the history and the suggestion. |
+| `GET /api/fuel/profile?goal=` | `{ profile, suggestion }` for the first-run questions. |
+| `PUT /api/fuel/profile` | Saves the answers after validating them (base 1,200–6,000; protein and fat must leave room for carbs). Returns `{ profile, target }`. |
+| `POST /api/fuel/estimate` | Takes multipart fields: `photo` (the sheet sends up to 3; checked and normalized the way chat images are), `note` (600 characters at most), `meal`, `eaten_at`, `date`, and for a correction `correction` + `previous`. Responds with `text/event-stream`: `reading` events (`{ line }`), then one `estimate` (`{ estimate_id, place, meal, date, eaten_at, items }`) or one `failed` (`{ reason, message }`). It writes only the `fuel_estimates` row, never an entry. Photos are held for the request and not stored. |
+| `POST /api/fuel/entries` | Body: `{ date, meal, eaten_at, estimate_id?, place?, items }`, where each item carries its final `quantity` and `per_unit`. The server multiplies them out and writes every row in one transaction. Logging the same estimate again returns the rows already written (`deduped: true`). Returns `{ ids, deduped, day }`. |
+| `DELETE /api/fuel/entries?estimate_id=` | Undo: deletes everything logged from one estimate. Returns `{ removed, day }`. |
+| `DELETE /api/fuel/entries/:id` | Deletes one row (the row's context menu). |
 
-```json
-{
-  "date": "2026-12-10",
-  "target": { "kcal": 2800, "base_kcal": 2150, "workout_kcal": 650,
-              "workouts": [{ "sport": "running", "distance_mi": 6.0 }],
-              "protein_g": 130, "carbs_g": 424, "fat_g": 65 },
-  "totals": { "kcal": 1165, "protein_g": 69, "carbs_g": 151, "fat_g": 31 },
-  "meals": [
-    { "meal": "lunch", "kcal": 650, "first_eaten_at": "2026-12-10T17:45:00Z", "place": null,
-      "entries": [{ "id": 41, "name": "Chicken burrito bowl", "quantity": 1, "unit": null,
-                    "kcal": 650, "protein_g": 45, "carbs_g": 70, "fat_g": 20,
-                    "source": "photo_estimate", "source_title": null, "confidence": "medium" }] }
-  ],
-  "history": [{ "date": "2026-11-26", "kcal": 2350 }]
-}
-```
+## The estimator (`lib/fuel/estimate.ts`)
 
-`meals` is newest first. `history` holds the last 14 finished days that have entries, and days with nothing logged are omitted rather than sent as zeros.
+The estimator runs on the account's own inference: the provider and model the person chose for Coach (`resolveCoachProvider`), with that account's key or ChatGPT sign-in. It never falls back to another provider or to another account's key.
 
-### `POST /api/fuel/estimate`
+- **Claude:** one Messages call with the photos as image blocks.
+  - Tools: `web_search` (`web_search_20260318`, or the older type on older models; `max_uses` 4), plus a strict client tool `submit_food_estimate`.
+  - Adaptive thinking at the model's medium effort.
+  - A source URL is kept only when its host appeared in a search result.
+- **ChatGPT:** one Responses call with hosted `web_search` and the same strict function. A plan that refuses hosted search gets one retry without it.
+- **Cursor:** unsupported. The person gets "Photo estimates run on Claude or ChatGPT…" instead of a silent switch.
+- **Rules in the prompt:**
+  - Prefer the restaurant's own published nutrition.
+  - Search only with food and restaurant terms.
+  - Use the note for counts and portions.
+  - Mark something seen only in the photo as `low` confidence, with a note.
+  - Never invent a URL.
+- **Failures** each map to one plain sentence plus an HTTP status (`FuelInferenceError`): missing or bad key, rate limited, model unavailable, ChatGPT needs reconnecting, declined, no estimate.
 
-The request is multipart. It carries `photo` (optional JPEG, resized on the device to a 1568 px long edge), `note` (optional text), `meal`, `date`, and `eaten_at`. At least one of `photo` or `note` must be present. A correction resends the same fields plus `correction` and the `previous` items.
+## Coach tools (`lib/coach/fuel-tools.ts`)
 
-The response is `text/event-stream`. Zero or more `reading` events carry a progress sentence each (`{ "line": "Found Dave's official nutrition sheet, revised Mar 16, 2026." }`). One final `estimate` event follows:
+All three are entries in the provider-neutral registry (`lib/coach/tool-registry.ts`, kit `fuel`, strict on Anthropic). Their schemas live in the pure `lib/coach/fuel-tool-schemas.ts`, and their handlers are in `runTool`. Every provider reads the registry: the Anthropic loop, ChatGPT Responses, and Cursor's MCP server. `estimate_food` and `log_food` are writes, because estimating spends the person's inference and keeps an estimate, so providers run them one at a time before reads. They add 3 to Anthropic's strict-tool count (15 of 20) and no optional or union parameters.
 
-```json
-{
-  "estimate_id": "c0f1…",
-  "place": "Dave's Hot Chicken",
-  "items": [
-    { "name": "Hot slider", "quantity": 2, "unit": "slider", "step": 1,
-      "per_unit": { "kcal": 680, "protein_g": 31, "carbs_g": 42, "fat_g": 43 },
-      "source": "published", "source_title": "Dave's Hot Chicken nutrition information, rev. 3/16/26",
-      "source_url": "https://store.daveshotchicken.com/nutrition-information/",
-      "confidence": "high", "note": "Mild to Reaper column" },
-    { "name": "Dave's Sauce dipper cup", "quantity": 1, "unit": "1.5 oz cup", "step": 1,
-      "per_unit": { "kcal": 290, "protein_g": 0, "carbs_g": 3, "fat_g": 30 },
-      "source": "published", "confidence": "low", "note": "Seen in the photo; not mentioned in your note" }
-  ]
-}
-```
+- `estimate_food { description, meal, date, use_photos }` estimates from the chat's photos and/or the description and records a `fuel_estimates` row with this turn's id. It logs nothing. It returns the items, `estimate_id`, and the day's totals before and after.
+- `log_food { estimate_id, changes }` logs an estimate. **Ask before saving is enforced:** an estimate made in the same turn is refused with `ask_first`, so the model has to show the estimate and get a yes in a later message. `changes` carries corrected counts (0 removes an item). Logging the same estimate twice is a no-op.
+- `query_food { start_date, end_date }` returns up to 31 days of targets, meals and totals, plus the profile.
 
-This endpoint writes nothing. The photo is held only for the request and never stored.
+## iOS (Coach Lab)
 
-### `POST /api/fuel/entries`
+All of the Fuel UI is behind `BuildVariant.isLab`. Today shows a "Calories eaten" row, which pushes the Fuel page (`Sources/Fuel/`).
 
-The body is `{ date, meal, eaten_at, estimate_id, origin, place, items: [...] }`, where each item carries its final `quantity` and `per_unit`. The server multiplies them out and inserts all rows in one transaction, then returns `{ ids, totals }`.
-
-### `DELETE /api/fuel/entries/:id` and `DELETE /api/fuel/entries?estimate_id=…`
-
-The first deletes one row (swipe). The second deletes everything saved from one estimate (Undo).
-
-## The estimator (`apps/web/src/lib/fuel/estimate.ts`)
-
-The estimator is one Anthropic Messages call that both endpoints and the `log_food` tool share.
-
-- **Model:** `claude-opus-5-5`, with adaptive thinking and `output_config.effort` starting at `medium`. Tune effort against a small set of real meals before shipping. Use `fallbacks: "default"` with the `server-side-fallback-2026-07-01` beta.
-- **Input:** the image as a base64 `image` block, followed by the note, meal, local time and, on a correction, the previous items plus the correction text.
-- **Tools:**
-  - `web_search_20260318` with a modest `max_uses` (around 3).
-  - One strict client tool, `submit_food_estimate`, whose schema is the `items` shape above. It uses `strict: true` and `tool_choice: auto`, and the system prompt says to finish by calling it. Claude Opus 5.5 rejects forced `tool_choice`, so it can't be forced.
-- **Streaming:** the `reading` events come from the stream. They are emitted when a web search starts and finishes, and when the result names a source.
-- **Rules in the system prompt:**
-  - Prefer the restaurant's own published nutrition (its site or PDF) over third-party sites.
-  - Never search with anything but food and restaurant terms.
-  - Use the person's note for counts and portions.
-  - Include an item that is only seen in the photo at `low` confidence, with a note saying so.
-  - Packaged food: read the label (`label`). Home cooking: estimate from the photo (`photo_estimate`).
-  - Never invent a source URL.
-
-## Coach tools
-
-Both tools are added to `TOOLS` in `lib/coach/tools.ts` **and** to `COACH_MCP_TOOL_NAMES` in `coach-mcp/tool-policy.ts`. A tool that is only in one of them is invisible to the other providers (see the 2026-06-21 Plans decision).
-
-- `query_food { start_date, end_date }` reads entries, day totals and targets.
-- `log_food { description, attachment_id?, meal?, date? }` writes. It runs the estimator on the chat photo (`chat_attachments`, resolved the same way `view_chat_image` resolves it), saves with `origin = 'coach'`, and returns the saved items and the day's new totals. Like `save_workout_plan`, it dedupes identical saves within a turn. Photos sent in Coach stay with the chat, as they do today.
-
-## Open questions
-
-1. **Whose inference runs the estimate?** Every account brings its own inference (2026-12-09). The proposal is that v1 needs an Anthropic key: the operator's shared key, or the account's own. An account without one sees "Fuel needs an Anthropic key" with a link to Provider keys. ChatGPT Responses can do vision and web search too, so it could come later.
-2. **Should Coach save first or ask first?** This proposal saves first, as `save_workout_plan` does, then states what it saved and offers to change it. The sheet is the path that asks first.
-3. **Should targets come from Settings or from body data?** The proposal is three numbers in Settings, with the workout energy added automatically.
-4. **What does Today show before anything is logged?** The proposal is the row with "—" and the note "Nothing logged yet", hidden from accessibility as the spec requires for placeholder figures.
+- **Fuel page:** the hero figure is calories eaten. Protein, carbs and fat are margin rows, and each meal's foods are rows. The ground is the last 14 days. "Log food" is the capsule.
+- **Log sheet:** add photos and/or text, then Estimate (the reading lines stream in). On review, adjust the steppers or ask again, then Log. After logging, Fuel shows Undo.
+- **First run:** the first-run questions open by themselves the first time. They lay out like device setup: on the open Duo the question sits before the hinge and the answers after it.
+- **Fixtures:** `-COACH_UI_FIXTURES 1` serves a logged training day. `-COACH_UI_FUEL new` serves an account that has never opened Fuel.

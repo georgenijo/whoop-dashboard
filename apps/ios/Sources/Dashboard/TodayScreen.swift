@@ -29,8 +29,11 @@ struct TodayScreen: View {
     var context = TodayCopyContext.current
     /// Holds the ground's scrub on this day of the month with no finger (renders).
     var scrubUnit: Int?
+    /// Today's Fuel (Coach Lab): calories eaten and what's left; nil shows no row.
+    var fuel: FuelDay?
 
     var onOpen: (MetricKind) -> Void = { _ in }
+    var onOpenFuel: () -> Void = {}
     var onReview: () -> Void = {}
     var onOpenAnalysis: () -> Void = {}
     var onRetry: () -> Void = {}
@@ -400,6 +403,7 @@ struct TodayScreen: View {
          TodayCopy.rhrRow(facts, context: context), TodayCopy.strainRow(facts, now: now, context: context),
          TodayCopy.stepsRow(facts, context: context)].map(\.figure)
             + (workouts ?? []).map { TodayCopy.workoutRow($0, context: context).row.figure }
+            + (fuel.map { [FuelCopy.todayRow($0, context: context).figure] } ?? [])
     }
 
     private var overnightRows: some View {
@@ -414,7 +418,24 @@ struct TodayScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             row(TodayCopy.strainRow(facts, now: now, context: context), kind: .strain)
             row(TodayCopy.stepsRow(facts, context: context), kind: .steps)
+            fuelRow
             workoutRows
+        }
+    }
+
+    /// What has been eaten against the day's target; it opens Fuel.
+    @ViewBuilder
+    private var fuelRow: some View {
+        if let fuel {
+            let built = FuelCopy.todayRow(fuel, context: context)
+            let view = MarginRow(figure: built.figure, label: built.label, note: loading ? nil : built.note)
+            if interactive {
+                Button(action: onOpenFuel) { view }
+                    .buttonStyle(MarginRowButtonStyle())
+                    .accessibilityIdentifier("today-fuel")
+            } else {
+                view
+            }
         }
     }
 

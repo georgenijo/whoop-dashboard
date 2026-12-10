@@ -219,8 +219,8 @@ final class APIClient {
         return try await execute(request, path: path)
     }
 
-    func delete<T: Decodable>(_ path: String) async throws -> T {
-        let request = makeRequest(path: path, query: nil, method: "DELETE", bodyData: nil)
+    func delete<T: Decodable>(_ path: String, query: [URLQueryItem]? = nil) async throws -> T {
+        let request = makeRequest(path: path, query: query, method: "DELETE", bodyData: nil)
         return try await execute(request, path: path)
     }
 

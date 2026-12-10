@@ -120,6 +120,8 @@ targetTemplates:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_NSHealthShareUsageDescription: "Coach reads your workouts, heart rate, step counts, walking and running distance, sleep, heart rate variability, resting heart rate, respiratory rate, blood oxygen and active energy from Health to build your training, sleep and recovery stats."
         INFOPLIST_KEY_NSHealthUpdateUsageDescription: "Coach does not write to Health; this access is declared only because the HealthKit entitlement requires it."
+        # Fuel (Coach Lab): a photo of a meal for Coach to estimate. Used only when the person taps "Take a photo".
+        INFOPLIST_KEY_NSCameraUsageDescription: "Coach uses the camera when you take a photo of a meal to log in Fuel. The photo is sent to your Coach model to estimate it and isn't kept."
 
 targets:
   Coach:

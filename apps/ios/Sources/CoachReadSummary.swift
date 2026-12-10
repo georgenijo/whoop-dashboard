@@ -65,12 +65,17 @@ enum CoachReadSummary {
         "query_journal": Topic(one: "journal entry", many: "journal entries", of: nil, title: "Journal"),
         "query_daily_snapshot": Topic(one: "daily snapshot", many: "daily snapshots", of: nil, title: "Daily snapshot"),
         "query_workout_plans": Topic(one: "workout plan", many: "workout plans", of: nil, title: "Workout plans"),
+        "query_food": Topic(one: "day", many: "days", of: "food", title: "Food"),
     ]
 
     /// Tools that change something rather than read it.
     private static let actions: [String: (done: String, doing: String, title: String)] = [
         "save_workout_plan": ("Saved a workout plan", "Saving a workout plan", "Saving workout plan"),
         "trigger_whoop_sync": ("Synced Whoop", "Syncing Whoop", "Syncing Whoop"),
+        // Estimating saves nothing to the log, but it runs inference and keeps
+        // an estimate for the yes that follows, so it reads as an action.
+        "estimate_food": ("Estimated the food", "Estimating the food", "Estimating food"),
+        "log_food": ("Logged food to Fuel", "Logging food", "Logging food"),
     ]
 
     static func isRead(_ name: String) -> Bool { actions[name] == nil }

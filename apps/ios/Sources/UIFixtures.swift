@@ -78,6 +78,7 @@ enum UIFixtures {
         if let richer = DeviceCheckFixtures.body(for: path) { return richer }
         if let history = historyBody(for: path, query: query) { return history }
         #endif
+        if let fuel = FuelFixtures.body(for: path, query: query) { return fuel }
         switch path {
         case "/api/ios/dashboard": return dashboard
         case "/api/ios/activity": return activity
@@ -735,6 +736,10 @@ final class FixtureProtocol: URLProtocol {
             body = saved
             status = 200
         }
+        if request.httpMethod == "PUT", path == "/api/fuel/profile" {
+            body = FuelFixtures.saveProfile(Self.bodyData(of: request))
+            status = body == nil ? 400 : 200
+        }
         if DemoSession.isActive, request.httpMethod == "PUT", path == "/api/me/devices" {
             // Switching the main device in the demo.
             (status, body) = DemoFixtures.putDevices(body: Self.bodyData(of: request))
@@ -779,6 +784,20 @@ final class FixtureProtocol: URLProtocol {
             // `-COACH_UI_SLOW_SETTINGS_SAVE <seconds>`: a model change that
             // takes a while to save, to see a message wait for it.
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
+        } else if request.httpMethod == "POST", path == "/api/fuel/estimate" {
+            // The estimate streams a line at a time, as the server does.
+            let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "text/event-stream"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            let events = FuelFixtures.estimateEvents
+            for (index, event) in events.enumerated() {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1.2 * Double(index + 1)) { [weak self] in
+                    guard let self else { return }
+                    self.client?.urlProtocol(self, didLoad: Data(event.utf8))
+                    if index == events.count - 1 { self.client?.urlProtocolDidFinishLoading(self) }
+                }
+            }
         } else if let latency = Self.deviceCheckLatency {
             DispatchQueue.global().asyncAfter(deadline: .now() + latency, execute: answer)
         } else {
