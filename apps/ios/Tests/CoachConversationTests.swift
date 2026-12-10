@@ -41,17 +41,6 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertFalse(ChatLayoutRules.namesItsOwnPage(insets: rail, regularWidth: true, isPad: true))
     }
 
-    func testThePageHeaderKeepsItsLineFromTheFirstQuestion() {
-        XCTAssertTrue(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: "Long run pacing", isBlank: false))
-        XCTAssertTrue(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: nil, isBlank: false),
-                      "the name arriving after the first reply must not move the transcript")
-        XCTAssertTrue(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: "Easy week plan", isBlank: true),
-                      "a named conversation still loading")
-        XCTAssertFalse(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: nil, isBlank: true),
-                       "a new blank chat shows nothing")
-        XCTAssertFalse(ChatTitleRules.pageHeader(namesItsOwnPage: false, title: "Long run pacing", isBlank: false))
-    }
-
     func testThinkingGivesWayToTheAnswersFirstWords() {
         let asked = [message(1, .user)]
         let streaming = asked + [.typing, .streaming(id: UUID(), content: "Recovery is high")]
@@ -332,20 +321,6 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertEqual(phone, ChatChrome(), "a phone has bars along its edges")
         let typing = ChatChrome.measured(insets: EdgeInsets(top: 0, leading: 0, bottom: 320, trailing: 104), regularWidth: false)
         XCTAssertEqual(typing, ChatChrome(hasSideRail: false, namesItsOwnPage: true))
-    }
-
-    func testNothingOfTheTranscriptShowsNearTheHeadersName() {
-        XCTAssertGreaterThanOrEqual(ChatHeaderRules.below, 12, "canvas runs a line's descent below the name")
-        let stops = ChatHeaderRules.fadeStops
-        XCTAssertEqual(stops.first?.opacity, 1)
-        XCTAssertEqual(stops.last?.opacity, 0)
-        XCTAssertEqual(stops.map(\.location), stops.map(\.location).sorted())
-        XCTAssertEqual(stops.map(\.opacity), stops.map(\.opacity).sorted(by: >))
-        // A third of the way down a resting line is still mostly canvas.
-        XCTAssertGreaterThanOrEqual(stops.first { $0.location >= 0.3 }?.opacity ?? 0, 0.6)
-        XCTAssertGreaterThanOrEqual(ChatView.transcriptTopUnderHeader, ChatHeaderRules.fade,
-                                    "the first line starts clear of the fade")
-        XCTAssertLessThan(ChatHeaderRules.largestTextSize, DynamicTypeSize.accessibility3)
     }
 
     func testHideKeyboardIsOfferedOnlyBesideTheRail() {

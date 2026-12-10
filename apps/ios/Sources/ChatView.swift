@@ -291,14 +291,6 @@ struct ChatView: View {
         return visibleTitle
     }
 
-    /// Beside the side rail the page carries its own header. A conversation
-    /// keeps the header's line from its first question, before the server
-    /// has named it, so the name arriving never moves the transcript.
-    private var showsPageHeader: Bool {
-        ChatTitleRules.pageHeader(namesItsOwnPage: namesItsOwnPage, title: shownTitle,
-                                  isBlank: rows.isEmpty && queue.isEmpty && heldRows == nil)
-    }
-
     /// Something to say above the composer.
     private var hasNotice: Bool {
         recoveryStatus == .waiting || (loadError != nil && !rows.isEmpty) || sendError != nil
@@ -337,10 +329,6 @@ struct ChatView: View {
                 // Centered on the column.
                 .padding(.leading, columnStart)
             }
-            // Beside the side rail there is no bar along the top to name the
-            // conversation, so the page does, on the transcript's text edge.
-            .modifier(ConversationHeader(shown: showsPageHeader, title: shownTitle,
-                                         insets: insets, columnStart: columnStart))
             .modifier(ComposerBar(width: columnWidth) {
                 VStack(spacing: 0) {
                     if hasNotice {
@@ -412,10 +400,11 @@ struct ChatView: View {
             ChatChrome.last = measured
         }
         // A phone's bar names the conversation between Threads and New chat.
-        // Beside the side rail the bar draws nothing (the page's own header
-        // does), and a new chat has no name to show.
+        // Beside the side rail the bar draws nothing: the transcript runs to
+        // the top edge, as in Claude's app (George, 2026-12-10). A new chat
+        // has no name to show.
         .modifier(ConversationBarTitle(title: shownTitle, inBar: !namesItsOwnPage))
-        .modifier(TranscriptUnderBar(hasSideRail: namesItsOwnPage, underHeader: showsPageHeader))
+        .modifier(TranscriptUnderBar(hasSideRail: namesItsOwnPage))
         .toolbar {
             // A navigation-bar item (not `.keyboard`, which floats over the composer),
             // so iPhone Duo's cover display puts it on the side rail with Back/New chat.
@@ -794,7 +783,7 @@ struct ChatView: View {
         content
             .padding(.leading, insets.leading)
             .padding(.trailing, insets.trailing)
-            .padding(.top, showsPageHeader ? Self.transcriptTopUnderHeader : Self.transcriptTop)
+            .padding(.top, namesItsOwnPage ? Self.transcriptTopBesideRail : Self.transcriptTop)
             .coordinateSpace(name: FoldClearanceSpace.contentSpace)
             .environment(\.coachInsets, insets)
             .environment(\.foldClearance, foldClearance)
@@ -951,8 +940,9 @@ struct ChatView: View {
 
     /// Top padding of the transcript's first turn.
     static let transcriptTop: CGFloat = 28
-    /// The same, under the page's own header: clear of the fade beneath it.
-    static let transcriptTopUnderHeader: CGFloat = 24
+    /// The same beside the side rail, where nothing is above the
+    /// transcript: the first question sits at the top, as in Claude's app.
+    static let transcriptTopBesideRail: CGFloat = 12
     /// Space between one turn's answer and the next question.
     static let turnGap: CGFloat = 30
     /// Space under the last line at rest, on top of the composer's own
@@ -2989,14 +2979,6 @@ enum ChatTitleRules {
         }
         return nil
     }
-
-    /// Whether the page draws its own header line: only where no bar runs
-    /// along the top, and never on a blank new chat. A conversation without
-    /// a name yet keeps the line's height, so the name arriving after the
-    /// first reply moves nothing.
-    static func pageHeader(namesItsOwnPage: Bool, title: String?, isBlank: Bool) -> Bool {
-        namesItsOwnPage && (title != nil || !isBlank)
-    }
 }
 
 /// The conversation's name in a phone's top bar. The bar always carries the
@@ -3031,105 +3013,6 @@ private struct ConversationBarTitle: ViewModifier {
     }
 }
 
-/// The conversation's name at the top of its page, where the system bars are
-/// on the side rail: one quiet line on the transcript's text edge, in a band
-/// of canvas of its own, as a bar would hold it. It stays put while the
-/// transcript scrolls. Nothing of the transcript shows inside the band, so no
-/// passing line is read against the name; below the band lines fade out of
-/// the canvas over about one line.
-private struct ConversationHeader: ViewModifier {
-    let shown: Bool
-    let title: String?
-    let insets: CoachInsets
-    let columnStart: CGFloat
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// How far below the band the transcript fades in: about one line of the
-    /// transcript, at any text size.
-    @ScaledMetric(relativeTo: .body) private var fade: CGFloat = ChatHeaderRules.fade
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.safeAreaBar(edge: .top, spacing: 0) { header }
-        } else {
-            content.safeAreaInset(edge: .top, spacing: 0) { header }
-        }
-    }
-
-    @ViewBuilder
-    private var header: some View {
-        if shown {
-            // A space keeps the line's height before the name arrives.
-            Text(title ?? " ")
-                .typeRole(.sectionLabel)
-                .foregroundStyle(Theme.Palette.ink2)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                // Capped as a system bar's title is; the full name at the
-                // largest sizes is in the large content viewer.
-                .dynamicTypeSize(...ChatHeaderRules.largestTextSize)
-                .accessibilityShowsLargeContentViewer {
-                    Text(title ?? "")
-                }
-                .id(title)
-                .transition(.opacity)
-                // The transcript's own column, so the name starts on
-                // the edge its lines do.
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, insets.leading)
-                .padding(.trailing, insets.trailing)
-                .frame(maxWidth: ChatLayoutRules.readingColumn)
-                .frame(maxWidth: .infinity)
-                .padding(.leading, columnStart)
-                .padding(.top, ChatHeaderRules.above)
-                .padding(.bottom, ChatHeaderRules.below)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: title)
-                .background(alignment: .top) {
-                    // Canvas the whole height of the band, then the fade
-                    // hanging below it over the transcript.
-                    GeometryReader { band in
-                        VStack(spacing: 0) {
-                            Theme.Palette.canvas
-                                .frame(height: band.size.height)
-                            LinearGradient(
-                                stops: ChatHeaderRules.fadeStops.map {
-                                    .init(color: Theme.Palette.canvas.opacity($0.opacity), location: $0.location)
-                                },
-                                startPoint: .top, endPoint: .bottom
-                            )
-                            .frame(height: fade)
-                        }
-                        .frame(height: band.size.height, alignment: .top)
-                    }
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
-                }
-                .accessibilityHidden(title == nil)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("chat-title")
-        }
-    }
-}
-
-/// The page header's band and the fade under it.
-enum ChatHeaderRules {
-    /// Space above the name.
-    static let above: CGFloat = 6
-    /// Canvas kept below the name before any of the transcript shows: more
-    /// than a line's descent, so no passing line touches the name.
-    static let below: CGFloat = 12
-    /// Height of the fade under the band at the default text size.
-    static let fade: CGFloat = 24
-    /// The canvas's strength down the fade. It holds nearly full for the
-    /// first part, so a line resting just under the band stays well below
-    /// the name's own contrast, then lets go.
-    static let fadeStops: [(opacity: Double, location: Double)] = [
-        (1, 0), (0.92, 0.35), (0.5, 0.7), (0, 1)
-    ]
-    /// The name grows with the text size this far, as a bar's title does.
-    static let largestTextSize: DynamicTypeSize = .accessibility1
-}
-
 /// When the bar offers "Hide keyboard".
 enum ChatKeyboardRules {
     /// Only beside the side rail, where the button joins the rail and the
@@ -3148,9 +3031,6 @@ enum ChatKeyboardRules {
 /// bar, except beside the rail, where it would only be a blank band.
 private struct TranscriptUnderBar: ViewModifier {
     let hasSideRail: Bool
-    /// The page draws its own header, which the transcript scrolls under.
-    var underHeader = false
-
     /// How far below the bar the transcript fades out.
     private static let fade: CGFloat = 20
 
@@ -3177,7 +3057,7 @@ private struct TranscriptUnderBar: ViewModifier {
                 }
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .scrollEdgeEffectStyle(.soft, for: .top)
-                .scrollEdgeEffectHidden(hasSideRail && !underHeader, for: .top)
+                .scrollEdgeEffectHidden(hasSideRail, for: .top)
         } else {
             content
                 .toolbarBackground(Theme.Palette.canvas, for: .navigationBar)

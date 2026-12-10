@@ -80,7 +80,7 @@ enum ChatLayoutRules {
     }
 
     /// True when no bar runs along the top to carry the conversation's name,
-    /// so the page names itself. Unlike `hasSideRail` this never reads the
+    /// so the bar draws no name. Unlike `hasSideRail` this never reads the
     /// bottom inset: the keyboard raises that one, and the name must not
     /// change places each time the composer is focused.
     static func namesItsOwnPage(insets: EdgeInsets, regularWidth: Bool, isPad: Bool = false) -> Bool {
@@ -93,7 +93,7 @@ enum ChatLayoutRules {
 struct ChatChrome: Equatable {
     /// The bars are on a side rail, so the bottom inset holds nothing.
     var hasSideRail = false
-    /// No bar runs along the top, so the page draws the conversation's name.
+    /// No bar runs along the top, so the transcript runs to the top edge.
     var namesItsOwnPage = false
 
     static func measured(insets: EdgeInsets, regularWidth: Bool, isPad: Bool = false) -> ChatChrome {
