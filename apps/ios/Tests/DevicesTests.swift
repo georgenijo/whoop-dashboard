@@ -91,6 +91,9 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(GarminKeyField.pasted(["", " \n", "key-2", "key-3"]), "key-2")
         XCTAssertNil(GarminKeyField.pasted([]))
         XCTAssertNil(GarminKeyField.pasted(["   "]))
+        // Every key field shares the prompt and the paste rule.
+        XCTAssertEqual(KeyField.prompt, GarminKeyField.prompt)
+        XCTAssertEqual(KeyField.pasted([" sk-ant-1 "]), "sk-ant-1")
     }
 
     func testGarminConnectErrorsAreExplainedInline() {

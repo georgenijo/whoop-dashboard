@@ -71,6 +71,10 @@ extension View {
 /// worded item stays in the sheet's bar, attached to the sheet it acts on,
 /// where a symbol would move to the side rail beside a sheet it doesn't look
 /// part of. A sheet never draws its own Done or Cancel in its content.
+///
+/// Beside a Cancel, the verb that commits ("Connect", "Save") is the sheet's
+/// one prominent button, so the two are told apart at a glance. "Done" on a
+/// sheet that only shows something stands alone and stays plain.
 struct SheetActions: ViewModifier {
     struct Action {
         var title: String
@@ -95,9 +99,30 @@ struct SheetActions: ViewModifier {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button(confirm.busyTitle ?? confirm.title, action: confirm.action)
+                    .modifier(CommitProminence(prominent: Self.isProminent(hasCancel: cancel != nil)))
                     .disabled(!confirm.enabled || confirm.busyTitle != nil)
                     .accessibilityIdentifier(confirm.identifier)
             }
+        }
+    }
+}
+
+extension SheetActions {
+    /// The confirming button is prominent only when it commits something a
+    /// Cancel beside it would throw away.
+    static func isProminent(hasCancel: Bool) -> Bool { hasCancel }
+}
+
+private struct CommitProminence: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if prominent, #available(iOS 26.0, *) {
+            content.buttonStyle(.glassProminent)
+        } else if prominent {
+            content.buttonStyle(.borderedProminent)
+        } else {
+            content
         }
     }
 }

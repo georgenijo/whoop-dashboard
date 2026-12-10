@@ -172,6 +172,81 @@ final class SettingsAndModelSheetTests: XCTestCase {
     }
 
     @MainActor
+    func testARowKeepsItsTextsHeightWhenItIsOfferedLess() {
+        // A column laid out a line short must not take the line out of a
+        // two-line row: its text would hang over the surface's edge.
+        let row = SettingsRow(title: "ChatGPT", detail: "Sign in with your ChatGPT account to use your plan",
+                              value: "Not connected", chevron: true)
+        let width: CGFloat = 300
+        let natural = UIHostingController(rootView: row)
+            .sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        XCTAssertGreaterThan(natural, 80, "the detail is expected to wrap at this width")
+        let squeezed = UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 60)).height
+        XCTAssertEqual(squeezed, natural, accuracy: 0.5)
+
+        // In a column offered less than it needs, every row is still whole.
+        struct Column: View {
+            var heights: ([CGFloat]) -> Void
+            var body: some View {
+                VStack(spacing: 0) {
+                    ForEach(0 ..< 3, id: \.self) { _ in
+                        SettingsRow(title: "ChatGPT", detail: "Sign in with your ChatGPT account to use your plan",
+                                    value: "Not connected", chevron: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights([$0]) }
+                    }
+                }
+            }
+        }
+        var seen: [CGFloat] = []
+        let host = UIHostingController(rootView: Column { seen += $0 })
+        host.view.frame = CGRect(x: 0, y: 0, width: width, height: natural * 3 - 21)
+        let window = UIWindow(frame: host.view.frame)
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(seen.count, 3)
+        for height in seen { XCTAssertEqual(height, natural, accuracy: 0.5) }
+    }
+
+    func testAStateIsAValueAndAVerbIsAButton() {
+        // ChatGPT's row opens a page, so it states where things stand; only
+        // rows that act in place say "Connect".
+        XCTAssertEqual(SettingsFormat.chatGPTValue(.notConfigured), "Not connected")
+        XCTAssertEqual(SettingsFormat.chatGPTValue(.ready), CoachProviderHealth.ready.title)
+        XCTAssertEqual(SettingsFormat.chatGPTValue(.outOfUsage), CoachProviderHealth.outOfUsage.title)
+    }
+
+    func testTheModelRowsMarkIsSpokenAndAHealthyModelSaysOnlyWhatItOpens() {
+        XCTAssertEqual(SettingsFormat.modelHint(problem: nil), "Opens model and reasoning choices")
+        XCTAssertEqual(SettingsFormat.modelHint(problem: "Cursor is out of usage"),
+                       "Cursor is out of usage. Opens model and reasoning choices")
+    }
+
+    func testOnlyAVerbBesideCancelIsProminent() {
+        XCTAssertTrue(SheetActions.isProminent(hasCancel: true))
+        XCTAssertFalse(SheetActions.isProminent(hasCancel: false))
+    }
+
+    func testAnAsideIsDrawnOnceWhereverThePagePutsIt() {
+        // Two pages: the aside's own page draws it, the copy in the column doesn't.
+        XCTAssertTrue(SettingsAside<EmptyView>.draws(onOwnPage: true, asideIsOwnPage: true))
+        XCTAssertFalse(SettingsAside<EmptyView>.draws(onOwnPage: false, asideIsOwnPage: true))
+        // One column: the copy placed in the column's order draws it.
+        XCTAssertTrue(SettingsAside<EmptyView>.draws(onOwnPage: false, asideIsOwnPage: false))
+        XCTAssertFalse(SettingsAside<EmptyView>.draws(onOwnPage: true, asideIsOwnPage: false))
+    }
+
+    func testTheSystemLargeTitleFollowsTheTextSize() {
+        func size(_ category: UIContentSizeCategory) -> CGFloat {
+            AppAppearance.largeTitleFont(compatibleWith: UITraitCollection(preferredContentSizeCategory: category)).pointSize
+        }
+        XCTAssertEqual(size(.large), AppAppearance.largeTitleSize, accuracy: 0.5)
+        XCTAssertGreaterThan(size(.accessibilityExtraLarge), size(.large) + 6)
+        XCTAssertLessThanOrEqual(size(.accessibilityExtraExtraExtraLarge), AppAppearance.largeTitleMaximumSize)
+    }
+
+    @MainActor
     func testTheSystemDrawsThePageTitleWhereverThereIsABarAlongTheTop() {
         let phone = EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
         let phoneWithTabBar = EdgeInsets(top: 62, leading: 0, bottom: 83, trailing: 0)

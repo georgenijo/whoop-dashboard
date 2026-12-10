@@ -92,6 +92,29 @@ final class InstructionsDraftTests: XCTestCase {
         XCTAssertEqual(InstructionsDraft.leaving(text: "typed", saved: "", loaded: false), .nothing)
     }
 
+    func testADraftThatWasPutBackIsNotSentUnlessThePersonTouchesIt() {
+        // Opened with a restored draft and left as it came back: nothing is
+        // sent, so merely opening the page never saves an old draft.
+        XCTAssertEqual(InstructionsDraft.leaving(text: "old draft", saved: "", loaded: true, restored: "old draft"),
+                       .nothing)
+        // Edited after it came back: saved on leaving like any other edit.
+        XCTAssertEqual(InstructionsDraft.leaving(text: "old draft, plus", saved: "", loaded: true, restored: "old draft"),
+                       .save("old draft, plus"))
+        // The note only promises a save on leaving when leaving does save.
+        XCTAssertFalse(InstructionsDraft.note(text: "old draft", restored: "old draft").contains("when you leave"))
+        XCTAssertTrue(InstructionsDraft.note(text: "old draft, plus", restored: "old draft").contains("when you leave"))
+        XCTAssertTrue(InstructionsDraft.note(text: "typed", restored: nil).contains("when you leave"))
+        XCTAssertTrue(InstructionsDraft.restoredNote.contains("discard"))
+    }
+
+    func testTheDraftGoesWithTheAccount() {
+        draft.keep("I play soccer on Thursdays")
+        // Sign-out, an expired session, the demo starting or ending.
+        InstructionsDraft.forgetAccount(defaults: defaults)
+        XCTAssertNil(draft.text)
+        XCTAssertNil(draft.restoring(over: ""), "the next account must not be offered this text")
+    }
+
     func testTextOverTheLimitIsKeptAsADraftInsteadOfBeingSent() {
         let long = String(repeating: "x", count: InstructionsDraft.limit + 1)
         XCTAssertFalse(InstructionsDraft.fits(long))

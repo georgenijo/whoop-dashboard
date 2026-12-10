@@ -192,6 +192,7 @@ struct CoachApp: App {
         guard isSignedIn else { return }
         CoachModelStore.shared.reset()
         CoachProfile.firstName = nil
+        InstructionsDraft.forgetAccount()
         chatInFlight.inFlight.removeAll()
         #if DEBUG || COACH_LAB
         if isDemo {
@@ -209,6 +210,7 @@ struct CoachApp: App {
     /// "Try the demo": a brand-new fake account, answered in-process.
     private func startDemo() {
         guard DemoSession.start() else { return }
+        InstructionsDraft.forgetAccount()
         isDemo = true
         api = Self.makeAPI()
         isSignedIn = true

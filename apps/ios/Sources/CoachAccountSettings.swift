@@ -13,6 +13,12 @@ extension Notification.Name {
 /// server has it, so a save that fails after the page has gone, text over
 /// the limit, or the app being closed mid-sentence all come back the next
 /// time the page opens.
+///
+/// It belongs to whoever is signed in: signing out, an expired session and
+/// starting or leaving the demo all remove it (`forgetAccount`), so one
+/// account's text is never offered to, or saved into, another. And a draft
+/// that was put back is only ever sent by the person: leaving the page
+/// without touching it sends nothing.
 struct InstructionsDraft {
     static let key = "coach.instructions.draft"
     /// The server's limit, in UTF-16 units.
@@ -23,6 +29,12 @@ struct InstructionsDraft {
     var text: String? { defaults.string(forKey: Self.key) }
     func keep(_ text: String) { defaults.set(text, forKey: Self.key) }
     func clear() { defaults.removeObject(forKey: Self.key) }
+
+    /// The account is changing (sign-out, an expired session, the demo
+    /// starting or ending): what was typed under it goes with it.
+    static func forgetAccount(defaults: UserDefaults = .standard) {
+        InstructionsDraft(defaults: defaults).clear()
+    }
 
     /// Records what is in the editor: kept while it differs from what the
     /// server holds, removed once it doesn't.
@@ -53,9 +65,25 @@ struct InstructionsDraft {
     }
 
     /// What closing the page does with the editor's text.
-    static func leaving(text: String, saved: String, loaded: Bool) -> Leaving {
-        guard loaded, text != saved else { return .nothing }
+    ///
+    /// - Parameter restored: the unsaved draft this visit opened with, if it
+    ///   opened with one. Leaving it exactly as it came back sends nothing:
+    ///   it stays the draft until the person saves, edits or discards it.
+    static func leaving(text: String, saved: String, loaded: Bool, restored: String? = nil) -> Leaving {
+        guard loaded, text != saved, text != restored else { return .nothing }
         return fits(text) ? .save(text) : .keepDraft
+    }
+
+    /// Under the editor when it opened with a draft that was put back.
+    static let restoredNote = "Your unsaved changes are back. Save to keep them, or discard them to go back to what Coach has."
+    /// Under the editor group: what the text is for, and when it is saved.
+    static func note(text: String, restored: String?) -> String {
+        guard fits(text) else {
+            return "That’s over the 10,000-character limit, so it can’t be saved yet. Shorten it and Coach will keep it."
+        }
+        let purpose = "These apply to future conversations alongside Coach’s own guidance."
+        // A draft that came back is not sent by leaving, so it isn't promised.
+        return text == restored ? purpose : purpose + " Saved when you leave this page."
     }
 }
 
@@ -88,6 +116,9 @@ struct CoachAccountSettings: View {
     @State private var loading = false
     @State private var saving = false
     @State private var message: String?
+    /// The unsaved draft this visit opened with; nil once it is saved or
+    /// discarded, or when the page opened with what the server holds.
+    @State private var restored: String?
     @State private var savedCount = 0
     @Environment(\.dismiss) private var dismiss
 
@@ -97,11 +128,7 @@ struct CoachAccountSettings: View {
         loaded && !saving && instructions != originalInstructions && InstructionsDraft.fits(instructions)
     }
 
-    private var note: String {
-        InstructionsDraft.fits(instructions)
-            ? "These apply to future conversations alongside Coach’s own guidance. Saved when you leave this page."
-            : "That’s over the 10,000-character limit, so it can’t be saved yet. Shorten it and Coach will keep it."
-    }
+    private var note: String { InstructionsDraft.note(text: instructions, restored: restored) }
 
     var body: some View {
         SettingsPage(title: "Instructions") {
@@ -129,8 +156,16 @@ struct CoachAccountSettings: View {
                     .accessibilityIdentifier("instructions-editor")
             }
             if let message {
-                SettingsNote(message, color: Theme.Palette.ink)
-                    .accessibilityIdentifier("instructions-message")
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsNote(message, color: Theme.Palette.ink)
+                        .accessibilityIdentifier("instructions-message")
+                    if restored != nil {
+                        InkLink(title: "Discard changes", chevron: false, action: discardRestored)
+                            .padding(.horizontal, InsetGroupMetrics.rowInset)
+                            .padding(.top, 12)
+                            .accessibilityIdentifier("instructions-discard")
+                    }
+                }
             }
             if !loaded {
                 SettingsPrimaryAction(title: loading ? "Loading…" : "Try again", enabled: !loading) {
@@ -150,7 +185,8 @@ struct CoachAccountSettings: View {
 
     private func saveOnLeaving() {
         guard !saving,
-              case .save(let text) = InstructionsDraft.leaving(text: instructions, saved: originalInstructions, loaded: loaded)
+              case .save(let text) = InstructionsDraft.leaving(
+                text: instructions, saved: originalInstructions, loaded: loaded, restored: restored)
         else { return }
         // The page may be coming back (another tab was opened over it), so
         // it is told the text is saved as soon as the server has it.
@@ -159,7 +195,17 @@ struct CoachAccountSettings: View {
             guard let saved = await InstructionsSaver.save(text, api: api, draft: draft) else { return }
             originalInstructions = saved
             if instructions == text { instructions = saved }
+            restored = nil
+            message = nil
         }
+    }
+
+    /// Back to what the server holds; the draft that was put back is dropped.
+    private func discardRestored() {
+        restored = nil
+        message = nil
+        instructions = originalInstructions
+        draft.clear()
     }
 
     @MainActor
@@ -172,9 +218,11 @@ struct CoachAccountSettings: View {
             originalInstructions = settings.systemPrompt
             if let unsaved = draft.restoring(over: settings.systemPrompt) {
                 instructions = unsaved
-                message = "Your last changes weren’t saved, so they’re back here. Save to keep them."
+                restored = unsaved
+                message = InstructionsDraft.restoredNote
             } else {
                 instructions = settings.systemPrompt
+                restored = nil
                 message = nil
             }
             loaded = true
@@ -194,6 +242,7 @@ struct CoachAccountSettings: View {
         }
         instructions = saved
         originalInstructions = saved
+        restored = nil
         message = nil
         // Back to Settings, whose Instructions row now quotes the saved
         // text: with the keyboard up, a note under the editor is hidden.
@@ -323,6 +372,8 @@ struct ProviderKeySettings: View {
     @State private var key = ""
     @State private var busy = false
     @State private var message: String?
+    /// The message says a key wasn't saved or removed.
+    @State private var messageIsFailure = false
     @State private var confirmingRemoval = false
     @State private var loadFailed = false
     @State private var savedCount = 0
@@ -368,22 +419,14 @@ struct ProviderKeySettings: View {
                 title: state?.present == true ? "Replace key" : "Add key",
                 note: ProviderKeyWording.saveNote
             ) {
-                SecureField("API key", text: $key)
-                    .typeRole(.value)
-                    .foregroundStyle(Theme.Palette.ink)
-                    .textContentType(.password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .focused($keyFocused)
-                    .onSubmit { if canSave { Task { await save() } } }
-                    .disabled(busy)
-                    .padding(.horizontal, InsetGroupMetrics.rowInset)
-                    .frame(minHeight: 48)
-                    .accessibilityIdentifier("provider-key-field")
+                KeyField(label: "\(provider.rawValue) API key", text: $key, focused: $keyFocused,
+                         submitLabel: .done, identifier: "provider-key") {
+                    if canSave { Task { await save() } }
+                }
+                .disabled(busy)
             }
             if let message {
-                SettingsNote(message, color: Theme.Palette.ink)
+                KeyFieldNote(text: message, failed: messageIsFailure)
                     .accessibilityIdentifier("provider-key-message")
             }
             if state?.present == true {
@@ -403,6 +446,8 @@ struct ProviderKeySettings: View {
         .sensoryFeedback(.success, trigger: savedCount)
         .task { await load() }
         .onDisappear { key = "" }
+        // A note about the last key says nothing about the one being typed.
+        .onChange(of: key) { _, text in if !text.isEmpty { message = nil } }
         .alert("Remove your \(provider.rawValue) key?", isPresented: $confirmingRemoval) {
             Button("Cancel", role: .cancel) {}
             Button("Remove key", role: .destructive) { Task { await remove() } }
@@ -428,6 +473,7 @@ struct ProviderKeySettings: View {
             let result: ProviderKeyResult = try await api.post(path, body: ProviderKeySave(key: key.trimmingCharacters(in: .whitespacesAndNewlines)))
             guard result.ok else {
                 message = ProviderKeyWording.rejected(provider, code: result.code)
+                messageIsFailure = true
                 return
             }
             key = ""
@@ -435,10 +481,12 @@ struct ProviderKeySettings: View {
             keyFocused = false
             savedCount += 1
             message = "Key saved."
+            messageIsFailure = false
             NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
             await load()
         } catch {
             message = "Couldn’t save the key. Check its format and your connection, then try again."
+            messageIsFailure = true
         }
     }
 
@@ -450,10 +498,12 @@ struct ProviderKeySettings: View {
         do {
             let _: ProviderKeyState = try await api.delete(path)
             message = "Personal key removed."
+            messageIsFailure = false
             NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
             await load()
         } catch {
             message = "Couldn’t remove the key. Please try again."
+            messageIsFailure = true
         }
     }
 }

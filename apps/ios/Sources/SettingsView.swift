@@ -15,6 +15,12 @@ enum SettingsFormat {
         }
     }
 
+    /// The ChatGPT row's value. The row opens a page, so it states where
+    /// things stand; the verb "Connect" is kept for rows that act in place.
+    static func chatGPTValue(_ health: CoachProviderHealth) -> String {
+        health == .notConfigured ? "Not connected" : health.title
+    }
+
     /// One quoted line of the saved instructions, or nil when there are none.
     static func instructionsPreview(_ text: String, limit: Int = 90) -> String? {
         let collapsed = text
@@ -159,8 +165,16 @@ enum SettingsFormat {
         }
     }
 
-    /// A few words for the Model row when the chosen model's provider can't
-    /// answer. The full sentence, and the fix, are on the provider's own row.
+    /// What VoiceOver adds to the Model row: the problem its warning mark
+    /// stands for, then what the row opens.
+    static func modelHint(problem: String?) -> String {
+        let opens = "Opens model and reasoning choices"
+        return problem.map { "\($0). \(opens)" } ?? opens
+    }
+
+    /// A few words about the chosen model's provider when it can't answer:
+    /// what the Model row's warning mark says to VoiceOver. The full
+    /// sentence, and the fix, are on the provider's own row and page.
     static func modelProblem(_ health: CoachProviderHealth, provider: CoachModelProvider) -> String? {
         let name = provider.rawValue
         switch health {
@@ -1006,12 +1020,16 @@ struct SettingsContent: View {
         .buttonStyle(MarginRowButtonStyle())
         InsetGroupDivider()
         Button(action: onOpenModel) {
+            // The provider's own row, two below, says what is wrong; here the
+            // chosen model only carries the mark, so the problem is said once.
             SettingsRow(title: "Model", detail: summary.modelDetail,
-                        value: summary.model, chevron: true, problem: summary.modelProblem)
+                        value: summary.model, chevron: true,
+                        valueSymbol: summary.modelProblem == nil ? nil : "exclamationmark.triangle.fill",
+                        valueSymbolColor: Theme.Palette.danger)
         }
         .buttonStyle(MarginRowButtonStyle())
         .accessibilityIdentifier("settings-model")
-        .accessibilityHint("Opens model and reasoning choices")
+        .accessibilityHint(SettingsFormat.modelHint(problem: summary.modelProblem))
     }
 
     private var unitDetail: String { unitMessage ?? "Used by Coach and in Plans" }
@@ -1082,7 +1100,7 @@ struct SettingsContent: View {
                 InsetGroupDivider()
                 NavigationLink { ChatGPTConnectionSettings() } label: {
                     SettingsRow(title: "ChatGPT", detail: SettingsFormat.chatGPTDetail(health),
-                                value: health == .notConfigured ? "Connect" : health.title,
+                                value: SettingsFormat.chatGPTValue(health),
                                 chevron: true, valueColor: ProviderHealthLabel.color(health),
                                 valueSymbol: health == .notConfigured ? nil : health.symbol)
                 }
@@ -1180,11 +1198,41 @@ private struct SettingsPageBody<Content: View, Aside: View>: View {
                     .frame(width: right.upperBound - right.lowerBound, alignment: .topLeading)
                     .padding(.leading, right.lowerBound - pane.leftPage.upperBound)
             }
+            .environment(\.settingsAsideIsOwnPage, true)
         } else {
             VStack(alignment: .leading, spacing: gap) { content(); aside() }
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leadingEdge)
         }
+    }
+}
+
+private struct SettingsAsideIsOwnPageKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True where a `SettingsPage` draws its `aside` as the right page of
+    /// the open inner display; false where the page is one column.
+    var settingsAsideIsOwnPage: Bool {
+        get { self[SettingsAsideIsOwnPageKey.self] }
+        set { self[SettingsAsideIsOwnPageKey.self] = newValue }
+    }
+}
+
+/// Content with two possible places on a `SettingsPage`: as the right page
+/// (`onOwnPage: true`, in `aside`) or in the single column's own order
+/// (`onOwnPage: false`, wherever it is put in `content`). Each copy draws
+/// only in its own layout, so the content appears once.
+struct SettingsAside<Content: View>: View {
+    let onOwnPage: Bool
+    @ViewBuilder var content: () -> Content
+    @Environment(\.settingsAsideIsOwnPage) private var asideIsOwnPage
+
+    static func draws(onOwnPage: Bool, asideIsOwnPage: Bool) -> Bool { onOwnPage == asideIsOwnPage }
+
+    var body: some View {
+        if Self.draws(onOwnPage: onOwnPage, asideIsOwnPage: asideIsOwnPage) { content() }
     }
 }
 
@@ -1558,6 +1606,8 @@ struct SettingsRow: View {
     var titleColor: Color = Theme.Palette.ink
     var valueColor: Color = Theme.Palette.ink2
     var valueSymbol: String?
+    /// The symbol's own color, when it differs from the value's.
+    var valueSymbolColor: Color?
     var detailColor: Color = Theme.Palette.ink2
     var detailLines: Int?
     /// A red line under the detail: something is wrong and this row fixes it.
@@ -1590,7 +1640,7 @@ struct SettingsRow: View {
                         if let valueSymbol, dynamicTypeSize.isAccessibilitySize {
                             // One run of text, so a value that wraps keeps
                             // its glyph beside its first word.
-                            Text("\(Image(systemName: valueSymbol)) \(value)")
+                            Text("\(Text(Image(systemName: valueSymbol)).foregroundStyle(valueSymbolColor ?? valueColor)) \(value)")
                                 .typeRole(.value)
                                 .accessibilityLabel(value)
                         } else {
@@ -1598,6 +1648,7 @@ struct SettingsRow: View {
                                 if let valueSymbol {
                                     Image(systemName: valueSymbol)
                                         .font(glyphFont)
+                                        .foregroundStyle(valueSymbolColor ?? valueColor)
                                         .accessibilityHidden(true)
                                 }
                                 Text(value).typeRole(.value)
@@ -1631,6 +1682,12 @@ struct SettingsRow: View {
         .padding(.horizontal, InsetGroupMetrics.rowInset)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        // A row is as tall as its text at the width it is given, whatever
+        // height it is offered. A minimum-height frame alone gives way down
+        // to 48 pt, so a column laid out a line short (a row above grew
+        // while the page was mid-transition) took the line out of its last
+        // two-line row and left that row's text hanging over its edge.
+        .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -1878,11 +1935,17 @@ struct PageDrawnTitle: ViewModifier {
     }
 }
 
-/// The Whoop connection: its state and the one action it allows, then what
-/// the connection gives Coach.
+/// The Whoop connection: its state, what the connection gives Coach, and the
+/// one action it allows. In one column that action comes last, as a
+/// destructive action does in iOS Settings; across the fold what Coach reads
+/// is the right page and the action ends the left.
 struct WhoopConnectionPage: View {
     var body: some View {
-        SettingsPage(title: "Whoop") { WhoopConnectorCard() } aside: { WhoopProvidesGroup() }
+        SettingsPage(title: "Whoop") {
+            WhoopConnectorCard { SettingsAside(onOwnPage: false) { WhoopProvidesGroup() } }
+        } aside: {
+            SettingsAside(onOwnPage: true) { WhoopProvidesGroup() }
+        }
     }
 }
 

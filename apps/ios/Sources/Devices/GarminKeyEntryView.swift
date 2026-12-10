@@ -54,11 +54,11 @@ struct GarminKeyEntryView: View {
                                        busyTitle: working ? "Connecting…" : nil, action: confirm),
                         cancel: .init(title: "Cancel", identifier: "garmin-key-cancel", enabled: !working,
                                       action: onCancel))
-                    // Opened to paste a key, so the field is ready for it.
-                    .onAppear { keyFocused = true }
             }
         }
         .onDisappear { key = "" }
+        // A failure was about the key that was sent, not the one typed since.
+        .onChange(of: key) { _, _ in if !connectedWithNote { message = nil } }
     }
 
     /// What this step is, and where the key comes from. Reading only: in a
@@ -83,31 +83,25 @@ struct GarminKeyEntryView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             InsetGroup(title: GarminKeyField.label) {
-                HStack(spacing: 8) {
-                    SecureField(GarminKeyField.label, text: $key,
-                                prompt: Text(GarminKeyField.prompt).foregroundStyle(Theme.Palette.ink2))
-                        .textContentType(.password)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .typeRole(.value)
-                        .foregroundStyle(Theme.Palette.ink)
-                        .focused($keyFocused)
-                        .submitLabel(.go)
-                        .onSubmit { Task { await connect() } }
-                        .frame(minHeight: 52)
-                        .accessibilityIdentifier("garmin-key-field")
-                    PasteButton(payloadType: String.self) { pasted in
-                        guard let text = GarminKeyField.pasted(pasted) else { return }
-                        key = text
+                KeyField(label: GarminKeyField.label, text: $key, focused: $keyFocused,
+                         submitLabel: .go, identifier: "garmin-key") { Task { await connect() } }
+                    .disabled(working || connectedWithNote)
+                    // Opened to paste a key, so the field is ready for it. The
+                    // task belongs to the field: on iPhone Duo's open display
+                    // the sheet lays out once in one column and again as two
+                    // pages, and the field the second pass makes is the one
+                    // that has to take the focus.
+                    .task {
+                        guard case .sheet = style else { return }
+                        await Task.yield()
+                        keyFocused = true
                     }
-                    .labelStyle(.titleOnly)
-                    .buttonBorderShape(.capsule)
-                    .tint(Theme.Palette.ink3)
-                    .accessibilityIdentifier("garmin-key-paste")
-                }
-                .padding(.leading, InsetGroupMetrics.rowInset)
-                .padding(.trailing, 10)
-                .disabled(working || connectedWithNote)
+            }
+            // What went wrong is said under the field it is about.
+            if let message {
+                KeyFieldNote(text: message, failed: !connectedWithNote)
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("garmin-key-message")
             }
             Link(destination: DevicesPresentation.garminKeyURL) {
                 HStack(spacing: 6) {
@@ -125,15 +119,6 @@ struct GarminKeyEntryView: View {
             .padding(.leading, InsetGroupMetrics.rowInset)
             .padding(.top, 4)
             .accessibilityIdentifier("garmin-key-link")
-            if let message {
-                Text(message)
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, InsetGroupMetrics.rowInset)
-                    .padding(.top, 4)
-                    .accessibilityIdentifier("garmin-key-message")
-            }
             if case .step = style {
                 if connectedWithNote {
                     InkCapsule(title: "Continue") { onFinish() }
@@ -165,18 +150,12 @@ struct GarminKeyEntryView: View {
     }
 }
 
-/// The key field's words, and what a paste puts in it.
+/// The Garmin key field's words.
 enum GarminKeyField {
     /// The field's visible name, above it.
     static let label = "Garmin API key"
     /// Shown in the empty field.
-    static let prompt = "Paste your key"
+    static let prompt = KeyField.prompt
 
-    /// The key in what was pasted: the first item that isn't blank, without
-    /// the spaces and line breaks a copy often carries. Nil when there is none.
-    static func pasted(_ items: [String]) -> String? {
-        items.lazy
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-    }
+    static func pasted(_ items: [String]) -> String? { KeyField.pasted(items) }
 }
