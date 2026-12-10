@@ -85,16 +85,6 @@ enum SettingsFormat {
         }
     }
 
-    /// One sentence on how complete the synced data is.
-    static func dataHealthSentence(missing: Int, window: Int, newest: String?) -> String {
-        let newestText = newest.map { " Newest data is from \(DataHealthLogic.shortDate($0))." } ?? ""
-        if missing == 0 { return "Nothing is missing from the last \(window) days." + newestText }
-        return "\(missing) day\(missing == 1 ? " is" : "s are") missing from the last \(window) days." + newestText
-    }
-
-    static func dataHealthSentence(_ p: DataHealthPayload) -> String {
-        dataHealthSentence(missing: DataHealthLogic.totalMissing(p), window: p.window, newest: p.latestDataDate)
-    }
 }
 
 /// What the Settings rows say, as plain values so every state can be drawn.
@@ -118,10 +108,6 @@ struct SettingsSummary: Equatable {
     var chatGPT: CoachProviderHealth?
     var notifications = SettingsFormat.NotificationState.unknown
     var unit = DistanceUnitPreference.localeDefault()
-    /// Nil hides the Data health row (feature off or not loaded).
-    var dataHealth: String?
-    /// Nil unless the server confirmed an admin.
-    var features: String?
     var version = "—"
 }
 
@@ -207,9 +193,6 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachDevicesDidChange)) { _ in
             Task { await loadSummaries() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .coachFeatureFlagsDidChange)) { _ in
-            Task { await loadFeatureFlags() }
         }
         // An alert, not a confirmation dialog: on iOS 26 a dialog attached to
         // the whole page opens as a popover anchored mid-page, over the very
@@ -319,8 +302,6 @@ struct SettingsView: View {
         async let modelTask: Void = modelStore.load(api: api)
         async let anthropicKey: ProviderKeyState? = try? api.get("/api/me/anthropic-key")
         async let cursorKey: ProviderKeyState? = try? api.get("/api/me/cursor-key")
-        async let health: DataHealthPayload? = try? DataHealthService(api: api).load(window: DataHealthLogic.defaultWindow)
-        async let flagsTask: Void = loadFeatureFlags()
 
         if let whoop = await connector {
             summary.whoop = whoop.status
@@ -342,9 +323,7 @@ struct SettingsView: View {
         await modelTask
         if let key = await anthropicKey { keys[.anthropic] = key }
         if let key = await cursorKey { keys[.cursor] = key }
-        summary.dataHealth = await health.map(SettingsFormat.dataHealthSentence)
         await notificationsTask
-        await flagsTask
     }
 
     @MainActor
@@ -362,18 +341,6 @@ struct SettingsView: View {
                 summary.unit = previous
                 unitMessage = "Couldn’t save your distance unit. Please try again."
             }
-        }
-    }
-
-    /// Hides the Features row for non-admins (the server 404s them) and
-    /// keeps the last known list on a transient failure.
-    @MainActor
-    private func loadFeatureFlags() async {
-        do {
-            let flags = try await FeatureFlagsService(api: api).load()
-            summary.features = flags.map(FeatureFlagsPresentation.summary)
-        } catch {
-            if APIError.isCancellation(error) { return }
         }
     }
 
@@ -513,13 +480,6 @@ struct SettingsContent: View {
 
     private var aboutGroup: some View {
         InsetGroup(title: "About") {
-            if let features = summary.features {
-                NavigationLink { FeatureFlagsLoader() } label: {
-                    SettingsRow(title: "Feature flags", detail: features, chevron: true)
-                }
-                .buttonStyle(MarginRowButtonStyle())
-                InsetGroupDivider()
-            }
             SettingsRow(title: "Version", value: summary.version)
             if let onOpenWhatsNew {
                 InsetGroupDivider()
@@ -566,7 +526,7 @@ struct SettingsContent: View {
     @ViewBuilder
     private var connections: some View {
         if let devices = summary.devices {
-            NavigationLink { DevicesView(isAdmin: summary.features != nil) } label: {
+            NavigationLink { DevicesView() } label: {
                 SettingsRow(title: "Devices", detail: "Choose which device supplies your sleep and recovery",
                             value: devices, chevron: true)
             }
@@ -599,13 +559,6 @@ struct SettingsContent: View {
         }
         .buttonStyle(MarginRowButtonStyle())
         .disabled(isSyncing)
-        if let health = summary.dataHealth {
-            InsetGroupDivider()
-            NavigationLink { DataHealthView() } label: {
-                SettingsRow(title: "Data health", detail: health, chevron: true)
-            }
-            .buttonStyle(MarginRowButtonStyle())
-        }
     }
 
     @ViewBuilder
@@ -811,19 +764,6 @@ struct PageDrawnTitle: ViewModifier {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
         }
-    }
-}
-
-/// Feature flags need the server list; loads it and hands it to the editor.
-private struct FeatureFlagsLoader: View {
-    @Environment(\.api) private var api
-    @State private var flags: [FeatureFlag]?
-
-    var body: some View {
-        Group {
-            if let flags { FeatureFlagsView(flags: flags) } else { ProgressView() }
-        }
-        .task { flags = (try? await FeatureFlagsService(api: api).load()) ?? nil }
     }
 }
 

@@ -3,12 +3,9 @@ import SwiftUI
 /// Settings → Devices: every device with its state, and the one control that
 /// matters, which connected device is the main one. The main device supplies
 /// sleep, recovery, HRV, resting heart rate and strain; every other device
-/// adds workouts. Reached only when the server has Multiple devices on.
+/// adds workouts. Reached only when `/api/me/devices` answers (an older server
+/// 404s it).
 struct DevicesView: View {
-    /// The server confirmed this account is the admin (it can read
-    /// `/api/feature-flags`); only then is "Preview setup" offered.
-    var isAdmin = false
-
     @Environment(\.api) private var api
 
     @State private var showsSetupPreview = false
@@ -46,7 +43,9 @@ struct DevicesView: View {
                         .padding(.top, 8)
                         .accessibilityIdentifier("devices-message")
                 }
-                if isAdmin { previewSetupRow }
+                #if DEBUG || COACH_LAB
+                previewSetupRow
+                #endif
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
@@ -87,7 +86,9 @@ struct DevicesView: View {
 
     // MARK: Preview setup
 
-    /// Admin only: replays "What do you wear?" without changing anything.
+    #if DEBUG || COACH_LAB
+    /// Debug and Coach Lab builds only: replays "What do you wear?" without
+    /// changing anything.
     private var previewSetupRow: some View {
         Button { showsSetupPreview = true } label: {
             SettingsRow(title: "Preview setup",
@@ -97,6 +98,7 @@ struct DevicesView: View {
         .padding(.top, 24)
         .accessibilityIdentifier("devices-preview-setup")
     }
+    #endif
 
     // MARK: Main device
 

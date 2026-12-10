@@ -47,7 +47,6 @@ enum UIFixtures {
         case "/api/ios/activity": return activity
         case "/api/threads": return threads
         case "/api/plans": return #"{"plans":[],"recovery":null}"#
-        case "/api/feature-flags": return #"{"flags":[]}"#
         case "/api/me/devices": return devices
         case "/api/settings": return settings
         case "/api/me/anthropic-models": return #"{"status":"invalid_key","models":[],"recent_failure":null}"#
