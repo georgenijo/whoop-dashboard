@@ -14,10 +14,10 @@ enum CoachSelection: Hashable {
 /// On a regular width the list is a sidebar that stays beside the
 /// conversation. On a display with a fold it is the left page, no wider and no
 /// narrower: its edge sits on the fold's far side, so the list ends before the
-/// crease and the conversation starts after it (#626). Any other width would
-/// lay the conversation across the crease, so there the sidebar is either on
-/// the fold or hidden. Without a fold the person drags the edge to resize it,
-/// clamped so neither side starves.
+/// crease and the conversation starts after it (#626). Any other width, and
+/// no sidebar at all, would lay the conversation across the crease, so there
+/// the sidebar always shows. Without a fold the person drags the edge to
+/// resize it, clamped so neither side starves, and can hide it.
 ///
 /// On a compact width the list is a drawer under the conversation, which
 /// slides aside to show it.
@@ -50,6 +50,14 @@ enum CoachSidebarLayout {
         /// Whether the edge can be dragged to another width. Not beside a
         /// fold, where the one width is the left page.
         var isResizable: Bool { range.lowerBound < range.upperBound }
+
+        /// Whether the sidebar can be put away. Not beside a fold: the
+        /// conversation would spread over both pages and across the crease.
+        var canHide: Bool { hinge == nil }
+
+        /// Whether a sidebar the person hid is hidden here. A choice made
+        /// on a display without a fold is not carried onto one.
+        func isHidden(collapsed: Bool) -> Bool { collapsed && canHide }
 
         /// Nil when the container cannot hold a sidebar and a conversation
         /// side by side; the list is a drawer there.
@@ -328,9 +336,10 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
         let metrics = metrics
         let width = metrics?.width(stored: CGFloat(storedWidth))
             ?? CoachSidebarLayout.drawerWidth(container: fold.width)
+        let canHide = metrics?.canHide ?? false
         // Settings takes the whole window, as it does on Today.
-        let hidden = collapsed || showsSettings.wrappedValue
-        let placement = CoachPanePlacement(isSplit: metrics != nil, width: width, collapsed: hidden)
+        let hidden = (metrics?.isHidden(collapsed: collapsed) ?? false) || showsSettings.wrappedValue
+        let placement = CoachPanePlacement(isSplit: metrics != nil, width: width, collapsed: hidden, canHide: canHide)
         ZStack(alignment: .topLeading) {
             NavigationStack {
                 chat()
@@ -398,20 +407,16 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
                            onChange: { [drawer] in drawer.drag(translation: $0, width: width) },
                            onEnd: { [drawer] in drawer.endDrag(velocity: $0, width: width) })
         }
-        guard collapsed else { return nil }
+        guard collapsed, placement.canHide else { return nil }
         return EdgePan(strip: strip, direction: .trailing, onBegin: { collapsed = false })
     }
 
-    /// A drag on the sidebar's edge: it resizes the sidebar, or beside a fold,
-    /// where there is one width, a drag towards the leading edge hides it.
+    /// A drag on the sidebar's edge resizes it. Beside a fold there is one
+    /// width, so the edge does not move.
     private func sidebarEdgePan(metrics: CoachSidebarLayout.Metrics?, width: CGFloat, hidden: Bool) -> EdgePan? {
-        guard let metrics, !hidden else { return nil }
-        let strip = DrawerEdgeRules.sidebarStrip(edge: width)
-        guard metrics.isResizable else {
-            return EdgePan(strip: strip, direction: .leading, onBegin: { collapsed = true })
-        }
+        guard let metrics, !hidden, metrics.isResizable else { return nil }
         return EdgePan(
-            strip: strip, direction: .either,
+            strip: DrawerEdgeRules.sidebarStrip(edge: width), direction: .either,
             onChange: { [drawer] in drawer.liveSidebarWidth = metrics.resting(width + $0) },
             onEnd: { [drawer] _ in
                 storedWidth = Double(drawer.liveSidebarWidth ?? width)
@@ -425,15 +430,21 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
         // Both live on the conversation, so iPhone Duo puts them on the side
         // rail on both displays.
         // The side rail lists trailing items top down, so threads comes first
-        // there; in a navigation bar it is the leading button.
-        ToolbarItem(placement: hasSideRail ? .primaryAction : .topBarLeading) {
-            Button {
-                toggleThreads(placement)
-            } label: {
-                Label { Text(threadsLabel(placement)) } icon: { Image(uiImage: ThreadsGlyph.image) }
+        // there, in a group of its own; in a navigation bar it is the leading
+        // button. A sidebar that cannot be hidden has no button.
+        if !placement.isSplit || placement.canHide {
+            ToolbarItem(placement: hasSideRail ? .primaryAction : .topBarLeading) {
+                Button {
+                    toggleThreads(placement)
+                } label: {
+                    Label(threadsLabel(placement), image: "coach.threads")
+                }
+                .tint(Theme.Palette.ink)
+                .accessibilityIdentifier("coach-threads")
             }
-            .tint(Theme.Palette.ink)
-            .accessibilityIdentifier("coach-threads")
+            if #available(iOS 26.0, *), hasSideRail {
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
         }
         ToolbarItem(placement: .primaryAction) {
             Button(action: newChat) {
@@ -448,7 +459,7 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
     private func toggleShortcut(_ placement: CoachPanePlacement) -> some View {
         Button(threadsLabel(placement)) { toggleThreads(placement) }
             .keyboardShortcut("s", modifiers: [.control, .command])
-            .disabled(showsSettings.wrappedValue)
+            .disabled(showsSettings.wrappedValue || (placement.isSplit && !placement.canHide))
             .frame(width: 0, height: 0)
             .opacity(0)
             .accessibilityHidden(true)
@@ -474,22 +485,10 @@ private struct CoachPanePlacement: Equatable {
     var isSplit: Bool
     /// The sidebar's width, or the drawer's.
     var width: CGFloat
-    /// The sidebar is hidden with the threads button.
+    /// The sidebar is hidden, with the threads button or behind Settings.
     var collapsed: Bool
-}
-
-/// Two lines, the lower one shorter: the conversations button. Drawn as a
-/// template image so the system treats it like a symbol (tint, the side rail).
-private enum ThreadsGlyph {
-    static let image: UIImage = {
-        let size = CGSize(width: 24, height: 24)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            UIColor.black.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 2, y: 7.5, width: 20, height: 2), cornerRadius: 1).fill()
-            UIBezierPath(roundedRect: CGRect(x: 2, y: 14.5, width: 13, height: 2), cornerRadius: 1).fill()
-        }
-        .withRenderingMode(.alwaysTemplate)
-    }()
+    /// The threads button can hide the sidebar (no fold beside it).
+    var canHide: Bool
 }
 
 /// Places the thread list: a sidebar of the given width, or the drawer the
@@ -515,8 +514,9 @@ private struct SidebarPlacement: ViewModifier {
             }
             .opacity(isShown ? 1 : 0)
             .allowsHitTesting(placement.isSplit ? !placement.collapsed : drawer.isOpen)
-            // An open drawer is all there is to read; Escape puts it away.
-            .accessibilityAddTraits(!placement.isSplit && drawer.isOpen ? .isModal : [])
+            // Open, the page behind the drawer is hidden from VoiceOver, so
+            // the drawer and the area that closes it are all there is to
+            // read; Escape puts it away too.
             .accessibilityAction(.escape) { drawer.close() }
             .environment(\.coachSidebarShown, placement.isSplit ? !placement.collapsed : drawer.isOpen)
             .environment(\.coachSidebarMounted, isShown)
@@ -581,8 +581,9 @@ private struct DrawerPage: ViewModifier {
 /// Dims the page the drawer has slid aside; a tap or a drag on it puts the
 /// page back. It is drawn over the navigation stack, so nothing the stack
 /// draws (a bar's edge effect) is left undimmed. Beside iPhone Duo's side
-/// rail the page stops at the rail: the strip under the rail is plain canvas,
-/// so the rail's glass and the clock never sit on slid text.
+/// rail the page stops at the rail: the strip under the rail is canvas, dimmed
+/// like the page, so the rail's glass and the clock never sit on slid text and
+/// the dimmed plane still runs to the screen's edge.
 private struct DrawerScrim: View {
     let drawer: CoachDrawerModel
     let width: CGFloat
@@ -593,6 +594,11 @@ private struct DrawerScrim: View {
         if drawer.isRevealed {
             let progress = drawer.progress(width: width)
             ZStack(alignment: .trailing) {
+                if railInset > 0 {
+                    Theme.Palette.canvas
+                        .frame(width: railInset)
+                        .allowsHitTesting(false)
+                }
                 Color.black
                     .opacity((colorScheme == .dark ? 0.45 : 0.22) * progress)
                     .overlay(alignment: .leading) {
@@ -613,12 +619,7 @@ private struct DrawerScrim: View {
                     .accessibilityLabel("Close conversations")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { drawer.close() }
-                    .offset(x: drawer.offset)
-                if railInset > 0 {
-                    Theme.Palette.canvas
-                        .frame(width: railInset)
-                        .allowsHitTesting(false)
-                }
+                    .padding(.leading, drawer.offset)
             }
             .ignoresSafeArea()
         }
@@ -634,7 +635,7 @@ enum DrawerEdgeRules {
 
     /// Which way a drag has to head.
     enum Direction {
-        case leading, trailing, either
+        case trailing, either
     }
 
     static func startsInStrip(x: CGFloat) -> Bool { x <= strip }
@@ -657,7 +658,6 @@ enum DrawerEdgeRules {
         switch direction {
         case .either: return true
         case .trailing: return towardsTrailing
-        case .leading: return !towardsTrailing
         }
     }
 }
@@ -839,7 +839,9 @@ extension EnvironmentValues {
     }
 
     /// Whether any of the thread list can be seen, a drawer part way open
-    /// included. The list builds its rows only while it can.
+    /// included. The list builds its rows only while it can: hiding the
+    /// list from accessibility does not hide the system list and search
+    /// field inside it, so a list put away is taken out of the tree whole.
     var coachSidebarMounted: Bool {
         get { self[CoachSidebarMountedKey.self] }
         set { self[CoachSidebarMountedKey.self] = newValue }

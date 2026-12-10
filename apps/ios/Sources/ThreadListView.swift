@@ -56,7 +56,8 @@ struct ThreadListView: View {
     /// Rows fade out over this much above the foot: more than a line of
     /// preview, so no line is cut through its letters.
     private static let footFade: CGFloat = 32
-    /// The column the New chat and Settings symbols sit in.
+    /// The column the search, New chat and Settings symbols sit in, each on
+    /// the text edge, so the three labels share one edge too.
     @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 24
 
     private var edges: ThreadListEdges {
@@ -123,6 +124,8 @@ struct ThreadListView: View {
                 if previewThreads == nil, !isFresh { Task { await load() } }
             } else {
                 searchFocused = false
+                // A drawer put away mid-search comes back whole.
+                if !isPane { query = "" }
             }
         }
         .refreshable { await load() }
@@ -181,11 +184,12 @@ struct ThreadListView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             Image(systemName: "magnifyingglass")
                 .typeRole(.rowNote)
                 .fontWeight(.medium)
                 .foregroundStyle(Theme.Palette.ink2)
+                .frame(width: symbolColumn, alignment: .leading)
                 .accessibilityHidden(true)
             TextField("Search", text: $query, prompt: Text("Search").foregroundColor(Theme.Palette.ink2))
                 .typeRole(.value)
@@ -295,7 +299,7 @@ struct ThreadListView: View {
                 Image(systemName: "square.and.pencil")
                     .typeRole(.value)
                     .fontWeight(.medium)
-                    .frame(width: symbolColumn)
+                    .frame(width: symbolColumn, alignment: .leading)
                     .accessibilityHidden(true)
                 Text("New chat")
                     .typeRole(.value)
@@ -315,7 +319,7 @@ struct ThreadListView: View {
                 Image(systemName: "gearshape")
                     .typeRole(.value)
                     .fontWeight(.medium)
-                    .frame(width: symbolColumn)
+                    .frame(width: symbolColumn, alignment: .leading)
                     .accessibilityHidden(true)
                 Text("Settings")
                     .typeRole(.value)

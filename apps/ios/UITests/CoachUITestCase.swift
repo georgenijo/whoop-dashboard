@@ -70,6 +70,23 @@ class CoachUITestCase: XCTestCase {
         return nil
     }
 
+    /// Opens the fixture conversation titled `title` from the Coach tab and
+    /// reports whether its row was found. Coach opens on a blank conversation:
+    /// the list is beside it on a regular width, and on a compact one it is a
+    /// drawer the threads button opens.
+    @discardableResult
+    func openThread(_ title: String, in app: XCUIApplication) -> Bool {
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        if !row.waitForExistence(timeout: 2) {
+            let threads = app.buttons["coach-threads"].firstMatch
+            guard threads.waitForExistence(timeout: 5) else { return false }
+            threads.tap()
+        }
+        guard row.waitForExistence(timeout: 5) else { return false }
+        row.tap()
+        return true
+    }
+
     func press(_ name: String, in app: XCUIApplication, by keys: Bool, round: Int) {
         if keys {
             let number = (Self.tabs.firstIndex(of: name) ?? 0) + 1

@@ -21,6 +21,17 @@ final class CoachShellTests: XCTestCase {
         }
     }
 
+    func testSidebarOnAFoldCannotBeHidden() throws {
+        let duo = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: duoHinge))
+        XCTAssertFalse(duo.canHide, "hidden, the conversation would run across the crease")
+        XCTAssertFalse(duo.isHidden(collapsed: true), "a choice saved on a display without a fold")
+        XCTAssertFalse(duo.isHidden(collapsed: false))
+        let pad = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 1_024, hinge: nil))
+        XCTAssertTrue(pad.canHide)
+        XCTAssertTrue(pad.isHidden(collapsed: true))
+        XCTAssertFalse(pad.isHidden(collapsed: false))
+    }
+
     func testSidebarWidthIsClampedToItsRange() throws {
         let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 1_024, hinge: nil))
         XCTAssertTrue(metrics.isResizable)
@@ -96,8 +107,6 @@ final class CoachShellTests: XCTestCase {
         XCTAssertFalse(strip.contains(470), "the list's rows keep their swipes")
         XCTAssertFalse(strip.contains(519), "the conversation's text starts clear of it")
         let left = CGVector(dx: -300, dy: 40), right = CGVector(dx: 300, dy: 40)
-        XCTAssertTrue(DrawerEdgeRules.begins(velocity: left, direction: .leading), "hides a sidebar on the fold")
-        XCTAssertFalse(DrawerEdgeRules.begins(velocity: right, direction: .leading))
         XCTAssertTrue(DrawerEdgeRules.begins(velocity: left, direction: .either), "resizes either way")
         XCTAssertTrue(DrawerEdgeRules.begins(velocity: right, direction: .either))
         XCTAssertFalse(DrawerEdgeRules.begins(velocity: CGVector(dx: 40, dy: -300), direction: .either),
