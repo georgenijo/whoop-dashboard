@@ -231,6 +231,37 @@ describe("failed and aborted turns", () => {
     expect(coach.getChatThreadMessages(2, threadId)).toEqual([]);
   });
 
+  it("records which model wrote each reply, and none for questions or older rows", () => {
+    const threadId = insertThread(1);
+    insertMessage(threadId, "assistant", "from before the column", [{ type: "text", text: "old" }]);
+    coach.addChatMessages(
+      threadId,
+      [
+        { role: "user", content: "q", blocks: [{ type: "text", text: "q" }] },
+        { role: "assistant", content: "a", blocks: [{ type: "text", text: "a" }] },
+      ],
+      "error",
+      "chatgpt:gpt-6.2-sol",
+    );
+    coach.addChatMessages(
+      threadId,
+      [
+        { role: "user", content: "q", blocks: [{ type: "text", text: "q" }] },
+        { role: "assistant", content: "b", blocks: [{ type: "text", text: "b" }] },
+      ],
+      "complete",
+      "anthropic:claude-sonnet-5-5",
+    );
+
+    expect(coach.getChatThreadMessages(1, threadId).map((m) => [m.role, m.model])).toEqual([
+      ["assistant", null],
+      ["user", null],
+      ["assistant", "chatgpt:gpt-6.2-sol"],
+      ["user", null],
+      ["assistant", "anthropic:claude-sonnet-5-5"],
+    ]);
+  });
+
   it("keeps the failed prompt and error row out of model context", () => {
     const threadId = insertThread(1);
     insertMessage(threadId, "user", "first");

@@ -301,7 +301,8 @@ function migrateSchema(db: DB): void {
         work_log TEXT,
         presentation_blocks TEXT,
         created_at TEXT NOT NULL,
-        status TEXT DEFAULT 'complete'
+        status TEXT DEFAULT 'complete',
+        model TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_chat_messages_id ON chat_messages(id);
       CREATE TABLE IF NOT EXISTS chat_attachments (
@@ -737,6 +738,12 @@ function migrateSchema(db: DB): void {
     }
     if (!chatCols.some((c) => c.name === "presentation_blocks")) {
       db.exec("ALTER TABLE chat_messages ADD COLUMN presentation_blocks TEXT");
+    }
+    // The "<provider>:<model>" that wrote an assistant row, so clients can
+    // mark where a conversation moved to another model. NULL on rows from
+    // before the column, and on user rows.
+    if (!chatCols.some((c) => c.name === "model")) {
+      db.exec("ALTER TABLE chat_messages ADD COLUMN model TEXT");
     }
     db.exec("CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, id)");
     // Issue #608 — context-window meter. Prompt size (input + cache read +

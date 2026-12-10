@@ -37,6 +37,9 @@ struct ChatMessage: Decodable, Identifiable, Hashable {
     let workLog: CoachWorkLog?
     let presentationBlocks: [CoachPresentationBlock]
     let status: Status
+    /// The "<provider>:<model>" that wrote a reply. Nil on questions, and on
+    /// replies from before the server recorded it.
+    var model: String? = nil
 
     enum Role: String, Decodable, Hashable {
         case user
@@ -61,7 +64,7 @@ struct ChatMessage: Decodable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, content, attachments, status
+        case id, role, content, attachments, status, model
         case createdAt = "created_at"
         case workLog = "work_log"
         case presentationBlocks = "presentation_blocks"
@@ -75,9 +78,11 @@ struct ChatMessage: Decodable, Identifiable, Hashable {
         attachments: [ChatAttachment] = [],
         workLog: CoachWorkLog? = nil,
         presentationBlocks: [CoachPresentationBlock] = [],
-        status: Status = .complete
+        status: Status = .complete,
+        model: String? = nil
     ) {
         self.status = status
+        self.model = model
         self.id = id
         self.role = role
         self.content = content
@@ -94,6 +99,7 @@ struct ChatMessage: Decodable, Identifiable, Hashable {
         content = try container.decode(String.self, forKey: .content)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         status = Status(raw: try? container.decodeIfPresent(String.self, forKey: .status))
+        model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? nil
         attachments = try container.decodeIfPresent(
             [ChatAttachment].self,
             forKey: .attachments

@@ -18,6 +18,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("./provider-runner", () => ({ runCoachProviderTurn: mocks.run }));
 vi.mock("./provider", () => ({
   resolveCoachProvider: vi.fn(() => ({ provider: "cursor", model: "m" })),
+  modelPrefForSelection: (s: { provider: string; model: string }) => `${s.provider}:${s.model}`,
   anthropicReasoningConfig: vi.fn(),
 }));
 
@@ -71,7 +72,7 @@ describe("runAndPersistCoachTurn failure", () => {
     await expect(run({ signal: controller.signal }, handle)).rejects.toThrow();
     expect(mocks.addChatMessages).not.toHaveBeenCalled();
     handle.flushAborted();
-    expect(mocks.addChatMessages).toHaveBeenCalledWith(7, handle.accumulator, "aborted");
+    expect(mocks.addChatMessages).toHaveBeenCalledWith(7, handle.accumulator, "aborted", null);
   });
 
   it("records what OpenAI reported for a failed ChatGPT turn in chat_logs details", async () => {
@@ -125,7 +126,52 @@ describe("failedTurnMessage", () => {
     const timeout = failedTurnMessage({ status: 504, kind: "upstream_error", reason: "timeout", message: "x" });
     const generic = failedTurnMessage({ status: 500, kind: "server_error", message: "x" });
     expect(timeout).toContain("took too long");
-    expect(generic).toContain("Something went wrong");
+    expect(generic).toContain("The model couldn't finish this reply.");
     expect(generic).toContain("Send your message again");
+  });
+
+  it("names the provider instead of a server error, and never repeats a raw upstream message", () => {
+    const raw = '400 {"type":"error","error":{"message":"Schemas contains too many optional parameters"}}';
+    expect(failedTurnMessage({ status: 500, kind: "server_error", message: raw }, "anthropic"))
+      .toBe("This reply didn't finish. Claude couldn't finish this reply. Send your message again to retry.");
+    expect(failedTurnMessage({ status: 502, kind: "upstream_error", message: "x" }, "chatgpt"))
+      .toContain("ChatGPT couldn't finish this reply.");
+    expect(failedTurnMessage({ status: 504, kind: "upstream_error", reason: "timeout", message: "x" }, "cursor"))
+      .toContain("Cursor took too long to answer.");
+    expect(failedTurnMessage({ status: 529, kind: "overloaded", reason: "overloaded", message: "x" }, "anthropic"))
+      .toContain("Claude was busy");
+    expect(failedTurnMessage({ status: 502, kind: "network_error", reason: "network", message: "x" }, "chatgpt"))
+      .toContain("Coach couldn't reach ChatGPT.");
+  });
+
+  it("keeps the plan usage limit's own sentence", () => {
+    const message = "You've reached a ChatGPT plan usage limit. Check Usage in ChatGPT Settings.";
+    expect(failedTurnMessage({ status: 429, kind: "quota_exceeded", reason: "chatgpt_usage_limit", message }, "chatgpt"))
+      .toBe(`This reply didn't finish. ${message} Send your message again to retry.`);
+  });
+});
+
+describe("the model that wrote a turn", () => {
+  it("is stamped on a failed turn, a finished turn, and a stopped turn", async () => {
+    mocks.run.mockRejectedValueOnce(new Error("boom"));
+    await expect(run()).rejects.toThrow("boom");
+    expect(mocks.addChatMessages.mock.calls[0][3]).toBe("cursor:m");
+
+    mocks.run.mockResolvedValueOnce({
+      reply: "Slept well.",
+      iterations: 1,
+      messages: [
+        { role: "user", content: "How did I sleep?" },
+        { role: "assistant", content: "Slept well." },
+      ],
+    });
+    await run();
+    expect(mocks.addChatMessages.mock.calls[1][2]).toBe("complete");
+    expect(mocks.addChatMessages.mock.calls[1][3]).toBe("cursor:m");
+
+    const handle = createCoachTurnHandle(7, "chatgpt:gpt-6.2-sol");
+    handle.accumulator.push({ role: "assistant", content: "partial" });
+    handle.flushAborted();
+    expect(mocks.addChatMessages).toHaveBeenLastCalledWith(7, handle.accumulator, "aborted", "chatgpt:gpt-6.2-sol");
   });
 });
