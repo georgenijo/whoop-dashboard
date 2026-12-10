@@ -950,11 +950,12 @@ enum WholeRows {
     }
 }
 
-/// The folded log's scroll window above the ground. Unscrolled, it ends on
-/// the last row that fits whole, so the first screen never shows a row sliced
-/// through its letters just above the ground's label. When no row ends near
-/// enough, or once the page moves, rows pass under a short fade rather than a
-/// hard cut.
+/// The folded log's scroll window above the ground. Unscrolled, it shows rows
+/// down to the last one that fits whole, so the first screen never shows a row
+/// sliced through its letters just above the ground's label. When no row ends
+/// near enough, or once the page moves, rows pass under a short fade rather
+/// than a hard cut. Only the mask rests on that row: the scroll view keeps all
+/// of `height`, so a drag that starts below the last whole row still scrolls.
 struct WholeRowWindow<Content: View>: View {
     /// The most the window may take: down to the ground's text floor.
     let height: CGFloat
@@ -970,7 +971,8 @@ struct WholeRowWindow<Content: View>: View {
     var body: some View {
         let longest = WholeRows.fade(dynamicTypeSize)
         let fade = min(longest, max(0, scrolled))
-        let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: restHeight ?? height, available: height)
+        let visible = restHeight ?? height
+        let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: visible, available: height)
         ScrollView {
             content
                 .coordinateSpace(name: WholeRows.contentSpace)
@@ -979,6 +981,8 @@ struct WholeRowWindow<Content: View>: View {
                     settle()
                 }
         }
+        // The log's end scrolls up to the mask's foot, not the frame's.
+        .contentMargins(.bottom, height - visible, for: .scrollContent)
         .tracksScroll($scrolled)
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
@@ -989,8 +993,10 @@ struct WholeRowWindow<Content: View>: View {
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: cut ? longest : fade)
             }
+            .frame(height: visible)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(height: restHeight ?? height, alignment: .top)
+        .frame(height: height, alignment: .top)
         .onChange(of: scrolled <= 0) { _, _ in settle() }
         .onChange(of: height) { _, _ in settle() }
     }
