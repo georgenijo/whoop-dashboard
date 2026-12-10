@@ -2,7 +2,7 @@
 //
 // Garmin as a main device: the daily sync into the garmin_* tables, the forDaily
 // branch that serves them, and the connected-devices read model. Real temp
-// SQLite file, several users, fixtures from the real Personal API.
+// SQLite file, several users, synthetic fixtures shaped like the Personal API.
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -37,7 +37,7 @@ const GARMIN_B = 2; // garmin main, different data
 const WHOOP_USER = 3; // whoop main, also has Garmin rows (must never be served)
 const APPLE_USER = 4; // apple main, also has Garmin rows (must never be served)
 const NOBODY = 5;
-const NOW = new Date("2026-12-09T12:00:00Z");
+const NOW = new Date("2025-03-18T12:00:00Z");
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(path.join(__dirname, "__fixtures__", "daily", name), "utf8"));
@@ -126,14 +126,14 @@ beforeAll(() => {
       db.prepare("INSERT OR IGNORE INTO users (id, timezone) VALUES (?, 'America/New_York')").run(u);
     }
     for (const u of [GARMIN_A, WHOOP_USER]) {
-      db.prepare("INSERT INTO recovery (user_id, date, recovery_score, hrv, rhr) VALUES (?, '2026-12-01', 81, 70, 45)").run(u);
-      db.prepare("INSERT INTO cycles (user_id, date, strain, kilojoule) VALUES (?, '2026-12-01', 12, 9000)").run(u);
+      db.prepare("INSERT INTO recovery (user_id, date, recovery_score, hrv, rhr) VALUES (?, '2025-03-10', 81, 70, 45)").run(u);
+      db.prepare("INSERT INTO cycles (user_id, date, strain, kilojoule) VALUES (?, '2025-03-10', 12, 9000)").run(u);
       db.prepare(
-        "INSERT INTO sleep (user_id, sleep_id, date, in_bed_ms, light_ms, deep_ms, rem_ms, performance, nap) VALUES (?, ?, '2026-12-01', 28000000, 12000000, 6000000, 6000000, 90, 0)",
+        "INSERT INTO sleep (user_id, sleep_id, date, in_bed_ms, light_ms, deep_ms, rem_ms, performance, nap) VALUES (?, ?, '2025-03-10', 28000000, 12000000, 6000000, 6000000, 90, 0)",
       ).run(u, `w-${u}`);
     }
     db.prepare(
-      "INSERT INTO integrations (user_id, provider, access_token, refresh_token, expires_at, updated_at) VALUES (?, 'whoop', 'a', 'r', '2030-01-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+      "INSERT INTO integrations (user_id, provider, access_token, refresh_token, expires_at, updated_at) VALUES (?, 'whoop', 'a', 'r', '2030-01-01T00:00:00Z', '2025-03-10T00:00:00Z')",
     ).run(WHOOP_USER);
   } finally {
     db.close();
@@ -169,7 +169,7 @@ describe("syncGarminDaily", () => {
     // One summaries and one HRV request over the whole 90 days; sleep and Body
     // Battery in chunks of at most 31 days, newest first.
     expect(urls.filter((u) => u.includes("dailysummaries"))).toEqual([
-      "https://personal.connectapi.garmin.com/usersummary-service/v2/dailysummaries?startDate=2026-09-11&endDate=2026-12-09",
+      "https://personal.connectapi.garmin.com/usersummary-service/v2/dailysummaries?startDate=2024-12-19&endDate=2025-03-18",
     ]);
     expect(urls.filter((u) => u.includes("/hrv-service/"))).toHaveLength(1);
     const sleepUrls = urls.filter((u) => u.includes("dailySleepSummariesByDate"));
@@ -178,56 +178,56 @@ describe("syncGarminDaily", () => {
       const [from, to] = [/startDate=([\d-]+)/.exec(u)![1], /endDate=([\d-]+)/.exec(u)![1]];
       expect((Date.parse(to) - Date.parse(from)) / 86_400_000).toBeLessThanOrEqual(30);
     }
-    expect(sleepUrls[0]).toContain("endDate=2026-12-09");
+    expect(sleepUrls[0]).toContain("endDate=2025-03-18");
 
     const sleep = rows<Record<string, number | string | null>>(
-      "SELECT * FROM garmin_sleep WHERE user_id = ? AND date = '2026-12-01'",
+      "SELECT * FROM garmin_sleep WHERE user_id = ? AND date = '2025-03-10'",
       GARMIN_A,
     )[0];
     expect(sleep).toMatchObject({
-      sleep_id: "garmin:2026-12-01",
-      deep_ms: 4_440_000,
-      light_ms: 13_440_000,
-      rem_ms: 3_960_000,
-      awake_ms: 2_460_000,
-      performance: 71,
+      sleep_id: "garmin:2025-03-10",
+      deep_ms: 5_400_000,
+      light_ms: 14_400_000,
+      rem_ms: 5_400_000,
+      awake_ms: 1_800_000,
+      performance: 80,
       sleep_need_ms: 28_800_000,
-      respiratory_rate: 17,
-      disturbances: 3,
+      respiratory_rate: 15,
+      disturbances: 2,
       nap: 0,
     });
     const recovery = rows<Record<string, number | string | null>>(
-      "SELECT * FROM garmin_recovery WHERE user_id = ? AND date = '2026-12-01'",
+      "SELECT * FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'",
       GARMIN_A,
     )[0];
-    expect(recovery).toMatchObject({ hrv: 40, rhr: 61, recovery_score: 72, spo2: null, skin_temp: null });
+    expect(recovery).toMatchObject({ hrv: 55, rhr: 58, recovery_score: 85, spo2: null, skin_temp: null });
     expect(JSON.parse(String(recovery.raw))).toMatchObject({ source: "garmin", score_source: "body_battery_at_wake" });
     const cycle = rows<{ strain: number | null; max_hr: number }>(
-      "SELECT strain, max_hr FROM garmin_cycles WHERE user_id = ? AND date = '2026-12-01'",
+      "SELECT strain, max_hr FROM garmin_cycles WHERE user_id = ? AND date = '2025-03-10'",
       GARMIN_A,
     )[0];
-    expect(cycle).toEqual({ strain: null, max_hr: 103 });
+    expect(cycle).toEqual({ strain: null, max_hr: 100 });
     const summary = rows<Record<string, number | null>>(
-      "SELECT * FROM garmin_daily_summary WHERE user_id = ? AND date = '2026-12-01'",
+      "SELECT * FROM garmin_daily_summary WHERE user_id = ? AND date = '2025-03-10'",
       GARMIN_A,
     )[0];
     expect(summary).toMatchObject({
-      recovery_score: 72,
-      hrv_ms: 40,
-      resting_hr: 61,
-      sleep_performance: 71,
+      recovery_score: 85,
+      hrv_ms: 55,
+      resting_hr: 58,
+      sleep_performance: 80,
       day_strain: null,
     });
-    expect(summary.sleep_hours).toBeCloseTo((4_440_000 + 13_440_000 + 3_960_000) / 3_600_000, 5);
+    expect(summary.sleep_hours).toBeCloseTo((5_400_000 + 14_400_000 + 5_400_000) / 3_600_000, 5);
   });
 
   it("never invents a score or strain: a night with no Body Battery sample has a NULL recovery_score", async () => {
     await sync(GARMIN_A);
     const r = rows<{ recovery_score: number | null; hrv: number }>(
-      "SELECT recovery_score, hrv FROM garmin_recovery WHERE user_id = ? AND date = '2026-11-30'",
+      "SELECT recovery_score, hrv FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-09'",
       GARMIN_A,
     )[0];
-    expect(r).toEqual({ recovery_score: null, hrv: 38 });
+    expect(r).toEqual({ recovery_score: null, hrv: 50 });
     expect(rows("SELECT 1 FROM garmin_cycles WHERE user_id = ? AND strain IS NOT NULL", GARMIN_A)).toEqual([]);
     expect(rows("SELECT 1 FROM garmin_daily_summary WHERE user_id = ? AND day_strain IS NOT NULL", GARMIN_A)).toEqual([]);
   });
@@ -238,7 +238,7 @@ describe("syncGarminDaily", () => {
     const again = await sync(GARMIN_A);
     expect(again.res.backfill).toBe(false);
     expect(snapshot(GARMIN_A)).toEqual(before);
-    expect(again.urls.filter((u) => u.includes("dailysummaries"))[0]).toContain("startDate=2026-11-26&endDate=2026-12-09");
+    expect(again.urls.filter((u) => u.includes("dailysummaries"))[0]).toContain("startDate=2025-03-05&endDate=2025-03-18");
     expect(again.urls.filter((u) => u.includes("dailySleepSummariesByDate"))).toHaveLength(1);
     expect(GARMIN_DAILY_INCREMENTAL_DAYS).toBe(14);
     expect(first.res.days).toBeGreaterThan(0);
@@ -248,11 +248,11 @@ describe("syncGarminDaily", () => {
     await sync(GARMIN_A);
     // The second pull has no HRV and a revised Sleep Score.
     const sleepBody = fixture("sleep-summaries.json") as { sleepScores?: { overall: { value: number } }; calendarDate?: string }[];
-    for (const n of sleepBody) if (n.calendarDate === "2026-12-01" && n.sleepScores) n.sleepScores.overall.value = 75;
-    await sync(GARMIN_A, { hrv: { hrvSummaries: [] }, sleep: sleepBody }, new Date("2026-12-10T12:00:00Z"));
-    expect(rows<{ hrv: number }>("SELECT hrv FROM garmin_recovery WHERE user_id = ? AND date = '2026-12-01'", GARMIN_A)[0].hrv).toBe(40);
+    for (const n of sleepBody) if (n.calendarDate === "2025-03-10" && n.sleepScores) n.sleepScores.overall.value = 75;
+    await sync(GARMIN_A, { hrv: { hrvSummaries: [] }, sleep: sleepBody }, new Date("2025-03-19T12:00:00Z"));
+    expect(rows<{ hrv: number }>("SELECT hrv FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'", GARMIN_A)[0].hrv).toBe(55);
     expect(
-      rows<{ performance: number }>("SELECT performance FROM garmin_sleep WHERE user_id = ? AND date = '2026-12-01'", GARMIN_A)[0]
+      rows<{ performance: number }>("SELECT performance FROM garmin_sleep WHERE user_id = ? AND date = '2025-03-10'", GARMIN_A)[0]
         .performance,
     ).toBe(75);
   });
@@ -260,18 +260,18 @@ describe("syncGarminDaily", () => {
   it("keeps tenants apart", async () => {
     await sync(GARMIN_A);
     await sync(GARMIN_B, {
-      hrv: { hrvSummaries: [{ calendarDate: "2026-12-01", lastNightAvg: 99 }] },
+      hrv: { hrvSummaries: [{ calendarDate: "2025-03-10", lastNightAvg: 99 }] },
       sleep: [],
-      summaries: { data: [{ calendarDate: "2026-12-01", heartRate: { restingValue: 44, maxValue: 150 } }] },
+      summaries: { data: [{ calendarDate: "2025-03-10", heartRate: { restingValue: 44, maxValue: 150 } }] },
       bb: [],
     });
     expect(rows("SELECT user_id FROM garmin_sleep GROUP BY user_id")).toEqual([{ user_id: GARMIN_A }]);
     const b = rows<{ hrv: number; rhr: number }>(
-      "SELECT hrv, rhr FROM garmin_recovery WHERE user_id = ? AND date = '2026-12-01'",
+      "SELECT hrv, rhr FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'",
       GARMIN_B,
     )[0];
     expect(b).toEqual({ hrv: 99, rhr: 44 });
-    expect(rows<{ hrv: number }>("SELECT hrv FROM garmin_recovery WHERE user_id = ? AND date = '2026-12-01'", GARMIN_A)[0].hrv).toBe(40);
+    expect(rows<{ hrv: number }>("SELECT hrv FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'", GARMIN_A)[0].hrv).toBe(55);
   });
 
   it("never throws and writes nothing when Garmin rejects the credential", async () => {
@@ -287,7 +287,7 @@ describe("syncGarminDaily", () => {
     const res = await syncGarminDaily({ userId: GARMIN_A, accessToken: "tok", fetchImpl: f.fetchImpl, now: NOW });
     expect(res.days).toBe(0); // the newest chunk failed first, so nothing is half-written
     // A day later the pull works and backfills again (history is still short).
-    const next = await sync(GARMIN_A, undefined, new Date("2026-12-10T12:00:00Z"));
+    const next = await sync(GARMIN_A, undefined, new Date("2025-03-19T12:00:00Z"));
     expect(next.res.backfill).toBe(true);
     expect(next.res.days).toBeGreaterThan(0);
   });
@@ -307,12 +307,12 @@ describe("runGarminSync", () => {
 
   it("counts the day's workouts in its summary", async () => {
     run(
-      "INSERT OR REPLACE INTO workouts (user_id, id, date, sport, duration_sec, source, raw) VALUES (?, 'g:1', '2026-12-01', 'Running', 1800, 'garmin', '{}')",
+      "INSERT OR REPLACE INTO workouts (user_id, id, date, sport, duration_sec, source, raw) VALUES (?, 'g:1', '2025-03-10', 'Running', 1800, 'garmin', '{}')",
       GARMIN_A,
     );
     await sync(GARMIN_A);
     expect(
-      rows<{ workouts_count: number }>("SELECT workouts_count FROM garmin_daily_summary WHERE user_id = ? AND date = '2026-12-01'", GARMIN_A)[0]
+      rows<{ workouts_count: number }>("SELECT workouts_count FROM garmin_daily_summary WHERE user_id = ? AND date = '2025-03-10'", GARMIN_A)[0]
         .workouts_count,
     ).toBe(1);
     run("DELETE FROM workouts WHERE id = 'g:1'");
@@ -325,7 +325,7 @@ describe("forDaily and the readers", () => {
     upsertUserSettings({ user_id: GARMIN_B, primary_device: "garmin" });
     upsertUserSettings({ user_id: WHOOP_USER, primary_device: "whoop" });
     upsertUserSettings({ user_id: APPLE_USER, primary_device: "apple_health" });
-    ingestHealthKitDailyMetrics([{ date: "2026-12-01", hrv_sdnn_ms: 33, resting_hr: 59 }], APPLE_USER);
+    ingestHealthKitDailyMetrics([{ date: "2025-03-10", hrv_sdnn_ms: 33, resting_hr: 59 }], APPLE_USER);
     await sync(GARMIN_A);
     // Garmin rows for the Whoop and Apple users: present, but never served.
     await sync(WHOOP_USER);
@@ -346,19 +346,19 @@ describe("forDaily and the readers", () => {
 
   it("serves a Garmin main user Garmin rows, never their Whoop ones", () => {
     expect(getDailySource(GARMIN_A)).toBe("garmin");
-    // The newest day only has a resting heart rate; the night of 12-01 has the rest.
-    expect(getLatestRecovery(GARMIN_A)).toMatchObject({ date: "2026-12-08", rhr: 70, recovery_score: null });
-    expect(getRecoveryRange(GARMIN_A, "2026-12-01", "2026-12-01")[0]).toMatchObject({
-      hrv: 40,
-      rhr: 61,
-      recovery_score: 72,
+    // The newest day only has a resting heart rate; the night of 03-10 has the rest.
+    expect(getLatestRecovery(GARMIN_A)).toMatchObject({ date: "2025-03-17", rhr: 62, recovery_score: null });
+    expect(getRecoveryRange(GARMIN_A, "2025-03-10", "2025-03-10")[0]).toMatchObject({
+      hrv: 55,
+      rhr: 58,
+      recovery_score: 85,
     });
-    expect(getLatestSleep(GARMIN_A)).toMatchObject({ date: "2026-12-01", performance: 71, deep_ms: 4_440_000 });
+    expect(getLatestSleep(GARMIN_A)).toMatchObject({ date: "2025-03-10", performance: 80, deep_ms: 5_400_000 });
     expect(getLatestCycle(GARMIN_A)?.strain ?? null).toBeNull();
     expect(getRecoveryTrend(GARMIN_A, 30).every((r) => r.hrv !== 70)).toBe(true);
-    expect(getDailySummary(GARMIN_A, "2026-11-01", "2026-12-31").find((d) => d.date === "2026-12-01")).toMatchObject({
-      hrv_ms: 40,
-      recovery_score: 72,
+    expect(getDailySummary(GARMIN_A, "2025-02-08", "2025-04-09").find((d) => d.date === "2025-03-10")).toMatchObject({
+      hrv_ms: 55,
+      recovery_score: 85,
     });
   });
 
@@ -377,7 +377,7 @@ describe("forDaily and the readers", () => {
 
   it("switching the main device switches the source, with no copying", () => {
     setPrimaryDevice(WHOOP_USER, "garmin");
-    expect(getRecoveryRange(WHOOP_USER, "2026-12-01", "2026-12-01")[0]).toMatchObject({ hrv: 40 });
+    expect(getRecoveryRange(WHOOP_USER, "2025-03-10", "2025-03-10")[0]).toMatchObject({ hrv: 55 });
     setPrimaryDevice(WHOOP_USER, "whoop");
     expect(getLatestRecovery(WHOOP_USER)).toMatchObject({ hrv: 70 });
   });
@@ -391,10 +391,10 @@ describe("forDaily and the readers", () => {
     const { brief } = buildMorningBrief({
       userId: GARMIN_A,
       binding: { kind: "account_subject", value: "sub-garmin" },
-      now: new Date("2026-12-02T12:00:00Z"),
+      now: new Date("2025-03-11T12:00:00Z"),
     });
-    expect(brief.metrics.hrv).toMatchObject({ value: 40, source: "garmin" });
-    expect(brief.metrics.resting_heart_rate).toMatchObject({ value: 64, source: "garmin" });
+    expect(brief.metrics.hrv).toMatchObject({ value: 55, source: "garmin" });
+    expect(brief.metrics.resting_heart_rate).toMatchObject({ value: 60, source: "garmin" });
     expect(brief.metrics.strain.value).toBeNull();
     expect(Object.values(brief.metrics).map((m) => m.source)).not.toContain("whoop");
   });
@@ -435,7 +435,7 @@ describe("connected devices", () => {
       token_type: "personal_api_key",
     });
     await sync(GARMIN_A);
-    expect(getConnectedDevices(GARMIN_A).devices.find((d) => d.id === "garmin")?.last_data_date).toBe("2026-12-08");
+    expect(getConnectedDevices(GARMIN_A).devices.find((d) => d.id === "garmin")?.last_data_date).toBe("2025-03-17");
   });
 
   it("another user's key never connects Garmin for you", () => {

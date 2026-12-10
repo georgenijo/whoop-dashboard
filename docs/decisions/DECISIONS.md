@@ -20,7 +20,7 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 **Status:** active; supersedes the Garmin-is-never-main parts of 2026-12-04 and the 2026-12-09 one-main-device entry, for Garmin-main users only
 
-**References:** `apps/web/src/lib/garmin/daily.ts`, `daily-client.ts`, `daily-sync.ts`, `daily-store.ts`, `apps/web/src/lib/garmin/__fixtures__/daily/`, `apps/web/src/lib/db/daily-source.ts`, `apps/web/src/lib/db/connected-devices.ts`, `apps/web/src/app/(onboarding)/welcome/WelcomeClient.tsx`, `apps/ios/Sources/Devices/`
+**References:** `apps/web/src/lib/garmin/daily.ts`, `daily-client.ts`, `daily-sync.ts`, `daily-store.ts`, `apps/web/src/lib/garmin/__fixtures__/daily/` (synthetic: invented values and dates, same shapes as the API; the repo is public, so no real health data is committed), `apps/web/src/lib/db/daily-source.ts`, `apps/web/src/lib/db/connected-devices.ts`, `apps/web/src/app/(onboarding)/welcome/WelcomeClient.tsx`, `apps/ios/Sources/Devices/`
 
 ---
 
