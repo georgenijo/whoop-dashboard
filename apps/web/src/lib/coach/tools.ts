@@ -4,7 +4,7 @@ export {
   newToolTurnState,
   type ToolTurnState,
 } from "./tool-turn-state";
-import type { Tool, ToolResultBlockParam, ToolUseBlock } from "@anthropic-ai/sdk/resources/messages";
+import type { ToolResultBlockParam, ToolUseBlock } from "@anthropic-ai/sdk/resources/messages";
 import {
   addSyncLog,
   getJournalRange,
@@ -54,12 +54,10 @@ import {
   handleListScheduledWorkouts,
   handleRemoveScheduledWorkout,
   handleScheduleGarminWorkouts,
-  LIST_SCHEDULED_WORKOUTS_DESCRIPTION,
-  REMOVE_SCHEDULED_WORKOUT_DESCRIPTION,
-  REMOVE_SCHEDULED_WORKOUT_SCHEMA,
-  SCHEDULE_GARMIN_WORKOUTS_DESCRIPTION,
-  SCHEDULE_GARMIN_WORKOUTS_SCHEMA,
 } from "./garmin-workout-tools";
+import { INTENSITY_VALUES } from "./tool-schemas";
+import { coachToolEntry } from "./tool-registry";
+import { isCoachToolAvailable, selectCoachTools } from "./tool-selection";
 import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./local-time";
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
@@ -147,332 +145,11 @@ export function compactLap(l: GarminLap): CoachLap {
   return out;
 }
 
-export type CoachToolName =
-  | "query_recovery"
-  | "query_sleep"
-  | "query_strain"
-  | "query_workouts"
-  | "query_journal"
-  | "query_naps"
-  | "query_steps"
-  | "query_daily_snapshot"
-  | "query_workout_plans"
-  | "save_workout_plan"
-  | "schedule_garmin_workouts"
-  | "list_scheduled_workouts"
-  | "remove_scheduled_workout"
-  | "trigger_whoop_sync";
-
 type DateRangeInput = {
   start_date: string;
   end_date: string;
 };
 
-type DateRangeToolSchema = Tool & {
-  name: CoachToolName;
-  description: string;
-  input_schema: {
-    type: "object";
-    properties: {
-      start_date: { type: "string"; description: string };
-      end_date: { type: "string"; description: string };
-    };
-    required: ["start_date", "end_date"];
-    additionalProperties: false;
-  };
-  strict: true;
-};
-
-type EmptyInputToolSchema = Tool & {
-  name: CoachToolName;
-  description: string;
-  input_schema: {
-    type: "object";
-    properties: Record<string, never>;
-    required: [];
-    additionalProperties: false;
-  };
-  strict: true;
-};
-
-// `save_workout_plan` is the FIRST write tool. Its input_schema is structured
-// (nested arrays/objects), unlike the date-range / empty-input read tools.
-// Anthropic strict tools support nested `array` + `object` with their own
-// `required` / `additionalProperties:false`, so we type the schema loosely as
-// a Tool and rely on `validateSavePlanInput` for runtime enforcement.
-type StructuredToolSchema = Tool & {
-  name: CoachToolName;
-  description: string;
-  strict: true;
-};
-
-type ToolSchema =
-  | DateRangeToolSchema
-  | EmptyInputToolSchema
-  | StructuredToolSchema;
-
-const INTENSITY_VALUES = ["hard", "moderate", "reduced", "rest"] as const;
-
-const SAVE_WORKOUT_PLAN_SCHEMA: StructuredToolSchema["input_schema"] = {
-  type: "object",
-  properties: {
-    title: {
-      type: "string",
-      description: "Short plan name, e.g. 'Push / Pull / Legs'.",
-    },
-    tag: {
-      type: "string",
-      description:
-        "Optional one-word category shown as a chip, e.g. 'Recovery-tuned', 'Strength', 'Aerobic'.",
-    },
-    description: {
-      type: "string",
-      description: "Optional one-line summary of the plan.",
-    },
-    why: {
-      type: "string",
-      description:
-        "Optional rationale tying the prescription to the user's recovery / HRV trend. Surfaced as a 'Why this prescription' note on the Plans page.",
-    },
-    make_active: {
-      type: "boolean",
-      description:
-        "When true, this plan becomes the user's single active plan and any other active plan is deactivated. Default false.",
-    },
-    days: {
-      type: "array",
-      description: "Ordered training days. At least one day is required.",
-      items: {
-        type: "object",
-        properties: {
-          name: {
-            type: "string",
-            description: "Day name, e.g. 'Push', 'Pull', 'Legs', 'Rest'.",
-          },
-          focus: {
-            type: "string",
-            description:
-              "Optional muscle-group focus, e.g. 'Chest · Shoulders · Triceps'.",
-          },
-          intensity: {
-            type: "string",
-            enum: INTENSITY_VALUES as unknown as string[],
-            description:
-              "Recovery-scaled intensity for the day. One of: hard, moderate, reduced, rest.",
-          },
-          exercises: {
-            type: "array",
-            description:
-              "Exercises for the day. Required and non-empty for non-rest days; may be empty for a pure rest day.",
-            items: {
-              type: "object",
-              properties: {
-                name: {
-                  type: "string",
-                  description: "Exercise name, e.g. 'Barbell Bench Press'.",
-                },
-                scheme: {
-                  type: "string",
-                  description: "Sets × reps scheme, e.g. '4 × 5' or '3 × 12'.",
-                },
-                note: {
-                  type: "string",
-                  description: "Optional cue, e.g. '↓load' or 'tempo 3-1-1'.",
-                },
-              },
-              required: ["name", "scheme"],
-              additionalProperties: false,
-            },
-          },
-        },
-        required: ["name", "intensity", "exercises"],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ["title", "days"],
-  additionalProperties: false,
-};
-
-const DATE_RANGE_SCHEMA: DateRangeToolSchema["input_schema"] = {
-  type: "object",
-  properties: {
-    start_date: {
-      type: "string",
-      description: "Start date for the query, inclusive, in YYYY-MM-DD format.",
-    },
-    end_date: {
-      type: "string",
-      description: "End date for the query, inclusive, in YYYY-MM-DD format.",
-    },
-  },
-  required: ["start_date", "end_date"],
-  additionalProperties: false,
-};
-
-// query_workouts adds two nullable filters. Strict tools need every property
-// listed as required, so "not set" is an explicit null (same as query_steps).
-const WORKOUTS_SCHEMA = {
-  ...DATE_RANGE_SCHEMA,
-  properties: {
-    ...DATE_RANGE_SCHEMA.properties,
-    sport: {
-      anyOf: [{ type: "string" }, { type: "null" }],
-      description:
-        "Only workouts whose sport contains this text, case-insensitive (\"run\" matches running). Null for every sport.",
-    },
-    group_by: {
-      anyOf: [
-        { type: "string", enum: ["week", "month"] },
-        { type: "null" },
-      ],
-      description:
-        "\"week\" or \"month\" returns one summary per period and sport for the whole range instead of individual workouts. Null for workout rows.",
-    },
-  },
-  required: ["start_date", "end_date", "sport", "group_by"],
-};
-
-const EMPTY_INPUT_SCHEMA: EmptyInputToolSchema["input_schema"] = {
-  type: "object",
-  properties: {},
-  required: [],
-  additionalProperties: false,
-};
-
-export const TOOLS: ToolSchema[] = [
-  {
-    name: "query_recovery",
-    description:
-      "Query daily Whoop recovery rows for a date range. Returns recovery_score (0-100), HRV (ms), resting heart rate (bpm), SpO2 (%), and skin temperature (degrees C).",
-    input_schema: DATE_RANGE_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "query_sleep",
-    description:
-      "Query nightly Whoop sleep rows for a date range. Excludes naps. Returns sleep duration, stage breakdown (light/deep/REM/awake ms), sleep need (with baseline / debt / strain / nap-credit components when available), performance, efficiency, consistency, disturbances, cycles, respiratory rate, and local-time bedtime/waketime when available (start_local/end_local in YYYY-MM-DDTHH:MM:SS format). `date` is the WAKE day (the calendar day the sleep ended), not the day it started — a sleep starting 23:11 and ending 08:38 the next morning is dated the morning it ended, matching the recovery score from that same night. A date can occasionally have more than one row (e.g. wake at 03:00, sleep again, wake at 09:00) — this tool returns all of them, not just one.",
-    input_schema: DATE_RANGE_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "query_strain",
-    description:
-      "Query daily Whoop strain rows for a date range. Returns strain, kilojoules, average heart rate, and max heart rate.",
-    input_schema: DATE_RANGE_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "query_workouts",
-    description:
-      "Query workouts for a date range. For trends or progress across weeks or months (\"am I getting faster\", \"this month vs last\"), set group_by to \"week\" or \"month\": one call returns per-period, per-sport totals for the whole range with no row cap (workouts, duration, distance, average and best pace in the user's unit, HR, strain, zone 2 and zone 4-5 minutes), so never page through raw rows for a trend. `sport` (for example \"running\") narrows either mode. With group_by null it returns individual workout rows, newest first, at most 500 per call. Each row has sport, duration, heart rate (avg/max), strain, kilojoules, distance (distance_m in meters, plus distance_in_unit in the user's preferred unit given by distance_unit: km or mi; report distances and paces in that unit), time-in-zone breakdown (zone_0_ms through zone_5_ms; zone 2 = aerobic base, zones 4-5 = high intensity), and workout timestamps in UTC and user-local time (start_utc/end_utc as ISO 8601 UTC; start_local/end_local in YYYY-MM-DDTHH:MM:SS format when the user's timezone is known). When a workout was also recorded on a Garmin watch, sport and distance are Garmin's (Whoop often files runs as a generic 'Activity'), strain/kilojoules stay Whoop's, and a `garmin` object adds pace, cadence, elevation gain and Garmin HR zones, a `run_metrics` object (aerobic_te / anaerobic_te training effect 0-5 with te_label and the *_message texts, training_load, avg_stride_length_cm, steps, fastest_1k_s / fastest_mile_s / fastest_5k_s, moving_duration_s vs elapsed_duration_s, body_battery_delta, water_ml sweat-loss estimate, vo2max; only the ones Garmin reported), the athlete's own `feel` (0-100) / `feel_label` and `rpe` (1-10) when they entered them on the watch, plus `lap_count` and a compact `laps` array (n, distance_m, duration_s, pace_s_per_km, avg_hr, max_hr, elev_gain_m, elev_loss_m, avg_cadence_spm, avg_power_w; no GPS or per-second data) for the 10 most recent Garmin workouts in the range, so use a narrow date range when you need the splits of a specific run. When Garmin is connected the result also carries `garmin_vo2max` { label, unit, rows: [{ date, sport, vo2max }] }: Garmin's daily VO2 max estimate (an estimate from outdoor runs, so call it 'Garmin VO2 max (est.)') for the dates in the range, so use a wide date range to see the trend.",
-    input_schema: WORKOUTS_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "query_naps",
-    description:
-      "Query Whoop nap rows (naps only — excludes nightly sleep) for a date range. Returns date, duration_ms, performance, efficiency, and stage breakdown (light/deep/REM/awake ms).",
-    input_schema: DATE_RANGE_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "query_steps",
-    description:
-      "Query steps from the user's main device by default (WHOOP for a Whoop user, Apple Health for an Apple Watch user), or from the source named. WHOOP queries read saved cycle step counts and refresh them from the API only when the range includes today and the saved data is more than 15 minutes old (refresh capped at 3 s). Return {rows, _meta} including source, refresh status, steps_stale and time basis. WHOOP rows include cycle boundaries and is_partial; dates label cycles, not midnight-to-midnight totals. Never mix sources or treat missing rows as zero. Use at most 366 days per call.",
-    input_schema: {
-      ...DATE_RANGE_SCHEMA,
-      properties: {
-        ...DATE_RANGE_SCHEMA.properties,
-        source: {
-          // Anthropic strict tools reject enums whose declared type is an
-          // array. Keep the nullable default in its own schema alternative.
-          anyOf: [
-            { type: "string", enum: ["whoop", "apple_health"] },
-            { type: "null" },
-          ],
-          description: "Null reads the user's main device. Name a source only when the user asks for that one.",
-        },
-      },
-      required: ["start_date", "end_date", "source"],
-    },
-    strict: true,
-  },
-  {
-    name: "query_journal",
-    description:
-      "Query journal rows for a date range when journal data exists. Returns an empty array when no journal table is available.",
-    input_schema: DATE_RANGE_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "query_daily_snapshot",
-    description:
-      "Bundled fetch of recovery + sleep + strain + workouts + steps for a date range, in one tool call. Returns the same row shapes as the individual query_* tools under the keys recovery, sleep, strain, workouts (workouts is { rows, _meta } matching query_workouts; steps is { rows, _meta } matching query_steps with the same conditional native WHOOP refresh), and steps. Naps and journal are NOT included — use query_naps / query_journal directly when those are the question. Use this for broad 'how am I doing' / daily-status questions to avoid multiple round-trips; use the single-domain tools when the user asks about exactly one area.",
-    input_schema: DATE_RANGE_SCHEMA,
-    strict: true,
-    cache_control: { type: "ephemeral", ttl: "1h" },
-  },
-  {
-    name: "query_workout_plans",
-    description:
-      "List the user's saved workout plans (Coach-authored, recovery-tuned). " +
-      "Returns each plan's id, title, tag, description, created_by, is_active, " +
-      "the structured plan (days -> exercises with scheme + intensity, plus an " +
-      "optional 'why' rationale), an optional recovery_context snapshot, and " +
-      "ISO-8601 timestamps. Use before save_workout_plan to reference or update " +
-      "an existing plan instead of creating a duplicate.",
-    input_schema: EMPTY_INPUT_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "save_workout_plan",
-    description:
-      "Author and persist a structured, recovery-tuned workout plan for the " +
-      "user. This is a WRITE — it saves immediately (no confirmation step) and " +
-      "the new plan appears on the user's Plans page. Provide a title, an " +
-      "ordered list of training days (each with an intensity scaled to the " +
-      "user's recovery: hard / moderate / reduced / rest, and a list of " +
-      "exercises with set x rep schemes), and optionally a tag, description, " +
-      "and a 'why' note explaining how the prescription maps to their recovery " +
-      "/ HRV trend. Set make_active:true to make this the user's active plan " +
-      "(deactivates any other active plan). Returns the saved plan. Re-submitting " +
-      "an identical plan in the same turn is a no-op (returns the already-saved id).",
-    input_schema: SAVE_WORKOUT_PLAN_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "schedule_garmin_workouts",
-    description: SCHEDULE_GARMIN_WORKOUTS_DESCRIPTION,
-    input_schema: SCHEDULE_GARMIN_WORKOUTS_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "list_scheduled_workouts",
-    description: LIST_SCHEDULED_WORKOUTS_DESCRIPTION,
-    input_schema: DATE_RANGE_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "remove_scheduled_workout",
-    description: REMOVE_SCHEDULED_WORKOUT_DESCRIPTION,
-    input_schema: REMOVE_SCHEDULED_WORKOUT_SCHEMA,
-    strict: true,
-  },
-  {
-    name: "trigger_whoop_sync",
-    description:
-      "Pull the latest Whoop data into the local DB. Idempotent. Takes 10-30s. " +
-      "Returns one of: " +
-      "{ success: true, ...sync details } on a fresh sync; " +
-      "{ success: true, skipped: true, reason, last_sync_at, cooldown_window_seconds, next_sync_allowed_at } when a recent sync is still within the cooldown window — the DB may already have fresh rows; re-query before answering and use next_sync_allowed_at to tell the user when they can sync again; " +
-      "{ success: false, already_synced: true, error } if this turn already attempted a sync; " +
-      "{ success: false, error, ... } on any other failure. " +
-      "When the user has a Garmin watch connected, the same call also pulls new Garmin activities (Garmin runs fill in sport, distance and pace) and adds a `garmin` object { success, new_activities, linked_to_whoop, needs_reconnect?, error? }; Garmin is pulled even when the Whoop part is cooldown-skipped.",
-    input_schema: EMPTY_INPUT_SCHEMA,
-    strict: true,
-  },
-];
 
 export class ToolInputError extends Error {
   readonly details: unknown;
@@ -1154,6 +831,21 @@ async function runTool(
   input: unknown,
   options: ExecuteToolOptions,
 ): Promise<unknown> {
+  // Dispatch honours the same per-user selection the providers advertise: a
+  // tool this user was not given is rejected, never executed.
+  if (!isCoachToolAvailable(options.userId, name)) {
+    if (coachToolEntry(name)?.requires === "garmin_connect") {
+      throw new ToolInputError(
+        "Garmin Connect is not connected, so this tool is not available. Tell the user to connect Garmin Connect in Settings (workouts to your watch).",
+        { code: "garmin_connect_not_connected", tool: name },
+      );
+    }
+    throw new ToolInputError(`Unknown tool: ${name}`, {
+      code: "unknown_tool",
+      tool: name,
+      available_tools: selectCoachTools(options.userId).map((tool) => tool.name),
+    });
+  }
   if (name === "trigger_whoop_sync") {
     return handleTriggerWhoopSync(
       options.userId,
@@ -1223,7 +915,7 @@ async function runTool(
       throw new ToolInputError(`Unknown tool: ${name}`, {
         code: "unknown_tool",
         tool: name,
-        available_tools: TOOLS.map((tool) => tool.name),
+        available_tools: selectCoachTools(options.userId).map((tool) => tool.name),
       });
   }
 }

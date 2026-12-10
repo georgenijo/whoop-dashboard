@@ -4,6 +4,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { COACH_TOOL_REGISTRY } from "./tool-registry";
 import { buildSyntheticFit, buildZip, SYNTH_CENTER } from "@/lib/garmin/__fixtures__/synthetic-activity";
 
 vi.mock("server-only", () => ({}));
@@ -150,7 +151,7 @@ describe("query_workouts: Garmin laps", () => {
   });
 
   it("documents laps in the tool description", () => {
-    const d = tools.TOOLS.find((t) => t.name === "query_workouts")!.description;
+    const d = COACH_TOOL_REGISTRY.find((t) => t.name === "query_workouts")!.description;
     expect(d).toContain("laps");
     expect(d).toContain("no GPS");
   });

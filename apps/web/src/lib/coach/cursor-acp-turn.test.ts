@@ -24,6 +24,10 @@ vi.mock("./cursor-key", async (importOriginal) => {
     resolveCursorKey: vi.fn(() => ({ key: "key", origin: "user" })),
   };
 });
+vi.mock("./tool-selection", async () => {
+  const { COACH_TOOL_REGISTRY } = await import("./tool-registry");
+  return { selectCoachTools: () => [...COACH_TOOL_REGISTRY], isCoachToolAvailable: () => true };
+});
 vi.mock("./tools", () => ({
   captureToolResponse: vi.fn((value: unknown) => value),
   redactToolPayload: vi.fn((value: unknown) => value),

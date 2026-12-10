@@ -4,6 +4,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { COACH_TOOL_REGISTRY } from "./tool-registry";
 
 vi.mock("server-only", () => ({}));
 
@@ -112,12 +113,15 @@ type ScheduleResult = {
 };
 
 describe("tool registration", () => {
-  it("lists the three Garmin tools as strict structured tools", () => {
-    const byName = new Map(tools.TOOLS.map((t) => [t.name, t]));
+  it("registers the three Garmin tools, with the many-optional-field ones non-strict for Anthropic", () => {
+    const byName = new Map(COACH_TOOL_REGISTRY.map((t) => [t.name, t]));
     for (const name of ["schedule_garmin_workouts", "list_scheduled_workouts", "remove_scheduled_workout"] as const) {
-      expect(byName.get(name)?.strict).toBe(true);
+      expect(byName.get(name)?.requires).toBe("garmin_connect");
     }
-    const desc = byName.get("schedule_garmin_workouts")!.description!;
+    expect(byName.get("schedule_garmin_workouts")!.anthropicStrict).toBe(false);
+    expect(byName.get("remove_scheduled_workout")!.anthropicStrict).toBe(false);
+    expect(byName.get("list_scheduled_workouts")!.anthropicStrict).toBe(true);
+    const desc = byName.get("schedule_garmin_workouts")!.description;
     expect(desc).toMatch(/next sync/);
     expect(desc).toMatch(/never say it is already on the watch/i);
   });
@@ -232,5 +236,50 @@ describe("list_scheduled_workouts and remove_scheduled_workout", () => {
     await expect(run("remove_scheduled_workout", {})).rejects.toMatchObject({ details: { code: "missing_target" } });
     fake.state = "disconnected";
     await expect(run("remove_scheduled_workout", { id: 3 })).rejects.toMatchObject({ details: { code: "garmin_connect_not_connected" } });
+  });
+});
+
+describe("per-user tool selection", () => {
+  const GARMIN = ["schedule_garmin_workouts", "list_scheduled_workouts", "remove_scheduled_workout"];
+  const selected = async () => {
+    const { selectCoachTools } = await import("./tool-selection");
+    return selectCoachTools(1).map((tool) => tool.name);
+  };
+
+  it("withholds the Garmin tools from a user without Garmin Connect", async () => {
+    fake.state = "disconnected";
+    const names = await selected();
+    for (const name of GARMIN) expect(names).not.toContain(name);
+    expect(names).toContain("query_recovery");
+    expect(names).toContain("trigger_whoop_sync");
+  });
+
+  it.each(["connected", "needs_reconnect"] as const)("gives the Garmin tools to a %s user", async (state) => {
+    fake.state = state;
+    const names = await selected();
+    for (const name of GARMIN) expect(names).toContain(name);
+  });
+
+  it("rejects, without executing, a call to a tool the user was not given", async () => {
+    fake.state = "disconnected";
+    for (const [name, input] of [
+      ["list_scheduled_workouts", { start_date: inDays(0), end_date: inDays(3) }],
+      ["remove_scheduled_workout", { id: 1 }],
+      ["schedule_garmin_workouts", { workouts: [{ date: inDays(1), name: "Easy", workout: threeByMile }] }],
+    ] as const) {
+      await expect(run(name, input)).rejects.toMatchObject({ details: { code: "garmin_connect_not_connected", tool: name } });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("rejects a tool that is not in the registry at all", async () => {
+    await expect(run("drop_all_tables", {})).rejects.toMatchObject({ details: { code: "unknown_tool", tool: "drop_all_tables" } });
+  });
+
+  it("still executes the Garmin tools for a needs_reconnect user, so the handler can ask for a reconnect", async () => {
+    fake.state = "needs_reconnect";
+    await expect(run("remove_scheduled_workout", { id: 3 })).rejects.toMatchObject({
+      details: { code: "garmin_connect_needs_reconnect" },
+    });
   });
 });

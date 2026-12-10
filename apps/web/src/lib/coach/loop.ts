@@ -9,7 +9,6 @@ import type {
   MessageParam,
   MessageStreamEvent,
   TextBlock,
-  Tool,
   ToolUseBlock,
 } from "@anthropic-ai/sdk/resources/messages";
 import { getUserSettings, type ChatMessageInsert } from "@/lib/db";
@@ -31,8 +30,10 @@ import { recentReadHasRows, selectRecentRead, withRecentRead } from "./recent-re
 import { defaultChatModel } from "./model-defaults";
 import { AnthropicModelCatalogError, AnthropicModelUnavailableError, listAnthropicModelsForKey } from "./anthropic-models";
 import { effectiveAnthropicEffort } from "./anthropic-model-options";
+import { buildAnthropicTools, isStrictSchemaComplexityError } from "./anthropic-tool-budget";
+import { hasGarminWorkoutTools } from "./tool-registry";
+import { selectCoachTools } from "./tool-selection";
 import {
-  TOOLS,
   executeToolResult,
   newToolTurnState,
   type ToolDetail,
@@ -203,6 +204,12 @@ function isRetriableApiError(err: unknown): boolean {
   if (status === 529) return true;
   if (typeof status === "number" && status >= 500 && status < 600) return true;
   return false;
+}
+
+function apiErrorMessage(err: APIError): string {
+  const body = err.error as { error?: { message?: unknown } } | undefined;
+  const nested = body?.error?.message;
+  return typeof nested === "string" ? nested : err.message ?? "";
 }
 
 function isToolUseBlock(block: unknown): block is ToolUseBlock {
@@ -384,6 +391,11 @@ export async function runAnthropicSdk(
     defaultHeaders: { "anthropic-beta": "extended-cache-ttl-2025-04-11" },
   });
 
+  // The registry decides which tools this user gets; the adapter decides how
+  // Anthropic receives them (strict or not, within its schema budget).
+  const selectedTools = selectCoachTools(userId);
+  let tools: MessageCreateParamsBase["tools"] = [];
+
   // Wrap an Anthropic SDK call and translate a 401 into our BadApiKeyError
   // (carrying origin) so the chat route can render a "your key was
   // rejected" banner instead of a generic 500.
@@ -408,6 +420,23 @@ export async function runAnthropicSdk(
     } catch (err) {
       if (err instanceof APIError && err.status === 401) {
         throw new BadApiKeyError(apiKeyOrigin);
+      }
+      // Anthropic compiles strict tool schemas into a grammar with limits we
+      // cannot fully predict. If it rejects them as too complex, retry this
+      // request once with every tool non-strict (the handlers validate input
+      // anyway) and stay non-strict for the rest of the turn. No other 400 is
+      // retried: those are genuine request errors.
+      if (
+        err instanceof APIError && err.status === 400 &&
+        isStrictSchemaComplexityError(apiErrorMessage(err)) &&
+        Array.isArray(params.tools) && params.tools.some((tool) => "strict" in tool && tool.strict)
+      ) {
+        console.warn("[coach] anthropic rejected strict tool schemas; retrying with non-strict tools", {
+          thread_id: threadId,
+          message: apiErrorMessage(err).slice(0, 300),
+        });
+        tools = buildAnthropicTools(selectedTools, { strictSupported: false }).tools;
+        return await streamMessage(client, { ...params, tools }, threadId, usage, wrappedOptions);
       }
       if (!emittedText && !callOptions.signal?.aborted && isRetriableApiError(err)) {
         const status = (err as APIError).status;
@@ -455,11 +484,15 @@ export async function runAnthropicSdk(
   const maxTokens = Math.min(MAX_OUTPUT_TOKENS, modelOption.max_tokens ?? 4096);
   const coachEffort = effectiveAnthropicEffort(modelOption, parseCoachEffort(userSettings?.coach_effort));
   const reasoningConfig = anthropicReasoningConfig(coachEffort, modelOption, maxTokens);
-  const tools = modelOption.strict_tools ? TOOLS : TOOLS.map((tool) => {
-    const compatible: Tool = { ...tool };
-    delete compatible.strict;
-    return compatible;
-  });
+  const built = buildAnthropicTools(selectedTools, { strictSupported: modelOption.strict_tools === true });
+  tools = built.tools;
+  if (built.demoted.length > 0) {
+    console.warn("[coach] strict tool schemas over Anthropic's budget; demoted to non-strict", {
+      thread_id: threadId,
+      demoted: built.demoted,
+      budget: built.budget,
+    });
+  }
   detailState.effort = coachEffort;
   const systemPrompt = buildSystemPrompt(
     now,
@@ -468,6 +501,7 @@ export async function runAnthropicSdk(
     resolveDistanceUnit(userSettings?.distance_unit),
     userSettings?.tz ?? null,
     getDailySource(userId),
+    hasGarminWorkoutTools(selectedTools),
   );
   const messagesToPersist: ChatMessageInsert[] = accumulator ?? [];
   messagesToPersist.push({

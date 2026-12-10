@@ -29,8 +29,15 @@ vi.mock("@anthropic-ai/sdk", () => {
   return { default: Anthropic, APIError };
 });
 vi.mock("@/lib/db", () => ({ getUserSettings: getUserSettingsMock }));
+vi.mock("./tool-selection", async () => {
+  const { COACH_TOOL_REGISTRY } = await import("./tool-registry");
+  const pick = (name: string) => COACH_TOOL_REGISTRY.find((tool) => tool.name === name)!;
+  return {
+    selectCoachTools: () => [pick("query_sleep"), pick("list_scheduled_workouts")],
+    isCoachToolAvailable: () => true,
+  };
+});
 vi.mock("./tools", () => ({
-  TOOLS: [{ name: "query_sleep", strict: true, input_schema: { type: "object", properties: {} } }],
   newToolTurnState: vi.fn(() => ({ syncAttempts: 0, savedPlanHashes: new Map() })),
   executeToolResult: vi.fn(),
 }));

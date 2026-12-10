@@ -25,6 +25,10 @@ vi.mock("@/lib/db/connection", () => ({
 vi.mock("./prompts", () => ({
   buildCursorSystemPrompt: buildCursorSystemPromptMock,
 }));
+vi.mock("./tool-selection", async () => {
+  const { COACH_TOOL_REGISTRY } = await import("./tool-registry");
+  return { selectCoachTools: () => [...COACH_TOOL_REGISTRY], isCoachToolAvailable: () => true };
+});
 vi.mock("./tools", () => ({
   chatLogToolSummaries: vi.fn(() => []),
   captureToolResponse: vi.fn((value: unknown) => value),
@@ -535,6 +539,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       "km",
       null,
       "whoop",
+      true,
     );
 
     child.stdout.end();
@@ -558,6 +563,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       "km",
       null,
       "whoop",
+      true,
     );
 
     child.stdout.end();
@@ -581,6 +587,7 @@ describe("runCursorTurn custom instructions (issue #498)", () => {
       "mi",
       null,
       "whoop",
+      true,
     );
 
     child.stdout.end();

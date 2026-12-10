@@ -19,7 +19,9 @@
 // Health-risk and write/action turns can never land in `local`,
 // `fast_no_tools`, or `simple_data`.
 
-export const ROUTE_LANES = ["local", "fast_no_tools", "simple_data", "agentic"] as const;
+import { COACH_TOOL_REGISTRY, COACH_WRITE_TOOL_NAMES, type CoachToolName } from "./tool-registry";
+
+export const ROUTE_LANES =["local", "fast_no_tools", "simple_data", "agentic"] as const;
 export type RouteLane = (typeof ROUTE_LANES)[number];
 
 export const ROUTE_DOMAINS = [
@@ -27,24 +29,9 @@ export const ROUTE_DOMAINS = [
 ] as const;
 export type RouteDomain = (typeof ROUTE_DOMAINS)[number];
 
-/** Tool names the router may grant. Kept in sync with CoachToolName (tools.ts). */
-export const ROUTABLE_TOOLS = [
-  "query_recovery",
-  "query_sleep",
-  "query_strain",
-  "query_workouts",
-  "query_journal",
-  "query_naps",
-  "query_steps",
-  "query_daily_snapshot",
-  "query_workout_plans",
-  "save_workout_plan",
-  "schedule_garmin_workouts",
-  "list_scheduled_workouts",
-  "remove_scheduled_workout",
-  "trigger_whoop_sync",
-] as const;
-export type RoutableTool = (typeof ROUTABLE_TOOLS)[number];
+/** Tool names the router may grant: every registry tool, in registry order. */
+export const ROUTABLE_TOOLS: readonly CoachToolName[] = COACH_TOOL_REGISTRY.map((tool) => tool.name);
+export type RoutableTool = CoachToolName;
 
 export type ToolEnvelope = "none" | "subset" | "auto";
 
@@ -270,17 +257,12 @@ export function extractRouteFeatures(input: RouteInput): RouteFeatures & { body:
 // Decision
 
 /** Tools that change something; only the agentic lane may use them. */
-const WRITE_TOOLS: ReadonlySet<string> = new Set([
-  "save_workout_plan",
-  "schedule_garmin_workouts",
-  "remove_scheduled_workout",
-  "trigger_whoop_sync",
-]);
+const WRITE_TOOLS: ReadonlySet<string> = COACH_WRITE_TOOL_NAMES;
 
-const READ_TOOLS: RoutableTool[] = [
-  "query_recovery", "query_sleep", "query_strain", "query_workouts",
-  "query_journal", "query_naps", "query_steps", "query_daily_snapshot",
-];
+/** The read-only health-data kit: what a write-intent turn also gets. */
+const READ_TOOLS: RoutableTool[] = COACH_TOOL_REGISTRY
+  .filter((tool) => tool.kit === "health_data")
+  .map((tool) => tool.name);
 
 function agenticAuto(reasonCode: string, confidence: number, risk: "low" | "high" = "low"): CoachRoutePlan {
   return {

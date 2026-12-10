@@ -4,6 +4,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { COACH_TOOL_REGISTRY } from "./tool-registry";
 import { buildSyntheticFit, buildZip } from "@/lib/garmin/__fixtures__/synthetic-activity";
 
 vi.mock("server-only", () => ({}));
@@ -204,13 +205,13 @@ describe("query_workouts: Garmin VO2 max", () => {
 
 describe("Coach surface", () => {
   it("documents the new fields in the tool description and the prompt, without adding a tool", async () => {
-    const wk = tools.TOOLS.find((t) => t.name === "query_workouts")!;
+    const wk = COACH_TOOL_REGISTRY.find((t) => t.name === "query_workouts")!;
     expect(wk.description).toContain("run_metrics");
     expect(wk.description).toContain("garmin_vo2max");
     const { DEFAULT_SYSTEM_PROMPT } = await import("./prompts");
     for (const needle of ["garmin_vo2max", "Garmin VO2 max (est.)", "run_metrics", "feel", "rpe"]) {
       expect(DEFAULT_SYSTEM_PROMPT, needle).toContain(needle);
     }
-    expect(tools.TOOLS.map((t) => t.name)).not.toContain("query_vo2max");
+    expect(COACH_TOOL_REGISTRY.map((t) => t.name)).not.toContain("query_vo2max");
   });
 });

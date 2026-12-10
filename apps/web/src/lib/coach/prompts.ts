@@ -288,6 +288,19 @@ export function mainDeviceDirective(dailySource: PrimaryDevice | null): string {
   );
 }
 
+/**
+ * The main prompt describes the Garmin workout tools, but only users with
+ * Garmin Connect linked are given them (tool-registry.ts). For everyone else
+ * this per-user note says so, instead of making the shared cached prompt vary.
+ */
+export function garminWorkoutToolsNote(available: boolean): string {
+  return available
+    ? ""
+    : "This user has not connected Garmin Connect, so you have no Garmin workout tools (schedule_garmin_workouts, " +
+      "list_scheduled_workouts, remove_scheduled_workout) this turn. If they ask for workouts on their Garmin watch, " +
+      "tell them to connect Garmin Connect in Settings (workouts to your watch).";
+}
+
 export function buildSystemPrompt(
   now: Date = new Date(),
   goals: readonly string[] | null = null,
@@ -295,6 +308,7 @@ export function buildSystemPrompt(
   distanceUnit: DistanceUnit = DEFAULT_DISTANCE_UNIT,
   timeZone: string | null = null,
   dailySource: PrimaryDevice | null = "whoop",
+  garminWorkoutTools = true,
 ): TextBlockParam[] {
   const tz = resolveCoachTimeZone(timeZone);
   const today = coachToday(now, tz);
@@ -330,6 +344,8 @@ export function buildSystemPrompt(
   blocks.push({ type: "text", text: `${formatNowLine(now, tz)}.` });
   const deviceNote = mainDeviceDirective(dailySource);
   if (deviceNote) blocks.push({ type: "text", text: deviceNote });
+  const garminNote = garminWorkoutToolsNote(garminWorkoutTools);
+  if (garminNote) blocks.push({ type: "text", text: garminNote });
   // Per-user and uncached, always last.
   blocks.push({ type: "text", text: distanceUnitDirective(distanceUnit) });
   return blocks;
@@ -350,6 +366,7 @@ export function buildCursorSystemPrompt(
   distanceUnit: DistanceUnit = DEFAULT_DISTANCE_UNIT,
   timeZone: string | null = null,
   dailySource: PrimaryDevice | null = "whoop",
+  garminWorkoutTools = true,
 ): string {
   // The minute-level "Now:" line is deliberately NOT in this string: ACP keys
   // persistent sessions on a fingerprint of it, so a ticking clock would
@@ -365,10 +382,12 @@ export function buildCursorSystemPrompt(
       : "";
   const deviceNote = mainDeviceDirective(dailySource);
   const deviceText = deviceNote ? `\n\n${deviceNote}` : "";
+  const garminNote = garminWorkoutToolsNote(garminWorkoutTools);
+  const garminText = garminNote ? `\n\n${garminNote}` : "";
   const unitText = `\n\n${distanceUnitDirective(distanceUnit)}`;
   const instructions = normalizeCustomInstructions(customInstructions);
   const instructionsText = instructions
     ? `\n\n${customInstructionsText(instructions)}`
     : "";
-  return `Today's date is ${today}. The user's timezone is ${tz}.\n${CURSOR_SYSTEM_PROMPT}${goalText}${instructionsText}${deviceText}${unitText}`;
+  return `Today's date is ${today}. The user's timezone is ${tz}.\n${CURSOR_SYSTEM_PROMPT}${goalText}${instructionsText}${deviceText}${garminText}${unitText}`;
 }

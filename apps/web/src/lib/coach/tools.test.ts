@@ -54,6 +54,7 @@ import {
   type WorkoutPlan,
 } from "@/lib/db";
 import { runWhoopSync } from "@/lib/sync";
+import { COACH_TOOL_REGISTRY } from "./tool-registry";
 import { querySteps } from "./steps";
 import {
   captureToolInput,
@@ -61,7 +62,6 @@ import {
   countToolRows,
   executeTool,
   newToolTurnState,
-  TOOLS,
   type ToolDetail,
 } from "./tools";
 
@@ -474,7 +474,7 @@ describe("query_workouts tool — sport filter and trend mode", () => {
   });
 
   it("declares sport and group_by as required nullable inputs for strict tools", () => {
-    const tool = TOOLS.find((t) => t.name === "query_workouts")!;
+    const tool = COACH_TOOL_REGISTRY.find((t) => t.name === "query_workouts")!;
     const schema = tool.input_schema as { required: string[]; properties: Record<string, unknown> };
     expect(schema.required).toEqual(["start_date", "end_date", "sport", "group_by"]);
     expect(Object.keys(schema.properties)).toEqual(["start_date", "end_date", "sport", "group_by"]);
@@ -912,7 +912,7 @@ describe("query_steps source routing", () => {
       }
       Object.values(schema).forEach(checkEnums);
     }
-    TOOLS.forEach((tool) => checkEnums(tool.input_schema));
+    COACH_TOOL_REGISTRY.forEach((tool) => checkEnums(tool.input_schema));
   });
 
   it("defaults to the user's main device and honors an explicit source", async () => {
