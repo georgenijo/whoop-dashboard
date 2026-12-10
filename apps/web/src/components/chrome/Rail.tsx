@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import type { ReactNode } from "react";
 import SyncButton from "./SyncButton";
 import { PRIMARY, hrefWithRange, isCurrent, moreItems, type NavFlags } from "./nav-model";
 import styles from "./chrome.module.css";
@@ -13,13 +12,7 @@ import styles from "./chrome.module.css";
  * one "More" group. No icons, no brand mark, no profile block, no background.
  * The `sidebar` class is a hook for the print and Coach rules that hide it.
  */
-export default function Rail({
-  palette,
-  ...flags
-}: NavFlags & {
-  /** The quick-jump trigger, when COMMAND_PALETTE=1. */
-  palette?: ReactNode;
-} = {}) {
+export default function Rail(flags: NavFlags = {}) {
   const pathname = usePathname();
   const range = useSearchParams().get("range");
   const more = moreItems(flags);
@@ -78,7 +71,6 @@ export default function Rail({
       </nav>
 
       <div className={styles.tools}>
-        {palette}
         <SyncButton />
       </div>
     </aside>

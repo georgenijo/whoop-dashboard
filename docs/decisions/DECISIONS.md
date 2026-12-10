@@ -1219,3 +1219,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/ios/Sources/CoachModelPicker.swift`, `apps/ios/Sources/ReasoningTrack.swift`, `apps/ios/Sources/Shared/Lens.swift`, `apps/ios/UITests/DeviceChecksUITests.swift` (`testModelSheet`), `docs/design/coach-design-system.md`
+
+---
+
+## 2026-12-10: The web command palette and its COMMAND_PALETTE flag are removed
+
+**Decision:** The Cmd/Ctrl-K quick-jump palette (`CommandPalette`, `lib/ui/palette.ts`, `lib/ui/command-palette-flag.ts`) and the `COMMAND_PALETTE` flag are deleted, including the registry entry shown in Settings → Features and the rail trigger slot. `RANGE_PAGES` moved into `nav-model.ts`, its only remaining user. Earlier entries that mention the palette are left as written.
+
+**Rationale:** Owner decision: it should not exist. The flag was off in production, so no one loses anything. A leftover `feature_flag:COMMAND_PALETTE` row in `app_settings` is harmless and was not touched.
+
+**Status:** active
+
+**References:** `apps/web/src/components/chrome/Rail.tsx`, `apps/web/src/components/chrome/nav-model.ts`, `apps/web/src/lib/feature-flags.ts`

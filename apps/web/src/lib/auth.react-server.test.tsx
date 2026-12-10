@@ -101,7 +101,6 @@ const stub = (name: string) => ({ default: () => <span data-stub={name} /> });
 vi.mock("@/components/chrome/Rail", () => stub("Rail"));
 vi.mock("@/components/chrome/TopBar", () => stub("TopBar"));
 vi.mock("@/components/chrome/TabBar", () => stub("TabBar"));
-vi.mock("@/components/chrome/CommandPalette", () => stub("CommandPalette"));
 vi.mock("@/components/ClientLogBootstrap", () => stub("ClientLogBootstrap"));
 vi.mock("@/components/WebVitalsReporter", () => stub("WebVitalsReporter"));
 vi.mock("@/components/ErrorBoundary", () => ({
