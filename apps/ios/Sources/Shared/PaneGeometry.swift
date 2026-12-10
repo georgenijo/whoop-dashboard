@@ -42,10 +42,11 @@ struct PaneGeometry: Equatable, Sendable {
     /// iPhone's tab bar), measured from the display's bottom. Zero beside
     /// iPhone Duo's rail and on iPad, where no bar covers the page's foot.
     var bottomBar: CGFloat = 0
-    /// Whether the page starts under a phone's navigation bar (its glass
-    /// buttons in a row of their own), not at the display's top beside iPhone
-    /// Duo's rail. The bar's own height already clears the title, so the
-    /// title sits closer under it.
+    /// Whether the page starts under a phone's top bar, not at the display's
+    /// top beside iPhone Duo's rail: a navigation bar (its glass buttons in a
+    /// row of their own), or a tab's status bar once the tab has hidden its
+    /// navigation bar and draws its buttons in the title's row. The bar's own
+    /// height already clears the title, so the title sits closer under it.
     var underToolbar = false
 
     // MARK: Spec constants
@@ -282,6 +283,25 @@ struct PaneGeometry: Equatable, Sendable {
     /// The title's top on a folded first screen: no lower than 20 on a
     /// compact display (shorter than 700 pt), where every point is needed.
     func titleTop(compact: Bool) -> CGFloat { compact ? min(20, titleTop) : titleTop }
+
+    /// How far under a page title's top the middle of its capitals sits: half
+    /// the role's extra leading, then the font's room above a capital, then
+    /// half a capital.
+    static func titleCapCenter(_ dynamicTypeSize: DynamicTypeSize = .large) -> CGFloat {
+        let role = Theme.TypeRole.pageTitle
+        let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
+        return role.extraLeading(dynamicTypeSize) / 2 + font.ascender - font.capHeight / 2
+    }
+
+    /// Height of the buttons a tab draws in its title's row (`TabActionsPlacement`).
+    static let titleRowActionsHeight: CGFloat = 44
+
+    /// Top of the buttons a tab draws in its title's row: centred on the
+    /// title's capitals, so the two read as one line.
+    func titleRowActionsTop(_ dynamicTypeSize: DynamicTypeSize = .large) -> CGFloat {
+        titleTop(compact: pose == .folded && size.height < 700) + Self.titleCapCenter(dynamicTypeSize)
+            - Self.titleRowActionsHeight / 2
+    }
     /// Top of the hero figure in landscape.
     static let landscapeHeroTop: CGFloat = 138
     /// Top of the hero in portrait.
@@ -430,6 +450,9 @@ extension PaneGeometry {
 /// their titles and text edges agree.
 struct PaneReader<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The tab's buttons, when the page draws them in its title's row (`TabActionsPlacement`).
+    @Environment(\.titleRowActions) private var titleRowActions
     @ViewBuilder var content: (PaneGeometry) -> Content
 
     var body: some View {
@@ -443,10 +466,21 @@ struct PaneReader<Content: View>: View {
             let reclaimsTop = PaneGeometry.keptTopInset(insets.top, besideRail: besideRail) == 0
             GeometryReader { viewport in
                 let fold = FoldGeometry.measure(viewport)
-                content(pane(fold: fold, bottomBar: PaneGeometry.bottomBar(insets.bottom),
-                             underToolbar: !reclaimsTop && !besideRail
-                                 && insets.top >= PaneGeometry.toolbarMinimumInset))
+                // A tab that hid its bar for the title's row starts under the
+                // status bar, where its buttons would have been: its title
+                // takes the bar's place, at the same top as under a bar.
+                let measured = pane(fold: fold, bottomBar: PaneGeometry.bottomBar(insets.bottom),
+                                    underToolbar: titleRowActions != nil || (!reclaimsTop && !besideRail
+                                        && insets.top >= PaneGeometry.toolbarMinimumInset))
+                content(measured)
                     .environment(\.foldGeometry, fold)
+                    .overlay(alignment: .topTrailing) {
+                        if let titleRowActions {
+                            titleRowActions
+                                .padding(.top, measured.titleRowActionsTop(dynamicTypeSize))
+                                .padding(.trailing, measured.size.width - measured.leftPage.upperBound)
+                        }
+                    }
             }
             .ignoresSafeArea(.container, edges: reclaimsTop ? [.top, .bottom] : .bottom)
             .overlay {

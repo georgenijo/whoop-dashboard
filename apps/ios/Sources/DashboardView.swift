@@ -45,11 +45,7 @@ struct DashboardView: View {
             // So the first page pushed from this tab already knows where the bars are.
             .measuresPageBars()
             .background(Theme.Palette.canvas)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    SettingsToolbarButton { showsSettings.wrappedValue = true }
-                }
-            }
+            .tabActions { showsSettings.wrappedValue = true }
             .trackScreen("today", tab: "today")
             .refreshable { await load(showSpinner: false) }
             .sheet(item: $analysis) { insight in

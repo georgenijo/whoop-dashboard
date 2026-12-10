@@ -234,9 +234,11 @@ struct LoadFailurePage<Accessory: View>: View {
     }
 
     /// Where the loaded page draws its title, so the title does not move when
-    /// a retry succeeds: the short folded display starts 2 pt higher.
+    /// a retry succeeds: the short folded display starts no lower than 20,
+    /// and under a phone's top bar, where the tab's buttons are centred on
+    /// the title, 4 pt under it as every page does.
     private var titleTop: CGFloat {
-        pane.pose == .folded && pane.size.height < 700 ? 20 : pane.titleTop
+        pane.titleTop(compact: pane.pose == .folded && pane.size.height < 700)
     }
 }
 

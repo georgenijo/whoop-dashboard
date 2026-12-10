@@ -20,21 +20,16 @@ struct ActivityView: View {
                 // So the first page pushed from this tab already knows where the bars are.
                 .measuresPageBars()
                 .background(Theme.Palette.canvas)
-                .toolbar {
-                    // The account button keeps its slot on every tab; Year takes the next one.
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        TabBarActions(openSettings: { showsSettings.wrappedValue = true }) {
-                            // The year is drawn from the loaded log: without one it
-                            // would report a year of no sessions.
-                            if store.phase == .loaded {
-                                Button { path.append(.year) } label: {
-                                    Label("Year", systemImage: "calendar")
-                                        .labelStyle(.iconOnly)
-                                        .frame(minWidth: 44, minHeight: 44)
-                                }
-                                .accessibilityIdentifier("activity-year")
-                            }
+                .tabActions(openSettings: { showsSettings.wrappedValue = true }) {
+                    // The year is drawn from the loaded log: without one it
+                    // would report a year of no sessions.
+                    if store.phase == .loaded {
+                        Button { path.append(.year) } label: {
+                            Label("Year", systemImage: "calendar")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
                         }
+                        .accessibilityIdentifier("activity-year")
                     }
                 }
                 .navigationDestination(for: ActivityRoute.self) { route in

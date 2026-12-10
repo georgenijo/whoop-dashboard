@@ -33,13 +33,7 @@ struct PlansView: View {
             // So the first page pushed from this tab already knows where the bars are.
             .measuresPageBars()
             .background(Theme.Palette.canvas)
-            .toolbar {
-                if let showsSettings {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        SettingsToolbarButton { showsSettings.wrappedValue = true }
-                    }
-                }
-            }
+            .tabActions(enabled: showsSettings != nil) { showsSettings?.wrappedValue = true }
             .settingsDestination(isPresented: showsSettings ?? .constant(false), tab: "plans", onSignOut: onSignOut)
             .trackScreen("plans", tab: "plans")
             .refreshable { await load(showSpinner: false) }
