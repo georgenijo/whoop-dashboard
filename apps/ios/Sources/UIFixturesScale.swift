@@ -415,6 +415,15 @@ enum ScaleFixtures {
         return parts.joined(separator: "\n\n")
     }
 
+    private static func workLog(turn: Int) -> [String: Any] {
+        let reads: [(String, Int)] = [("query_recovery", 14), ("query_sleep", 14), ("query_workouts", 9), ("query_strain", 30)]
+        let tools = reads.prefix(2 + turn % 3).enumerated().map { index, read -> [String: Any] in
+            ["id": "tool-\(turn)-\(index)", "name": read.0, "state": "complete", "status": "ok",
+             "duration_ms": 180 + index * 40, "rows": read.1]
+        }
+        return ["version": 1, "status": "complete", "duration_ms": 4_200, "notes": [String](), "tools": tools]
+    }
+
     static func threadDetail(id: Int) -> String {
         var rng = Rng(seed: 0x51DE_0000 &+ UInt64(id))
         let count = messageCount(for: id)
@@ -424,13 +433,16 @@ enum ScaleFixtures {
         for index in 0..<count {
             let isUser = index % 2 == 0
             let stamp = "\(key(base))T\(String(format: "%02d", 7 + index / 12)):\(String(format: "%02d", (index * 5) % 60)):00Z"
-            messages.append([
+            var message: [String: Any] = [
                 "id": id * 1000 + index, "role": isUser ? "user" : "assistant", "created_at": stamp,
                 "content": isUser
                     ? rng.pick(["Plan an easy week.", "How is my recovery trending?", "Should I run tomorrow?", "Why was my sleep short?",
                                 "What should the long run feel like?", "Is my strain too high this month?"])
                     : reply(thread: id, turn: index / 2 + 1, rng: &rng),
-            ])
+            ]
+            // A real answer says what Coach read before it wrote.
+            if !isUser { message["work_log"] = workLog(turn: index / 2) }
+            messages.append(message)
         }
         let title = titleTopics[(id - 1) % titleTopics.count]
         return json(["thread": ["id": id, "title": title] as [String: Any], "messages": messages])

@@ -286,55 +286,181 @@ final class CoachPagesTests: XCTestCase {
         .persisted(ChatMessage(id: id, role: role, content: content, createdAt: day(2026, 12, 7), status: status))
     }
 
-    func testOpeningStartsOnThePaneRhythm() {
-        XCTAssertEqual(ChatOpeningLayout(pane: landscape, contentTop: 0).headingPadding, 159)
-        XCTAssertEqual(ChatOpeningLayout(pane: portrait, contentTop: 0).headingPadding, 180)
-        XCTAssertEqual(ChatOpeningLayout(pane: folded, contentTop: 0).headingPadding, 100)
-        XCTAssertEqual(ChatOpeningLayout(pane: landscape, contentTop: 50).headingPadding, 109, "under a bar it pads less")
-        XCTAssertEqual(ChatOpeningLayout(pane: nil, contentTop: 0).headingPadding, ChatOpeningLayout.fallbackTop)
-        XCTAssertEqual(ChatOpeningLayout(pane: portrait, contentTop: nil).headingPadding, ChatOpeningLayout.fallbackTop)
+    func testGreetingFollowsTheTimeOfDayAndTheFirstName() {
+        XCTAssertEqual(ChatGreeting.line(hour: 5, firstName: "George"), "Morning, George.")
+        XCTAssertEqual(ChatGreeting.line(hour: 11, firstName: "George"), "Morning, George.")
+        XCTAssertEqual(ChatGreeting.line(hour: 12, firstName: "George"), "Afternoon, George.")
+        XCTAssertEqual(ChatGreeting.line(hour: 17, firstName: "George"), "Evening, George.")
+        XCTAssertEqual(ChatGreeting.line(hour: 22, firstName: "George"), "Up late, George?")
+        XCTAssertEqual(ChatGreeting.line(hour: 4, firstName: "George"), "Up late, George?")
+        XCTAssertEqual(ChatGreeting.line(hour: 9, firstName: "  Mary Ann  "), "Morning, Mary.", "the first word only")
     }
 
-    func testPortraitOpeningPutsTheQuestionsOnTheLowerPage() throws {
-        let layout = ChatOpeningLayout(pane: portrait, contentTop: 0)
-        let headerHeight: CGFloat = 85
-        let questionsTop = layout.headingPadding + headerHeight + layout.startersGap(headerHeight: headerHeight)
-        XCTAssertEqual(questionsTop, try XCTUnwrap(portrait.lowerPageTop))
-        XCTAssertLessThan(layout.headingPadding + headerHeight, 451, "the heading stays on the upper page")
-        XCTAssertEqual(ChatOpeningLayout(pane: landscape, contentTop: 0).startersGap(headerHeight: headerHeight), 24)
-        XCTAssertEqual(ChatOpeningLayout(pane: folded, contentTop: 0).startersGap(headerHeight: headerHeight), 24)
+    func testGreetingWithoutANameNeverLeavesAHole() {
+        XCTAssertEqual(ChatGreeting.line(hour: 8, firstName: nil), "Good morning.")
+        XCTAssertEqual(ChatGreeting.line(hour: 14, firstName: ""), "Good afternoon.")
+        XCTAssertEqual(ChatGreeting.line(hour: 19, firstName: "   "), "Good evening.")
+        XCTAssertEqual(ChatGreeting.line(hour: 1, firstName: nil), "Up late?")
+        let nine = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 9))!
+        XCTAssertEqual(ChatGreeting.line(at: nine, calendar: calendar, firstName: "George"), "Morning, George.")
     }
 
-    func testFollowUpsOnlyUnderOneFinishedTurn() {
-        let oneTurn = [message(1, .user, "Why?"), message(2, .assistant, "Sleep.")]
-        XCTAssertTrue(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: false, hasQueue: false, composerEmpty: true))
-        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: true, hasQueue: false, composerEmpty: true))
-        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: false, hasQueue: true, composerEmpty: true))
-        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: oneTurn, busy: false, hasQueue: false, composerEmpty: false))
-        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: [message(1, .user, "Why?")], busy: false, hasQueue: false,
-                                                        composerEmpty: true), "no answer yet")
-        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(
-            rows: [message(1, .user, "Why?"), message(2, .assistant, "Failed", status: .error)],
-            busy: false, hasQueue: false, composerEmpty: true))
-        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(
-            rows: oneTurn + [message(3, .user, "And?"), message(4, .assistant, "Rest.")],
-            busy: false, hasQueue: false, composerEmpty: true), "two turns")
-        XCTAssertFalse(ChatFollowUpRules.showsFollowUps(rows: [message(1, .user, "Why?"), .typing],
-                                                        busy: false, hasQueue: false, composerEmpty: true))
+    func testGreetingCentersBetweenTheBarAndTheComposer() {
+        // An ordinary iPhone: 110 pt of status and navigation bar, and the
+        // composer at 733. The view is laid out inside the safe area, so the
+        // space it centers in is what lies between them.
+        let space: CGFloat = 733 - 110
+        let center = ChatGreetingLayout.centerY(height: space, block: 84)
+        let above = center - 42
+        let below = space - center - 42
+        XCTAssertEqual(above / (above + below), 0.5 - ChatGreetingLayout.opticalLift * space / (above + below),
+                       accuracy: 0.001)
+        XCTAssertLessThan(below - above, 2 * ChatGreetingLayout.opticalLift * space + 0.5, "only the optical lift apart")
     }
 
-    func testFollowUpsEndAboveTheComposer() {
-        XCTAssertEqual(ChatFollowUpRules.gap(viewport: 827, transcript: 245, followUps: 120, chrome: 45), 417)
-        XCTAssertEqual(ChatFollowUpRules.gap(viewport: 827, transcript: 900, followUps: 120, chrome: 45),
-                       ChatFollowUpRules.minimumGap, "a long answer keeps a turn's gap")
-        XCTAssertEqual(ChatFollowUpRules.gap(viewport: 0, transcript: 0, followUps: 0, chrome: 45), ChatFollowUpRules.minimumGap)
+    func testGreetingSitsJustAboveTheMiddleOfTheSpaceOverTheComposer() {
+        let center = ChatGreetingLayout.centerY(height: 600, block: 90)
+        XCTAssertEqual(center, 300 - 600 * ChatGreetingLayout.opticalLift)
+        XCTAssertLessThan(center, 300, "optically centered: a little above the true middle")
+        XCTAssertEqual(ChatGreetingLayout.centerY(height: 60, block: 90), 45, "never off the top of a short space")
+    }
+
+    func testPortraitGreetingSitsOnThePageThatHoldsTheComposer() {
+        let band: ClosedRange<CGFloat> = 349 ... 389
+        let block: CGFloat = 88
+        let lowerTop = band.upperBound + ChatGreetingLayout.bandClearance
+        let center = ChatGreetingLayout.centerY(height: 700, block: block, band: band)
+        XCTAssertEqual(center, lowerTop + (700 - lowerTop) * (0.5 - ChatGreetingLayout.opticalLift), accuracy: 0.001,
+                       "optically centered on the lower page")
+        XCTAssertGreaterThanOrEqual(center - block / 2, lowerTop, "clear of the fold")
+
+        // The keyboard leaves the lower page no room: the upper page.
+        let upperBottom = band.lowerBound - ChatGreetingLayout.bandClearance
+        let raised = ChatGreetingLayout.centerY(height: 440, block: block, band: band)
+        XCTAssertEqual(raised, upperBottom * (0.5 - ChatGreetingLayout.opticalLift), accuracy: 0.001)
+        XCTAssertLessThanOrEqual(raised + block / 2, upperBottom)
+
+        // A band outside the space is no band.
+        XCTAssertEqual(ChatGreetingLayout.centerY(height: 300, block: block, band: band),
+                       ChatGreetingLayout.centerY(height: 300, block: block))
+    }
+
+    func testNoticeSentenceKeepsToItsShareOfTheConversation() {
+        XCTAssertEqual(ChatLayoutRules.noticeTextHeight(content: 40, pane: 678), 40, "a short notice is as tall as it needs")
+        XCTAssertEqual(ChatLayoutRules.noticeTextHeight(content: 400, pane: 678), 203, "a long one scrolls inside its share")
+        XCTAssertEqual(ChatLayoutRules.noticeTextHeight(content: 400, pane: 0), 400, "not measured yet: left alone")
+    }
+
+    func testConversationKeepsToTheRightPageWhenItHasTheWholePane() throws {
+        let page = try XCTUnwrap(landscape.rightPage)
+        let hinge: ClosedRange<CGFloat> = 455 ... 495
+        let edges = CoachInsets.chat(pane: landscape)
+        // Beside a list pinned to the fold the column already starts after it.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 495, width: 372), 0)
+        // Alone it is given the whole pane, so it starts where the hinge ends
+        // and its text is on the right page, exactly as beside the list.
+        let start = ChatLayoutRules.columnStart(hinge: hinge, width: 867)
+        XCTAssertEqual(start, 495)
+        XCTAssertEqual(start + edges.leading, page.lowerBound)
+        XCTAssertLessThanOrEqual(867 - edges.trailing, page.upperBound)
+        // No hinge (folded, iPad, held portrait): nothing to keep clear of.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: nil, width: 386), 0)
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: nil, width: 1024), 0)
+    }
+
+    func testColumnStartIsMeasuredInTheWindowNotTheViewsOwnSpace() {
+        let hinge: ClosedRange<CGFloat> = 455 ... 495
+        // A list dragged narrower than the left page leaves the fold inside
+        // the conversation: only the rest of the way to the hinge's end is skipped.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 400, width: 467), 95)
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 300, width: 567), 195)
+        // A list wider than the left page: the fold is behind the list.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 520, width: 347), 0)
+        // A view that ends before the fold (a narrow column on the left page).
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 0, width: 440), 0)
+        // Never more than the view is wide.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 480, width: 10), 10)
+    }
+
+    func testNoticeActionsWrapInsteadOfSqueezing() {
+        // Two short actions share a line.
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [50, 60], available: 290, spacing: 20), [[0, 1]])
+        // Five actions fill a line, then start the next.
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [40, 110, 120, 150, 60], available: 290, spacing: 20),
+                       [[0, 1], [2, 3], [4]])
+        // At the largest text each title has a line to itself, even one wider than the notice.
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [260, 290, 150], available: 290, spacing: 20),
+                       [[0], [1], [2]])
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [], available: 290, spacing: 20), [])
+    }
+
+    func testComposerGivesALongDraftTheWholeWidth() {
+        let fits = ChatComposerRules.stacks(text: "Run?", lineWidth: 40, available: 172, accessibilitySize: false)
+        XCTAssertFalse(fits, "a short draft shares the row with the controls")
+        XCTAssertFalse(ChatComposerRules.stacks(text: "", lineWidth: 0, available: 172, accessibilitySize: false))
+        XCTAssertTrue(ChatComposerRules.stacks(text: "Should I run tomorrow?", lineWidth: 180, available: 172,
+                                               accessibilitySize: false))
+        XCTAssertTrue(ChatComposerRules.stacks(text: "Should I run", lineWidth: 172 - ChatComposerRules.wrapSlack + 1,
+                                               available: 172, accessibilitySize: false),
+                      "it changes shape just before the field would wrap")
+        XCTAssertTrue(ChatComposerRules.stacks(text: "One\ntwo", lineWidth: 30, available: 172, accessibilitySize: false))
+        XCTAssertTrue(ChatComposerRules.stacks(text: "", lineWidth: 0, available: 172, accessibilitySize: true),
+                      "at accessibility sizes the placeholder has the whole width too")
+        XCTAssertFalse(ChatComposerRules.stacks(text: "Run?", lineWidth: 40, available: 0, accessibilitySize: false),
+                       "not before the composer has been measured")
+        // The folded display: 334 of glass leaves 184 for the draft beside a 44 pt model button.
+        XCTAssertEqual(ChatComposerRules.fieldWidth(composer: 334, modelButton: 44), 184)
+        XCTAssertEqual(ChatComposerRules.fieldWidth(composer: 334, modelButton: 30), 184, "the button is a 44 pt target")
+    }
+
+    func testCoachMarkIsTheIconsLetterWithFlatEnds() {
+        let path = CoachMarkShape().path(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+        // An upright oval, 84 wide, centered: its left edge is at 8.
+        XCTAssertEqual(path.boundingRect.height, 100, accuracy: 0.5)
+        XCTAssertEqual(path.boundingRect.minX, 50 - 100 * CoachMarkShape.aspect / 2, accuracy: 0.5)
+        // Ink in the stroke, none in the bowl or in the opening on the right.
+        XCTAssertTrue(path.contains(CGPoint(x: 12, y: 50)))
+        XCTAssertFalse(path.contains(CGPoint(x: 50, y: 50)))
+        XCTAssertFalse(path.contains(CGPoint(x: 88, y: 50)), "open on the right")
+        // The ends are cut level: the same x is ink just above the cut and
+        // clear just below it, top and bottom alike.
+        let cut = 50 - 100 * CoachMarkShape.opening / 2
+        XCTAssertTrue(path.contains(CGPoint(x: 82, y: cut - 2)))
+        XCTAssertFalse(path.contains(CGPoint(x: 82, y: cut + 2)))
+        XCTAssertTrue(path.contains(CGPoint(x: 82, y: 100 - cut + 2)))
+        XCTAssertFalse(path.contains(CGPoint(x: 82, y: 100 - cut - 2)))
+    }
+
+    func testOneReadingColumnForTextChartsAndComposer() {
+        XCTAssertEqual(ChatLayoutRules.readingColumn,
+                       ChatLayoutRules.readingMeasure + 2 * CoachInsets.fallback.leading,
+                       "the composer's edges are the text's edges")
+        XCTAssertLessThanOrEqual(ChatLayoutRules.readingMeasure, 672, "inside the system's readable width")
+    }
+
+    func testComposerControlsShareTheFirstLinesCenter() {
+        // At the default size a 17 pt line is about 20.3 pt tall: the row is a 44 pt target.
+        XCTAssertEqual(ChatComposerRules.rowHeight(lineHeight: 20.29), 44)
+        // At a large text size the row grows with the line, so the centers still agree.
+        XCTAssertEqual(ChatComposerRules.rowHeight(lineHeight: 40.2), 41 + 2 * ChatComposerRules.fieldPadding)
+        for lineHeight: CGFloat in [18, 20.29, 28, 40.2, 63.5] {
+            let row = ChatComposerRules.rowHeight(lineHeight: lineHeight)
+            XCTAssertGreaterThanOrEqual(row, ChatComposerRules.controlHeight)
+            XCTAssertGreaterThanOrEqual(row, lineHeight + 2 * ChatComposerRules.fieldPadding)
+        }
+    }
+
+    func testModelButtonKeepsItsChevronUnlessBusyOrCompact() {
+        XCTAssertTrue(CoachModelPickerStatus.showsChevron(disabled: false, compact: false))
+        XCTAssertFalse(CoachModelPickerStatus.showsChevron(disabled: true, compact: false))
+        XCTAssertFalse(CoachModelPickerStatus.showsChevron(disabled: false, compact: true))
     }
 
     func testThinkingCueOnlyForAnOwedReplyWithNothingShowingIt() {
         let waiting = [message(1, .user, "Why?"), message(2, .assistant, "Sleep."), message(3, .user, "And?")]
-        XCTAssertTrue(ChatFollowUpRules.needsThinkingCue(rows: waiting, awaitingReply: true))
-        XCTAssertFalse(ChatFollowUpRules.needsThinkingCue(rows: waiting, awaitingReply: false))
-        XCTAssertFalse(ChatFollowUpRules.needsThinkingCue(rows: waiting + [.typing], awaitingReply: true))
+        XCTAssertTrue(ChatThinkingCue.isNeeded(rows: waiting, awaitingReply: true))
+        XCTAssertFalse(ChatThinkingCue.isNeeded(rows: waiting, awaitingReply: false))
+        XCTAssertFalse(ChatThinkingCue.isNeeded(rows: waiting + [.typing], awaitingReply: true))
     }
 
     func testPortraitSplitsColumnsOnlyForAShortFinishedAnswer() {

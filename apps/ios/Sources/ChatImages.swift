@@ -25,10 +25,39 @@ struct ChatSubmission: Equatable {
 }
 
 enum ChatLayoutRules {
-    /// Widest the conversation and its composer grow. On a wide pane (iPad,
-    /// a large Stage Manager window) they share one centered reading column
-    /// instead of the text hugging the leading edge under a full-width field.
-    static let readingColumn: CGFloat = 760
+    /// The widest a line of an answer runs: about 75 characters at the
+    /// default text size, the system's readable width.
+    static let readingMeasure: CGFloat = 640
+
+    /// Widest the conversation and its composer grow: the reading measure
+    /// and the folded text inset each side. On a wide pane (iPad, a large
+    /// Stage Manager window) text, charts and the composer share this one
+    /// centered column, so every edge lines up.
+    static let readingColumn: CGFloat = readingMeasure + 2 * PaneGeometry.foldedInset
+
+    /// Where the conversation's column starts inside the view it was given.
+    ///
+    /// The hinge is a fact of the window, so it is compared with where this
+    /// view sits in the window (`minX`), never with the view's own zero.
+    /// Beside the list the view already starts after the fold. Wherever the
+    /// fold falls inside the view (the list hidden, or a list narrower than
+    /// the left page), the column starts where the hinge ends, so nothing
+    /// sits on the crease. A display with no hinge (iPad) has nothing to avoid.
+    static func columnStart(hinge: ClosedRange<CGFloat>?, minX: CGFloat = 0, width: CGFloat) -> CGFloat {
+        guard let hinge, hinge.upperBound > minX, hinge.lowerBound < minX + width else { return 0 }
+        return max(0, min(hinge.upperBound - minX, width))
+    }
+
+    /// The most of the conversation's height a notice's sentence may take
+    /// above the composer; past it the sentence scrolls inside its card.
+    static let noticeShare: CGFloat = 0.3
+
+    /// The height of a notice's sentence: what it asks for, up to its share
+    /// of a `pane` tall conversation.
+    static func noticeTextHeight(content: CGFloat, pane: CGFloat) -> CGFloat {
+        guard pane > 0 else { return content }
+        return min(content, (pane * noticeShare).rounded())
+    }
 
     /// A horizontal inset wider than a landscape iPhone's sensor housing
     /// (about 60 pt) is the system side rail on iPhone Duo.
@@ -97,9 +126,47 @@ enum ChatComposerRules {
         return isBusy ? .queue : .send
     }
 
-    /// Starter prompts are for an empty composer; once there is a draft they only crowd it.
-    static func showsStarters(text: String, imageCount: Int) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageCount == 0
+    /// Room kept beyond the draft's measured width, for the caret and the
+    /// field's own rounding, so the composer changes shape just before the
+    /// field would wrap.
+    static let wrapSlack: CGFloat = 6
+
+    /// Whether the composer is two rows: the draft across the top, and
+    /// Attach, the model and Send beneath it. One row holds only a draft that
+    /// fits on one line beside the controls; a longer one, or any draft at an
+    /// accessibility text size, gets the whole width to itself.
+    /// - Parameters:
+    ///   - lineWidth: the draft set on one line.
+    ///   - available: the width the field has in the one-row composer.
+    static func stacks(text: String, lineWidth: CGFloat, available: CGFloat, accessibilitySize: Bool) -> Bool {
+        if accessibilitySize { return true }
+        guard !text.isEmpty, available > 0 else { return false }
+        return text.contains(where: \.isNewline) || lineWidth + wrapSlack > available
+    }
+
+    /// The controls sit this far inside the glass edge.
+    static let glassInset: CGFloat = 3
+    /// The draft's side inset on a row of its own: 16 pt from the glass edge.
+    static let stackedFieldInset: CGFloat = 13
+    static let stackedFieldTop: CGFloat = 11
+    static let stackedCornerRadius: CGFloat = 25
+
+    /// Width the draft has in the one-row composer: the glass, less Attach,
+    /// the model button, Send and the field's own padding.
+    static func fieldWidth(composer: CGFloat, modelButton: CGFloat) -> CGFloat {
+        composer - 2 * glassInset - 2 * controlHeight - max(controlHeight, modelButton) - 12
+    }
+
+    /// Clear space above and below a single line of the draft.
+    static let fieldPadding: CGFloat = 8
+    /// Attach, the model and Send are 44 pt targets.
+    static let controlHeight: CGFloat = 44
+
+    /// Height of the composer's one-line row. The controls take this height
+    /// and stay beside the last line as a draft grows, so their centers are
+    /// on the first line's center at every text size.
+    static func rowHeight(lineHeight: CGFloat) -> CGFloat {
+        max(controlHeight, lineHeight.rounded(.up) + 2 * fieldPadding)
     }
 
     static func restoring(_ sent: ChatDraft, over current: ChatDraft) -> ChatDraft {
@@ -229,5 +296,117 @@ final class ChatAttachmentCache: @unchecked Sendable {
 
     func removeAll() {
         cache.removeAllObjects()
+    }
+}
+
+/// The composer's four pieces (Attach, the draft, the model, Send), in that
+/// order, as one row or as the draft above a row of controls. One layout for
+/// both, so changing shape moves the same views instead of replacing them.
+struct ChatComposerLayout: Layout {
+    var stacked: Bool
+
+    private struct Pieces {
+        let attach: CGSize, model: CGSize, send: CGSize, field: CGSize
+        var controls: CGFloat { max(attach.height, model.height, send.height) }
+    }
+
+    private func measure(_ subviews: Subviews, width: CGFloat) -> Pieces {
+        let attach = subviews[0].sizeThatFits(.unspecified)
+        let model = subviews[2].sizeThatFits(.unspecified)
+        let send = subviews[3].sizeThatFits(.unspecified)
+        let fieldWidth = stacked ? width : max(0, width - attach.width - model.width - send.width)
+        let field = subviews[1].sizeThatFits(ProposedViewSize(width: fieldWidth, height: nil))
+        return Pieces(attach: attach, model: model, send: send,
+                      field: CGSize(width: fieldWidth, height: field.height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 4 else { return .zero }
+        let width = proposal.width ?? 320
+        let pieces = measure(subviews, width: width)
+        let height = stacked ? pieces.field.height + pieces.controls : max(pieces.field.height, pieces.controls)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 4 else { return }
+        let pieces = measure(subviews, width: bounds.width)
+        // The controls keep to the bottom edge: beside the last line of a
+        // one-row draft, or on their own row under a stacked one.
+        func place(_ index: Int, size: CGSize, x: CGFloat) {
+            subviews[index].place(at: CGPoint(x: x, y: bounds.maxY), anchor: .bottomLeading,
+                                  proposal: ProposedViewSize(size))
+        }
+        place(0, size: pieces.attach, x: bounds.minX)
+        place(3, size: pieces.send, x: bounds.maxX - pieces.send.width)
+        place(2, size: pieces.model,
+              x: stacked ? bounds.minX + pieces.attach.width : bounds.maxX - pieces.send.width - pieces.model.width)
+        subviews[1].place(at: CGPoint(x: stacked ? bounds.minX : bounds.minX + pieces.attach.width, y: bounds.minY),
+                          anchor: .topLeading, proposal: ProposedViewSize(pieces.field))
+    }
+}
+
+/// The text buttons under a notice: side by side while they fit, wrapping
+/// onto further lines when they do not (several actions, large text).
+struct ChatNoticeActionsLayout: Layout {
+    var spacing: CGFloat = 20
+    /// Space between one line of actions and the next.
+    var lineSpacing: CGFloat = 0
+
+    /// Which line each item of `widths` goes on, filling each line in order.
+    static func lines(widths: [CGFloat], available: CGFloat, spacing: CGFloat) -> [[Int]] {
+        var lines: [[Int]] = []
+        var used: CGFloat = 0
+        for (index, width) in widths.enumerated() {
+            if let last = lines.indices.last, used + spacing + width <= available {
+                lines[last].append(index)
+                used += spacing + width
+            } else {
+                lines.append([index])
+                used = width
+            }
+        }
+        return lines
+    }
+
+    private struct Placement {
+        var sizes: [CGSize]
+        var lines: [[Int]]
+        var size: CGSize
+    }
+
+    private func placement(_ subviews: Subviews, width: CGFloat?) -> Placement {
+        let available = width ?? .infinity
+        // A title wider than the notice wraps at its words on a line of its own.
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+        let lines = Self.lines(widths: sizes.map(\.width), available: available, spacing: spacing)
+        var total = CGSize.zero
+        for line in lines {
+            let lineWidth = line.reduce(0) { $0 + sizes[$1].width } + spacing * CGFloat(line.count - 1)
+            total.width = max(total.width, lineWidth)
+            total.height += line.map { sizes[$0].height }.max() ?? 0
+        }
+        total.height += lineSpacing * CGFloat(max(0, lines.count - 1))
+        return Placement(sizes: sizes, lines: lines, size: total)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        placement(subviews, width: proposal.width).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let placement = placement(subviews, width: bounds.width)
+        var y = bounds.minY
+        for line in placement.lines {
+            let height = line.map { placement.sizes[$0].height }.max() ?? 0
+            var x = bounds.minX
+            for index in line {
+                let size = placement.sizes[index]
+                subviews[index].place(at: CGPoint(x: x, y: y + (height - size.height) / 2), anchor: .topLeading,
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += height + lineSpacing
+        }
     }
 }

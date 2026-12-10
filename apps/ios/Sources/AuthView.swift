@@ -54,7 +54,7 @@ struct AuthView: View {
     private var action: some View {
         VStack(alignment: .leading, spacing: 0) {
             SignInWithAppleButton(.signIn) { request in
-                request.requestedScopes = [.email]
+                request.requestedScopes = [.email, .fullName]
             } onCompletion: { result in
                 handle(result)
             }
@@ -109,6 +109,8 @@ struct AuthView: View {
                 fail(.apple)
                 return
             }
+            // Apple gives the name only on the first authorization.
+            if let name = credential.fullName?.givenName { CoachProfile.firstName = name }
             Task { await exchange(identityToken: token) }
         }
     }

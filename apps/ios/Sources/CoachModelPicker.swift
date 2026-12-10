@@ -1,20 +1,26 @@
 import SwiftUI
 
-/// The model button inside the chat's message box: the model's mark and a
-/// chevron (its name when the model has no known mark). Opens the model sheet.
+/// The model button inside the chat's message box: the model's mark (its
+/// name when the model has no known mark) and a chevron that says it opens
+/// something. When the model's provider can't answer, the mark carries a
+/// small badge on its corner; the sheet says what is wrong. Opens the model sheet.
 struct CoachModelPicker: View {
     @Environment(\.api) private var api
 
     let disabled: Bool
-    /// While a message is typed, a name with no mark shrinks to its first
-    /// word ("Muse") so the text keeps the width.
+    /// While a message is typed the chevron goes and a name with no mark
+    /// shrinks to its first word ("Muse"), so the text keeps the width.
     let compact: Bool
+    /// Height of the row the button sits in, so its center is the row's.
+    let height: CGFloat
     /// The app's one model store, shared with Settings and every chat.
     let store: CoachModelStore
 
-    init(disabled: Bool, compact: Bool = false, store: CoachModelStore? = nil, presenting: Binding<Bool>? = nil) {
+    init(disabled: Bool, compact: Bool = false, height: CGFloat = 44, store: CoachModelStore? = nil,
+         presenting: Binding<Bool>? = nil) {
         self.disabled = disabled
         self.compact = compact
+        self.height = height
         self.store = store ?? .shared
         self.presenting = presenting
     }
@@ -27,31 +33,52 @@ struct CoachModelPicker: View {
         Button {
             (presenting ?? $isPresented).wrappedValue = true
         } label: {
-            HStack(spacing: 4) {
-                if let problem {
-                    Image(systemName: problem.symbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.danger)
+            HStack(spacing: 5) {
+                Group {
+                    if !store.showsPlaceholder, let logo = ModelLogo(store.selection.selectedOption) {
+                        logo.image(size: 20)
+                    } else {
+                        Text(store.showsPlaceholder ? "Model" : (compact ? shortName : store.selection.triggerLabel))
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                    }
+                }
+                // The badge sits in a notch cut out of the mark, so whatever
+                // surface the line is on shows between the two.
+                .mask {
+                    Rectangle()
+                        .overlay(alignment: .topTrailing) {
+                            if problem != nil {
+                                Circle()
+                                    .frame(width: Self.badgeSize + 2 * Self.badgeGap,
+                                           height: Self.badgeSize + 2 * Self.badgeGap)
+                                    .offset(x: Self.badgeOffset + Self.badgeGap, y: -Self.badgeOffset - Self.badgeGap)
+                                    .blendMode(.destinationOut)
+                            }
+                        }
+                        .compositingGroup()
+                }
+                .overlay(alignment: .topTrailing) {
+                    if problem != nil {
+                        Circle()
+                            .fill(Theme.Palette.danger)
+                            .frame(width: Self.badgeSize, height: Self.badgeSize)
+                            .offset(x: Self.badgeOffset, y: -Self.badgeOffset)
+                            .accessibilityHidden(true)
+                    }
+                }
+                if CoachModelPickerStatus.showsChevron(disabled: disabled, compact: compact) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.ink3)
                         .accessibilityHidden(true)
                 }
-                if !store.showsPlaceholder, let logo = ModelLogo(store.selection.selectedOption) {
-                    logo.image(size: 20)
-                } else {
-                    Text(store.showsPlaceholder ? "Model" : (compact ? shortName : store.selection.triggerLabel))
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                }
-                // Disabled while a reply runs: the chevron goes, the mark stays.
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .opacity(disabled ? 0 : 0.7)
-                    .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.Palette.ink2)
             .redacted(reason: store.showsPlaceholder ? .placeholder : [])
             .fixedSize()
-            .padding(.horizontal, 6)
-            .frame(minHeight: 44)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 44, minHeight: height)
             .contentShape(Rectangle())
         }
         // Not `.plain`: a disabled plain button is drawn at about half
@@ -87,6 +114,12 @@ struct CoachModelPicker: View {
         }
     }
 
+    private static let badgeSize: CGFloat = 8
+    /// How far the badge hangs past the mark's corner.
+    private static let badgeOffset: CGFloat = 2.5
+    /// Clear space between the badge and the mark.
+    private static let badgeGap: CGFloat = 1.5
+
     /// The line was disabled for a reply and is enabled again.
     static func turnEnded(wasSending: Bool, isSending: Bool) -> Bool { wasSending && !isSending }
 
@@ -112,6 +145,14 @@ struct CoachModelPicker: View {
         default: return nil
         }
     }
+}
+
+/// What the model button shows beside the model's mark.
+enum CoachModelPickerStatus {
+    /// The chevron says the mark opens something. It goes while a reply runs
+    /// (the button is disabled) or a draft needs the width. A provider
+    /// problem is a badge on the mark and never takes the chevron's place.
+    static func showsChevron(disabled: Bool, compact: Bool) -> Bool { !disabled && !compact }
 }
 
 /// The model button keeps its ink when disabled (it must stay readable while
