@@ -9,22 +9,55 @@ import HealthKit
 // Denied or missing read permission shows up in HealthKit as "no samples", so
 // it simply yields no days and nothing is posted. A locked phone is not a
 // failure either. The first successful run backfills ~90 days; later runs
-// resend a short rolling window, which the server upserts idempotently.
+// cover everything since the last successful upload (see HealthSyncWindow),
+// which the server upserts idempotently.
+
+/// How many days back a HealthKit upload reads.
+///
+/// With no recorded upload (a new install, or one from before this was
+/// tracked) it backfills `maxDays`. After that it covers every day since the
+/// last successful upload plus `overlapDays` re-sent before it, so a week
+/// without opening the app is caught up instead of left blank. A fixed
+/// "last N days" window silently skipped any day older than N.
+/// Always between `overlapDays` and `maxDays`.
+enum HealthSyncWindow {
+    static func days(
+        lastUpload: Date?,
+        now: Date,
+        overlapDays: Int,
+        maxDays: Int,
+        calendar: Calendar
+    ) -> Int {
+        guard let lastUpload else { return maxDays }
+        let gap = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: lastUpload),
+            to: calendar.startOfDay(for: now)
+        ).day ?? maxDays
+        return min(maxDays, max(overlapDays, gap + overlapDays))
+    }
+}
 
 extension HealthKitService {
     static let dailyBackfillDays = 90
     static let dailyRollingDays = 4
     private static let dailyBatchSize = 30
-    private static let backfillDoneKey = "com.georgenijo.coach.healthkit.dailyMetricsBackfillDone"
+    private static let dailyLastUploadKey = "com.georgenijo.coach.healthkit.dailyMetricsLastUpload"
 
     func syncDailyMetrics() async {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         let defaults = UserDefaults.standard
-        let backfilled = defaults.bool(forKey: Self.backfillDoneKey)
-        let days = backfilled ? Self.dailyRollingDays : Self.dailyBackfillDays
+        let lastUpload = defaults.object(forKey: Self.dailyLastUploadKey) as? Date
 
         let calendar = Calendar.current
         let now = Date()
+        let days = HealthSyncWindow.days(
+            lastUpload: lastUpload,
+            now: now,
+            overlapDays: Self.dailyRollingDays,
+            maxDays: Self.dailyBackfillDays,
+            calendar: calendar
+        )
         let today = calendar.startOfDay(for: now)
         guard
             let firstDay = calendar.date(byAdding: .day, value: -(days - 1), to: today),
@@ -59,7 +92,7 @@ extension HealthKitService {
         )
         guard !records.isEmpty else {
             // Nothing readable (permission denied, no watch, no data yet).
-            // Not marked done, so a later grant still backfills.
+            // No upload is recorded, so a later grant still backfills.
             return
         }
 
@@ -88,10 +121,10 @@ extension HealthKitService {
             }
             index = end
         }
-        defaults.set(true, forKey: Self.backfillDoneKey)
+        defaults.set(now, forKey: Self.dailyLastUploadKey)
         ClientLogger.shared.lifecycle(
             "healthkit_daily_sync",
-            details: ["uploaded": records.count, "backfill": !backfilled]
+            details: ["uploaded": records.count, "days": days, "backfill": lastUpload == nil]
         )
     }
 
