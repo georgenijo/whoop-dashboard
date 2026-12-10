@@ -260,6 +260,49 @@ describe("useChatSend work logs", () => {
     );
   });
 
+  it("shows a status line apart from the answer and folds it into notes when a tool starts", async () => {
+    const pending = deferred<Response>();
+    const stream = controllableStreamResponse();
+    vi.stubGlobal("fetch", vi.fn(() => pending.promise));
+    const { result } = renderChat();
+
+    act(() => {
+      void result.current.send("How was my week?");
+    });
+    await waitFor(() => expect(result.current.messages).toHaveLength(2));
+    await act(async () => pending.resolve(stream.response));
+
+    act(() => {
+      stream.send(sse("status", { text: "Pulling this week’s" }));
+      stream.send(sse("status", { text: "Pulling this week’s recovery." }));
+    });
+    await waitFor(() => {
+      const assistant = result.current.messages[1];
+      expect(assistant.content).toBe("");
+      expect(assistant.liveStatus).toBe("Pulling this week’s recovery.");
+    });
+
+    act(() => {
+      stream.send(sse("tool_use_start", { id: "r", name: "query_recovery", input: {} }));
+      stream.send(sse("status", { text: "Checking Dec 6." }));
+    });
+    await waitFor(() => {
+      const assistant = result.current.messages[1];
+      expect(assistant.workLog?.notes).toEqual(["Pulling this week’s recovery."]);
+      expect(assistant.liveStatus).toBe("Checking Dec 6.");
+    });
+
+    act(() => {
+      stream.send(sse("text_delta", { text: "Go moderate today." }));
+    });
+    await waitFor(() => {
+      const assistant = result.current.messages[1];
+      expect(assistant.content).toBe("Go moderate today.");
+      expect(assistant.liveStatus).toBeUndefined();
+    });
+    act(() => stream.close());
+  });
+
   it("moves pre-tool text into notes and accumulates sequential and parallel tools by id", async () => {
     const pending = deferred<Response>();
     const stream = controllableStreamResponse();

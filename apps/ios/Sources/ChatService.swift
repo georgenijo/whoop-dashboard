@@ -226,6 +226,9 @@ struct ChatService {
         case "text_delta":
             let d = try decoder.decode(SSETextDelta.self, from: payload)
             return .textDelta(d.text)
+        case "status":
+            let d = try decoder.decode(SSETextDelta.self, from: payload)
+            return .status(d.text)
         case "tool_use_start":
             let d = try decoder.decode(SSEToolUseStart.self, from: payload)
             return .toolUseStart(id: d.id, name: d.name)

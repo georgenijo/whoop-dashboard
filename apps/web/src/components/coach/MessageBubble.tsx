@@ -149,6 +149,7 @@ function MessageBubble({ msg, onAttachmentClick, onRetry }: Props) {
               <CoachWorkDisclosure
                 workLog={msg.workLog}
                 hasVisibleText={Boolean(msg.content)}
+                status={msg.liveStatus}
               />
             ) : null}
             {/* `html` is non-null only when DOMPurify actually ran. Branching on

@@ -210,6 +210,9 @@ struct ChatSendResponse: Decodable {
 enum ChatStreamEvent {
     case threadId(Int)
     case textDelta(String)
+    /// What Coach says it is doing, held back from the answer by the server:
+    /// the whole status line so far, replacing the last one.
+    case status(String)
     case toolUseStart(id: String?, name: String)
     case toolUseEnd(id: String?, name: String, status: String, rows: Int?, durationMs: Int, error: String?)
     case toolProgress(id: String?, tool: String, stage: String, message: String?)

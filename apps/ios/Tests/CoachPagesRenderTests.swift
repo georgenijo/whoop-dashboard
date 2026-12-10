@@ -275,6 +275,22 @@ final class CoachPagesRenderTests: XCTestCase {
             try render(alone(outer, chat(try comparisonSeed())), pose: outer, dark: dark, name: "fix-comparison-outer\(suffix)")
         }
         try render(alone(port, chat(streamingSeed())), pose: port, dark: true, name: "fix-streaming-port-dark")
+        for dark in [false, true] {
+            try render(alone(outer, chat(statusSeed())), pose: outer, dark: dark,
+                       name: "fix-status-outer\(dark ? "-dark" : "")")
+        }
+    }
+
+    /// Coach at work: the pixel wave and one status line under the question.
+    private func statusSeed() -> ChatView.Seed {
+        var recovery = LiveToolActivity(id: "r", name: "query_recovery", stage: nil)
+        recovery.isComplete = true
+        recovery.rows = 7
+        return ChatView.Seed(
+            messages: [], sending: true, tools: [recovery],
+            pendingQuestion: "Should I go hard today or save it for the weekend?",
+            notes: ["Pulling this week’s recovery, sleep, and strain data first."],
+            status: "Checking Dec 6 and Dec 8 against the next mornings…")
     }
 
     // MARK: Plans

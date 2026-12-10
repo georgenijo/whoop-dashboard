@@ -186,6 +186,11 @@ export type DetailState = {
 
 export type CoachStreamHandlers = ToolProgressHandlers & {
   onTextDelta?: (text: string) => void;
+  /**
+   * The text held as a status line so far (see `CoachStatusStream`). Only the
+   * chat route sets it; without it every delta goes to `onTextDelta`.
+   */
+  onStatus?: (text: string) => void;
 };
 
 export type RunAnthropicOptions = CoachStreamHandlers & {
