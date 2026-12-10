@@ -70,6 +70,17 @@ enum SheetFold {
     static let minimumColumn: CGFloat = 220
     /// A readable measure when a sheet is wide and has no hinge.
     static let readableWidth: CGFloat = 560
+    /// Above a sheet's first line, under the bar, and below its last.
+    static let top: CGFloat = 4
+    static let bottom: CGFloat = 32
+
+    /// Whether the leading page stays put while the trailing one scrolls. It
+    /// does whenever all of it fits in the sheet; a page taller than the sheet
+    /// (large text at half height) scrolls with the other, or its end could
+    /// never be reached.
+    static func pinsLeading(height: CGFloat, viewport: CGFloat) -> Bool {
+        top + height <= viewport
+    }
 
     /// The two text columns either side of the hinge, in the sheet's
     /// coordinates, or nil for one column (no hinge, or a page too narrow).
@@ -92,13 +103,15 @@ enum SheetFold {
     }
 }
 
-/// A sheet's content as two pages. On iPhone Duo's open inner display, where a
-/// centred sheet straddles the hinge, `leading` sits on the page before the
-/// crease and `trailing` on the page after it, so no line runs across. Anywhere
-/// else they stack in one column at the sheet margin.
+/// A sheet's scrolling content as two pages. On iPhone Duo's open inner
+/// display, where a centred sheet straddles the hinge, `leading` sits on the
+/// page before the crease and `trailing` on the page after it, so no line runs
+/// across. The leading page stays where it is while the trailing one scrolls,
+/// so a long list never leaves half the sheet empty. Anywhere else they stack
+/// in one column at the sheet margin and scroll together.
 ///
-/// Place it in the sheet's scroll view; it takes the full width and measures
-/// the hinge itself.
+/// It is the sheet's scroll view: place it directly in the sheet's
+/// `NavigationStack`. It takes the full width and measures the hinge itself.
 ///
 /// VoiceOver reads the leading page to its end before the trailing one, as
 /// the stacked layout does; side by side it would otherwise read across both.
@@ -112,34 +125,62 @@ struct SheetPages<Leading: View, Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     @State private var fold = SheetFold.Measure()
+    @State private var viewport: CGFloat = 0
+    @State private var leadingHeight: CGFloat = 0
 
     var body: some View {
-        Group {
-            if let columns = SheetFold.columns(fold) {
-                HStack(alignment: .top, spacing: 0) {
-                    leading()
-                        .readAsOnePage(first: true)
-                        .frame(width: columns.leading.upperBound - columns.leading.lowerBound, alignment: .leading)
-                        .padding(.leading, columns.leading.lowerBound)
-                    trailing()
-                        .readAsOnePage(first: false)
-                        .frame(width: columns.trailing.upperBound - columns.trailing.lowerBound, alignment: .leading)
-                        .padding(.leading, columns.trailing.lowerBound - columns.leading.upperBound)
-                        .padding(.top, -trailingRise)
+        let columns = SheetFold.columns(fold)
+        let pinned = SheetFold.pinsLeading(height: leadingHeight, viewport: viewport)
+        ScrollView {
+            Group {
+                if let columns {
+                    HStack(alignment: .top, spacing: 0) {
+                        if pinned {
+                            // The pinned page's place; the page itself is drawn over the scroll view.
+                            Color.clear.frame(width: columns.leading.upperBound, height: 0)
+                        } else {
+                            leadingPage(columns.leading)
+                        }
+                        trailing()
+                            .readAsOnePage(first: false)
+                            .frame(width: columns.trailing.upperBound - columns.trailing.lowerBound, alignment: .leading)
+                            .padding(.leading, columns.trailing.lowerBound - columns.leading.upperBound)
+                            .padding(.top, -trailingRise)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: spacing) {
+                        leading()
+                        trailing()
+                    }
+                    .padding(.horizontal, SheetSurface.margin)
+                    .frame(maxWidth: SheetFold.readableWidth, alignment: .leading)
                 }
-            } else {
-                VStack(alignment: .leading, spacing: spacing) {
-                    leading()
-                    trailing()
-                }
-                .padding(.horizontal, SheetSurface.margin)
-                .frame(maxWidth: SheetFold.readableWidth, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, SheetFold.top)
+            .padding(.bottom, SheetFold.bottom)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .overlay(alignment: .topLeading) {
+            if let columns, pinned {
+                leadingPage(columns.leading)
+                    .padding(.top, SheetFold.top)
+                    // A flick that starts on the pinned page still scrolls the list.
+                    .allowsHitTesting(false)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: SheetFold.Measure.self) { proxy in
             SheetFold.measure(proxy)
         } action: { fold = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+    }
+
+    private func leadingPage(_ column: ClosedRange<CGFloat>) -> some View {
+        leading()
+            .readAsOnePage(first: true)
+            .frame(width: column.upperBound - column.lowerBound, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { leadingHeight = $0 }
+            .padding(.leading, column.lowerBound)
     }
 }
 

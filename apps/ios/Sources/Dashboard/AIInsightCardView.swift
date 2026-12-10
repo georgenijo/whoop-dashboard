@@ -224,22 +224,17 @@ struct InsightFullSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                // The title and when it was written on the leading page, the
-                // analysis on the trailing one; stacked on a compact width.
-                SheetPages(spacing: 16) {
-                    head
-                } trailing: {
-                    MarkdownView(content: insight.text ?? "")
-                        .typeRole(.heroCaption)
-                        .foregroundStyle(Theme.Palette.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .padding(.top, 4)
-                .padding(.bottom, 32)
+            // The title and when it was written on the leading page, the
+            // analysis on the trailing one; stacked on a compact width.
+            SheetPages(spacing: 16) {
+                head
+            } trailing: {
+                MarkdownView(content: insight.text ?? "")
+                    .typeRole(.heroCaption)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
             }
-            .scrollBounceBehavior(.basedOnSize)
             .modifier(PageDrawnTitle(title: title))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

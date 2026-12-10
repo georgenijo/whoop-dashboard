@@ -95,6 +95,56 @@ final class EntryPolishTests: XCTestCase {
         XCTAssertGreaterThan(AuthLayout.column(viewport: 630, identity: 520, notice: 260, action: 120).height, 630)
     }
 
+    // MARK: Sign-in on the open inner display
+
+    /// Duo open at the default text size: 669 pt of page; the name's line is
+    /// 130 pt under its block's top and 110 pt above its end; the button's
+    /// middle is 25 pt under its top, and its reserved line ends 59 pt below.
+    private let openName = AuthLayout.Extent(above: 130, below: 110)
+    private let openAction = AuthLayout.Extent(above: 25, below: 59)
+
+    func testUnfoldedAFailureGoesUnderTheButtonAndMovesNothing() {
+        let quiet = AuthLayout.spread(viewport: 669, identity: openName, action: openAction, notice: 0, noticeRise: 20)
+        let failed = AuthLayout.spread(viewport: 669, identity: openName, action: openAction, notice: 64, noticeRise: 20)
+        XCTAssertEqual(quiet.height, 669)
+        XCTAssertEqual(failed.height, 669)
+        // The name is centred on its page, and the button is level with it.
+        XCTAssertEqual(quiet.lineY, (669 - 240) / 2 + 130, accuracy: 0.001)
+        XCTAssertEqual(failed.lineY, quiet.lineY)
+        // The sentence starts on the progress line, 14 pt under the button.
+        XCTAssertEqual(failed.noticeY, failed.lineY + 25 + AuthLayout.progressGap, accuracy: 0.001)
+    }
+
+    /// The largest accessibility sizes: the sentence wraps to several lines
+    /// and "Try again" follows it. It grows down, never off the top.
+    func testUnfoldedAtTheLargestTextNothingLeavesThePage() {
+        let names = [openName, .init(above: 200, below: 260), .init(above: 260, below: 520)]
+        for name in names {
+            for notice in [CGFloat(0), 120, 260, 420, 700] {
+                let action = AuthLayout.Extent(above: 25, below: 90)
+                let spread = AuthLayout.spread(viewport: 669, identity: name, action: action, notice: notice, noticeRise: 20)
+                // Both pages start at or below the page inset.
+                XCTAssertGreaterThanOrEqual(spread.lineY - name.above, AuthLayout.minimumGap - 0.001)
+                XCTAssertGreaterThanOrEqual(spread.lineY - action.above, AuthLayout.minimumGap - 0.001)
+                // The sentence is under the button, and it and the name end on the page.
+                XCTAssertGreaterThan(spread.noticeY, spread.lineY + action.above)
+                XCTAssertLessThanOrEqual(spread.noticeY + notice, spread.height - AuthLayout.minimumGap + 0.001)
+                XCTAssertLessThanOrEqual(spread.lineY + name.below, spread.height - AuthLayout.minimumGap + 0.001)
+                XCTAssertGreaterThanOrEqual(spread.height, 669)
+            }
+        }
+        // What cannot fit makes the page taller, and it scrolls.
+        let tall = AuthLayout.spread(viewport: 669, identity: openName,
+                                     action: .init(above: 25, below: 90), notice: 700, noticeRise: 20)
+        XCTAssertGreaterThan(tall.height, 669)
+    }
+
+    func testAQuickFailureStillShowsThatSignInWasTried() {
+        XCTAssertGreaterThanOrEqual(AuthLayout.minimumAttempt, .milliseconds(500))
+        // The sentence does not ask for a wait the button under it ignores.
+        XCTAssertFalse(AuthFailure.server.message.contains("minute"))
+    }
+
     func testTheNameIsNoLargerUnfoldedThanFolded() {
         XCTAssertEqual(AuthLayout.nameSize, 96)
     }
@@ -106,6 +156,13 @@ final class EntryPolishTests: XCTestCase {
         let columns = try XCTUnwrap(SheetFold.columns(.init(width: 704, hinge: 332...372)))
         XCTAssertEqual(columns.leading.lowerBound, SheetSurface.margin)
         XCTAssertEqual(columns.trailing.upperBound, 704 - SheetSurface.margin)
+    }
+
+    func testASheetsLeadingPageStaysPutOnlyWhenAllOfItFits() {
+        XCTAssertTrue(SheetFold.pinsLeading(height: 120, viewport: 560))
+        // Large text at half height: a page taller than the sheet scrolls.
+        XCTAssertFalse(SheetFold.pinsLeading(height: 420, viewport: 330))
+        XCTAssertFalse(SheetFold.pinsLeading(height: 330, viewport: 330))
     }
 
     func testADarkSheetSitsOneStepForwardOfItsCanvas() {

@@ -10,19 +10,14 @@ struct WhatsNewSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                // One column; on iPhone Duo's open inner display the title
-                // takes the leading page and the list the trailing one, with
-                // the list's first heading level with the title.
-                SheetPages(trailingRise: WhatsNewLayout.dayGap) {
-                    header
-                } trailing: {
-                    changes
-                }
-                .padding(.top, 4)
-                .padding(.bottom, 32)
+            // One column; on iPhone Duo's open inner display the title
+            // takes the leading page and stays there while the list scrolls
+            // on the trailing one, its first heading level with the title.
+            SheetPages(trailingRise: WhatsNewLayout.dayGap) {
+                header
+            } trailing: {
+                changes
             }
-            .scrollBounceBehavior(.basedOnSize)
             .modifier(PageDrawnTitle(title: WhatsNew.title))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
