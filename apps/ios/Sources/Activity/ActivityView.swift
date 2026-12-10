@@ -69,28 +69,18 @@ struct ActivityView: View {
                     ActivityScreen(model: store.model(lens: lens), lens: $lens, pane: pane,
                                    onLastWeekAppear: { Task { await store.loadMore(api: api) } },
                                    hasMore: store.hasMore, modelFor: { store.model(lens: $0) })
-                case .failed(let message):
-                    failure(message, pane: pane)
+                case .failed(let reason):
+                    failure(reason, pane: pane)
                 }
             }
         }
         .trackScreen("activity.log", tab: "activity")
     }
 
-    private func failure(_ message: String, pane: PaneGeometry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Couldn't load activity")
-                .typeRole(.rowLabel)
-                .foregroundStyle(Theme.Palette.ink)
-            Text(message)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            InkLink(title: "Retry") { Task { await store.reload(api: api) } }
+    private func failure(_ failure: LoadFailure, pane: PaneGeometry) -> some View {
+        LoadFailurePage(title: "Activity", failure: failure, subject: "your activity", pane: pane) {
+            Task { await store.reload(api: api) }
         }
-        .padding(.leading, pane.leadingEdge)
-        .padding(.top, pane.titleTop + 48)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -102,7 +92,7 @@ final class ActivityStore {
     enum Phase: Equatable {
         case loading
         case loaded
-        case failed(String)
+        case failed(LoadFailure)
     }
 
     private(set) var phase: Phase = .loading
@@ -140,7 +130,7 @@ final class ActivityStore {
         } catch {
             guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
             // A refresh that fails keeps what is on screen.
-            if case .loaded = phase { } else { phase = .failed(TrendsLoadError.describe(error)) }
+            if case .loaded = phase { } else { phase = .failed(LoadFailure(error)) }
         }
         await unit
     }

@@ -292,7 +292,8 @@ enum DeviceCheckFixtures {
 /// What the app saw while a gesture was in progress, for `DeviceChecksUITests`.
 /// XCUITest cannot read the screen while its own finger is down, so the views
 /// that matter note what they showed (the scrub readout's text, the route
-/// plate's frame) and the test reads the notes afterwards. Fixtures only.
+/// plate's frame) and the test reads the notes afterwards. Only with fixtures
+/// on and `-COACH_UI_PROBES 1`.
 final class UIProbe: @unchecked Sendable {
     static let shared = UIProbe()
     static let keys = ["scrub", "plate"]
@@ -300,7 +301,7 @@ final class UIProbe: @unchecked Sendable {
     private var notes: [String: [String]] = [:]
 
     func record(_ key: String, _ value: String) {
-        guard UIFixtures.isOn else { return }
+        guard UIFixtures.probesOn else { return }
         lock.lock(); defer { lock.unlock() }
         var list = notes[key, default: []]
         list.append(value)
@@ -314,7 +315,9 @@ final class UIProbe: @unchecked Sendable {
     }
 }
 
-/// One almost-invisible label per probe key (`ui-probe-<key>`), like the stall probe's.
+/// One almost-invisible label per probe key (`ui-probe-<key>`), like the stall
+/// probe's. XCUITest reads it through the accessibility tree, so it cannot be
+/// hidden there; it is mounted only when the tests ask (`UIFixtures.probesOn`).
 struct UIProbeLabel: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { context in

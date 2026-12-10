@@ -87,7 +87,7 @@ private struct ChangeLine: View {
             Text("•")
                 .typeRole(.value)
                 .foregroundStyle(Theme.Palette.ink2)
-                .accessibilityHidden(true)
+                .accessibilityRepresentation { EmptyView() }
             Text(title)
                 .typeRole(.value)
                 .foregroundStyle(Theme.Palette.ink)

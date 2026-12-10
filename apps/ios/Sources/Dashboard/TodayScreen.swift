@@ -284,16 +284,22 @@ struct TodayScreen: View {
                 .typeRole(.date)
                 .foregroundStyle(Theme.Palette.ink2)
             if refreshFailed {
-                InkLink(title: "Couldn’t refresh. Retry", action: onRetry)
+                InkLink(title: "Couldn’t refresh. \(LoadFailure.retryTitle)", chevron: false, action: onRetry)
             }
         }
     }
 
     private var dateText: String {
+        Self.dateText(now, locale: context.locale, calendar: context.calendar)
+    }
+
+    /// "Thursday, December 10": the line under the title, also on the page
+    /// Today shows when it could not load.
+    static func dateText(_ now: Date, locale: Locale = .current, calendar: Calendar = .current) -> String {
         let f = DateFormatter()
-        f.locale = context.locale
-        f.calendar = context.calendar
-        f.timeZone = context.calendar.timeZone
+        f.locale = locale
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
         f.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
         return f.string(from: now)
     }

@@ -40,7 +40,7 @@ class CoachUITestCase: XCTestCase {
 
     func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-COACH_UI_FIXTURES", fixtures, "-COACH_DEBUG_TOKEN", "ui-test-fixture",
+        app.launchArguments = ["-COACH_UI_FIXTURES", fixtures, "-COACH_UI_PROBES", "1", "-COACH_DEBUG_TOKEN", "ui-test-fixture",
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertNotNil(waitForTab("Today", in: app, timeout: 30), "the tab bar never appeared")

@@ -49,13 +49,15 @@ struct RootView: View {
                 .tabItem { Label("Plans", systemImage: "dumbbell.fill") }
                 .tag(Tab.plans)
         }
-        .background { keyboardShortcuts }
+        .onReceive(NotificationCenter.default.publisher(for: .coachKeyboardCommand)) { note in
+            if let command = note.object as? KeyboardCommand { perform(command) }
+        }
         #if DEBUG
         .overlay(alignment: .topLeading) {
-            if UIFixtures.isOn { MainThreadStallLabel() }
+            if UIFixtures.probesOn { MainThreadStallLabel() }
         }
         .overlay(alignment: .topTrailing) {
-            if UIFixtures.isOn { UIProbeLabel() }
+            if UIFixtures.probesOn { UIProbeLabel() }
         }
         #endif
         .environment(\.appNavigation, navigation)
@@ -139,25 +141,18 @@ struct RootView: View {
         }
     }
 
-    /// Hardware-keyboard commands (iPad, and any iPhone with a keyboard).
-    /// Holding ⌘ lists them in the system shortcut overlay by these titles.
-    private var keyboardShortcuts: some View {
-        Group {
-            Button("Today") { tab = .home }.keyboardShortcut("1", modifiers: .command)
-            Button("Coach") { tab = .coach }.keyboardShortcut("2", modifiers: .command)
-            Button("Activity") { tab = .activity }.keyboardShortcut("3", modifiers: .command)
-            Button("Plans") { tab = .plans }.keyboardShortcut("4", modifiers: .command)
-            Button("New Chat") {
-                navigation.composeRequest = CoachComposeRequest(draft: nil)
-                tab = .coach
-            }
-            .keyboardShortcut("n", modifiers: .command)
-            Button("Settings") { showsSettings = true }
-            .keyboardShortcut(",", modifiers: .command)
+    /// A hardware-keyboard command (`KeyboardCommands`) arrived.
+    private func perform(_ command: KeyboardCommand) {
+        switch command {
+        case .today: tab = .home
+        case .coach: tab = .coach
+        case .activity: tab = .activity
+        case .plans: tab = .plans
+        case .newChat:
+            navigation.composeRequest = CoachComposeRequest(draft: nil)
+            tab = .coach
+        case .settings: showsSettings = true
         }
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .accessibilityHidden(true)
     }
 
     /// The changes in this build that haven't been shown yet, once per update.
@@ -178,5 +173,65 @@ struct RootView: View {
         case nil:
             break
         }
+    }
+}
+
+/// The hardware-keyboard commands (iPad, and any iPhone with a keyboard),
+/// with the titles the ⌘ overlay and the menu bar list.
+enum KeyboardCommand: CaseIterable {
+    case today, coach, activity, plans, newChat, settings
+
+    /// The four tabs, in tab order.
+    static let tabs: [KeyboardCommand] = [.today, .coach, .activity, .plans]
+
+    var title: String {
+        switch self {
+        case .today: "Today"
+        case .coach: "Coach"
+        case .activity: "Activity"
+        case .plans: "Plans"
+        case .newChat: "New Chat"
+        case .settings: "Settings…"
+        }
+    }
+
+    var key: KeyEquivalent {
+        switch self {
+        case .today: "1"
+        case .coach: "2"
+        case .activity: "3"
+        case .plans: "4"
+        case .newChat: "n"
+        case .settings: ","
+        }
+    }
+
+    func send() {
+        NotificationCenter.default.post(name: .coachKeyboardCommand, object: self)
+    }
+}
+
+extension Notification.Name {
+    static let coachKeyboardCommand = Notification.Name("com.georgenijo.coach.keyboardCommand")
+}
+
+/// The app's keyboard shortcuts, as scene commands. They used to be invisible
+/// buttons behind the tab view, which put a second "Today", "Coach",
+/// "Activity", "Plans", "New Chat" and "Settings" in every screen's
+/// accessibility tree (hiding them did not remove them). Scene commands live
+/// in the system's menu instead: the ⌘ overlay still lists them, and
+/// VoiceOver, Switch Control and UI automation meet only the real controls.
+struct KeyboardCommands: Commands {
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) { item(.newChat) }
+        CommandGroup(replacing: .appSettings) { item(.settings) }
+        CommandMenu("Go") {
+            ForEach(KeyboardCommand.tabs, id: \.self) { item($0) }
+        }
+    }
+
+    private func item(_ command: KeyboardCommand) -> some View {
+        Button(command.title) { command.send() }
+            .keyboardShortcut(command.key, modifiers: .command)
     }
 }

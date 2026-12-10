@@ -14,6 +14,58 @@ final class UIFixturesTests: XCTestCase {
         return try decoder.decode(T.self, from: Data(json.utf8))
     }
 
+    // MARK: Offline
+
+    /// Anything that reaches the shared session during a fixture run is
+    /// refused before it leaves the device, and noted.
+    func testTheOfflineGuardRefusesAndRecordsARequest() async {
+        FixtureOfflineGuard.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureOfflineGuard.self]
+        let session = URLSession(configuration: configuration)
+        var request = URLRequest(url: URL(string: "https://offline-guard.invalid/api/log/client")!)
+        request.httpMethod = "POST"
+        do {
+            _ = try await session.data(for: request)
+            XCTFail("the request was answered")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet)
+        }
+        XCTAssertEqual(FixtureOfflineGuard.blocked, ["POST offline-guard.invalid/api/log/client"])
+        FixtureOfflineGuard.reset()
+    }
+
+    func testTheOfflineGuardLeavesOtherSchemesAlone() {
+        XCTAssertTrue(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "https://example.invalid")!)))
+        XCTAssertTrue(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "HTTP://example.invalid")!)))
+        XCTAssertFalse(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "file:///tmp/x")!)))
+        XCTAssertFalse(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "data:text/plain,x")!)))
+    }
+
+    /// The client log is answered in-process, so it has no reason to leave.
+    func testTheStubbedSessionAcceptsTheClientLog() async throws {
+        var request = URLRequest(url: URL(string: "https://fixture.invalid\(FixtureProtocol.clientLogPath)")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data(#"{"message":"foreground"}"#.utf8)
+        let (data, response) = try await UIFixtures.stubbedSession.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+        XCTAssertTrue(data.isEmpty)
+    }
+
+    /// Outside a fixture run a client keeps the shared session.
+    func testAClientUsesTheSharedSessionWithoutFixtures() {
+        XCTAssertFalse(UIFixtures.isOn)
+        XCTAssertFalse(UIFixtures.probesOn)
+        XCTAssertTrue(APIClient.defaultSession === URLSession.shared)
+    }
+
+    func testEveryKeyboardCommandHasItsOwnKeyAndTitle() {
+        let commands = KeyboardCommand.allCases
+        XCTAssertEqual(Set(commands.map(\.key.character)).count, commands.count)
+        XCTAssertEqual(commands.map(\.title), ["Today", "Coach", "Activity", "Plans", "New Chat", "Settings…"])
+        XCTAssertEqual(KeyboardCommand.tabs.map(\.key.character), ["1", "2", "3", "4"])
+    }
+
     func testDashboardFixtureDecodes() throws {
         let payload = try decode(DashboardPayload.self, "/api/ios/dashboard")
         XCTAssertEqual(payload.recoveryHero.score, 71)

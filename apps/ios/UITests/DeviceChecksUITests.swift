@@ -57,7 +57,8 @@ final class DeviceChecksUITests: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-COACH_UI_FIXTURES", "1", "-COACH_UI_DEVICE_CHECKS", "1", "-COACH_DEBUG_TOKEN", "ui-test-fixture",
+        app.launchArguments = ["-COACH_UI_FIXTURES", "1", "-COACH_UI_DEVICE_CHECKS", "1", "-COACH_UI_PROBES", "1",
+                               "-COACH_DEBUG_TOKEN", "ui-test-fixture",
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertNotNil(tabButton("Today", in: app, timeout: 30), "the tab bar never appeared")

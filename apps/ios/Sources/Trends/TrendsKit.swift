@@ -81,17 +81,6 @@ enum TrendsStrainScale {
     }
 }
 
-enum TrendsLoadError {
-    static func describe(_ error: Error) -> String {
-        switch error {
-        case APIError.unauthorized: return "Your session expired. Sign in again."
-        case APIError.network: return "Couldn't reach the server."
-        case APIError.serverError(let code): return "The server had a problem (\(code))."
-        default: return "Something went wrong loading this."
-        }
-    }
-}
-
 enum TrendsFormat {
     static func hoursMinutes(ms: Double) -> String {
         hoursMinutes(minutes: Int((ms / 60_000).rounded()))
@@ -261,44 +250,20 @@ struct TrendsDeltaLabel: View {
 /// Press state for whole-card links, so a card reads as tappable.
 struct TrendsCardPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+        Pressed(configuration: configuration)
     }
-}
 
-struct TrendsErrorCard: View {
-    let title: String
-    let message: String
-    var embedded = false
-    let retry: () -> Void
+    /// With Reduce Motion the card only dims: nothing changes size.
+    private struct Pressed: View {
+        let configuration: Configuration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.sm) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(Theme.FontStyle.sans(15, weight: .medium))
-                    .foregroundStyle(Theme.Palette.fg0)
-                Text(message)
-                    .font(Theme.FontStyle.sans(15))
-                    .foregroundStyle(Theme.Palette.fg1)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button(action: retry) {
-                Text("Retry")
-                    .font(Theme.FontStyle.sans(15, weight: .medium))
-                    .foregroundStyle(Theme.Palette.fg0)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .background(Rectangle().fill(Theme.Palette.bg3))
-                    .overlay(Rectangle().strokeBorder(Theme.Palette.borderStrong, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+                .opacity(configuration.isPressed ? 0.85 : 1)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: configuration.isPressed)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cardChrome(embedded: embedded)
     }
 }
 
@@ -355,24 +320,9 @@ struct TrendsDetailLoading: View {
     }
 }
 
-struct TrendsDetailError: View {
-    let title: String
-    let message: String
-    let retry: () -> Void
-
-    var body: some View {
-        VStack {
-            TrendsErrorCard(title: title, message: message, retry: retry)
-                .inLeadingFoldColumn()
-            Spacer()
-        }
-        .padding(Theme.Spacing.md)
-        .measuresFold()
-    }
-}
-
 private struct TrendsShimmer: ViewModifier {
     @State private var phase: CGFloat = -1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -386,6 +336,8 @@ private struct TrendsShimmer: ViewModifier {
                 .clipped()
             }
             .onAppear {
+                // Reduce Motion: the placeholder stays still.
+                guard !reduceMotion else { return }
                 withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { phase = 1 }
             }
     }

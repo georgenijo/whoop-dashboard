@@ -8,6 +8,7 @@ struct PlansView: View {
     var onSignOut: () -> Void = {}
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: Phase = .loading
     @State private var lastFetched: Date?
     @State private var isLoading = false
@@ -19,7 +20,7 @@ struct PlansView: View {
     enum Phase {
         case loading
         case loaded(PlansResult)
-        case error(String)
+        case error(LoadFailure)
     }
 
     var body: some View {
@@ -67,22 +68,10 @@ struct PlansView: View {
                 .accessibilityLabel("Loading plans")
         case .loaded(let result):
             screen(result, pane: pane, interactive: true)
-        case .error(let message):
-            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                Text("Couldn’t load plans")
-                    .typeRole(.rowLabel)
-                    .foregroundStyle(Theme.Palette.ink)
-                Text(message)
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                InkCapsule(title: "Retry") { Task { await load(showSpinner: true) } }
-                    .padding(.top, Theme.Spacing.xs)
+        case .error(let failure):
+            LoadFailurePage(title: "Plans", failure: failure, subject: "your plans", pane: pane) {
+                Task { await load(showSpinner: true) }
             }
-            .frame(width: pane.leftWidth, alignment: .leading)
-            .padding(.leading, pane.leadingEdge)
-            .padding(.top, pane.titleTop + pane.titleBlockHeight)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -106,20 +95,12 @@ struct PlansView: View {
 
         do {
             let result = try await PlansService(api: api).load()
-            withAnimation(.snappy) { phase = .loaded(result) }
+            withAnimation(reduceMotion ? nil : .snappy) { phase = .loaded(result) }
             lastFetched = Date()
-        } catch APIError.unauthorized {
-            if !hadData { phase = .error("Your session expired. Sign in again.") }
-        } catch APIError.network {
-            if !hadData { phase = .error("Check your connection and try again.") }
-        } catch APIError.serverError(let code) {
-            if !hadData { phase = .error("The server had a problem (\(code)).") }
-        } catch APIError.decode {
-            if !hadData { phase = .error("The server sent something unexpected.") }
-        } catch APIError.badResponse {
-            if !hadData { phase = .error("The server sent something unexpected.") }
         } catch {
-            if !hadData { phase = .error("Something went wrong.") }
+            // Abandoned, not failed: keep whatever is on screen and say nothing.
+            guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
+            if !hadData { phase = .error(LoadFailure(error)) }
         }
     }
 }

@@ -63,10 +63,17 @@ struct CoachApp: App {
         // Local-test bypass: launch with SIMCTL_CHILD_COACH_DEBUG_TOKEN=<jwt> to
         // skip Sign in with Apple in the simulator. DEBUG-only; never shipped.
         if let dbg = DebugSession.token {
+            // A fixture run is offline and leaves the Keychain alone: its
+            // token is a placeholder and must not replace a real session.
+            if UIFixtures.isOn { return true }
             _ = KeychainStore.saveSessionToken(dbg)
             _ = KeychainStore.saveSessionExpiresAt(Date().addingTimeInterval(60 * 60 * 24 * 30))
             return true
         }
+        // Fixtures without a token open on sign-in, whatever session another
+        // run left in the Keychain. (This used to hold only because a live
+        // request was refused and signed the run out.)
+        if UIFixtures.isOn { return false }
         #endif
         guard
             KeychainStore.loadSessionToken() != nil,
@@ -93,6 +100,7 @@ struct CoachApp: App {
     private static func makeAPI() -> APIClient {
         #if DEBUG || COACH_LAB
         // Fixtures answer in-process when on; otherwise `session` is the shared one.
+        UIFixtures.sealNetwork()
         return APIClient(session: UIFixtures.session)
         #else
         return APIClient()
@@ -176,6 +184,7 @@ struct CoachApp: App {
                     }
                 }
         }
+        .commands { KeyboardCommands() }
     }
 
     /// Warm the Coach model list before anyone opens the picker, so it shows

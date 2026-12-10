@@ -392,12 +392,13 @@ struct LandformPointLabels: View {
 
 /// What the device-check UI tests (`DeviceChecksUITests`) read from a ground:
 /// the ground itself, the scrub readout while a finger is down, and the day
-/// labels. On only with the offline fixtures (`-COACH_UI_FIXTURES 1`, DEBUG);
-/// the shipped accessibility tree is unchanged.
+/// labels. On only when the UI tests ask (`-COACH_UI_PROBES 1` with the
+/// offline fixtures, DEBUG); otherwise a fixture run has the shipped
+/// accessibility tree.
 enum LandformUITestHooks {
     static var exposed: Bool {
         #if DEBUG
-        UIFixtures.isOn
+        UIFixtures.probesOn
         #else
         false
         #endif

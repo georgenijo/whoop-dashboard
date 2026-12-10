@@ -12,6 +12,15 @@ import SwiftUI
 /// `-COACH_UI_FIXTURES scale` answers the same routes with a long-time user's
 /// volume of data (see `ScaleFixtures`): about 950 workouts, 35 conversations.
 ///
+/// A fixture run is offline. Every `APIClient`, and the client log, uses the
+/// stubbed session (`APIClient.defaultSession`), and `FixtureOfflineGuard`
+/// refuses and records anything else sent through `URLSession.shared`.
+///
+/// `-COACH_UI_PROBES 1` adds what only the UI tests read: the stall and
+/// gesture probes (`ui-stall`, `ui-probe-*`) and a ground's inner labels.
+/// Without it a fixture run has the accessibility tree the app ships with,
+/// and nothing on screen that ticks.
+///
 /// Nothing here is a real person's data: the names, dates and numbers are
 /// made up, and there is no location.
 enum UIFixtures {
@@ -27,12 +36,37 @@ enum UIFixtures {
     static var isOn: Bool { setting == "1" || setting == "scale" }
     static var isScale: Bool { setting == "scale" }
 
+    /// The UI tests' probes are mounted: fixtures on, and `-COACH_UI_PROBES 1`.
+    static var probesOn: Bool {
+        #if DEBUG
+        isOn && (ProcessInfo.processInfo.environment["COACH_UI_PROBES"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_PROBES")) == "1"
+        #else
+        false
+        #endif
+    }
+
     /// The session `APIClient` should use: stubbed when fixtures are on.
     static var session: URLSession {
         guard isOn || DemoSession.isActive else { return .shared }
+        return stubbedSession
+    }
+
+    /// One session answered in-process by `FixtureProtocol`.
+    static let stubbedSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FixtureProtocol.self]
         return URLSession(configuration: configuration)
+    }()
+
+    /// Call once at launch. With fixtures on, anything that still goes through
+    /// `URLSession.shared` is refused and recorded instead of leaving the
+    /// device (`FixtureOfflineGuard`).
+    static func sealNetwork() {
+        #if DEBUG
+        guard isOn else { return }
+        URLProtocol.registerClass(FixtureOfflineGuard.self)
+        #endif
     }
 
     /// The JSON body for a request path, or nil for "no such route" (404).
@@ -353,7 +387,8 @@ final class MainThreadStallProbe: @unchecked Sendable {
     }
 }
 
-/// A one-point label the UI tests read (`ui-stall`); present only with fixtures on.
+/// A one-point label the UI tests read (`ui-stall`) through the accessibility
+/// tree; mounted only when the tests ask (`UIFixtures.probesOn`).
 struct MainThreadStallLabel: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
@@ -411,6 +446,8 @@ final class FixtureModelChoice: @unchecked Sendable {
 }
 
 final class FixtureProtocol: URLProtocol {
+    static let clientLogPath = "/api/log/client"
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
@@ -445,6 +482,14 @@ final class FixtureProtocol: URLProtocol {
             (URLComponents(url: request.url ?? URL(string: "https://fixture.invalid")!, resolvingAgainstBaseURL: false)?
                 .queryItems ?? []).map { ($0.name, $0.value ?? "") },
             uniquingKeysWith: { first, _ in first })
+        if path == FixtureProtocol.clientLogPath {
+            // The client log has nowhere to go offline: accepted and dropped.
+            let response = HTTPURLResponse(url: request.url ?? URL(string: "https://fixture.invalid")!,
+                                           statusCode: 204, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         if request.httpMethod == "POST", path == "/api/settings" { UIFixtures.save(settings: Self.bodyData(of: request)) }
         if request.httpMethod == "POST" {
             // What a check can read back from the simulator's log: each write,
@@ -492,4 +537,37 @@ final class FixtureProtocol: URLProtocol {
 
     override func stopLoading() {}
 }
+
+#if DEBUG
+/// Keeps a fixture run offline and proves it. Registered for
+/// `URLSession.shared` while fixtures are on (`UIFixtures.sealNetwork`): a
+/// request that was not routed to the stubbed session is refused as if there
+/// were no connection, and noted in `blocked` and in the log
+/// ("CoachFixture blocked …"), so a leak is seen instead of reaching a server.
+final class FixtureOfflineGuard: URLProtocol {
+    private static let lock = NSLock()
+    private static var requests: [String] = []
+
+    /// What was refused so far, as "METHOD host/path", oldest first.
+    static var blocked: [String] { lock.withLock { requests } }
+
+    static func reset() { lock.withLock { requests = [] } }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let scheme = request.url?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let entry = "\(request.httpMethod ?? "GET") \(request.url?.host ?? "")\(request.url?.path ?? "")"
+        Self.lock.withLock { Self.requests.append(entry) }
+        NSLog("CoachFixture blocked %@", entry)
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+
+    override func stopLoading() {}
+}
+#endif
 #endif

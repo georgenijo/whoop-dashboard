@@ -20,12 +20,13 @@ final class EntryPolishTests: XCTestCase {
             for word in ["server", "token", "error", "(", "response", "nil"] {
                 XCTAssertFalse(message.localizedCaseInsensitiveContains(word), "\(message) says \(word)")
             }
-            // The "Try again" button under the sentence gives the instruction.
-            if failure.canRetry {
-                XCTAssertFalse(message.hasSuffix("Try again."), message)
-            }
+            // The button is the only control, so the sentence itself says what to do.
+            XCTAssertTrue(["try again", "sign in"].contains { message.localizedCaseInsensitiveContains($0) }, message)
+            // No status code or number of any kind.
+            XCTAssertNil(message.rangeOfCharacter(from: .decimalDigits), message)
         }
         XCTAssertEqual(AuthFailure.connection.message, "Couldn’t sign you in. Check your connection and try again.")
+        XCTAssertEqual(AuthFailure.storage.message, "Couldn’t save your sign-in on this iPhone. Sign in again.")
     }
 
     func testSideBySideSheetPagesStartTheirCapitalsLevel() {
@@ -120,45 +121,57 @@ final class EntryPolishTests: XCTestCase {
     private let openName = AuthLayout.Extent(above: 130, below: 110)
     private let openAction = AuthLayout.Extent(above: 25, below: 59)
 
-    func testUnfoldedAFailureGoesUnderTheButtonAndMovesNothing() {
-        let quiet = AuthLayout.spread(viewport: 669, identity: openName, action: openAction, notice: 0, noticeRise: 20)
-        let failed = AuthLayout.spread(viewport: 669, identity: openName, action: openAction, notice: 64, noticeRise: 20)
+    func testUnfoldedAFailureGoesAboveTheButtonAndMovesNothing() {
+        let quiet = AuthLayout.spread(viewport: 669, identity: openName, action: openAction, notice: 0)
+        let failed = AuthLayout.spread(viewport: 669, identity: openName, action: openAction, notice: 64)
         XCTAssertEqual(quiet.height, 669)
         XCTAssertEqual(failed.height, 669)
         // The name is centred on its page, and the button is level with it.
         XCTAssertEqual(quiet.lineY, (669 - 240) / 2 + 130, accuracy: 0.001)
         XCTAssertEqual(failed.lineY, quiet.lineY)
-        // The sentence starts on the progress line, 14 pt under the button.
-        XCTAssertEqual(failed.noticeY, failed.lineY + 25 + AuthLayout.progressGap, accuracy: 0.001)
+        // The sentence ends one gap above the button's top edge.
+        XCTAssertEqual(failed.noticeY + 64 + AuthLayout.noticeGap, failed.lineY - 25, accuracy: 0.001)
     }
 
-    /// The largest accessibility sizes: the sentence wraps to several lines
-    /// and "Try again" follows it. It grows down, never off the top.
+    /// One position in both poses: the sentence sits the same distance above
+    /// the button folded and unfolded.
+    func testTheFailureSitsAboveTheButtonInBothPoses() {
+        let column = AuthLayout.column(viewport: 630, identity: 190, notice: 64, action: 84)
+        let spread = AuthLayout.spread(viewport: 669, identity: openName, action: openAction, notice: 64)
+        let buttonTop = spread.lineY - openAction.above
+        XCTAssertEqual(column.actionY - (column.noticeY + 64), AuthLayout.noticeGap)
+        XCTAssertEqual(buttonTop - (spread.noticeY + 64), AuthLayout.noticeGap, accuracy: 0.001)
+    }
+
+    /// The largest accessibility sizes: the sentence wraps to many lines. It
+    /// pushes the button down, never itself off the top.
     func testUnfoldedAtTheLargestTextNothingLeavesThePage() {
         let names = [openName, .init(above: 200, below: 260), .init(above: 260, below: 520)]
         for name in names {
             for notice in [CGFloat(0), 120, 260, 420, 700] {
                 let action = AuthLayout.Extent(above: 25, below: 90)
-                let spread = AuthLayout.spread(viewport: 669, identity: name, action: action, notice: notice, noticeRise: 20)
-                // Both pages start at or below the page inset.
+                let spread = AuthLayout.spread(viewport: 669, identity: name, action: action, notice: notice)
+                // Both pages, and the sentence, start at or below the page inset.
                 XCTAssertGreaterThanOrEqual(spread.lineY - name.above, AuthLayout.minimumGap - 0.001)
-                XCTAssertGreaterThanOrEqual(spread.lineY - action.above, AuthLayout.minimumGap - 0.001)
-                // The sentence is under the button, and it and the name end on the page.
-                XCTAssertGreaterThan(spread.noticeY, spread.lineY + action.above)
-                XCTAssertLessThanOrEqual(spread.noticeY + notice, spread.height - AuthLayout.minimumGap + 0.001)
+                XCTAssertGreaterThanOrEqual(spread.noticeY, AuthLayout.minimumGap - 0.001)
+                // The sentence ends above the button, and everything ends on the page.
+                if notice > 0 {
+                    XCTAssertEqual(spread.noticeY + notice + AuthLayout.noticeGap, spread.lineY - action.above, accuracy: 0.001)
+                }
+                XCTAssertLessThanOrEqual(spread.lineY + action.below, spread.height - AuthLayout.minimumGap + 0.001)
                 XCTAssertLessThanOrEqual(spread.lineY + name.below, spread.height - AuthLayout.minimumGap + 0.001)
                 XCTAssertGreaterThanOrEqual(spread.height, 669)
             }
         }
         // What cannot fit makes the page taller, and it scrolls.
         let tall = AuthLayout.spread(viewport: 669, identity: openName,
-                                     action: .init(above: 25, below: 90), notice: 700, noticeRise: 20)
+                                     action: .init(above: 25, below: 90), notice: 700)
         XCTAssertGreaterThan(tall.height, 669)
     }
 
     func testAQuickFailureStillShowsThatSignInWasTried() {
         XCTAssertGreaterThanOrEqual(AuthLayout.minimumAttempt, .milliseconds(500))
-        // The sentence does not ask for a wait the button under it ignores.
+        // The sentence does not ask for a wait the button ignores.
         XCTAssertFalse(AuthFailure.server.message.contains("minute"))
     }
 
