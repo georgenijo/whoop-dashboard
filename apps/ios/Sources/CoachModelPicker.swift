@@ -231,7 +231,8 @@ struct CoachModelSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             // Two pages draw the title on the leading one; the bar's own
             // would sit on the crease.
-                .navigationDestination(for: CoachModelProvider.self) { provider in
+            .modifier(BarTitle(hidden: columns != nil))
+            .navigationDestination(for: CoachModelProvider.self) { provider in
                 Group {
                     if provider == .chatGPT {
                         ChatGPTConnectionSettings()
