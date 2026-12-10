@@ -115,9 +115,19 @@ final class SettingsAndModelSheetTests: XCTestCase {
         XCTAssertEqual(rows.map(\.value), ["Main", "Connect", "Connected"])
         // Each row does the one thing its device allows, with no page between.
         XCTAssertEqual(rows.map(\.action), [.whoop, .appleHealth, .garminKey])
-        XCTAssertEqual(rows[1].detail, DevicesPresentation.detail(devices.devices[1]))
+        XCTAssertEqual(rows[1].detail, "Reads Health on this iPhone")
         XCTAssertTrue(rows[2].detail.hasSuffix("Tap to replace the key."))
         XCTAssertFalse(rows.contains(where: \.needsAttention))
+
+        // Two connected devices could be the main one, so Settings offers the choice.
+        XCTAssertTrue(SettingsFormat.canChooseMainDevice(devices))
+
+        // Once iOS has shown its Health sheet it won't again: the row points
+        // at the Health app instead of offering the same Connect.
+        let asked = SettingsFormat.deviceRows(devices, whoop: .connected, healthAsked: true)
+        XCTAssertEqual(asked[1].action, .healthApp)
+        XCTAssertEqual(asked[1].value, "Open Health")
+        XCTAssertFalse(SettingsFormat.appleHealthPendingNote.contains("access is set"))
 
         let lapsed = SettingsFormat.deviceRows(devices, whoop: .needsReconnect)
         XCTAssertEqual(lapsed[0].value, "Reconnect needed")
@@ -135,6 +145,41 @@ final class SettingsAndModelSheetTests: XCTestCase {
         XCTAssertEqual(rows.map(\.action), [.none, .garminKey])
         XCTAssertEqual(rows.map(\.value), ["Main", "Connect"])
         XCTAssertFalse(rows[1].detail.contains("replace"))
+    }
+
+    func testTheMainDeviceChoiceIsOfferedOnlyWhenThereIsOne() throws {
+        func devices(main: String?, garmin: Bool) throws -> ConnectedDevices {
+            try JSONDecoder().decode(ConnectedDevices.self, from: Data("""
+            {"main_device":\(main.map { "\"\($0)\"" } ?? "null"),"devices":[
+              {"id":"whoop","label":"Whoop","connected":true,"can_be_main":true,"is_main":\(main == "whoop"),"last_data_date":null},
+              {"id":"garmin","label":"Garmin","connected":\(garmin),"can_be_main":true,"is_main":false,"last_data_date":null}]}
+            """.utf8))
+        }
+        // One device: its own row already says "Main".
+        XCTAssertFalse(SettingsFormat.canChooseMainDevice(try devices(main: "whoop", garmin: false)))
+        XCTAssertTrue(SettingsFormat.canChooseMainDevice(try devices(main: "whoop", garmin: true)))
+        // Connected but never chosen.
+        XCTAssertTrue(SettingsFormat.canChooseMainDevice(try devices(main: nil, garmin: false)))
+    }
+
+    func testPortraitGroupsFlowDownAndNeverSitOnTheFoldBand() {
+        let band: ClosedRange<CGFloat> = 331 ... 401
+        // Everything above the band while it fits.
+        XCTAssertEqual(FoldFlowColumn.tops(heights: [120, 100], spacing: 28, band: band), [0, 148])
+        // A group that would reach the band starts on the lower page, and the
+        // next follows it: a taller Devices group pushes Preferences down
+        // instead of being drawn under it.
+        XCTAssertEqual(FoldFlowColumn.tops(heights: [270, 80, 150], spacing: 28, band: band), [0, 401, 509])
+        // The first group never moves, and what follows clears it.
+        XCTAssertEqual(FoldFlowColumn.tops(heights: [420, 150], spacing: 28, band: band), [0, 448])
+        for heights in [[120.0, 100], [270, 80, 150], [420, 150], [331, 10, 10]] as [[CGFloat]] {
+            let tops = FoldFlowColumn.tops(heights: heights, spacing: 28, band: band)
+            for index in tops.indices.dropFirst() {
+                XCTAssertGreaterThanOrEqual(tops[index], tops[index - 1] + heights[index - 1] + 28)
+                let onBand = tops[index] < band.upperBound && tops[index] + heights[index] > band.lowerBound
+                XCTAssertFalse(onBand, "group \(index) of \(heights) is drawn on the fold band")
+            }
+        }
     }
 
     func testTheModelRowPointsAtTheProviderInAFewWords() {

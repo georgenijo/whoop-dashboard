@@ -176,22 +176,35 @@ actor HealthKitService {
 
     // MARK: - Authorization
 
+    private static let readTypes: Set<HKObjectType> = [
+        HKObjectType.workoutType(),
+        HKQuantityType(.heartRate),
+        HKQuantityType(.stepCount),
+        HKQuantityType(.distanceWalkingRunning),
+        // Apple Watch as a main device: nightly sleep and recovery signals.
+        HKCategoryType(.sleepAnalysis),
+        HKQuantityType(.heartRateVariabilitySDNN),
+        HKQuantityType(.restingHeartRate),
+        HKQuantityType(.respiratoryRate),
+        HKQuantityType(.oxygenSaturation),
+        HKQuantityType(.activeEnergyBurned),
+    ]
+
+    /// Whether iOS has already shown its Health access sheet for these
+    /// types. It shows the sheet once; after that, access changes only in the
+    /// Health app. HealthKit never says whether reading was allowed.
+    nonisolated func accessWasRequested() async -> Bool {
+        #if DEBUG || COACH_LAB
+        if DemoSession.isActive { return false }
+        #endif
+        guard HKHealthStore.isHealthDataAvailable() else { return false }
+        let status = try? await store.statusForAuthorizationRequest(toShare: [], read: Self.readTypes)
+        return status == .unnecessary
+    }
+
     private func requestAuthorization() async -> Bool {
-        let read: Set<HKObjectType> = [
-            HKObjectType.workoutType(),
-            HKQuantityType(.heartRate),
-            HKQuantityType(.stepCount),
-            HKQuantityType(.distanceWalkingRunning),
-            // Apple Watch as a main device: nightly sleep and recovery signals.
-            HKCategoryType(.sleepAnalysis),
-            HKQuantityType(.heartRateVariabilitySDNN),
-            HKQuantityType(.restingHeartRate),
-            HKQuantityType(.respiratoryRate),
-            HKQuantityType(.oxygenSaturation),
-            HKQuantityType(.activeEnergyBurned),
-        ]
         do {
-            try await store.requestAuthorization(toShare: [], read: read)
+            try await store.requestAuthorization(toShare: [], read: Self.readTypes)
             return true
         } catch {
             ClientLogger.shared.warn(

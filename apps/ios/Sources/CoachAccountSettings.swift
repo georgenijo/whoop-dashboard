@@ -13,6 +13,8 @@ struct CoachAccountSettings: View {
     @State private var loading = false
     @State private var saving = false
     @State private var message: String?
+    @State private var savedCount = 0
+    @Environment(\.dismiss) private var dismiss
 
     private var canSave: Bool {
         loaded && !saving && instructions != originalInstructions && instructions.utf16.count <= 10_000
@@ -56,6 +58,7 @@ struct CoachAccountSettings: View {
             }
         }
         .modifier(SettingsSaveToolbar(enabled: canSave, busy: saving) { Task { await save() } })
+        .sensoryFeedback(.success, trigger: savedCount)
         .task { if !loaded { await load() } }
     }
 
@@ -86,8 +89,12 @@ struct CoachAccountSettings: View {
             )
             instructions = saved.systemPrompt
             originalInstructions = saved.systemPrompt
-            message = "Instructions saved."
+            message = nil
             NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
+            // Back to Settings, whose Instructions row now quotes the saved
+            // text: with the keyboard up, a note under the editor is hidden.
+            savedCount += 1
+            dismiss()
         } catch {
             message = "Couldn’t save. Your draft is still here; please try again."
         }
@@ -196,6 +203,8 @@ struct ProviderKeySettings: View {
     @State private var message: String?
     @State private var confirmingRemoval = false
     @State private var loadFailed = false
+    @State private var savedCount = 0
+    @FocusState private var keyFocused: Bool
 
     private var path: String {
         provider == .anthropic ? "/api/me/anthropic-key" : "/api/me/cursor-key"
@@ -244,6 +253,7 @@ struct ProviderKeySettings: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
+                    .focused($keyFocused)
                     .onSubmit { if canSave { Task { await save() } } }
                     .disabled(busy)
                     .padding(.horizontal, InsetGroupMetrics.rowInset)
@@ -268,6 +278,7 @@ struct ProviderKeySettings: View {
             }
         }
         .modifier(SettingsSaveToolbar(enabled: canSave, busy: busy) { Task { await save() } })
+        .sensoryFeedback(.success, trigger: savedCount)
         .task { await load() }
         .onDisappear { key = "" }
         .alert("Remove your \(provider.rawValue) key?", isPresented: $confirmingRemoval) {
@@ -298,6 +309,9 @@ struct ProviderKeySettings: View {
                 return
             }
             key = ""
+            // The keyboard goes, so the note and the new status are in view.
+            keyFocused = false
+            savedCount += 1
             message = "Key saved."
             NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
             await load()

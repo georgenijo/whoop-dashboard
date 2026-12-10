@@ -397,10 +397,10 @@ final class CoachPagesRenderTests: XCTestCase {
             devices: [
                 SettingsDeviceRow(id: "whoop", label: "Whoop", detail: "Last data Dec 7.", value: "Main"),
                 SettingsDeviceRow(id: "apple_health", label: "Apple Health",
-                                  detail: "Allow access to Health on this iPhone to connect.", value: "Connect", action: .appleHealth),
+                                  detail: "Reads Health on this iPhone", value: "Connect", action: .appleHealth),
                 SettingsDeviceRow(id: "garmin", label: "Garmin", detail: "Last data Dec 7. Adds runs and VO2 max.", value: "Connected"),
             ],
-            mainDevice: "Whoop",
+            mainDevice: "Whoop", canChooseMainDevice: true,
             lastSync: "Today 8:21 AM",
             instructions: "“I play soccer on Thursdays. Keep answers short.”", model: "Gemini 4 Neon, High",
             notifications: .enabled,
