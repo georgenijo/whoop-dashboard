@@ -138,6 +138,9 @@ enum ScaleFixtures {
             }
             if all.count >= workoutCount { break }
         }
+        // The newest run always has a route, so the route plate is one tap
+        // from the top of the log instead of left to the seed.
+        if let newest = all.firstIndex(where: { $0.sport == "running" }) { all[newest].hasRoute = true }
         return all
     }()
 

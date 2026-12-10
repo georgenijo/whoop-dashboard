@@ -123,19 +123,25 @@ enum ActivitySport: Equatable {
 struct ActivityLogModel: Equatable {
     /// The week's figure and the short lines under it: "Last week", then a
     /// quiet "5 sessions · 6h 35m". What the page has to add is said here, in
-    /// words, never as a tag or a row of its own: that this week has nothing
-    /// yet, or that the week is the biggest of the year.
+    /// words, never as a tag or a row of its own: that the week is the
+    /// biggest of the year, or, last of all, that this week has nothing yet.
     struct Hero: Equatable {
         var figure: String
         var unit: String?
         /// "Last week", "This week", "Week of Nov 23".
         var lead: String
-        /// Plain words after the lead, on its line: "Nothing yet this week."
+        /// Plain words after the lead, on its line, about the hero's own
+        /// week: "No runs yet."
         var rest: String?
         /// "5 sessions · 6h 35m", in `ink2`.
         var quiet: String?
-        /// A last quiet line: "Your biggest running week this year."
+        /// A quiet line: "Your biggest running week this year."
         var note: String?
+        /// The last quiet line, about another week than the hero's: "Nothing
+        /// yet this week." under last week's figure. It follows the counts,
+        /// which are last week's: between the lead and the counts it read as
+        /// if the counts were this week's.
+        var after: String?
 
         /// The caption's first line as it reads: the lead closes with a
         /// period only when words follow it.
@@ -249,8 +255,10 @@ enum ActivityLogBuilder {
         // week's own state: as a row it sat between last week's heading and
         // last week's sessions and read as a caption for them.
         if hero != nil {
-            heroModel.rest = emptyWords(lens: lens, heroIsPastWeek: heroIndex == 1, heroIsCurrent: heroIsCurrent,
-                                        isEmpty: sessions.isEmpty)
+            let words = emptyWords(lens: lens, heroIsPastWeek: heroIndex == 1, heroIsCurrent: heroIsCurrent,
+                                   isEmpty: sessions.isEmpty)
+            // Words about this week under last week's figure go last.
+            if heroIndex == 1, !sessions.isEmpty || lens == .all { heroModel.after = words } else { heroModel.rest = words }
         }
         let rows = rowsFor(sessions: sessions, records: records, lens: lens, context: context)
 

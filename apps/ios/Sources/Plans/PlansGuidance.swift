@@ -289,7 +289,25 @@ enum PlanScheme {
     /// the label, and anything that did not fit the margin as the note.
     static func row(_ exercise: WorkoutPlan.Exercise) -> (figure: MarginRow.Figure, label: String, note: String?) {
         let parts = split(exercise.scheme)
-        let note = [parts.rest, exercise.note.flatMap { $0.isEmpty ? nil : $0 }].compactMap { $0 }.joined(separator: ". ")
+        // "Per leg · Slow on the way down": each part starts a line of its
+        // own thought, so each starts with a capital. Joined with a period
+        // they read "easy. Talking pace", a note that began in lowercase.
+        let note = [parts.rest, exercise.note.flatMap { $0.isEmpty ? nil : $0 }].compactMap { $0 }
+            .map(sentenceStart).joined(separator: " · ")
         return (parts.figure.map { .value($0, unit: parts.unit) } ?? .value(""), exercise.name, note.isEmpty ? nil : note)
+    }
+
+    /// `text` with its first letter capitalised and nothing else touched.
+    static func sentenceStart(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// `text` as it reads after a comma: "Aerobic base" becomes "aerobic
+    /// base", while a first word with capitals of its own ("HIIT", "VO2")
+    /// is left alone.
+    static func midSentence(_ text: String) -> String {
+        let first = text.prefix { !$0.isWhitespace }
+        guard !first.dropFirst().contains(where: { $0.isUppercase || $0.isNumber }) else { return text }
+        return text.prefix(1).lowercased() + text.dropFirst()
     }
 }

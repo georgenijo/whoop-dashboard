@@ -53,7 +53,7 @@ enum PlanRamp {
         guard weeks.count >= LandformShape.minimumSamples else { return nil }
         let values = weeks.map { miles ? $0 / 1609.344 : $0 / 1000 }
         let copy = TodayCopyContext(locale: locale, calendar: .current)
-        let labels = values.map { copy.number($0, fractionDigits: 0...1) }
+        let labels = values.map { copy.number($0, fractionDigits: 1...1) }
         let count = weeks.count
         let words = [3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"]
         let unit = miles ? "Miles" : "Kilometers"
@@ -150,7 +150,8 @@ struct PlanDetailScreen: View {
     private func landform(size: CGSize) -> some View {
         if let ground {
             let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
-            let layout = PlansScreen.groundLayout(pane: pane, frame: frame, band: PlansLayout.groundBand, floor: 47)
+            let layout = PlansScreen.groundLayout(pane: pane, frame: frame, band: PlansLayout.detailGroundBand(pane),
+                                                  floor: PlansLayout.detailGroundFloor(pane))
             let samples = ground.values.enumerated().map { LandformShape.Sample(day: $0.offset, value: $0.element) }
             let shape = LandformShape.make(samples: samples, days: ground.values.count, average: nil, layout: layout,
                                            sigma: LandformShape.Sigma.exact)
@@ -163,7 +164,7 @@ struct PlanDetailScreen: View {
             ZStack(alignment: .topLeading) {
                 Landform(shape: shape, fill: fill, averageLabel: nil, startLabel: nil, endLabel: nil,
                          leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
-                LandformPointLabels(labels: ground.labels, layout: layout, color: fill.labelColor, centerFromBottom: 19.5)
+                LandformPointLabels(labels: ground.labels, layout: layout, color: fill.labelColor, centerFromBottom: PlansLayout.detailLabelCenter)
                 Text(ground.caption)
                     .typeRole(.chartLabel)
                     .foregroundStyle(Theme.Palette.ink2)
@@ -241,7 +242,8 @@ struct PlanDetailScreen: View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let lowerTop = pane.lowerPageTop ?? 507
-        let upperHeight = max(0, (pane.upperPageBottom ?? 451) - 12 - pane.titleTop)
+        let top = pane.contentTop(drawsTitle: drawsPageTitle)
+        let upperHeight = max(0, (pane.upperPageBottom ?? 451) - 12 - top)
         let actionsTop = PlansLayout.detailActionsTop(pane, hasGround: ground != nil)
         let split = PlansLayout.exerciseSplit(current.map { days[$0].exercises } ?? [])
         let spacing = PlansLayout.sessionSpacing(count: days.count, pane: pane)
@@ -252,14 +254,14 @@ struct PlanDetailScreen: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: widthOne, height: upperHeight, alignment: .topLeading)
             .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
-            .padding(.top, pane.titleTop)
+            .padding(.top, top)
             ScrollView {
                 sessionList(spacing: spacing).frame(width: widthOne, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: widthOne, height: upperHeight, alignment: .topLeading)
             .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
-            .padding(.top, pane.titleTop)
+            .padding(.top, top)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     exerciseHead
@@ -334,7 +336,7 @@ struct PlanDetailScreen: View {
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, pane.pose == .folded ? pane.foldedContentTop(drawsTitle: drawsPageTitle) : pane.titleTop)
+            .padding(.top, pane.contentTop(drawsTitle: drawsPageTitle))
             .padding(.bottom, pane.scrollEndInset)
             .frame(width: pane.size.width, alignment: .topLeading)
         }
@@ -366,7 +368,8 @@ struct PlanDetailScreen: View {
     private func note(_ day: WorkoutPlan.Day) -> String? {
         var parts: [String] = []
         if PlansPresentation.hasDetails(day) { parts.append(day.intensity.label) }
-        if let focus = day.focus, !focus.isEmpty { parts.append(focus.capitalized) }
+        // "Moderate, aerobic base": one sentence-case line, not Title Case.
+        if let focus = day.focus, !focus.isEmpty { parts.append(parts.isEmpty ? PlanScheme.sentenceStart(focus) : PlanScheme.midSentence(focus)) }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
@@ -550,9 +553,7 @@ struct PlanSessionScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.drawsPageTitle) private var drawsPageTitle
 
-    private var contentTop: CGFloat {
-        pane.pose == .folded ? pane.foldedContentTop(drawsTitle: drawsPageTitle) : pane.titleTop
-    }
+    private var contentTop: CGFloat { pane.contentTop(drawsTitle: drawsPageTitle) }
 
     var body: some View {
         // At accessibility text sizes nothing is pinned: the capsule follows the last row.
@@ -568,10 +569,11 @@ struct PlanSessionScreen: View {
                     PlanExerciseRows(day: day).padding(.top, 20)
                     if !pins { capsule.padding(.top, Theme.Spacing.xl) }
                 }
+                // The column is the page's text width, then moved onto its edge.
+                .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, contentTop)
                 .padding(.bottom, pins ? Theme.Spacing.md : pane.scrollEndInset)
-                .frame(width: pane.leftWidth, alignment: .topLeading)
                 .frame(width: pane.size.width, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)

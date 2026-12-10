@@ -128,7 +128,9 @@ struct MarginRow: View {
                     Text(note)
                         .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
-                        .lineLimit(noteLineLimit)
+                        // At accessibility sizes a note is never cut: "By
+                        // Coach, active, updated…" lost the half that matters.
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : noteLineLimit)
                 }
             }
             .padding(.top, max(0, -capOffset))

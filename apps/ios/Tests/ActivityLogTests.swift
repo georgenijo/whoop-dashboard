@@ -91,8 +91,9 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertEqual(model.hero.lead, "Last week")
         XCTAssertEqual(model.hero.note, ActivityLogBuilder.bestWeekNote, "The biggest running week of the year is said in words")
         XCTAssertEqual(model.hero.quiet, "5 sessions · 5h 14m")
-        XCTAssertEqual(model.hero.rest, "Nothing yet this week.", "The empty week is said in the caption, not as a row")
-        XCTAssertEqual(model.hero.firstLine, "Last week. Nothing yet this week.")
+        XCTAssertEqual(model.hero.after, "Nothing yet this week.", "The empty week is said in the caption, not as a row")
+        XCTAssertNil(model.hero.rest, "It follows last week's counts instead of splitting them from their lead")
+        XCTAssertEqual(model.hero.firstLine, "Last week")
         XCTAssertNil(model.heroRows.first(where: { $0.id == "nothing-yet" }))
         XCTAssertNotNil(model.heroRows.first?.dayNumber, "The first row is a session")
     }

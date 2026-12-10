@@ -48,6 +48,8 @@ struct RunDetailScreen: View {
     static let foldedPlateHeroSize: CGFloat = 88
     /// The ground of a session with no route: a band this tall along the bottom of the left page.
     static let groundBand: CGFloat = 210
+    /// Folded, the map dissolves into the plate over this many points.
+    static let foldedBottomFade: CGFloat = 48
     /// Folded with no route, the ground along the bottom of the display is this tall.
     static let foldedGroundBand: CGFloat = 190
     /// Landscape's ground band: in a dense pane it stands as tall as the
@@ -193,17 +195,18 @@ struct RunDetailScreen: View {
                 // band: the rows on the left, the zones and the capsule on the right.
                 let rowsTop = (pane.band?.upperBound ?? 491) + 23
                 let zonesHeight = CGFloat(model.zones.count) * Self.zoneLineHeight
+                let top = pane.contentTop(drawsTitle: drawsPageTitle)
+                let heroTop = pane.portraitHeroTop(drawsTitle: drawsPageTitle)
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 0) {
-                        titleBlock
+                        titleBlock.frame(minHeight: heroTop - top, alignment: .topLeading)
                         HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
                             heroFigure(size: Self.portraitHeroSize(figure: model.hero.figure)).fixedSize()
                             heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                     }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
-                    .padding(.top, pane.titleTop)
+                    .padding(.top, top)
                     HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                         rows.frame(width: widthOne, alignment: .topLeading)
                         VStack(alignment: .leading, spacing: 0) {
@@ -255,7 +258,12 @@ struct RunDetailScreen: View {
                    routeInsets: PlateInsets(top: RoutePlateLayout.foldedRouteTop, leading: pane.leftPage.lowerBound + 12,
                                             bottom: RoutePlateLayout.foldedRouteBottom,
                                             trailing: pane.size.width - pane.leftPage.upperBound + bleed + 12),
-                   topFade: RoutePlateLayout.foldedRouteTop)
+                   topFade: RoutePlateLayout.foldedRouteTop,
+                   // The route spans the text width here, so above a long
+                   // fade the Maps mark stood halfway up the plate under the
+                   // route's line. A short fade rests it in the plate's
+                   // bottom corner, as portrait's does.
+                   bottomFade: Self.foldedBottomFade)
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {

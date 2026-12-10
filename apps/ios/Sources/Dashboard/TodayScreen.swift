@@ -374,12 +374,12 @@ struct TodayScreen: View {
             let lead = Text(hero.lead).fontWeight(.semibold)
             VStack(alignment: .leading, spacing: 2) {
                 Group {
-                    if let rest = hero.rest { Text("\(lead) \(rest)") } else { lead }
+                    if let rest = hero.rest { Text("\(lead) \(HeroCaptionView.bound(rest))") } else { lead }
                 }
                 .typeRole(.heroCaption)
                 .foregroundStyle(Theme.Palette.ink)
                 if let quiet = hero.quiet {
-                    Text(quiet)
+                    Text(HeroCaptionView.bound(quiet))
                         .typeRole(.heroCaption)
                         .foregroundStyle(Theme.Palette.ink2)
                 }

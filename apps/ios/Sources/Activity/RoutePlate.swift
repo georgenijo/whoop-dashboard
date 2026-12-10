@@ -516,8 +516,8 @@ struct HeartRateGround: View {
     static let floor: CGFloat = 58
     /// This ground's own floor: taller where a bottom bar covers its foot.
     var floor: CGFloat = HeartRateGround.floor
-    /// How wide the trailing end eases out of sight, where the frame stops
-    /// at the fold band (`LandformShape.trailingFadeStops`).
+    /// How wide the trailing end eases down to its foot, where the frame
+    /// stops at the fold band (`LandformShape.addTrailingEnd`).
     var trailingEase: CGFloat = 0
 
     /// The extent of y the line covers between two x, with the line's
@@ -596,12 +596,11 @@ struct HeartRateGround: View {
                     p.move(to: CGPoint(x: 0, y: size.height))
                     p.addLine(to: CGPoint(x: 0, y: line[0].y))
                     for point in line { p.addLine(to: point) }
-                    p.addLine(to: CGPoint(x: size.width, y: line[line.count - 1].y))
-                    p.addLine(to: CGPoint(x: size.width, y: size.height))
+                    LandformShape.addTrailingEnd(to: &p, from: line[line.count - 1], tail: size.width,
+                                                 bottom: size.height, eases: trailingEase > 0)
                     p.closeSubpath()
                 }
                 area.fill(Theme.Palette.ground)
-                    .groundEasedOut(width: size.width, ease: trailingEase)
                 Canvas { context, _ in
                     var run: [CGPoint] = []
                     var zone = HeartRateZones.zone(bpm: samples[0].value, maxHr: maxHr)

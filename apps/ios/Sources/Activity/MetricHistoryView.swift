@@ -84,9 +84,11 @@ struct MetricHistoryScreen: View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let heroSize = pane.activityHeroSize(for: model.hero.figure)
+        let top = pane.contentTop(drawsTitle: drawsPageTitle)
+        let heroTop = pane.portraitHeroTop(drawsTitle: drawsPageTitle)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                titleBlock
+                titleBlock.frame(minHeight: heroTop - top, alignment: .topLeading)
                 HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
                     // A wide figure takes the room it needs; the caption keeps the rest.
                     heroFigure.frame(width: pane.portraitHeroColumn(figure: model.hero.figure, unit: model.hero.unit,
@@ -95,17 +97,16 @@ struct MetricHistoryScreen: View {
                     heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(width: pane.leftWidth, alignment: .leading)
-                .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.lensBlockHeight))
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                     VStack(alignment: .leading, spacing: 0) { rows(model.rows) }
                         .frame(width: widthOne, alignment: .topLeading)
                     VStack(alignment: .leading, spacing: 0) { vitalRows }
                         .frame(width: widthOne, alignment: .topLeading)
                 }
-                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + heroSize)))
+                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (heroTop + heroSize)))
             }
             .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.top, pane.titleTop)
+            .padding(.top, top)
             .padding(.bottom, PaneGeometry.portraitGroundReserve)
             .frame(width: pane.size.width, alignment: .topLeading)
             .frame(minHeight: pane.size.height, alignment: .topLeading)
@@ -164,10 +165,11 @@ struct MetricHistoryScreen: View {
 
     private var titleBlock: some View {
         PageTitleView(title: kind.title) {
-            // The lens's tap target reaches up into the title's line; under a
-            // title the system bar draws there is none above it.
+            // The lens's tap target reaches up into the title's line, whoever
+            // draws it: the words sit as close under a system title as under
+            // the page's own.
             Lens(options: MetricWindow.allCases, selection: $window, title: \.title)
-                .padding(.top, drawsPageTitle ? -10 : 0)
+                .padding(.top, -10)
                 .allowsHitTesting(interactive)
         }
     }

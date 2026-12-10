@@ -113,17 +113,47 @@ struct PaneGeometry: Equatable, Sendable {
         return titleTop(compact: size.height < 700)
     }
 
-    /// The system bar's large title starts 16 pt from the display's edge.
+    /// The system bar's large title starts 16 pt from a compact display's
+    /// edge and 20 pt from a regular one's (the bar's own layout margins).
     static let systemTitleInset: CGFloat = 16
+    static let regularSystemTitleInset: CGFloat = 20
 
-    /// One column under a title the system bar draws takes that title's own
-    /// edges, so the page's first line starts where its title does. Where the
-    /// page draws the title (iPhone Duo's side rail) nothing moves.
+    /// A page under a title the system bar draws takes that title's own
+    /// edges, so the page's first line starts where its title does: one
+    /// column on a phone, and the inner display held portrait, whose bars run
+    /// along the top too. Where the page draws the title (iPhone Duo's side
+    /// rail) nothing moves.
     func underSystemTitle(_ systemDrawsTitle: Bool) -> PaneGeometry {
-        guard systemDrawsTitle, pose == .folded else { return self }
+        guard systemDrawsTitle, pose != .landscape else { return self }
+        let inset = pose == .folded ? Self.systemTitleInset : Self.regularSystemTitleInset
         var pane = self
-        pane.leftPage = Self.systemTitleInset ... max(Self.systemTitleInset, size.width - Self.systemTitleInset)
+        pane.leftPage = inset ... max(inset, size.width - inset)
         return pane
+    }
+
+    /// Where a page's first line starts in any pose: the folded rule
+    /// (`foldedContentTop`), or on the inner display the title's own top, or a
+    /// little air under a title the system bar draws.
+    func contentTop(drawsTitle: Bool) -> CGFloat {
+        if pose == .folded { return foldedContentTop(drawsTitle: drawsTitle) }
+        return drawsTitle ? titleTop : Theme.Spacing.xxs
+    }
+
+    /// The fold band's top on the portrait page the spec was drawn for
+    /// (662 × 941, with the page starting at the display's top edge).
+    static let portraitSpecBandTop: CGFloat = 451
+
+    /// Top of portrait's hero. A page that draws its title starts at the
+    /// display's top and puts the hero at 206. Under a system bar the page
+    /// starts lower and the fold band is that much nearer its top, so the
+    /// hero keeps its distance above the band instead (the same place on the
+    /// display), never closer than a date line under the page's first line.
+    /// At 206 from a page that starts under the bar the rows after it began
+    /// inside the fold band.
+    func portraitHeroTop(drawsTitle: Bool) -> CGFloat {
+        guard !drawsTitle, pose == .portrait, let band else { return Self.portraitHeroTop }
+        let lifted = Self.portraitHeroTop - max(0, Self.portraitSpecBandTop - band.lowerBound)
+        return max(contentTop(drawsTitle: false) + 56, lifted)
     }
 
     /// A right page's head ("No plans yet", the session's name) starts here in

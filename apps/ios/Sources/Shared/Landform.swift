@@ -140,7 +140,6 @@ struct Landform: View {
                     }
                     area.offsetBy(dx: 0, dy: rimmed ? 1 : 0).fill(fill.color)
                 }
-                    .groundEasedOut(width: shape.layout.size.width, ease: shape.layout.trailingEase)
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: drawn ? shape.layout.size.width + 80 : 0)
                     }
@@ -338,9 +337,11 @@ struct Landform: View {
                                   in shape: LandformShape) -> (rect: CGRect, overlap: LandformShape.Overlap) {
         let size = LandformShape.chartLabelSize(text, dynamicTypeSize)
         let top = lineY - LandformShape.Layout.averageLabelRise(dynamicTypeSize)
+        // It may rise by its own height: further and it would leave its rule.
         let placement = shape.averageLabelPlacement(width: size.width, top: top, height: size.height,
-                                                    leading: leadingEdge, trailing: trailingEdge)
-        return (CGRect(origin: CGPoint(x: placement.x, y: top), size: size), placement.overlap)
+                                                    leading: leadingEdge, trailing: trailingEdge,
+                                                    maxRise: size.height + Theme.Spacing.xs)
+        return (CGRect(origin: CGPoint(x: placement.x, y: top - placement.rise), size: size), placement.overlap)
     }
 
     /// The label at (`x`, `top`) inside a frame the size of the whole landform,

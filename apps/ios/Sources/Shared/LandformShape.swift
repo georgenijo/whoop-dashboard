@@ -44,8 +44,8 @@ struct LandformShape: Equatable {
         /// How far the labels along the ground's foot are raised from their
         /// usual place, to clear a bar over the pane's bottom edge.
         var labelLift: CGFloat = 0
-        /// How wide the ground's trailing end eases out of sight, where the
-        /// frame stops short of the display's edge (the fold band on the
+        /// How wide the ground's trailing end eases down to its foot, where
+        /// the frame stops short of the display's edge (the fold band on the
         /// inner display). 0 where the ground runs off the display: there it
         /// is whole to the edge.
         var trailingEase: CGFloat = 0
@@ -66,13 +66,27 @@ struct LandformShape: Equatable {
             case .portrait: (band, floor) = (169, 85)
             case .folded: (band, floor) = (155, 69)
             }
-            let lift = geometry.pose == .folded ? geometry.groundLift : 0
-            band += lift
-            floor += lift
+            // A bar over the pane's foot lifts the labels in every pose that
+            // has one. One column lifts the whole ground with them. Portrait's
+            // capsule sits just above the ridge, so there the ridge keeps its
+            // top and the ground's foot rises under the labels instead: they
+            // stay on the fill, above the bar.
+            let lift = geometry.groundLift
+            if geometry.pose == .portrait {
+                if lift > 0 { floor = min(band - Self.portraitMinimumRelief, max(floor, Self.labelTop + lift + Theme.Spacing.xs)) }
+            } else {
+                band += lift
+                floor += lift
+            }
             let nowX = geometry.leftPage.upperBound - 7
             return Layout(size: frame, startX: -24, nowX: nowX, band: band, floor: floor,
                           labelLift: lift, trailingEase: Self.trailingEase(geometry, frame: frame, from: nowX))
         }
+
+        /// A foot label's top is this far above the frame's bottom (`Landform.labelInset`).
+        static let labelTop: CGFloat = 45
+        /// The least a portrait ridge may rise over its foot under a bar.
+        static let portraitMinimumRelief: CGFloat = 40
 
         /// The room a ground has to ease out in: from its last reading to
         /// where its frame stops, when that is the fold band of the inner
@@ -146,9 +160,15 @@ struct LandformShape: Equatable {
     ///     far). It is not a reading like the others: the trend runs through
     ///     the finished units and then ramps to its value over one full unit's
     ///     width, instead of being smoothed with them and pulled onto it.
+    ///   - scaleFloor: the value at the foot of the scale, for a series that
+    ///     counts from it (sessions a week count from 0). Without one the
+    ///     scale is the window's own range, which is right for a reading like
+    ///     recovery and wrong for a count: a year of 5 to 9 sessions a week
+    ///     filled the whole band and read as a seismograph.
     /// - Returns: nil when there are too few readings to draw.
     static func make(samples: [Sample], days: Int, average: Double?, layout: Layout,
-                     sigma: Double = Sigma.month, partialLast: Bool = false) -> LandformShape? {
+                     sigma: Double = Sigma.month, partialLast: Bool = false,
+                     scaleFloor: Double? = nil) -> LandformShape? {
         let clean = Dictionary(grouping: samples.filter { $0.value.isFinite && (0..<max(days, 1)).contains($0.day) },
                                by: \.day)
             .compactMap { $0.value.last }
@@ -179,7 +199,7 @@ struct LandformShape: Equatable {
             trend.append(last.value)
         }
 
-        let scale = Scale(values: trend + (average.map { [$0] } ?? []), layout: layout)
+        let scale = Scale(values: trend + (average.map { [$0] } ?? []), layout: layout, floor: scaleFloor)
         let points = zip(knotDays, trend).map {
             CGPoint(x: layout.startX + CGFloat($0) * step, y: scale.y($1))
         }
@@ -233,12 +253,20 @@ struct LandformShape: Equatable {
         let high: Double
         let layout: Layout
 
-        init(values: [Double], layout: Layout) {
-            let lo = values.min() ?? 0
+        /// With a `floor` the scale starts there (or at the lowest value,
+        /// when that is lower still) with no padding below it.
+        init(values: [Double], layout: Layout, floor: Double? = nil) {
             let hi = values.max() ?? 1
-            let range = hi - lo
-            low = lo - range * LandformShape.scalePaddingBelow
-            high = hi + range * LandformShape.scalePaddingAbove
+            if let floor {
+                let lo = min(floor, values.min() ?? floor)
+                low = lo
+                high = hi + (hi - lo) * LandformShape.scalePaddingAbove
+            } else {
+                let lo = values.min() ?? 0
+                let range = hi - lo
+                low = lo - range * LandformShape.scalePaddingBelow
+                high = hi + range * LandformShape.scalePaddingAbove
+            }
             self.layout = layout
         }
 
@@ -272,7 +300,8 @@ struct LandformShape: Equatable {
 
     /// The filled area: the ridge, flat to the trailing edge of the frame at
     /// the newest reading, then down and back along the bottom. Where the
-    /// frame stops at the fold band the fill is eased out (`trailingFadeStops`).
+    /// frame stops at the fold band the ridge eases down to its foot there
+    /// instead (`addTrailingEnd`).
     func areaPath() -> Path {
         var path = Path()
         let bottom = layout.size.height
@@ -280,25 +309,30 @@ struct LandformShape: Equatable {
         path.addLine(to: CGPoint(x: min(points[0].x, 0), y: points[0].y))
         path.addLine(to: points[0])
         for segment in segments { path.addCurve(to: segment.end, control1: segment.control1, control2: segment.control2) }
-        let tail = max(layout.size.width, nowPoint.x)
-        path.addLine(to: CGPoint(x: tail, y: nowPoint.y))
-        path.addLine(to: CGPoint(x: tail, y: bottom))
+        Self.addTrailingEnd(to: &path, from: nowPoint, tail: max(layout.size.width, nowPoint.x), bottom: bottom,
+                            eases: layout.trailingEase > 0)
         path.closeSubpath()
         return path
     }
 
-    /// The mask that ends a ground at the fold band: opaque to where the ease
-    /// starts, then eased out to clear at the frame's trailing edge, so the
-    /// ground passes out of sight at the hinge instead of ending in a wall
-    /// beside it. Eased both ways (a smoothstep), so neither end of the fade
-    /// shows as an edge. With no ease the ground is opaque to its edge.
-    static func trailingFadeStops(width: CGFloat, ease: CGFloat) -> [Gradient.Stop] {
-        guard width > 0, ease > 0 else { return [.init(color: .black, location: 0), .init(color: .black, location: 1)] }
-        let start = max(0, 1 - ease / width)
-        return [.init(color: .black, location: 0)] + (0...8).map { step in
-            let t = Double(step) / 8
-            return .init(color: .black.opacity(1 - t * t * (3 - 2 * t)), location: start + (1 - start) * t)
+    /// Ends a ground's outline from its last point `from`. Where the ground
+    /// runs off the display it is level to `tail` and drops there, out of
+    /// sight. Where it stops at the fold band (`eases`) it falls away to its
+    /// foot at the band in a quarter of an ellipse: level at the last
+    /// reading, steepening to the band. A level ridge cut off at the band
+    /// stood beside the hinge as a wall, and fading it out left the wall
+    /// blurred.
+    static func addTrailingEnd(to path: inout Path, from: CGPoint, tail: CGFloat, bottom: CGFloat, eases: Bool) {
+        guard eases, tail > from.x, bottom > from.y else {
+            path.addLine(to: CGPoint(x: tail, y: from.y))
+            path.addLine(to: CGPoint(x: tail, y: bottom))
+            return
         }
+        // The cubic that approximates a quarter ellipse.
+        let k: CGFloat = 0.5523
+        path.addCurve(to: CGPoint(x: tail, y: bottom),
+                      control1: CGPoint(x: from.x + (tail - from.x) * k, y: from.y),
+                      control2: CGPoint(x: tail, y: bottom - (bottom - from.y) * k))
     }
 
     // MARK: Reading the ridge
@@ -352,14 +386,19 @@ struct LandformShape: Equatable {
     struct LabelPlacement: Equatable {
         var x: CGFloat
         var overlap: Overlap
+        /// How far the label is raised from its usual place above the rule.
+        var rise: CGFloat = 0
     }
 
     /// The label starts on the leading text edge. When the ridge runs through
     /// it, it moves to the nearest span between the text edges that is
-    /// entirely clear of the fill (or entirely on it); when there is none it
-    /// stays put and is drawn in two colors, split along the ridge.
+    /// entirely clear of the fill (or entirely on it). When there is none (a
+    /// ridge that crosses its own average all the way along, as a year of
+    /// weeks does), it rises on the text edge to stand clear above the ridge
+    /// there, by `maxRise` at most. Failing that it stays put and is drawn in
+    /// two colors, split along the ridge.
     func averageLabelPlacement(width: CGFloat, top: CGFloat, height: CGFloat,
-                               leading: CGFloat, trailing: CGFloat) -> LabelPlacement {
+                               leading: CGFloat, trailing: CGFloat, maxRise: CGFloat = 0) -> LabelPlacement {
         let home = overlap(x: leading, top: top, width: width, height: height)
         if home != .straddling { return LabelPlacement(x: leading, overlap: home) }
         var offset: CGFloat = 4
@@ -369,6 +408,12 @@ struct LandformShape: Equatable {
             if o != .straddling { return LabelPlacement(x: leading + offset, overlap: o) }
             offset += 4
         }
+        if maxRise > 0 {
+            let steps = max(2, Int((width / 3).rounded(.up)))
+            let crest = (0...steps).map { ridgeY(at: leading + width * CGFloat($0) / CGFloat(steps)) }.min() ?? top
+            let rise = top + height + Layout.labelClearance - crest
+            if rise > 0, rise <= maxRise { return LabelPlacement(x: leading, overlap: .clear, rise: rise) }
+        }
         return LabelPlacement(x: leading, overlap: .straddling)
     }
 }
@@ -377,6 +422,8 @@ extension LandformShape.Layout {
     /// How far above the dotted average line its label's top sits, at the
     /// least: a larger label rises with its own height (`averageLabelRise(_:)`).
     static let averageLabelRise: CGFloat = 22
+    /// A label raised off its rule stands this far above the ridge under it.
+    static let labelClearance: CGFloat = 3
 
     /// How far above the dotted average line its label's top sits at a text
     /// size: the label stands `Spacing.xxs` clear of its rule at every size
@@ -410,22 +457,5 @@ extension LandformShape {
         let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
         return CGSize(width: ceil((text as NSString).size(withAttributes: [.font: font]).width),
                       height: ceil(font.lineHeight))
-    }
-}
-
-extension View {
-    /// Ends a ground drawn `width` wide at the fold band: its last `ease`
-    /// points ease out of sight (`LandformShape.trailingFadeStops`).
-    @ViewBuilder
-    func groundEasedOut(width: CGFloat, ease: CGFloat) -> some View {
-        if ease > 0 {
-            mask(alignment: .leading) {
-                LinearGradient(stops: LandformShape.trailingFadeStops(width: width, ease: ease),
-                               startPoint: .leading, endPoint: .trailing)
-                    .frame(width: width)
-            }
-        } else {
-            self
-        }
     }
 }

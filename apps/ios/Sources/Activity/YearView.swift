@@ -40,7 +40,8 @@ struct YearScreen: View {
     private func ground(size: CGSize) -> some View {
         let layout = groundLayout(size: size)
         let shape = LandformShape.make(samples: model.samples, days: max(model.weeks, 2), average: model.average,
-                                       layout: layout, sigma: LandformShape.Sigma.weekly, partialLast: model.partialLast)
+                                       layout: layout, sigma: LandformShape.Sigma.weekly, partialLast: model.partialLast,
+                                       scaleFloor: 0)
         return ZStack(alignment: .topLeading) {
             Landform(shape: shape, fill: .ground, averageLabel: model.averageLabel, startLabel: nil, endLabel: nil,
                      leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
@@ -52,10 +53,15 @@ struct YearScreen: View {
     /// ground. January's letter sits on the text edge; the others follow their tick.
     private func monthRuler(layout: LandformShape.Layout, height: CGFloat) -> some View {
         let step = (layout.nowX - layout.startX) / CGFloat(max(model.weeks - 1, 1))
+        // A month that starts at the ground's last week ("D" on December 10)
+        // has no room after its tick: its letter rests on the trailing text
+        // edge, with no tick, instead of running off the page.
+        let lastLetterX = pane.leftPage.upperBound - LandformShape.chartLabelSize("M", dynamicTypeSize).width
         return ZStack(alignment: .topLeading) {
             ForEach(Array(model.months.enumerated()), id: \.offset) { index, mark in
                 let x = layout.startX + CGFloat(mark.weekPosition) * step
-                if index > 0 {
+                let atEdge = x + 8 > lastLetterX
+                if index > 0, !atEdge {
                     Canvas { context, _ in
                         var tick = Path()
                         tick.move(to: CGPoint(x: x, y: height - 78 - layout.labelLift))
@@ -67,7 +73,7 @@ struct YearScreen: View {
                 Text(mark.letter)
                     .typeRole(.chartLabel)
                     .foregroundStyle(Theme.Palette.ink2)
-                    .offset(x: index == 0 ? layout.startX : x + 8, y: height - 45 - layout.labelLift)
+                    .offset(x: index == 0 ? layout.startX : min(x + 8, lastLetterX), y: height - 45 - layout.labelLift)
             }
         }
         .allowsHitTesting(false)
@@ -112,6 +118,8 @@ struct YearScreen: View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let heroSize = pane.activityHeroSize(for: model.hero.figure)
+        let top = pane.contentTop(drawsTitle: drawsPageTitle)
+        let heroTop = pane.portraitHeroTop(drawsTitle: drawsPageTitle)
         // Training records on the left, consistency on the right; with only
         // one group, it is split across the two columns.
         let columnRows: ([YearModel.Row], [YearModel.Row]) = {
@@ -123,6 +131,7 @@ struct YearScreen: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitleView(title: "Year", subtitle: yearText)
+                    .frame(minHeight: heroTop - top, alignment: .topLeading)
                 HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
                     HeroFigureView(figure: model.hero.figure, unit: nil, size: heroSize)
                         .frame(width: pane.portraitHeroColumn(figure: model.hero.figure, unit: nil, size: heroSize,
@@ -131,15 +140,14 @@ struct YearScreen: View {
                     caption.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(width: pane.leftWidth, alignment: .leading)
-                .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                     rows(columnRows.0).frame(width: widthOne, alignment: .topLeading)
                     rows(columnRows.1).frame(width: widthOne, alignment: .topLeading)
                 }
-                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + heroSize)))
+                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (heroTop + heroSize)))
             }
             .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.top, pane.titleTop)
+            .padding(.top, top)
             .padding(.bottom, PaneGeometry.portraitGroundReserve)
             .frame(width: pane.size.width, alignment: .topLeading)
             .frame(minHeight: pane.size.height, alignment: .topLeading)

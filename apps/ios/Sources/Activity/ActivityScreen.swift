@@ -192,9 +192,10 @@ struct ActivityRowView: View {
     }
 }
 
-/// The hero's short lines: "Last week" (and, after it, what the week has to
-/// add: "Nothing yet this week."), a quiet "5 sessions · 6h 35m", and on the
-/// year's biggest running week a last quiet line saying so.
+/// The hero's short lines: "Last week" (and, after it, what that week has to
+/// add: "No runs yet."), a quiet "5 sessions · 6h 35m", on the year's biggest
+/// running week a quiet line saying so, and last "Nothing yet this week."
+/// when the figure is last week's.
 struct ActivityHeroCaption: View {
     let hero: ActivityLogModel.Hero
 
@@ -202,10 +203,13 @@ struct ActivityHeroCaption: View {
         VStack(alignment: .leading, spacing: 2) {
             firstLine.foregroundStyle(Theme.Palette.ink)
             if let quiet = hero.quiet {
-                Text(quiet).foregroundStyle(Theme.Palette.ink2)
+                Text(HeroCaptionView.bound(quiet)).foregroundStyle(Theme.Palette.ink2)
             }
             if let note = hero.note {
                 Text(note).foregroundStyle(Theme.Palette.ink2)
+            }
+            if let after = hero.after {
+                Text(after).foregroundStyle(Theme.Palette.ink2)
             }
         }
         .typeRole(.heroCaption)
@@ -230,7 +234,7 @@ struct ActivityWeekView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ActivityHeadingView(heading: week.heading, interactive: interactive)
-                .reportsRestingBottom(pane?.pose == .folded)
+                .reportsRestingBottom(pane?.pose == .folded, heading: true)
                 .padding(.bottom, Theme.Spacing.sm)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(week.rows) { ActivityRowView(row: $0, interactive: interactive) }
@@ -863,23 +867,33 @@ final class HorizontalPanRules: NSObject, UIGestureRecognizerDelegate {
 
 // MARK: - The folded window
 
-/// The bottoms of the rows and week headings on screen, in the scrolled
-/// content's coordinates.
+/// A place the folded window may rest: the bottom of a row or of a week's
+/// heading, in the scrolled content's coordinates.
+struct RestingPlace: Equatable {
+    var bottom: CGFloat
+    /// A week's heading: a place to rest only with a row of its week under it.
+    var isHeading = false
+}
+
 private struct RowBottomsKey: PreferenceKey {
-    static let defaultValue: [CGFloat] = []
-    static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) { value.append(contentsOf: nextValue()) }
+    static let defaultValue: [RestingPlace] = []
+    static func reduce(value: inout [RestingPlace], nextValue: () -> [RestingPlace]) {
+        value.append(contentsOf: nextValue())
+    }
 }
 
 extension View {
     /// Marks this view's bottom edge as a place the folded log's window may
     /// rest (`WholeRowWindow`).
     @ViewBuilder
-    func reportsRestingBottom(_ active: Bool) -> some View {
+    func reportsRestingBottom(_ active: Bool, heading: Bool = false) -> some View {
         if active {
             background {
                 GeometryReader { proxy in
-                    Color.clear.preference(key: RowBottomsKey.self,
-                                           value: [proxy.frame(in: .named(WholeRows.contentSpace)).maxY])
+                    Color.clear.preference(
+                        key: RowBottomsKey.self,
+                        value: [RestingPlace(bottom: proxy.frame(in: .named(WholeRows.contentSpace)).maxY,
+                                             isHeading: heading)])
                 }
             }
         } else {
@@ -912,10 +926,42 @@ enum WholeRows {
     /// resting place is further up than that (a tall row, a week's gap), the
     /// window keeps all of `available` and ends in its fade instead, rather
     /// than leave an empty band above the ground.
-    static func restHeight(rowBottoms: [CGFloat], available: CGFloat, rowPitch: CGFloat) -> CGFloat {
-        guard let rest = rowBottoms.filter({ $0 > 0 && $0 <= available }).max(),
-              available - rest <= rowPitch else { return available }
-        return rest
+    ///
+    /// A week's heading (`headings`) is no place to rest when none of its
+    /// rows fits under it: the window then ended on "November 23 to 29, 4
+    /// runs" with nothing of that week, read as a caption for the ground
+    /// below. It rests on the row before the heading instead, giving up the
+    /// heading and the break above it as well.
+    static func restHeight(rowBottoms: [CGFloat], headings: [CGFloat] = [], available: CGFloat,
+                           rowPitch: CGFloat) -> CGFloat {
+        let fitting = rowBottoms.filter { $0 > 0 && $0 <= available }
+        func isHeading(_ bottom: CGFloat) -> Bool { headings.contains { abs($0 - bottom) < 0.5 } }
+        guard let rest = fitting.max() else { return available }
+        if isHeading(rest) {
+            guard available - rest <= rowPitch else { return available }
+            return fitting.filter { $0 < rest - 0.5 && !isHeading($0) }.max() ?? available
+        }
+        // The next thing under the last whole row is a heading that does not
+        // fit: what is left of the window would show only part of it.
+        if let next = rowBottoms.filter({ $0 > available }).min(), isHeading(next) { return rest }
+        return available - rest <= rowPitch ? rest : available
+    }
+
+    /// Where what the window scrolls ends: its last resting place, or the
+    /// content's own height when that runs well past it (a lazy log has not
+    /// measured its later rows yet). Padding after the last row is not content.
+    static func contentEnd(rowBottoms: [CGFloat], contentHeight: CGFloat) -> CGFloat {
+        guard let last = rowBottoms.max() else { return contentHeight }
+        return contentHeight - last > 64 ? contentHeight : last
+    }
+
+    /// The furthest the ground sinks for a page with `overflow` points unseen
+    /// at rest: only as far as shows them. The page scrolls one part and the
+    /// ground gives up `sinkRate` parts, so a short page (Year: two rows
+    /// below the first screen) keeps most of its ground instead of ending as
+    /// a few rows over an empty display. A long log still sinks it all.
+    static func sinkLimit(overflow: CGFloat, rest: CGFloat, full: CGFloat) -> CGFloat {
+        min(max(0, full - rest), (max(0, overflow) * sinkRate / (sinkRate + 1)).rounded(.up))
     }
 
     /// Whether a window resting at `height` cuts through what it scrolls: it
@@ -932,8 +978,8 @@ enum WholeRows {
     /// How far the ground has sunk once the page has scrolled `scrolled`:
     /// from nothing at rest to all of the room it holds under the window
     /// (`full - rest`), when it is off the page.
-    static func sunk(scrolled: CGFloat, rest: CGFloat, full: CGFloat) -> CGFloat {
-        min(max(scrolled, 0) * sinkRate, max(0, full - rest))
+    static func sunk(scrolled: CGFloat, rest: CGFloat, full: CGFloat, limit: CGFloat = .infinity) -> CGFloat {
+        min(max(scrolled, 0) * sinkRate, max(0, full - rest), max(0, limit))
     }
 
     /// The window's height once the ground has sunk by `sunk`: it grows by
@@ -951,7 +997,9 @@ enum WholeRows {
 /// nothing. As the page scrolls the ground sinks away, three times as fast as
 /// the page moves, and the window follows it down to the foot of the display:
 /// what is below the first screen is read on the whole page, and no band of
-/// ground ever sits between two groups of rows.
+/// ground ever sits between two groups of rows. A page only a little longer
+/// than its first screen sinks the ground only as far as shows its last row
+/// (`WholeRows.sinkLimit`), and one that fits does not scroll at all.
 struct GroundedScroll<Ground: View, Content: View>: View {
     let pane: PaneGeometry
     /// Where the window starts, under whatever the page keeps fixed above it.
@@ -963,13 +1011,16 @@ struct GroundedScroll<Ground: View, Content: View>: View {
     @ViewBuilder var content: Content
 
     @State private var scrolled: CGFloat = 0
+    /// How much of the page the resting window leaves unseen.
+    @State private var overflow: CGFloat = .infinity
 
     var body: some View {
         let full = max(0, pane.size.height - top)
         let rest = floor.map { min(full, max(0, $0 - top)) } ?? full
-        let sunk = WholeRows.sunk(scrolled: scrolled, rest: rest, full: full)
-        WholeRowWindow(height: rest, fullHeight: full, sunk: sunk, rowPitch: pane.rowMinHeight,
-                       endInset: pane.bottomBar, scrolled: $scrolled) { content }
+        let limit = WholeRows.sinkLimit(overflow: overflow, rest: rest, full: full)
+        let sunk = WholeRows.sunk(scrolled: scrolled, rest: rest, full: full, limit: limit)
+        WholeRowWindow(height: rest, fullHeight: full, sunk: sunk, sinkLimit: limit, rowPitch: pane.rowMinHeight,
+                       endInset: pane.bottomBar, scrolled: $scrolled, overflow: $overflow) { content }
             .padding(.top, top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(alignment: .topLeading) {
@@ -999,15 +1050,22 @@ struct WholeRowWindow<Content: View>: View {
     let fullHeight: CGFloat
     /// How far the ground under the window has sunk; the window grows by it.
     var sunk: CGFloat = 0
+    /// The furthest the ground will sink (`WholeRows.sinkLimit`).
+    var sinkLimit: CGFloat = .infinity
     /// The most the window gives up to rest on a whole row.
     let rowPitch: CGFloat
     /// Room the end of the content keeps clear of the foot of the pane (a tab bar).
     var endInset: CGFloat = 0
     /// How far the window is scrolled, for whoever moves the ground.
     @Binding var scrolled: CGFloat
+    /// How much of the content the resting window leaves unseen, for whoever
+    /// moves the ground.
+    var overflow: Binding<CGFloat> = .constant(.infinity)
     @ViewBuilder var content: Content
 
     @State private var rowBottoms: [CGFloat] = []
+    @State private var headingBottoms: [CGFloat] = []
+    @State private var contentHeight: CGFloat = 0
     @State private var restHeight: CGFloat?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.drawsPageTitle) private var drawsPageTitle
@@ -1027,9 +1085,14 @@ struct WholeRowWindow<Content: View>: View {
         ScrollView {
             content
                 .coordinateSpace(name: WholeRows.contentSpace)
-                .onPreferenceChange(RowBottomsKey.self) { bottoms in
-                    rowBottoms = bottoms
+                .onPreferenceChange(RowBottomsKey.self) { places in
+                    rowBottoms = places.map(\.bottom)
+                    headingBottoms = places.filter(\.isHeading).map(\.bottom)
                     settle()
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    contentHeight = height
+                    measureOverflow()
                 }
                 .overlay(alignment: .top) {
                     // What lies under the ground cannot be seen, so it cannot be tapped.
@@ -1043,9 +1106,13 @@ struct WholeRowWindow<Content: View>: View {
                     }
                 }
         }
-        // The log's end scrolls up to the foot of the resting window: a log a
-        // little longer than the first screen can still be scrolled to its end.
-        .contentMargins(.bottom, max(fullHeight - rest, endInset), for: .scrollContent)
+        // The page's end scrolls up to the foot of the window as far as the
+        // ground will sink for it, and no further: nothing is left to scroll
+        // into an empty display.
+        .contentMargins(.bottom, max(fullHeight - rest - min(sinkLimit, fullHeight - rest), endInset),
+                        for: .scrollContent)
+        // A page that is whole on its first screen has nowhere to go.
+        .scrollDisabled(sinkLimit <= 0 && height < fullHeight)
         .tracksScroll($scrolled)
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
@@ -1077,9 +1144,19 @@ struct WholeRowWindow<Content: View>: View {
     /// The rows are measured where they lie unscrolled; once the page has
     /// moved, the rows on screen are other rows, and the window keeps its height.
     private func settle() {
+        defer { measureOverflow() }
         guard scrolled <= 0 else { return }
-        let rest = WholeRows.restHeight(rowBottoms: rowBottoms, available: height, rowPitch: rowPitch)
+        let rest = WholeRows.restHeight(rowBottoms: rowBottoms, headings: headingBottoms, available: height,
+                                        rowPitch: rowPitch)
         if restHeight != rest { restHeight = rest }
+    }
+
+    /// What the resting window leaves unseen below it.
+    private func measureOverflow() {
+        guard contentHeight > 0 else { return }
+        let rest = min(restHeight ?? height, height)
+        let unseen = max(0, WholeRows.contentEnd(rowBottoms: rowBottoms, contentHeight: contentHeight) - rest)
+        if overflow.wrappedValue != unseen { overflow.wrappedValue = unseen }
     }
 }
 

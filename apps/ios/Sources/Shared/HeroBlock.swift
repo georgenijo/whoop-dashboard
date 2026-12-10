@@ -45,7 +45,7 @@ struct HeroCaptionView: View {
         VStack(alignment: .leading, spacing: 2) {
             firstLine
             if let quiet {
-                Text(quiet).foregroundStyle(Theme.Palette.ink2)
+                Text(Self.bound(quiet)).foregroundStyle(Theme.Palette.ink2)
             }
         }
         .typeRole(.heroCaption)
@@ -68,9 +68,18 @@ struct HeroCaptionView: View {
     }
 
     private var firstLine: Text {
-        let leadText = Text(lead).fontWeight(.semibold)
+        let leadText = Text(Self.bound(lead)).fontWeight(.semibold)
         guard let rest else { return leadText }
-        return Text("\(leadText) \(rest)")
+        return Text("\(leadText) \(Self.bound(rest))")
+    }
+
+    /// `text` with every figure tied to the word after it by a no-break
+    /// space, so a line never ends on a number whose unit starts the next:
+    /// "658.1 / miles", "6.9 / hours", "24 / functional fitness sessions".
+    /// A duration's parts ("3h 52m") stay together the same way.
+    static func bound(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?<=\d) (?=\p{L})"#, with: "\u{00A0}", options: .regularExpression)
+            .replacingOccurrences(of: #"(?<=\d[hm]) (?=\d)"#, with: "\u{00A0}", options: .regularExpression)
     }
 }
 
