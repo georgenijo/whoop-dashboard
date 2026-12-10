@@ -79,7 +79,9 @@ class CoachUITestCase: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         if !row.waitForExistence(timeout: 2) {
             let threads = app.buttons["coach-threads"].firstMatch
-            guard threads.waitForExistence(timeout: 5) else { return false }
+            // As long as CoachDrawerUITests waits: a first visit on a loaded
+            // simulator can take longer than 5 s to put the rail's items up.
+            guard threads.waitForExistence(timeout: 10) else { return false }
             threads.tap()
         }
         guard row.waitForExistence(timeout: 5) else { return false }
