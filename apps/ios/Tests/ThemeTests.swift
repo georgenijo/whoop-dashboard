@@ -32,6 +32,13 @@ final class ThemeTests: XCTestCase {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
+    func testWhiteReadsOnThePasteButtonFill() {
+        // The system draws the Paste button's label in white.
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            XCTAssertGreaterThanOrEqual(contrast(.white, on: Theme.Palette.pasteFill, style), 4.5, "style \(style.rawValue)")
+        }
+    }
+
     func testDarkCanvasIsSoftGrayNotBlack() {
         let canvas = resolved(Theme.Palette.canvas, .dark)
         for channel in [canvas.r, canvas.g, canvas.b] {

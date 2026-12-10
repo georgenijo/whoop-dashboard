@@ -51,6 +51,136 @@ extension View {
     func sheetSurface() -> some View {
         presentationBackground(SheetSurface.color)
     }
+
+    /// A sheet that only shows something: "Done" in the sheet's own bar.
+    func sheetDone(identifier: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        modifier(SheetActions(confirm: .init(title: "Done", identifier: identifier, enabled: enabled, action: action)))
+    }
+
+    /// A sheet that takes input: "Cancel" on the bar's leading edge and the
+    /// verb that commits ("Connect", "Save") on its trailing edge.
+    func sheetActions(confirm: SheetActions.Action, cancel: SheetActions.Action) -> some View {
+        modifier(SheetActions(confirm: confirm, cancel: cancel))
+    }
+}
+
+/// A sheet's buttons, the same on every sheet: system bar items with words
+/// for labels, in the bar of the sheet's own `NavigationStack`. The system
+/// places them (`.confirmationAction` trailing, `.cancellationAction`
+/// leading), so they are where iOS puts them on every device; on iPhone Duo a
+/// worded item stays in the sheet's bar, attached to the sheet it acts on,
+/// where a symbol would move to the side rail beside a sheet it doesn't look
+/// part of. A sheet never draws its own Done or Cancel in its content.
+///
+/// Beside a Cancel, the verb that commits ("Connect", "Save") is the sheet's
+/// one prominent button, so the two are told apart at a glance. "Done" on a
+/// sheet that only shows something stands alone and stays plain.
+struct SheetActions: ViewModifier {
+    struct Action {
+        var title: String
+        var identifier: String
+        var enabled = true
+        /// The action is running: the button says so and can't be pressed again.
+        var busyTitle: String?
+        let action: () -> Void
+    }
+
+    let confirm: Action
+    var cancel: Action?
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if let cancel {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(cancel.title, role: .cancel, action: cancel.action)
+                        .disabled(!cancel.enabled)
+                        .accessibilityIdentifier(cancel.identifier)
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(confirm.busyTitle ?? confirm.title, action: confirm.action)
+                    .modifier(CommitProminence(prominent: Self.isProminent(hasCancel: cancel != nil)))
+                    .disabled(!confirm.enabled || confirm.busyTitle != nil)
+                    .accessibilityIdentifier(confirm.identifier)
+            }
+        }
+    }
+}
+
+extension SheetActions {
+    /// The confirming button is prominent only when it commits something a
+    /// Cancel beside it would throw away.
+    static func isProminent(hasCancel: Bool) -> Bool { hasCancel }
+}
+
+private struct CommitProminence: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if prominent, #available(iOS 26.0, *) {
+            content.buttonStyle(.glassProminent)
+        } else if prominent {
+            content.buttonStyle(.borderedProminent)
+        } else {
+            content
+        }
+    }
+}
+
+/// Reports whether the view is inside a presented sheet. A page that can be
+/// pushed both onto a tab's stack and inside a sheet (a provider's key page,
+/// opened from Settings or from the model sheet) reads it to stand on the
+/// sheet's surface instead of the canvas.
+struct SheetProbe: UIViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> ProbeView { ProbeView(onChange: onChange) }
+    func updateUIView(_ view: ProbeView, context: Context) { view.onChange = onChange }
+
+    final class ProbeView: UIView {
+        var onChange: (Bool) -> Void
+        private var reported: Bool?
+
+        init(onChange: @escaping (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isHidden = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var responder: UIResponder? = next
+            var presented = false
+            while let current = responder {
+                if var controller = current as? UIViewController {
+                    // The controller that was presented is the top of this one's parents.
+                    while let parent = controller.parent { controller = parent }
+                    presented = SheetProbe.isSheet(presenting: controller.presentingViewController != nil,
+                                                   style: controller.modalPresentationStyle)
+                    break
+                }
+                responder = current.next
+            }
+            guard presented != reported else { return }
+            reported = presented
+            let onChange = onChange
+            DispatchQueue.main.async { onChange(presented) }
+        }
+    }
+
+    /// A presented controller is a sheet unless it covers the whole screen.
+    static func isSheet(presenting: Bool, style: UIModalPresentationStyle) -> Bool {
+        guard presenting else { return false }
+        switch style {
+        case .fullScreen, .overFullScreen, .currentContext, .overCurrentContext: return false
+        default: return true
+        }
+    }
 }
 
 /// Where a sheet's text goes around a hinge.

@@ -209,7 +209,7 @@ enum UIFixtures {
         let (model, effort) = savedChoice.value
         let prompt = (try? JSONEncoder().encode(savedChoice.instructions)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
         return """
-        {"system_prompt":\(prompt),"distance_unit":"\(savedChoice.distanceUnit)","distance_unit_set":true,
+        {"account_email":"alex.rivera@icloud.com","system_prompt":\(prompt),"distance_unit":"\(savedChoice.distanceUnit)","distance_unit_set":true,
          "model_pref":"\(model)","coach_effort":"\(effort)","cursor_model_params":{},"cursor_available":true}
         """
     }

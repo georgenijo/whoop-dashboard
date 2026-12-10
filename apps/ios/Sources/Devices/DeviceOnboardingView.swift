@@ -208,8 +208,7 @@ struct DeviceOnboardingView: View {
     private var garminKeyStep: some View {
         GarminKeyEntryView(
             submit: { key in await actions.connectGarmin(key: key) },
-            onFinish: { onFinish() },
-            paged: true)
+            onFinish: { onFinish() })
     }
 
     private var choiceStep: some View {

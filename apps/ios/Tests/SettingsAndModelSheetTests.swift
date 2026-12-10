@@ -48,15 +48,94 @@ final class SettingsAndModelSheetTests: XCTestCase {
         XCTAssertNil(explicitNull.recentFailure)
     }
 
-    func testProviderRowSaysWhoseKeyWhenWorkingAndWhatIsWrongOtherwise() {
+    func testProviderRowSaysWhoseKeyAndLeavesTheProblemToItsValue() {
         let own = ProviderKeyState(present: true, masked: "sk-ant-…a1b2", fallbackAvailable: false)
         let shared = ProviderKeyState(present: false, masked: nil, fallbackAvailable: true)
+        let none = ProviderKeyState(present: false, masked: nil, fallbackAvailable: false)
         XCTAssertEqual(ProviderSummary(provider: .anthropic, health: .ready, key: own).detail, "Your key sk-ant-…a1b2")
         XCTAssertEqual(ProviderSummary(provider: .cursor, health: .ready, key: shared).detail, "Using the shared key")
-        XCTAssertEqual(ProviderSummary(provider: .cursor, health: .outOfUsage, key: own).detail,
-                       CoachProviderHealth.outOfUsage.detail(.cursor))
-        XCTAssertEqual(ProviderSummary(provider: .anthropic, health: .keyRejected, key: own).detail,
-                       CoachProviderHealth.keyRejected.detail(.anthropic))
+        // A broken provider's row keeps to the two-word status; the sentence
+        // is said once, on the page that fixes it.
+        XCTAssertEqual(ProviderSummary(provider: .cursor, health: .outOfUsage, key: own).detail, "Your key sk-ant-…a1b2")
+        XCTAssertEqual(ProviderSummary(provider: .anthropic, health: .keyRejected, key: shared).detail, "Using the shared key")
+        XCTAssertEqual(CoachProviderHealth.outOfUsage.title.split(separator: " ").count, 3)
+        // With no key at all there is nothing to name, so the row says what adding one gives.
+        XCTAssertEqual(ProviderSummary(provider: .anthropic, health: .notConfigured, key: none).detail,
+                       CoachProviderHealth.notConfigured.detail(.anthropic))
+    }
+
+    func testProviderKeyCopyIsInTheUsersTerms() {
+        XCTAssertEqual(ProviderKeyWording.saveNote,
+                       "Coach checks the key before saving it, then shows only its first and last few characters.")
+        // Coach is the one speaking; there is no "we".
+        XCTAssertFalse(ProviderKeyWording.saveNote.lowercased().hasPrefix("we "))
+        XCTAssertEqual(ProviderKeyWording.removeNote(.cursor, sharedKey: true),
+                       "Coach goes back to the shared Cursor key. Your chosen model stays the same.")
+        XCTAssertEqual(ProviderKeyWording.removeNote(.anthropic, sharedKey: false),
+                       "Anthropic models stop working until you add a key. Your chosen model stays the same.")
+        XCTAssertEqual(ProviderKeyWording.rejected(.anthropic, code: "invalid_key"),
+                       "Anthropic didn’t accept that key. Check you copied all of it.")
+        XCTAssertTrue(ProviderKeyWording.rejected(.cursor, code: nil).hasSuffix("it wasn’t saved. Try again in a moment."))
+        for copy in [ProviderKeyWording.saveNote, ProviderKeyWording.removeNote(.cursor, sharedKey: true),
+                     ProviderKeyWording.rejected(.cursor, code: nil)] {
+            for word in ["validat", "masked", "configured", "returned"] {
+                XCTAssertFalse(copy.lowercased().contains(word), "\(copy) says \(word)")
+            }
+        }
+    }
+
+    // MARK: Account, version and Whoop
+
+    func testTheAccountRowMasksTheEmailAndNeverShowsARelayAddress() {
+        XCTAssertEqual(SettingsFormat.maskedEmail("alex.rivera@icloud.com"), "a•••@icloud.com")
+        XCTAssertEqual(SettingsFormat.maskedEmail("not-an-email"), "not-an-email")
+        let known = SettingsAccount(email: " alex.rivera@icloud.com ")
+        XCTAssertEqual(known.title, "Signed in with Apple")
+        XCTAssertEqual(known.detail, "a•••@icloud.com")
+        XCTAssertEqual(SettingsAccount(email: "x7k2@privaterelay.appleid.com").detail, "Your email is hidden from Coach")
+        // An older server, or no email shared: the row still says how they signed in.
+        XCTAssertNil(SettingsAccount(email: nil).detail)
+        XCTAssertNil(SettingsAccount(email: "").detail)
+    }
+
+    func testSettingsDecodeTheAccountEmailAndNeverSendIt() throws {
+        let settings = try JSONDecoder().decode(
+            InstructionSettings.self, from: Data(#"{"system_prompt":"","account_email":"a@b.co"}"#.utf8))
+        XCTAssertEqual(settings.accountEmail, "a@b.co")
+        XCTAssertNil(try JSONDecoder().decode(InstructionSettings.self, from: Data(#"{"system_prompt":""}"#.utf8)).accountEmail)
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(InstructionSettings(systemPrompt: "x"))) as? [String: String]
+        XCTAssertEqual(sent, ["system_prompt": "x"])
+    }
+
+    func testTheWhoopPageSaysWhatTheConnectionProvidesAndWhatMainMeans() throws {
+        func devices(whoopMain: Bool, garmin: Bool, last: String?) throws -> ConnectedDevices {
+            let list = [
+                UIFixtures.deviceJSON("whoop", "Whoop", connected: true, canBeMain: true, main: whoopMain, last: last),
+                UIFixtures.deviceJSON("garmin", "Garmin", connected: garmin, canBeMain: true, main: garmin && !whoopMain, last: nil),
+            ].joined(separator: ",")
+            let main = whoopMain ? "\"whoop\"" : garmin ? "\"garmin\"" : "null"
+            return try JSONDecoder().decode(ConnectedDevices.self,
+                                            from: Data(#"{"main_device":\#(main),"devices":[\#(list)]}"#.utf8))
+        }
+        let utc = { var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!; return calendar }()
+        let us = Locale(identifier: "en_US")
+
+        let main = WhoopFacts(devices: try devices(whoopMain: true, garmin: false, last: "2026-12-07"), calendar: utc, locale: us)
+        XCTAssertEqual(main.latest, "Dec 7")
+        XCTAssertEqual(main.role, "Main device")
+        XCTAssertTrue(main.mainNote.hasPrefix("Your main device supplies sleep, recovery"))
+
+        let second = WhoopFacts(devices: try devices(whoopMain: false, garmin: true, last: nil), calendar: utc, locale: us)
+        XCTAssertEqual(second.latest, "None yet")
+        XCTAssertEqual(second.role, "Adds workouts")
+        XCTAssertTrue(second.mainNote.hasPrefix("Garmin is your main device"))
+
+        let unchosen = WhoopFacts(devices: try devices(whoopMain: false, garmin: false, last: "2026-12-07"), calendar: utc, locale: us)
+        XCTAssertTrue(unchosen.mainNote.hasSuffix("Choose yours under Main device in Settings."))
+
+        let loading = WhoopFacts(devices: nil)
+        XCTAssertEqual(loading.latest, "—")
+        XCTAssertNil(loading.role)
     }
 
     // MARK: Settings rows
@@ -71,6 +150,132 @@ final class SettingsAndModelSheetTests: XCTestCase {
         XCTAssertEqual(SettingsRowLayout.Accessory.refresh.symbol, "arrow.clockwise")
         XCTAssertNil(SettingsRowLayout.Accessory.busy.symbol)
         XCTAssertNil(SettingsRowLayout.Accessory.none.symbol)
+    }
+
+    @MainActor
+    func testARowThatActsInPlaceHasNoChevronAndKeepsItsPlaceWhileBusy() {
+        // "Connect" on Apple Health and Garmin pushes no page, so no mark is drawn.
+        XCTAssertNil(SettingsRowLayout.Accessory.action.symbol)
+        // The mark's place is kept, and the spinner takes that same place:
+        // the row is the same height, and its value where it was, busy or not.
+        XCTAssertEqual(SettingsRowLayout.Accessory.action.slotSymbol, SettingsRowLayout.Accessory.busy.slotSymbol)
+        XCTAssertEqual(SettingsRowLayout.Accessory.busy.slotSymbol, SettingsRowLayout.Accessory.chevron.slotSymbol)
+        XCTAssertNil(SettingsRowLayout.Accessory.none.slotSymbol)
+        XCTAssertEqual(SettingsRowLayout.valueTrailingInset(.action), SettingsRowLayout.valueTrailingInset(.busy))
+
+        let width: CGFloat = 320
+        func height(_ accessory: SettingsRowLayout.Accessory, _ value: String) -> CGFloat {
+            let host = UIHostingController(rootView: SettingsRow(
+                title: "Apple Health", detail: "Reads Health on this iPhone", value: value, accessory: accessory))
+            return host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        }
+        XCTAssertEqual(height(.action, "Connect"), height(.busy, "Connecting…"), accuracy: 0.5)
+        XCTAssertEqual(height(.action, "Connect"), height(.chevron, "Main"), accuracy: 0.5)
+    }
+
+    @MainActor
+    func testARowKeepsItsTextsHeightWhenItIsOfferedLess() {
+        // A column laid out a line short must not take the line out of a
+        // two-line row: its text would hang over the surface's edge.
+        let row = SettingsRow(title: "ChatGPT", detail: "Sign in with your ChatGPT account to use your plan",
+                              value: "Not connected", chevron: true)
+        let width: CGFloat = 300
+        let natural = UIHostingController(rootView: row)
+            .sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        XCTAssertGreaterThan(natural, 80, "the detail is expected to wrap at this width")
+        let squeezed = UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 60)).height
+        XCTAssertEqual(squeezed, natural, accuracy: 0.5)
+
+        // In a column offered less than it needs, every row is still whole.
+        struct Column: View {
+            var heights: ([CGFloat]) -> Void
+            var body: some View {
+                VStack(spacing: 0) {
+                    ForEach(0 ..< 3, id: \.self) { _ in
+                        SettingsRow(title: "ChatGPT", detail: "Sign in with your ChatGPT account to use your plan",
+                                    value: "Not connected", chevron: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights([$0]) }
+                    }
+                }
+            }
+        }
+        var seen: [CGFloat] = []
+        let host = UIHostingController(rootView: Column { seen += $0 })
+        host.view.frame = CGRect(x: 0, y: 0, width: width, height: natural * 3 - 21)
+        let window = UIWindow(frame: host.view.frame)
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(seen.count, 3)
+        for height in seen { XCTAssertEqual(height, natural, accuracy: 0.5) }
+    }
+
+    func testAStateIsAValueAndAVerbIsAButton() {
+        // ChatGPT's row opens a page, so it states where things stand; only
+        // rows that act in place say "Connect".
+        XCTAssertEqual(SettingsFormat.chatGPTValue(.notConfigured), "Not connected")
+        XCTAssertEqual(SettingsFormat.chatGPTValue(.ready), CoachProviderHealth.ready.title)
+        XCTAssertEqual(SettingsFormat.chatGPTValue(.outOfUsage), CoachProviderHealth.outOfUsage.title)
+    }
+
+    func testTheModelRowsMarkIsSpokenAndAHealthyModelSaysOnlyWhatItOpens() {
+        XCTAssertEqual(SettingsFormat.modelHint(problem: nil), "Opens model and reasoning choices")
+        XCTAssertEqual(SettingsFormat.modelHint(problem: "Cursor is out of usage"),
+                       "Cursor is out of usage. Opens model and reasoning choices")
+    }
+
+    func testOnlyAVerbBesideCancelIsProminent() {
+        XCTAssertTrue(SheetActions.isProminent(hasCancel: true))
+        XCTAssertFalse(SheetActions.isProminent(hasCancel: false))
+    }
+
+    func testAnAsideIsDrawnOnceWhereverThePagePutsIt() {
+        // Two pages: the aside's own page draws it, the copy in the column doesn't.
+        XCTAssertTrue(SettingsAside<EmptyView>.draws(onOwnPage: true, asideIsOwnPage: true))
+        XCTAssertFalse(SettingsAside<EmptyView>.draws(onOwnPage: false, asideIsOwnPage: true))
+        // One column: the copy placed in the column's order draws it.
+        XCTAssertTrue(SettingsAside<EmptyView>.draws(onOwnPage: false, asideIsOwnPage: false))
+        XCTAssertFalse(SettingsAside<EmptyView>.draws(onOwnPage: true, asideIsOwnPage: false))
+    }
+
+    func testTheSystemLargeTitleFollowsTheTextSize() {
+        func size(_ category: UIContentSizeCategory) -> CGFloat {
+            AppAppearance.largeTitleFont(compatibleWith: UITraitCollection(preferredContentSizeCategory: category)).pointSize
+        }
+        XCTAssertEqual(size(.large), AppAppearance.largeTitleSize, accuracy: 0.5)
+        XCTAssertGreaterThan(size(.accessibilityExtraLarge), size(.large) + 6)
+        XCTAssertLessThanOrEqual(size(.accessibilityExtraExtraExtraLarge), AppAppearance.largeTitleMaximumSize)
+    }
+
+    @MainActor
+    func testTheSystemDrawsThePageTitleWhereverThereIsABarAlongTheTop() {
+        let phone = EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+        let phoneWithTabBar = EdgeInsets(top: 62, leading: 0, bottom: 83, trailing: 0)
+        let duoFolded = EdgeInsets(top: 0, leading: 0, bottom: 43, trailing: 80)
+        let duoOpen = EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 85)
+        XCTAssertFalse(PageBars.isOnSideRail(insets: phone, regularWidth: false))
+        XCTAssertFalse(PageBars.isOnSideRail(insets: phoneWithTabBar, regularWidth: false))
+        XCTAssertTrue(PageBars.isOnSideRail(insets: duoFolded, regularWidth: false))
+        XCTAssertTrue(PageBars.isOnSideRail(insets: duoOpen, regularWidth: true))
+        // Under a system title the page starts just below the bar; a drawn title keeps its own top.
+        let folded = PaneGeometry.resolve(size: CGSize(width: 386, height: 667), isRegular: false)
+        XCTAssertEqual(SettingsRowLayout.contentTop(folded, drawsTitle: true), folded.titleTop)
+        XCTAssertEqual(SettingsRowLayout.contentTop(folded, drawsTitle: false), 8)
+        // ...and takes the system title's 16 pt edge, so the groups start under the title.
+        XCTAssertEqual(SettingsRowLayout.underSystemTitle(folded, drawsTitle: false).leadingEdge, 16)
+        XCTAssertEqual(SettingsRowLayout.underSystemTitle(folded, drawsTitle: false).trailingEdge, 370)
+        XCTAssertEqual(SettingsRowLayout.underSystemTitle(folded, drawsTitle: true), folded)
+        let portrait = PaneGeometry.resolve(size: CGSize(width: 662, height: 941), isRegular: true)
+        XCTAssertEqual(SettingsRowLayout.underSystemTitle(portrait, drawsTitle: false), portrait)
+    }
+
+    func testOnlyAPresentedSheetCountsAsASheet() {
+        XCTAssertFalse(SheetProbe.isSheet(presenting: false, style: .pageSheet))
+        XCTAssertTrue(SheetProbe.isSheet(presenting: true, style: .pageSheet))
+        XCTAssertTrue(SheetProbe.isSheet(presenting: true, style: .formSheet))
+        XCTAssertFalse(SheetProbe.isSheet(presenting: true, style: .fullScreen))
+        XCTAssertFalse(SheetProbe.isSheet(presenting: true, style: .overFullScreen))
     }
 
     func testSegmentsAreAsWideAsTheWidestLabelAndShareANarrowerOffer() {
@@ -116,7 +321,9 @@ final class SettingsAndModelSheetTests: XCTestCase {
         // Each row does the one thing its device allows, with no page between.
         XCTAssertEqual(rows.map(\.action), [.whoop, .appleHealth, .garminKey])
         XCTAssertEqual(rows[1].detail, "Reads Health on this iPhone")
-        XCTAssertTrue(rows[2].detail.hasSuffix("Tap to replace the key."))
+        XCTAssertEqual(rows[2].detail, "No data yet. Adds runs and VO2 max. Tap to replace the key.")
+        // One phrase is a label, with no full stop, like "Last sync …".
+        XCTAssertEqual(rows[0].detail, "No data yet")
         XCTAssertFalse(rows.contains(where: \.needsAttention))
 
         // Two connected devices could be the main one, so Settings offers the choice.
@@ -143,7 +350,9 @@ final class SettingsAndModelSheetTests: XCTestCase {
         """.utf8))
         let rows = SettingsFormat.deviceRows(devices, whoop: nil)
         XCTAssertEqual(rows.map(\.action), [.none, .garminKey])
-        XCTAssertEqual(rows.map(\.value), ["Main", "Connect"])
+        // "Garmin" beside "Connect" would read as Garmin Connect, Garmin's own service.
+        XCTAssertEqual(rows.map(\.value), ["Main", "Add key"])
+        XCTAssertEqual(SettingsFormat.connectVerb(ConnectedDevice.appleHealthID), "Connect")
         XCTAssertFalse(rows[1].detail.contains("replace"))
     }
 
@@ -219,8 +428,9 @@ final class SettingsAndModelSheetTests: XCTestCase {
         let own = ProviderKeyState(present: true, masked: "sk-ant-…a1b2", fallbackAvailable: false)
         XCTAssertEqual(ProviderKeyWording.title(own), "Your key")
         XCTAssertEqual(ProviderKeyWording.detail(own), "sk-ant-…a1b2")
+        // The whole sentence is said here, on the page that fixes it.
         XCTAssertEqual(ProviderKeyWording.problem(.keyRejected, provider: .anthropic),
-                       ProviderSummary(provider: .anthropic, health: .keyRejected, key: own).detail)
+                       CoachProviderHealth.keyRejected.detail(.anthropic))
         XCTAssertNil(ProviderKeyWording.problem(.ready, provider: .anthropic))
         XCTAssertNil(ProviderKeyWording.problem(nil, provider: .cursor))
         let shared = ProviderKeyState(present: false, masked: nil, fallbackAvailable: true)

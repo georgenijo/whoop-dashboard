@@ -12,9 +12,22 @@ private let isoPlain: ISO8601DateFormatter = {
     return f
 }()
 
+private struct WhoopDisconnectBody: Encodable {}
+private struct WhoopDisconnectResult: Decodable {
+    let ok: Bool
+    let dbRemoved: Bool
+    let revoked: Bool?
+    enum CodingKeys: String, CodingKey { case ok, revoked; case dbRemoved = "db_removed" }
+}
+
 /// The Whoop sign-in as groups for a `SettingsPage`: its state and last sync,
-/// then the one action that state allows.
-struct WhoopConnectorCard: View {
+/// then the one action that state allows. `middle` is what the
+/// page says about the connection in one column: it goes before Disconnect,
+/// so the destructive action is the last thing on the page, and after
+/// Connect or Reconnect, which come first.
+struct WhoopConnectorCard<Middle: View>: View {
+    @ViewBuilder var middle: () -> Middle
+
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
 
@@ -29,11 +42,14 @@ struct WhoopConnectorCard: View {
     var body: some View {
         Group {
             InsetGroup(title: "Connection") {
-                SettingsRow(title: "Whoop", detail: detailText,
+                SettingsRow(title: "Whoop account", detail: detailText,
                             value: reconnecting ? "Updating…" : statusLabel,
                             valueColor: connector?.status == .needsReconnect ? Theme.Palette.danger : Theme.Palette.ink2)
                     .accessibilityIdentifier("whoop-status")
             }
+            // Only the destructive action waits for the end of the page: an
+            // account that isn't connected is offered Connect straight away.
+            if connector?.status == .connected { middle() }
             if let status = connector?.status {
                 if status == .connected {
                     SettingsDestructiveGroup(title: "Disconnect Whoop", enabled: !reconnecting) {
@@ -50,6 +66,7 @@ struct WhoopConnectorCard: View {
                     Task { await refresh(force: true) }
                 }
             }
+            if connector?.status != .connected { middle() }
         }
         .alert("Disconnect Whoop?", isPresented: $confirmingDisconnect) {
             Button("Cancel", role: .cancel) {}
@@ -88,11 +105,7 @@ struct WhoopConnectorCard: View {
         operationMessage = nil
         defer { reconnecting = false }
         do {
-            struct Body: Encodable {}
-            struct Result: Decodable { let ok: Bool; let dbRemoved: Bool; let revoked: Bool?
-                enum CodingKeys: String, CodingKey { case ok, revoked; case dbRemoved = "db_removed" }
-            }
-            let result: Result = try await api.post("/api/auth/whoop/disconnect", body: Body())
+            let result: WhoopDisconnectResult = try await api.post("/api/auth/whoop/disconnect", body: WhoopDisconnectBody())
             guard result.ok else { throw APIError.badResponse }
             await refresh(force: true)
             if connector?.status != .disconnected {
@@ -173,4 +186,8 @@ struct WhoopConnectorCard: View {
             loadError = "Couldn't load connector status."
         }
     }
+}
+
+extension WhoopConnectorCard where Middle == EmptyView {
+    init() { self.init(middle: { EmptyView() }) }
 }

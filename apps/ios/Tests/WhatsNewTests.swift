@@ -17,7 +17,8 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(shown.kind, .sinceLastSeen)
         XCTAssertEqual(shown.changes.map(\.sha), ["sha10", "sha9", "sha8"])
         XCTAssertEqual(WhatsNew.title, "What’s new")
-        XCTAssertEqual(shown.buildCaption, "Build 265")
+        XCTAssertEqual(WhatsNew.versionCaption(info: ["CFBundleShortVersionString": "1.4", "CFBundleVersion": "265"]),
+                       "Version 1.4 (265)")
         XCTAssertEqual(shown.subtitle, "3 changes since the last build you opened.")
     }
 
@@ -52,9 +53,15 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(all.changes.count, 10)
     }
 
-    func testAMissingBuildNumberStillReadsWell() {
-        let shown = WhatsNew.all(BuildNotes(build: "", commit: "c", changes: [change(1)]))
-        XCTAssertNil(shown.buildCaption)
+    func testTheSheetAndTheVersionRowReadTheSameVersion() {
+        let info: [String: Any] = ["CFBundleShortVersionString": "1.4", "CFBundleVersion": "265"]
+        XCTAssertEqual(SettingsFormat.version(info: info), "1.4 (265)")
+        XCTAssertEqual(WhatsNew.versionCaption(info: info), "Version 1.4 (265)")
+        // The running app's own: whatever one says, the other says.
+        XCTAssertEqual(WhatsNew.versionCaption(), SettingsFormat.version().map { "Version \($0)" })
+        XCTAssertEqual(SettingsFormat.version(info: ["CFBundleShortVersionString": "1.4"]), "1.4")
+        XCTAssertNil(SettingsFormat.version(info: [:]))
+        XCTAssertNil(WhatsNew.versionCaption(info: nil))
     }
 
     func testDecodesTheGeneratorsFile() throws {

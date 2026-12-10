@@ -236,12 +236,7 @@ struct InsightFullSheet: View {
                     .textSelection(.enabled)
             }
             .modifier(PageDrawnTitle(title: title))
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .accessibilityIdentifier("insight-done")
-                }
-            }
+            .sheetDone(identifier: "insight-done") { dismiss() }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
