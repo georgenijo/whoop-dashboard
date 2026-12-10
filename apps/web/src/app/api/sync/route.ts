@@ -1,7 +1,6 @@
 import { after } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { addSyncLog, getLastSuccessfulSyncAt } from "@/lib/db";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { runGarminSync } from "@/lib/garmin/sync";
 import { runWhoopSync, SYNC_COOLDOWN_MS } from "@/lib/sync";
 import { PARTIAL_ERROR_FALLBACK } from "@/lib/sync-meta";
@@ -51,10 +50,10 @@ export async function POST(req: Request) {
 
   const durationMs = Date.now() - t0;
 
-  // GARMIN=1 only. Runs after the response is sent (so it can never delay or
-  // fail the Whoop result) and after the Whoop rows are committed (so the
-  // overlap match sees this run's workouts). runGarminSync never throws.
-  if (isGarminEnabled()) {
+  // Runs after the response is sent (so it can never delay or fail the Whoop
+  // result) and after the Whoop rows are committed (so the overlap match sees
+  // this run's workouts). runGarminSync never throws.
+  {
     const userId = user.id;
     after(async () => {
       await runGarminSync({ userId });

@@ -136,22 +136,6 @@ a.heroFigure:focus-visible {
   font: var(--type-row-note);
 }
 
-.earlier {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  margin-top: 8px;
-  color: var(--ink-2);
-  font: var(--type-link);
-  text-decoration: none;
-}
-
-.earlier:focus-visible {
-  outline: 2px solid var(--ink-2);
-  outline-offset: 3px;
-}
-
 .actions {
   margin-top: 24px;
 }

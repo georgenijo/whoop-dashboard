@@ -271,16 +271,3 @@ textarea { font: inherit; }
 
 /* Coach turn controls (#592): failed-reply notice + Retry, Jump to latest. */
 
-/* Health Alerts badge (HEALTH_ALERTS=1) */
-.sb-badge {
-  margin-left: auto;
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: var(--r-full);
-  background: color-mix(in oklch, var(--warn) 22%, transparent);
-  color: var(--warn);
-  font-family: var(--font-num);
-  font-size: var(--t-xs);
-  line-height: 18px;
-  text-align: center;
-}

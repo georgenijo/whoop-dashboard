@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import SyncButton from "./SyncButton";
-import { PRIMARY, hrefWithRange, isCurrent, moreItems, type NavFlags } from "./nav-model";
+import { PRIMARY, hrefWithRange, isCurrent, moreItems } from "./nav-model";
 import styles from "./chrome.module.css";
 
 /**
@@ -12,12 +12,11 @@ import styles from "./chrome.module.css";
  * one "More" group. No icons, no brand mark, no profile block, no background.
  * The `sidebar` class is a hook for the print and Coach rules that hide it.
  */
-export default function Rail(flags: NavFlags = {}) {
+export default function Rail() {
   const pathname = usePathname();
   const range = useSearchParams().get("range");
-  const more = moreItems(flags);
+  const more = moreItems();
   const moreCurrent = more.some((m) => isCurrent(m, pathname));
-  const alertCount = flags.alerts?.count ?? 0;
 
   return (
     <aside className={`sidebar ${styles.rail}`}>
@@ -43,7 +42,6 @@ export default function Rail(flags: NavFlags = {}) {
         <details className={styles.more} open={moreCurrent || undefined}>
           <summary className={styles.moreSummary}>
             More
-            {alertCount > 0 ? <span className={styles.moreDot} aria-hidden="true" /> : null}
           </summary>
           <ul className={styles.list}>
             {more.map((item) => {
@@ -57,11 +55,6 @@ export default function Rail(flags: NavFlags = {}) {
                     data-track={`nav:${item.href}`}
                   >
                     {item.label}
-                    {item.badge ? (
-                      <span className="sb-badge" aria-label={`${item.badge} alert${item.badge === 1 ? "" : "s"}`}>
-                        {item.badge}
-                      </span>
-                    ) : null}
                   </Link>
                 </li>
               );

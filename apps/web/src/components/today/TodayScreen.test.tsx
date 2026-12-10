@@ -56,7 +56,7 @@ function data(over: Partial<Omit<TodayPageData, "facts">> & { facts?: Partial<To
 
 describe("TodayScreen", () => {
   it("is the one page: title, date, the figure, and a caption that says what the figure is", () => {
-    render(<TodayScreen data={data()} dayDetailEnabled={false} />);
+    render(<TodayScreen data={data()} />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Today");
     expect(screen.getByText("Wednesday, December 9")).toBeTruthy();
     const figure = screen.getByRole("link", { name: /Recovery, 52 percent/ });
@@ -68,7 +68,7 @@ describe("TodayScreen", () => {
   });
 
   it("has the five rows, each a link to its page, in the spec's order", () => {
-    render(<TodayScreen data={data()} dayDetailEnabled={false} />);
+    render(<TodayScreen data={data()} />);
     const rows = within(screen.getByRole("region", { name: "Today in numbers" }));
     const hrefs = rows.getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(hrefs).toEqual(["/history/sleep", "/history/hrv", "/history/rhr", "/history/strain", "/history/steps", "/coach"]);
@@ -79,7 +79,7 @@ describe("TodayScreen", () => {
   });
 
   it("says plainly when there are no workouts, and lists today's when there are", () => {
-    const { unmount } = render(<TodayScreen data={data()} dayDetailEnabled={false} />);
+    const { unmount } = render(<TodayScreen data={data()} />);
     expect(screen.getByText("No workouts yet today")).toBeTruthy();
     unmount();
     render(
@@ -89,7 +89,6 @@ describe("TodayScreen", () => {
             { id: "w/1", sport: "running", startTimeIso: "2026-12-09T07:05:00.000Z", durationSec: 2400, distanceM: 5000, avgHr: 150, strain: 11 },
           ],
         })}
-        dayDetailEnabled={false}
       />,
     );
     expect(screen.queryByText("No workouts yet today")).toBeNull();
@@ -98,16 +97,8 @@ describe("TodayScreen", () => {
     expect(link.textContent).toContain("7:05 AM, 40m, 150 bpm");
   });
 
-  it("links to earlier days only when the day view exists", () => {
-    const { unmount } = render(<TodayScreen data={data()} dayDetailEnabled={false} />);
-    expect(screen.queryByText(/Yesterday and earlier days/)).toBeNull();
-    unmount();
-    render(<TodayScreen data={data()} dayDetailEnabled />);
-    expect(screen.getByRole("link", { name: /Yesterday and earlier days/ }).getAttribute("href")).toBe("/day");
-  });
-
   it("offers one capsule: Review with Coach", () => {
-    render(<TodayScreen data={data()} dayDetailEnabled={false} />);
+    render(<TodayScreen data={data()} />);
     const capsule = screen.getByRole("link", { name: "Review with Coach" });
     expect(capsule.getAttribute("href")).toBe("/coach");
   });
@@ -127,7 +118,7 @@ describe("TodayScreen", () => {
       },
       landform: { samples: [], readings: { days: 30, readings: [] } },
     });
-    const { container } = render(<TodayScreen data={empty} dayDetailEnabled={false} />);
+    const { container } = render(<TodayScreen data={empty} />);
     expect(screen.queryByRole("link", { name: /Recovery, \d+ percent/ })).toBeNull();
     expect(screen.getByLabelText("Recovery, no reading yet")).toBeTruthy();
     expect(screen.getByTestId("hero-caption").textContent).toContain("No reading yet.");
@@ -138,7 +129,7 @@ describe("TodayScreen", () => {
   });
 
   it("owns up to a fallback day", () => {
-    render(<TodayScreen data={data({ facts: { isFallback: true, scoreDate: "2026-12-07", score: 71 } })} dayDetailEnabled={false} />);
+    render(<TodayScreen data={data({ facts: { isFallback: true, scoreDate: "2026-12-07", score: 71 } })} />);
     expect(screen.getByTestId("hero-caption").textContent).toContain("Today’s reading hasn’t arrived.");
     expect(screen.getByTestId("hero-caption").textContent).toContain("This is Monday’s");
   });
@@ -147,7 +138,7 @@ describe("TodayScreen", () => {
     render(
       <TodayScreen
         data={data()}
-        dayDetailEnabled={false}
+       
         nudge={
           <TodayNudge href="/settings" action="Reconnect">
             Your Whoop connection expired.
@@ -178,12 +169,11 @@ describe("insetFor", () => {
   });
 });
 
-describe("TodayScreen with MULTI_DEVICE", () => {
+describe("TodayScreen on an Apple Health main device", () => {
   it("Apple Health main device with no score leads with HRV, then resting heart rate", () => {
     render(
       <TodayScreen
         data={data({ facts: { score: null, scoreDate: null, hrv: 48.4, rhr: 55, vitalsHero: true } })}
-        dayDetailEnabled={false}
       />,
     );
     const link = screen.getByRole("link", { name: /HRV 48 ms/ });
@@ -199,7 +189,6 @@ describe("TodayScreen with MULTI_DEVICE", () => {
     render(
       <TodayScreen
         data={data({ facts: { score: 62, hrv: 48.4, rhr: 55, vitalsHero: true, scoreNote: "Calculated by Coach from Apple Health." } })}
-        dayDetailEnabled={false}
       />,
     );
     expect(screen.getByRole("link", { name: /Recovery, 62 percent/ })).toBeTruthy();
@@ -207,7 +196,7 @@ describe("TodayScreen with MULTI_DEVICE", () => {
   });
 
   it("a Whoop score carries no note", () => {
-    render(<TodayScreen data={data({ facts: { score: 62 } })} dayDetailEnabled={false} />);
+    render(<TodayScreen data={data({ facts: { score: 62 } })} />);
     expect(screen.queryByTestId("hero-note")).toBeNull();
   });
 
@@ -215,7 +204,6 @@ describe("TodayScreen with MULTI_DEVICE", () => {
     render(
       <TodayScreen
         data={data({ facts: { score: null, scoreDate: null, hrv: 48, rhr: 55 } })}
-        dayDetailEnabled={false}
       />,
     );
     expect(screen.getByLabelText("Recovery, no reading yet")).toBeTruthy();
@@ -223,12 +211,12 @@ describe("TodayScreen with MULTI_DEVICE", () => {
   });
 
   it("a score still wins over vitals", () => {
-    render(<TodayScreen data={data({ facts: { vitalsHero: true } })} dayDetailEnabled={false} />);
+    render(<TodayScreen data={data({ facts: { vitalsHero: true } })} />);
     expect(screen.getByRole("link", { name: /Recovery, 52 percent/ })).toBeTruthy();
   });
 
   it("no main device shows the choose-device prompt linking to Settings → Devices, with no recovery content", () => {
-    render(<TodayScreen data={data({ needsMainDevice: true })} dayDetailEnabled={false} />);
+    render(<TodayScreen data={data({ needsMainDevice: true })} />);
     expect(screen.getByTestId("today-choose-device")).toBeTruthy();
     expect(screen.getByText("Choose your main device.")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Choose your device/ }).getAttribute("href")).toBe("/settings#devices");

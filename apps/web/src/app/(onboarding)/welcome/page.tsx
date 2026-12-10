@@ -2,8 +2,6 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { getUserSettings } from "@/lib/db";
-import { isFeatureEnabled } from "@/lib/feature-flags";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { canPreviewOnboarding } from "@/lib/onboarding-preview";
 import WelcomeClient from "./WelcomeClient";
 
@@ -27,10 +25,9 @@ export default async function WelcomePage({ searchParams }: Props) {
   const allowConnectReentry = stageParam === "connect";
 
   const settings = getUserSettings(user.id);
-  const multiDevice = isFeatureEnabled("MULTI_DEVICE");
   // Admin-only replay of the device step that changes nothing. For anyone
   // else `?preview=1` is ignored, so they get the normal gate below.
-  const preview = canPreviewOnboarding(user, params.preview, multiDevice);
+  const preview = canPreviewOnboarding(user, params.preview);
   if (!preview && settings && settings.onboarded_at !== null && !allowConnectReentry) {
     redirect("/");
   }
@@ -47,8 +44,6 @@ export default async function WelcomePage({ searchParams }: Props) {
     <WelcomeClient
       initialStage={initialStage}
       initialGoals={settings?.coach_goals ?? []}
-      multiDevice={multiDevice}
-      garminEnabled={isGarminEnabled()}
       preview={preview}
     />
   );

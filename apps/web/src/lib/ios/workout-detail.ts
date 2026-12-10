@@ -7,7 +7,6 @@ import {
   getWorkoutSourceMarkers,
 } from "@/lib/db";
 import { getGarminMetricsForWorkout, getGarminStreamsForWorkout } from "@/lib/db/garmin";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { buildIosGarminPayload, type IosGarminPayload } from "@/lib/ios/garmin-payload";
 import { classifyWorkoutSources, type WorkoutSource } from "@/lib/workout-sources";
 import {
@@ -58,10 +57,9 @@ export type WorkoutDetailResponse = {
   hr_series: HrSeriesPayload | null;
   profile: { max_hr: number | null; resting_hr: number | null };
   derived: DerivedPayload | null;
-  /** GARMIN=1 and a linked Garmin activity only; absent otherwise. */
+  /** A linked Garmin activity only; absent otherwise. */
   garmin?: IosGarminPayload;
-  /** Data origins of this row, same classification as the web badges. Present
-   *  only with GARMIN=1 (a non-Garmin user's payload is unchanged). */
+  /** Data origins of this row, same classification as the web badges. */
   sources?: WorkoutSource[];
 };
 
@@ -128,7 +126,7 @@ function formatLocalIso(utcIso: string | null, tz: string): string | null {
 
 /**
  * One workout for one user: its row, HR stream, zones, derived metrics and,
- * with GARMIN=1 and a linked activity, the Garmin run metrics and streams.
+ * with a linked Garmin activity, the Garmin run metrics and streams.
  * `null` for an unknown id or another user's workout (every read is scoped to
  * `userId`, so cross-tenant ids resolve to nothing).
  */
@@ -214,16 +212,14 @@ export function loadWorkoutDetail(
     derived,
   };
 
-  // GARMIN=1 only: run metrics + streams (series, route, laps, feel/RPE) of
-  // the linked Garmin activity. The route is the athlete's own GPS track for
-  // their own signed-in app; it is never logged.
-  if (isGarminEnabled()) {
-    const metrics = getGarminMetricsForWorkout(user.id, workout.id);
-    if (metrics) {
-      out.garmin = buildIosGarminPayload(metrics, getGarminStreamsForWorkout(user.id, workout.id));
-    }
-    const marker = getWorkoutSourceMarkers(user.id, workout.date, workout.date).get(workout.id);
-    out.sources = classifyWorkoutSources(workout.id, marker, metrics != null);
+  // Run metrics + streams (series, route, laps, feel/RPE) of the linked Garmin
+  // activity. The route is the athlete's own GPS track for their own signed-in
+  // app; it is never logged.
+  const metrics = getGarminMetricsForWorkout(user.id, workout.id);
+  if (metrics) {
+    out.garmin = buildIosGarminPayload(metrics, getGarminStreamsForWorkout(user.id, workout.id));
   }
+  const marker = getWorkoutSourceMarkers(user.id, workout.date, workout.date).get(workout.id);
+  out.sources = classifyWorkoutSources(workout.id, marker, metrics != null);
   return out;
 }

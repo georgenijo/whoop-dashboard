@@ -1,5 +1,5 @@
 import "server-only";
-import { addDays } from "@/lib/analytics/dayDetail";
+import { addDays } from "@/lib/analytics/calendarDate";
 import { getHardestDaySince, getStepsRange, getTodayWorkouts } from "@/lib/db";
 import type { SleepRow } from "@/lib/db/sleep";
 import type { CycleRow } from "@/lib/db/strain";

@@ -1,4 +1,4 @@
-import { addDays } from "@/lib/analytics/dayDetail";
+import { addDays } from "@/lib/analytics/calendarDate";
 import { unitAtX, type Layout, type Sample } from "./landform-shape";
 
 /**

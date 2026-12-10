@@ -6,7 +6,6 @@ import {
   type WorkoutRow,
 } from "@/lib/db";
 import { getGarminLinkedWorkoutIds } from "@/lib/db/garmin";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { buildWorkoutSourceMap, type WorkoutSource } from "@/lib/workout-sources";
 import { parseRange, rangeLabel, localToday } from "@/lib/ios/range";
 import { resolveRangeWindow } from "@/lib/range";
@@ -56,8 +55,7 @@ type WorkoutsResponse = {
   distance_recent: DistanceEntry[];
   workouts: WorkoutRow[];
   /** Data origins per listed workout id (whoop / healthkit / garmin), the same
-   *  classification as the web /workouts badges. Present only with GARMIN=1, so
-   *  a non-Garmin user's payload is unchanged. */
+   *  classification as the web /workouts badges. */
   sources?: Record<string, WorkoutSource[]>;
 };
 
@@ -163,14 +161,12 @@ export async function GET(req: Request) {
       distance_recent: buildDistance(chartRows),
       workouts: rows.slice(0, WORKOUTS_CAP),
     };
-    if (isGarminEnabled()) {
-      // One markers read + one linked-set read for the whole list (never per row).
-      body.sources = buildWorkoutSourceMap(
-        body.workouts.map((r) => r.id),
-        getWorkoutSourceMarkers(user.id, window.start, window.end),
-        getGarminLinkedWorkoutIds(user.id),
-      );
-    }
+    // One markers read + one linked-set read for the whole list (never per row).
+    body.sources = buildWorkoutSourceMap(
+      body.workouts.map((r) => r.id),
+      getWorkoutSourceMarkers(user.id, window.start, window.end),
+      getGarminLinkedWorkoutIds(user.id),
+    );
     return Response.json(body);
   } catch (err) {
     if (err instanceof Response) return err;

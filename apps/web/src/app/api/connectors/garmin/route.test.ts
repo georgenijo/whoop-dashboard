@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -29,7 +29,6 @@ const post = (body: unknown) =>
 describe("/api/connectors/garmin", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.GARMIN = "1";
     requireAuthMock.mockResolvedValue({ user: { id: 7 } });
     getIntegrationMock.mockReturnValue(null);
     getSyncLogsMock.mockReturnValue([]);
@@ -41,21 +40,6 @@ describe("/api/connectors/garmin", () => {
       hk_merged: 0,
       backfill: true,
     });
-  });
-  afterEach(() => {
-    delete process.env.GARMIN;
-  });
-
-  it("is a 404 before auth when GARMIN is off", async () => {
-    delete process.env.GARMIN;
-    for (const res of [
-      await GET(new Request("http://localhost/api/connectors/garmin")),
-      await POST(post({ sync: true })),
-      await DELETE(new Request("http://localhost/api/connectors/garmin", { method: "DELETE" })),
-    ]) {
-      expect(res.status).toBe(404);
-    }
-    expect(requireAuthMock).not.toHaveBeenCalled();
   });
 
   it("GET reports disconnected / connected / needs_reconnect for the caller only", async () => {

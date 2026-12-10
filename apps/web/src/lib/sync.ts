@@ -32,7 +32,6 @@ import {
   type WhoopSleepRecord,
   type WhoopWorkoutRecord,
 } from "@/lib/whoop/upsert";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { reconcileGarminForWorkout } from "@/lib/garmin/store";
 import { forModule } from "@/lib/logger";
 
@@ -373,7 +372,6 @@ function persistAll(
   let sleepMissingEndSkipped = 0;
   const skippedSleepRecords: { sleep_id: string; err: string }[] = [];
   const extraSummaryDates = new Set<string>();
-  const garminOn = isGarminEnabled();
   const db = openWrite();
   if (!db) throw new Error("DB unavailable (no whoop_data.db at expected path)");
   try {
@@ -543,19 +541,17 @@ function persistAll(
         )) {
           extraSummaryDates.add(d);
         }
-        // Garmin overlay (default-off): the REPLACE above reset sport and
-        // distance to Whoop's values; re-stamp the linked Garmin activity's.
-        if (garminOn) {
-          for (const d of reconcileGarminForWorkout(
-            db,
-            userId,
-            r.id,
-            r.start,
-            r.end,
-            durationSec,
-          )) {
-            extraSummaryDates.add(d);
-          }
+        // Garmin overlay: the REPLACE above reset sport and distance to
+        // Whoop's values; re-stamp the linked Garmin activity's.
+        for (const d of reconcileGarminForWorkout(
+          db,
+          userId,
+          r.id,
+          r.start,
+          r.end,
+          durationSec,
+        )) {
+          extraSummaryDates.add(d);
         }
       }
       checkAborted(signal);

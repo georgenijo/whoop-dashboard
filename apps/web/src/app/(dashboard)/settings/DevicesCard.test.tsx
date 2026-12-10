@@ -27,7 +27,7 @@ afterEach(() => {
 describe("DevicesCard", () => {
   it("lists Whoop, Apple Health and Garmin with status, and never Oura", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices())));
-    render(<DevicesCard garminEnabled />);
+    render(<DevicesCard />);
     await screen.findByTestId("device-whoop");
     expect(screen.queryByText("Oura")).toBeNull();
     expect(within(screen.getByTestId("device-whoop")).getByText("Connected")).toBeTruthy();
@@ -41,7 +41,7 @@ describe("DevicesCard", () => {
       init?.method === "PUT" ? Response.json(devices({}, "apple_health")) : Response.json(devices()),
     );
     vi.stubGlobal("fetch", fetchMock);
-    render(<DevicesCard garminEnabled={false} />);
+    render(<DevicesCard />);
     await screen.findByTestId("device-whoop");
     const radios = screen.getAllByRole("radio");
     expect(radios.map((r) => r.textContent)).toEqual(["Whoop", "Apple Health"]);
@@ -55,7 +55,7 @@ describe("DevicesCard", () => {
       "/api/me/devices",
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ main_device: "apple_health" }) }),
     );
-    expect(screen.queryByText("Enter API key")).toBeNull();
+    expect(screen.getByText("Enter API key")).toBeTruthy();
   });
 
   it("shows the API error and keeps the old main device when PUT is rejected", async () => {
@@ -67,7 +67,7 @@ describe("DevicesCard", () => {
           : Response.json(devices()),
       ),
     );
-    render(<DevicesCard garminEnabled={false} />);
+    render(<DevicesCard />);
     await screen.findByTestId("device-whoop");
     fireEvent.click(screen.getAllByRole("radio")[1]);
     const alert = await screen.findByRole("alert");
@@ -83,7 +83,7 @@ describe("DevicesCard", () => {
         : Response.json(devices({ garmin: { connected: true, can_be_main: true } })),
     );
     vi.stubGlobal("fetch", fetchMock);
-    render(<DevicesCard garminEnabled />);
+    render(<DevicesCard />);
     await screen.findByTestId("device-garmin");
     const radios = screen.getAllByRole("radio");
     expect(radios.map((r) => r.textContent)).toEqual(["Whoop", "Apple Health", "Garmin"]);
@@ -100,7 +100,7 @@ describe("DevicesCard", () => {
 
   it("an unconnected Garmin is not offered as a main device but can be connected with a key", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices({ garmin: { can_be_main: true } }))));
-    render(<DevicesCard garminEnabled />);
+    render(<DevicesCard />);
     await screen.findByTestId("device-garmin");
     expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Whoop", "Apple Health"]);
     expect(within(screen.getByTestId("device-garmin")).getByText("Enter API key")).toBeTruthy();
@@ -108,19 +108,19 @@ describe("DevicesCard", () => {
 
   it("shows a retry when the list cannot load", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
-    render(<DevicesCard garminEnabled={false} />);
+    render(<DevicesCard />);
     expect(await screen.findByText("Couldn't load your devices.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
   it("offers Preview setup to the admin only", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices())));
-    const { unmount } = render(<DevicesCard garminEnabled={false} isAdmin />);
+    const { unmount } = render(<DevicesCard isAdmin />);
     await screen.findByTestId("device-whoop");
     const link = within(screen.getByTestId("preview-setup")).getByRole("link", { name: "Preview setup" });
     expect(link.getAttribute("href")).toBe("/welcome?preview=1");
     unmount();
-    render(<DevicesCard garminEnabled={false} />);
+    render(<DevicesCard />);
     await screen.findByTestId("device-whoop");
     expect(screen.queryByTestId("preview-setup")).toBeNull();
     expect(screen.queryByText("Preview setup")).toBeNull();

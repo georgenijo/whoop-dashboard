@@ -1,5 +1,4 @@
 import type { ActivityResponse } from "@/app/api/ios/activity/contract";
-import { asleepHours } from "@/lib/analytics/weekly";
 import {
   getDailyMovementRange,
   getRecoveryRange,
@@ -8,10 +7,27 @@ import {
   getWorkoutSourceMarkers,
 } from "@/lib/db";
 import { getGarminLinkedWorkoutIds, getGarminRouteWorkoutIds } from "@/lib/db/garmin";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { RUN_SERIES_WEEKS, buildActivity, dateInTz, newestWeekStart } from "@/lib/ios/activity";
+import type { SleepRow } from "@/lib/db/sleep";
 import { shiftDate } from "@/lib/range";
 import { buildWorkoutSourceMap } from "@/lib/workout-sources";
+
+function isNum(v: number | null | undefined): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+/** Hours actually asleep: staged sleep when present, else in-bed minus awake. */
+function asleepHours(row: SleepRow): number | null {
+  const staged = [row.light_ms, row.deep_ms, row.rem_ms];
+  if (staged.every(isNum)) {
+    const total = (staged as number[]).reduce((a, b) => a + b, 0);
+    if (total > 0) return total / 3_600_000;
+  }
+  if (isNum(row.in_bed_ms) && row.in_bed_ms > 0) {
+    return (row.in_bed_ms - (isNum(row.awake_ms) ? row.awake_ms : 0)) / 3_600_000;
+  }
+  return null;
+}
 
 /**
  * The reads behind `GET /api/ios/activity`, shared with the web Activity pages
@@ -43,13 +59,12 @@ export function loadActivity(
   const pageEnd = shiftDate(newest, 7);
   const pageIds = rows.filter((r) => r.date >= pageStart && r.date <= pageEnd).map((r) => r.id);
 
-  const garmin = isGarminEnabled();
   const sources = buildWorkoutSourceMap(
     pageIds,
     getWorkoutSourceMarkers(userId, pageStart, pageEnd),
-    garmin ? getGarminLinkedWorkoutIds(userId) : new Set<string>(),
+    getGarminLinkedWorkoutIds(userId),
   );
-  const routeIds = garmin ? getGarminRouteWorkoutIds(userId, pageIds) : new Set<string>();
+  const routeIds = getGarminRouteWorkoutIds(userId, pageIds);
 
   // Row origins over all history: records and the year need them too.
   const healthKitOnlyIds = new Set<string>();

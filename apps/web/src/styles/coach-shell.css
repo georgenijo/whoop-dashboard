@@ -34,17 +34,6 @@
   gap: 16px;
 }
 
-/* Alerts count: quiet figure, not a tinted pill. */
-.sb-badge {
-  min-width: 0;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--ink-2);
-  font: var(--type-row-unit);
-  line-height: inherit;
-}
-
 /* Today, Plans and the screens after them fill the frame edge to edge, scroll inside themselves, and have no title bar. */
 .main:has(.ds-today),
 .main:has(.ds-screen),

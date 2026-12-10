@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -37,7 +37,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  process.env.GARMIN = "1";
   m.sync.clearGarminTokenCache();
   const db = new Database(dbFile);
   for (const t of ["workouts", "garmin_activities", "garmin_vo2max", "sync_logs", "integrations", "daily_summary"]) {
@@ -46,9 +45,6 @@ beforeEach(() => {
   db.close();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
@@ -186,15 +182,6 @@ describe("VO2 max sync", () => {
     expect(r2).toMatchObject({ success: true, vo2_synced: 1 });
     expect(flaky.windows).toHaveLength(2); // newest landed, then the 500 ended the phase
     expect(stored()).toHaveLength(1);
-  });
-
-  it("is a no-op with the flag off", async () => {
-    const g = garmin(() => [entry("2026-12-03", 44.1)]);
-    await connect(g.fetchImpl);
-    process.env.GARMIN = "0";
-    const r = await m.sync.runGarminSync({ userId: 1, fetchImpl: g.fetchImpl, now: NOW });
-    expect(r.skipped).toBe("disabled");
-    expect(g.windows).toEqual([]);
   });
 
   it("reads back per user, in range, oldest first", async () => {

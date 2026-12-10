@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSyntheticFit, buildZip } from "@/lib/garmin/__fixtures__/synthetic-activity";
 
 vi.mock("server-only", () => ({}));
@@ -32,7 +32,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  process.env.GARMIN = "1";
   sync.clearGarminTokenCache();
   const db = new Database(dbFile);
   for (const t of [
@@ -50,9 +49,6 @@ beforeEach(() => {
   db.close();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
@@ -155,14 +151,6 @@ describe("query_workouts: Garmin run metrics", () => {
     expect(g.rpe).toBeUndefined();
   });
 
-  it("is unchanged with the flag off: no garmin object, no VO2 max", async () => {
-    await ingest([RUN]);
-    seedVo2([["2026-12-02", "running", 44.9, 45]]);
-    process.env.GARMIN = "0";
-    const out = await call("query_workouts");
-    expect(out.rows[0].garmin).toBeUndefined();
-    expect(out.garmin_vo2max).toBeUndefined();
-  });
 });
 
 describe("query_workouts: Garmin VO2 max", () => {

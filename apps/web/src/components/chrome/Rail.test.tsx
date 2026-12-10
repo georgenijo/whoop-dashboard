@@ -12,7 +12,7 @@ vi.mock("next/navigation", () => ({
 import Rail from "./Rail";
 import TabBar from "./TabBar";
 import TopBar from "./TopBar";
-import { PRIMARY, hrefWithRange, isCurrent, moreItems } from "./nav-model";
+import { PRIMARY, hrefWithRange, isCurrent } from "./nav-model";
 
 afterEach(() => {
   cleanup();
@@ -57,7 +57,7 @@ describe("the five places", () => {
   it("isCurrent is exact for Today and prefix-based elsewhere", () => {
     const [today, activity] = PRIMARY;
     expect(isCurrent(today, "/")).toBe(true);
-    expect(isCurrent(today, "/day/2026-12-08")).toBe(true);
+    expect(isCurrent(today, "/history/sleep")).toBe(true);
     expect(isCurrent(today, "/coach")).toBe(false);
     expect(isCurrent(activity, "/activity")).toBe(true);
     expect(isCurrent(activity, "/activity/year")).toBe(true);
@@ -81,26 +81,6 @@ describe("More", () => {
     pathname = "/logs";
     const { container } = render(<Rail />);
     expect(container.querySelector("details")?.hasAttribute("open")).toBe(true);
-  });
-
-  it("lists flag-gated pages only when their flag is on", () => {
-    const off = moreItems().map((m) => m.href);
-    const on = moreItems({
-      compareEnabled: true,
-      showRecoveryDrivers: true,
-      showSleepRegularity: true,
-      alerts: { count: 1 },
-    }).map((m) => m.href);
-    for (const href of ["/compare", "/recovery/drivers", "/sleep/regularity", "/alerts"]) {
-      expect(off).not.toContain(href);
-      expect(on).toContain(href);
-    }
-  });
-
-  it("shows the alerts count as a badge, and a quiet dot on More while there are alerts", () => {
-    const { container } = render(<Rail alerts={{ count: 3 }} />);
-    expect(screen.getByLabelText("3 alerts").textContent).toBe("3");
-    expect(container.querySelector("summary > span[aria-hidden='true']")).not.toBeNull();
   });
 
   it("keeps ?range on the metric histories, and never puts one on Today or Activity", () => {

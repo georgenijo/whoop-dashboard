@@ -1,5 +1,5 @@
 import "server-only";
-import { todayInTz } from "@/lib/analytics/dayDetail";
+import { todayInTz } from "@/lib/analytics/calendarDate";
 import { resolveDistanceUnit, type DistanceUnit } from "@/lib/coach/distance-unit";
 import {
   getRecoveryRange,

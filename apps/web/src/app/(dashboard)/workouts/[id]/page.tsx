@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 /**
  * One session. A run leads with its route, colored by heart-rate zone; any
  * other session leads with its distance or time. Garmin parts (the route, the
- * heart-rate and elevation series, the laps) appear only with GARMIN=1 and a
- * linked activity, exactly as before.
+ * heart-rate and elevation series, the laps) appear only with a linked
+ * Garmin activity.
  */
 export default async function WorkoutDetailPage({
   params,

@@ -28,13 +28,11 @@ function stubFetch(handlers: { connect?: () => Response; main?: () => Response }
   return { calls, fetchMock };
 }
 
-async function openGarminStep(props: { preview?: boolean; garminEnabled?: boolean } = {}) {
+async function openGarminStep(props: { preview?: boolean } = {}) {
   render(
     <WelcomeClient
       initialStage="device"
       initialGoals={[]}
-      multiDevice
-      garminEnabled={props.garminEnabled ?? true}
       preview={props.preview}
     />,
   );
@@ -46,13 +44,10 @@ const paste = (value: string) =>
   fireEvent.change(screen.getByLabelText("Garmin API key"), { target: { value } });
 
 describe("WelcomeClient Garmin step", () => {
-  it("offers Garmin as a third device only when the connector is on", () => {
+  it("offers Garmin as a third device", () => {
     stubFetch();
-    render(<WelcomeClient initialStage="device" initialGoals={[]} multiDevice garminEnabled />);
+    render(<WelcomeClient initialStage="device" initialGoals={[]} />);
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
-    cleanup();
-    render(<WelcomeClient initialStage="device" initialGoals={[]} multiDevice />);
-    expect(screen.queryByRole("button", { name: /Garmin/ })).toBeNull();
   });
 
   it("explains how to get a key and links Garmin's own page", async () => {

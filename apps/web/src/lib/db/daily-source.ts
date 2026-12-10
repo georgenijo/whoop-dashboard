@@ -8,7 +8,7 @@ import "server-only";
 // `apple_*` copies. Every daily reader gets its scoped handle from
 // `forDaily(userId)` instead of `forUser(userId)`:
 //
-//   - main device is Whoop (or MULTI_DEVICE is off): `forDaily` IS `forUser`
+//   - main device is Whoop: `forDaily` IS `forUser`
 //     with the same SQL and bindings, so results are byte-identical.
 //   - the main device is Apple Health: the same SQL runs against the `apple_*`
 //     tables (same columns as the Whoop ones, see toAppleDailySql), so the
@@ -23,7 +23,6 @@ import "server-only";
 // readers do not change. Workouts, steps and every non-daily table keep using
 // `forUser` directly: non-main devices still contribute workouts.
 
-import { isFeatureEnabled } from "@/lib/feature-flags";
 import { isPrimaryDevice, type PrimaryDevice } from "@/lib/devices";
 import { prepareCached, type DB } from "./connection";
 import { forUser, type ScopedDb } from "./scoped";
@@ -83,12 +82,10 @@ export function setPrimaryDevice(userId: number, device: PrimaryDevice | null): 
 }
 
 /**
- * Where this user's daily metrics come from right now. With MULTI_DEVICE off
- * every user is Whoop-sourced (the pre-multi-device behaviour, no extra
- * query). Null means "no daily source": daily readers return nothing.
+ * Where this user's daily metrics come from right now. Null means "no daily
+ * source": daily readers return nothing.
  */
 export function getDailySource(userId: number): PrimaryDevice | null {
-  if (!isFeatureEnabled("MULTI_DEVICE")) return "whoop";
   // A missing database falls through as Whoop: forUser returns no rows then
   // anyway, and this keeps cold-start behaviour identical to the old path.
   const resolved = forUser(userId).read((db, uid) => ({ device: resolvePrimaryDevice(db, uid) }));
@@ -97,7 +94,7 @@ export function getDailySource(userId: number): PrimaryDevice | null {
 
 /** `getDailySource` for a reader that already holds a handle (multi-table walks). */
 export function getDailySourceWithDb(db: DB, userId: number): PrimaryDevice | null {
-  return isFeatureEnabled("MULTI_DEVICE") ? resolvePrimaryDevice(db, userId) : "whoop";
+  return resolvePrimaryDevice(db, userId);
 }
 
 const NO_DAILY_DATA: ScopedDb = {

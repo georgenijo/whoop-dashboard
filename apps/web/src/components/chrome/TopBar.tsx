@@ -7,24 +7,15 @@ const TITLES: Record<string, string> = {
   "/": "Today",
   "/recovery": "Recovery",
   "/sleep": "Sleep",
-  "/sleep/regularity": "Sleep regularity",
-  "/baselines": "Your baselines",
-  "/compare": "Compare periods",
-  "/data-health": "Data health",
-  "/share/today": "Share today",
-  "/day": "Day detail",
   "/coach": "Coach",
   "/plans": "Plans",
   "/logs": "Logs",
   "/perf": "Performance",
   "/history": "History",
-  "/report": "Health report",
   "/settings": "Settings",
-  "/alerts": "Alerts",
-  "/environment": "Environment",
 };
 
-// Nested routes (`/day/2026-11-27`) inherit their section's title instead of
+// Nested routes (`/history/sleep`) inherit their section's title instead of
 // falling through.
 export function titleForPath(pathname: string): string {
   if (TITLES[pathname]) return TITLES[pathname];

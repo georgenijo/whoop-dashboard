@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initIosTestDb, makeIosRequest } from "../_helpers.test";
 import { rmSync } from "node:fs";
 import { localToday } from "@/lib/ios/range";
@@ -36,9 +36,6 @@ beforeEach(() => {
   testDb.reset();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => {
   rmSync(testDb.tmpRoot, { recursive: true, force: true });
@@ -147,20 +144,13 @@ describe("GET /api/ios/workouts", () => {
   });
 });
 
-describe("GET /api/ios/workouts — source badges (GARMIN)", () => {
+describe("GET /api/ios/workouts — source badges", () => {
   const list = async () => {
     const res = await route.GET(makeIosRequest("/api/ios/workouts?range=30d"));
     return (await res.json()) as { sources?: Record<string, string[]>; workouts: { id: string }[] };
   };
 
-  it("flag off: no sources field", async () => {
-    testDb.seedWorkout("w1", localToday(), { sport: "running" });
-    testDb.seedGarmin("w1");
-    expect(await list()).not.toHaveProperty("sources");
-  });
-
-  it("flag on: per-row origins, Garmin-linked and Garmin-only rows badged", async () => {
-    process.env.GARMIN = "1";
+  it("per-row origins, Garmin-linked and Garmin-only rows badged", async () => {
     const today = localToday();
     testDb.seedWorkout("plain", today, { sport: "cycling" });
     testDb.seedWorkout("linked", today, { sport: "running" });
@@ -177,8 +167,7 @@ describe("GET /api/ios/workouts — source badges (GARMIN)", () => {
     });
   });
 
-  it("flag on: another user's Garmin link does not badge my row", async () => {
-    process.env.GARMIN = "1";
+  it("another user's Garmin link does not badge my row", async () => {
     testDb.seedWorkout("w1", localToday(), { sport: "running" });
     testDb.seedGarmin("w1", { userId: 2 });
     expect((await list()).sources).toEqual({ w1: ["whoop"] });

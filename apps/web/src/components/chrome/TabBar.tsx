@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { PRIMARY, hrefWithRange, isCurrent, moreItems, type NavFlags } from "./nav-model";
+import { PRIMARY, hrefWithRange, isCurrent, moreItems } from "./nav-model";
 import styles from "./chrome.module.css";
 
 /**
@@ -11,10 +11,10 @@ import styles from "./chrome.module.css";
  * "More" button that opens the rest as a plain list. The `bottom-nav` class is
  * a hook for the print and Coach rules that hide it.
  */
-export default function TabBar(flags: NavFlags = {}) {
+export default function TabBar() {
   const pathname = usePathname();
   const range = useSearchParams().get("range");
-  const more = moreItems(flags);
+  const more = moreItems();
   const moreCurrent = more.some((m) => isCurrent(m, pathname));
   const [open, setOpen] = useState(false);
   // Close the sheet on navigation: adjust state during render (the documented
@@ -43,11 +43,6 @@ export default function TabBar(flags: NavFlags = {}) {
                       onClick={() => setOpen(false)}
                     >
                       {item.label}
-                      {item.badge ? (
-                        <span className="sb-badge" aria-label={`${item.badge} alert${item.badge === 1 ? "" : "s"}`}>
-                          {item.badge}
-                        </span>
-                      ) : null}
                     </Link>
                   </li>
                 );

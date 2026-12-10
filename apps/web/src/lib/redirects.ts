@@ -2,8 +2,8 @@
  * Permanent redirects for pages the Activity log, the metric history and Year
  * absorbed. The old paths still appear in bookmarks, iOS deep links and old
  * Coach answers. Query strings pass through (`/recovery?range=90d` lands on
- * `/history/recovery?range=90d`). Sources are exact, so `/recovery/drivers`,
- * `/sleep/regularity` and `/workouts/<id>` are untouched.
+ * `/history/recovery?range=90d`). Sources are exact, so `/workouts/<id>` is
+ * untouched.
  */
 export type Redirect = { source: string; destination: string; permanent: true };
 

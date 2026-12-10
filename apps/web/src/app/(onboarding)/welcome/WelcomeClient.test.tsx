@@ -16,26 +16,18 @@ function stubFetch() {
 }
 
 describe("WelcomeClient device step", () => {
-  it("flag off: Continue goes straight to the Whoop connect step", async () => {
+  it("asks what you wear; Whoop continues into the Whoop connect step", async () => {
     stubFetch();
     render(<WelcomeClient initialStage="welcome" initialGoals={[]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByText("Connect your Whoop")).toBeTruthy();
-    expect(screen.queryByText("What do you wear?")).toBeNull();
-  });
-
-  it("flag on: asks what you wear; Whoop continues into the Whoop connect step", async () => {
-    stubFetch();
-    render(<WelcomeClient initialStage="welcome" initialGoals={[]} multiDevice />);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findAllByText("What do you wear?");
     fireEvent.click(screen.getByRole("button", { name: /Whoop/ }));
     expect(await screen.findByText("Connect your Whoop")).toBeTruthy();
   });
 
-  it("flag on: Apple Health explains it connects from the iPhone and finishes onboarding", async () => {
+  it("Apple Health explains it connects from the iPhone and finishes onboarding", async () => {
     const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="welcome" initialGoals={[]} multiDevice />);
+    render(<WelcomeClient initialStage="welcome" initialGoals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findAllByText("What do you wear?");
     fireEvent.click(screen.getByRole("button", { name: /Apple Watch/ }));
@@ -48,17 +40,17 @@ describe("WelcomeClient device step", () => {
     );
   });
 
-  it("flag on: 'I'll do this later' is offered on the device step", async () => {
+  it("'I'll do this later' is offered on the device step", async () => {
     stubFetch();
-    render(<WelcomeClient initialStage="welcome" initialGoals={[]} multiDevice />);
+    render(<WelcomeClient initialStage="welcome" initialGoals={[]} />);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findAllByText("What do you wear?");
     expect(screen.getByRole("button", { name: /I.ll do this later/ })).toBeTruthy();
   });
 
-  it("flag on: finishing the Whoop sync sets Whoop as the main device", async () => {
+  it("finishing the Whoop sync sets Whoop as the main device", async () => {
     const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="sync" initialGoals={[]} multiDevice />);
+    render(<WelcomeClient initialStage="sync" initialGoals={[]} />);
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/me/devices",
@@ -67,14 +59,6 @@ describe("WelcomeClient device step", () => {
     );
   });
 
-  it("flag off: finishing the Whoop sync does not touch /api/me/devices", async () => {
-    const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="sync" initialGoals={[]} />);
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/me/onboarded", { method: "POST" }),
-    );
-    expect(fetchMock.mock.calls.some((c) => (c as unknown[])[0] === "/api/me/devices")).toBe(false);
-  });
 });
 
 describe("WelcomeClient preview mode", () => {
@@ -84,7 +68,7 @@ describe("WelcomeClient preview mode", () => {
 
   it("opens on the device step with a visible note and makes no request", async () => {
     const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="device" initialGoals={[]} multiDevice preview />);
+    render(<WelcomeClient initialStage="device" initialGoals={[]} preview />);
     expect(screen.getByText("What do you wear?", { selector: "h1" })).toBeTruthy();
     expect(screen.getByTestId("preview-note").textContent).toContain("nothing is saved");
     // Let any mount effect run.
@@ -94,7 +78,7 @@ describe("WelcomeClient preview mode", () => {
 
   it("walks Whoop -> connect -> sync without a request or a sign-in link", async () => {
     const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="device" initialGoals={[]} multiDevice preview />);
+    render(<WelcomeClient initialStage="device" initialGoals={[]} preview />);
     fireEvent.click(screen.getByRole("button", { name: /Whoop/ }));
     await screen.findByText("Connect your Whoop");
     // No link to /api/auth/login: the button only advances.
@@ -108,7 +92,7 @@ describe("WelcomeClient preview mode", () => {
 
   it("'I'll do this later' and Apple Health write nothing", async () => {
     const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="device" initialGoals={[]} multiDevice preview />);
+    render(<WelcomeClient initialStage="device" initialGoals={[]} preview />);
     fireEvent.click(screen.getByRole("button", { name: /Apple Watch/ }));
     await screen.findByText(/Connect Apple Health on your iPhone/);
     fireEvent.click(screen.getByRole("button", { name: "Continue to dashboard" }));
@@ -118,7 +102,7 @@ describe("WelcomeClient preview mode", () => {
 
   it("the welcome step's Continue does not save goals in preview", async () => {
     const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="welcome" initialGoals={[]} multiDevice preview />);
+    render(<WelcomeClient initialStage="welcome" initialGoals={[]} preview />);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findAllByText("What do you wear?");
     expect(writes(fetchMock)).toEqual([]);
@@ -126,14 +110,14 @@ describe("WelcomeClient preview mode", () => {
 
   it("the sync stage in preview does not onboard, sync or set a main device", async () => {
     const fetchMock = stubFetch();
-    render(<WelcomeClient initialStage="sync" initialGoals={[]} multiDevice preview />);
+    render(<WelcomeClient initialStage="sync" initialGoals={[]} preview />);
     await Promise.resolve();
     expect(writes(fetchMock)).toEqual([]);
   });
 
   it("without preview there is no note", () => {
     stubFetch();
-    render(<WelcomeClient initialStage="device" initialGoals={[]} multiDevice />);
+    render(<WelcomeClient initialStage="device" initialGoals={[]} />);
     expect(screen.queryByTestId("preview-note")).toBeNull();
   });
 });

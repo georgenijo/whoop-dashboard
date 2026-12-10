@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSyntheticFit, buildZip, SYNTH_CENTER } from "./__fixtures__/synthetic-activity";
 import { GARMIN_STREAMS_PARSER_VERSION } from "./streams";
 
@@ -42,7 +42,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  process.env.GARMIN = "1";
   m.sync.clearGarminTokenCache();
   const db = new Database(dbFile);
   for (const t of [
@@ -59,9 +58,6 @@ beforeEach(() => {
   db.close();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
@@ -265,17 +261,6 @@ describe("Garmin original file ingest", () => {
     expect(g.fileCalls).toEqual(["5"]); // still only the original download
     expect(streamRows()).toEqual([{ activity_id: "5", status: "ok", parser_version: GARMIN_STREAMS_PARSER_VERSION }]);
     expect(rows<{ series: string }>("SELECT series FROM garmin_activity_streams")[0].series).toContain("step_sec");
-  });
-
-  it("flag off = a no-op: no request, no rows", async () => {
-    const g = garminFetch([activity(1, 1)]);
-    await connect(g.fetchImpl);
-    process.env.GARMIN = "0";
-    const r = await m.sync.runGarminSync({ userId: 1, fetchImpl: g.fetchImpl });
-    expect(r).toMatchObject({ success: false, skipped: "disabled", files_synced: 0 });
-    expect(g.fileCalls).toEqual([]);
-    expect(rows("SELECT * FROM garmin_activity_files")).toEqual([]);
-    expect(rows("SELECT * FROM garmin_activity_streams")).toEqual([]);
   });
 
   it("bounds the file phase by wall-clock budget as well", async () => {
