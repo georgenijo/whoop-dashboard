@@ -70,8 +70,7 @@ final class TabSwitchingUITests: CoachUITestCase {
         let app = launch()
         for round in 0..<8 {
             press("Coach", in: app, by: true, round: round)
-            let thread = app.staticTexts["Easy week plan"].firstMatch
-            if thread.waitForExistence(timeout: 5) { thread.tap() }
+            XCTAssertTrue(openThread("Easy week plan", in: app), "no conversation to open in round \(round)")
             press("Activity", in: app, by: true, round: round)
             press("Today", in: app, by: true, round: round)
             press("Coach", in: app, by: true, round: round)

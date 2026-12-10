@@ -380,11 +380,8 @@ final class DeviceChecksUITests: XCTestCase {
 
     private func openChat(_ app: XCUIApplication) {
         open("Coach", in: app)
-        let composer = element("chat-composer", in: app)
-        if composer.waitForExistence(timeout: 4) { return }
-        let thread = app.staticTexts["Easy week plan"].firstMatch
-        if thread.waitForExistence(timeout: 5) { thread.tap() }
-        _ = composer.waitForExistence(timeout: 8)
+        // Coach opens on a blank conversation, composer and all.
+        _ = element("chat-composer", in: app).waitForExistence(timeout: 8)
     }
 
     func testPortraitCoachComposerSitsClearOfTheTabBar() throws {
