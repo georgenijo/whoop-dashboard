@@ -55,6 +55,10 @@ struct TodayScreen: View {
             case .folded: folded
             }
         }
+        // A day of 10,000 steps or more is wider than the pane's column:
+        // the rows share one that holds the widest figure on the page.
+        .marginFigures(rowFigures, rowWidth: pane.pose == .portrait ? pane.leftWidth / 2 : pane.rightWidth ?? pane.leftWidth,
+                       base: pane.figureColumn)
         .environment(\.paneGeometry, pane)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -258,7 +262,7 @@ struct TodayScreen: View {
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                 .padding(.top, pane.titleTop(compact: compact))
-                .padding(.bottom, Self.foldedBottomPadding)
+                .padding(.bottom, Self.foldedBottomPadding + pane.bottomBar)
                 .frame(width: pane.size.width, alignment: .topLeading)
                 .coordinateSpace(name: "todayFoldedContent")
                 .background(alignment: .top) {
@@ -370,12 +374,12 @@ struct TodayScreen: View {
             let lead = Text(hero.lead).fontWeight(.semibold)
             VStack(alignment: .leading, spacing: 2) {
                 Group {
-                    if let rest = hero.rest { Text("\(lead) \(rest)") } else { lead }
+                    if let rest = hero.rest { Text("\(lead) \(HeroCaptionView.bound(rest))") } else { lead }
                 }
                 .typeRole(.heroCaption)
                 .foregroundStyle(Theme.Palette.ink)
                 if let quiet = hero.quiet {
-                    Text(quiet)
+                    Text(HeroCaptionView.bound(quiet))
                         .typeRole(.heroCaption)
                         .foregroundStyle(Theme.Palette.ink2)
                 }
@@ -388,6 +392,14 @@ struct TodayScreen: View {
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
         }
+    }
+
+    /// Every figure the page's rows show.
+    private var rowFigures: [MarginRow.Figure] {
+        [TodayCopy.sleepRow(facts, context: context), TodayCopy.hrvRow(facts, context: context),
+         TodayCopy.rhrRow(facts, context: context), TodayCopy.strainRow(facts, now: now, context: context),
+         TodayCopy.stepsRow(facts, context: context)].map(\.figure)
+            + (workouts ?? []).map { TodayCopy.workoutRow($0, context: context).row.figure }
     }
 
     private var overnightRows: some View {

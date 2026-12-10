@@ -94,7 +94,7 @@ final class TodayCopyTests: XCTestCase {
         XCTAssertEqual(phrase([.init(sport: "functional_fitness", distanceM: nil, durationSec: nil),
                                .init(sport: "walking", distanceM: 1609.344, durationSec: nil),
                                .init(sport: "yoga", distanceM: nil, durationSec: nil)]),
-                       "Functional Fitness, a 1-mile walk and Yoga")
+                       "Functional fitness, a 1-mile walk and Yoga")
         XCTAssertEqual(phrase([.init(sport: nil, distanceM: nil, durationSec: nil)]), "Workout")
     }
 

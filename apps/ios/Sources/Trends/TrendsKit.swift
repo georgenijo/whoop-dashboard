@@ -107,9 +107,30 @@ enum TrendsFormat {
         return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
+    /// Names the app writes its own way; every other sport is its words in
+    /// sentence case.
+    private static let sportNames: [String: String] = [
+        "hiit": "HIIT", "functional fitness": "Functional fitness", "weightlifting": "Weightlifting",
+        "powerlifting": "Powerlifting", "crossfit": "CrossFit", "jiu jitsu": "Jiu-jitsu", "f45": "F45",
+        "stairmaster": "StairMaster", "sup": "Paddleboarding",
+    ]
+
+    /// A sport as a person would write it: "functional-fitness" and
+    /// "functional_fitness" both read "Functional fitness", never the
+    /// source's own key.
     static func sport(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "Workout" }
-        return raw.replacingOccurrences(of: "_", with: " ").capitalized
+        let words = raw.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+            .split(separator: " ").joined(separator: " ").lowercased()
+        guard !words.isEmpty else { return "Workout" }
+        if let known = sportNames[words] { return known }
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// A sport inside a sentence: "functional fitness", but "HIIT".
+    static func sportInSentence(_ raw: String?) -> String {
+        let name = sport(raw)
+        return name.dropFirst().contains(where: \.isUppercase) ? name : name.lowercased()
     }
 
     private static let isoFractional: ISO8601DateFormatter = {

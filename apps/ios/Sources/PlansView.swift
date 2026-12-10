@@ -30,6 +30,8 @@ struct PlansView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            // So the first page pushed from this tab already knows where the bars are.
+            .measuresPageBars()
             .background(Theme.Palette.canvas)
             .toolbar {
                 if let showsSettings {

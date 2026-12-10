@@ -30,7 +30,7 @@ final class YearModelTests: XCTestCase {
                                       units: ActivityFixtures.units, today: today, locale: en)
         XCTAssertEqual(model.hero.figure, "140")
         XCTAssertEqual(model.hero.lead, "Sessions in 2026.")
-        XCTAssertEqual(model.hero.rest, "111 hours, and 130.5 miles of running.")
+        XCTAssertEqual(model.hero.rest, "111 hours and 130.5 miles of running.")
         XCTAssertEqual(model.hero.quiet, "60 walks, 30 weightlifting sessions, 22 runs, 18 soccer sessions and 10 others.")
         XCTAssertEqual(model.records.map(\.label), ["Longest run", "Biggest running week", "Hardest day, by strain"])
         XCTAssertEqual(model.records[0].figure, "6.80")
@@ -62,7 +62,7 @@ final class YearModelTests: XCTestCase {
         XCTAssertEqual(model.consistency.map(\.id), ["active-weeks", "streak", "best-recovery"])
         XCTAssertEqual(model.consistency[0].figure, "48")
         XCTAssertEqual(model.consistency[1].figure, "24", "Weeks 26 to 49")
-        XCTAssertEqual(model.consistency[1].note, "Jun 29 to Dec 13")
+        XCTAssertEqual(model.consistency[1].note, "Jun 29 to Dec 7", "A streak still running ends today, not on a Sunday to come")
         XCTAssertEqual(model.consistency[2].figure, "81")
         XCTAssertEqual(model.consistency[2].unit, "%")
         XCTAssertEqual(model.consistency[2].note, "May 18 to 24")
@@ -95,10 +95,10 @@ final class YearModelTests: XCTestCase {
         let weeks = weeksOfTheYear { $0 == 49 ? 1 : 4 }.reversed() as [ActivityPayload.Week]   // the feed is newest first
         let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records), weeks: weeks,
                                       statsRecords: [], units: ActivityFixtures.units, today: today, locale: en)
-        XCTAssertEqual(model.weeks, 50)
+        XCTAssertEqual(model.weeks, 49, "The week in progress is not drawn: its one session would end the year in a cliff")
         XCTAssertEqual(model.samples.first?.day, 0, "Oldest first")
         XCTAssertEqual(model.samples.map(\.value).prefix(3).map { $0 }, [4, 4, 4])
-        XCTAssertEqual(model.samples.last?.value, 1)
+        XCTAssertEqual(model.samples.last?.value, 4, "The ground ends on the last finished week")
         XCTAssertEqual(model.average, 4, "The week in progress is not averaged")
         XCTAssertEqual(model.averageLabel, "Average 4 a week")
         XCTAssertEqual(model.months.map(\.letter), ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"])
@@ -130,19 +130,26 @@ final class YearModelTests: XCTestCase {
         XCTAssertTrue(full.consistency.allSatisfy { $0.label.count <= 24 })
     }
 
-    func testTheWeekInProgressRampsInsteadOfDropping() throws {
+    func testTheGroundLeavesOutTheWeekInProgress() throws {
         let payload = ActivityFixtures.payload()
         let model = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
                                       weeks: weeksOfTheYear { _ in 3 }.reversed(), statsRecords: [],
                                       units: ActivityFixtures.units, today: today, locale: en)
-        XCTAssertTrue(model.partialLast)
+        XCTAssertFalse(model.partialLast, "Every week drawn is finished, so none ramps")
+        XCTAssertEqual(model.samples.count, 49)
+        // A year only a few weeks old keeps the week in progress: without it there is no ground.
+        let young = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records),
+                                      weeks: Array(weeksOfTheYear { _ in 3 }.suffix(3)).reversed(), statsRecords: [],
+                                      units: ActivityFixtures.units, today: today, locale: en)
+        XCTAssertEqual(young.samples.count, 3)
+        XCTAssertTrue(young.partialLast)
     }
 
     func testKilometresAndNoRunning() throws {
         let payload = ActivityFixtures.payload()
         let km = YearBuilder.build(year: try XCTUnwrap(payload.year), records: try XCTUnwrap(payload.records), weeks: [],
                                    statsRecords: [], units: ActivityFixtures.kmUnits, today: today, locale: en)
-        XCTAssertEqual(km.hero.rest, "111 hours, and 210.0 km of running.")
+        XCTAssertEqual(km.hero.rest, "111 hours and 210.0 km of running.")
         XCTAssertEqual(km.records[0].figure, "10.94")
         XCTAssertEqual(km.records[0].unit, "km")
 

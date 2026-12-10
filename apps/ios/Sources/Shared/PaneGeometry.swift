@@ -97,6 +97,65 @@ struct PaneGeometry: Equatable, Sendable {
     /// rests 8 pt above the bar. The fill still bleeds under the bar.
     var groundLift: CGFloat { bottomBar > 0 ? max(0, bottomBar + 8 - 29) : 0 }
 
+    /// Room a folded page's scroll content keeps under its last line: the
+    /// 32 pt every page keeps, plus the height of a bar floating over the
+    /// pane's foot, so the last control scrolls clear of an iPhone's tab bar
+    /// instead of resting under its glass.
+    var scrollEndInset: CGFloat { Self.capsuleBottomInset + bottomBar }
+
+    /// Where a folded page's first line starts. A page that draws its own
+    /// title starts it at `titleTop(compact:)`: 20 pt down a compact display,
+    /// 22 otherwise, and closer under a phone's navigation bar. Under a title
+    /// the system bar draws (`pageTitle(_:)`), the page starts with a little
+    /// air under that title.
+    func foldedContentTop(drawsTitle: Bool = true) -> CGFloat {
+        guard drawsTitle else { return Theme.Spacing.xxs }
+        return titleTop(compact: size.height < 700)
+    }
+
+    /// The system bar's large title starts 16 pt from a compact display's
+    /// edge and 20 pt from a regular one's (the bar's own layout margins).
+    static let systemTitleInset: CGFloat = 16
+    static let regularSystemTitleInset: CGFloat = 20
+
+    /// A page under a title the system bar draws takes that title's own
+    /// edges, so the page's first line starts where its title does: one
+    /// column on a phone, and the inner display held portrait, whose bars run
+    /// along the top too. Where the page draws the title (iPhone Duo's side
+    /// rail) nothing moves.
+    func underSystemTitle(_ systemDrawsTitle: Bool) -> PaneGeometry {
+        guard systemDrawsTitle, pose != .landscape else { return self }
+        let inset = pose == .folded ? Self.systemTitleInset : Self.regularSystemTitleInset
+        var pane = self
+        pane.leftPage = inset ... max(inset, size.width - inset)
+        return pane
+    }
+
+    /// Where a page's first line starts in any pose: the folded rule
+    /// (`foldedContentTop`), or on the inner display the title's own top, or a
+    /// little air under a title the system bar draws.
+    func contentTop(drawsTitle: Bool) -> CGFloat {
+        if pose == .folded { return foldedContentTop(drawsTitle: drawsTitle) }
+        return drawsTitle ? titleTop : Theme.Spacing.xxs
+    }
+
+    /// The fold band's top on the portrait page the spec was drawn for
+    /// (662 × 941, with the page starting at the display's top edge).
+    static let portraitSpecBandTop: CGFloat = 451
+
+    /// Top of portrait's hero. A page that draws its title starts at the
+    /// display's top and puts the hero at 206. Under a system bar the page
+    /// starts lower and the fold band is that much nearer its top, so the
+    /// hero keeps its distance above the band instead (the same place on the
+    /// display), never closer than a date line under the page's first line.
+    /// At 206 from a page that starts under the bar the rows after it began
+    /// inside the fold band.
+    func portraitHeroTop(drawsTitle: Bool) -> CGFloat {
+        guard !drawsTitle, pose == .portrait, let band else { return Self.portraitHeroTop }
+        let lifted = Self.portraitHeroTop - max(0, Self.portraitSpecBandTop - band.lowerBound)
+        return max(contentTop(drawsTitle: false) + 56, lifted)
+    }
+
     /// A right page's head ("No plans yet", the session's name) starts here in
     /// landscape, and its rows from `landscapeBodyTop`, level with the left
     /// page's rows.
@@ -444,6 +503,19 @@ private extension PaneReader {
     }
 }
 
+/// Hands a pushed page the pane it draws in under `pageTitle(_:)`: the
+/// measured pane, with one column's text edges moved to the system title's
+/// where the system bar draws the title.
+struct TitledPane<Content: View>: View {
+    let pane: PaneGeometry
+    @ViewBuilder var content: (PaneGeometry) -> Content
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
+
+    var body: some View {
+        content(pane.underSystemTitle(!drawsPageTitle))
+    }
+}
+
 /// The accessibility-size page of the inner display: nothing is pinned and
 /// the ground is left out. Landscape keeps its two pages, each scrolling on
 /// its own, so the right page is not left empty beside one long column;
@@ -471,7 +543,7 @@ struct FlowingPane<Leading: View, Trailing: View>: View {
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                 .padding(.top, pane.titleTop)
-                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .padding(.bottom, pane.scrollEndInset)
                 .frame(width: pane.size.width, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)

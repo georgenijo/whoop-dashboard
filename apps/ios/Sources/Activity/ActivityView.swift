@@ -17,6 +17,8 @@ struct ActivityView: View {
             content
                 .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
+                // So the first page pushed from this tab already knows where the bars are.
+                .measuresPageBars()
                 .background(Theme.Palette.canvas)
                 .toolbar {
                     // The account button keeps its slot on every tab; Year takes the next one.
@@ -190,7 +192,7 @@ final class ActivityStore {
                                  note: "0h 00m", strain: "strain 0.0", kind: .other, hard: false, openId: nil)
         }
         return ActivityLogModel(
-            hero: .init(figure: "00.0", unit: "mi", lead: "Last week", badge: nil, quiet: "0 sessions · 0h 00m"),
+            hero: .init(figure: "00.0", unit: "mi", lead: "Last week", quiet: "0 sessions · 0h 00m"),
             heroRows: rows, history: [], landform: nil, heroIsPastWeek: false)
     }()
 }

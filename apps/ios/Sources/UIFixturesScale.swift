@@ -138,6 +138,9 @@ enum ScaleFixtures {
             }
             if all.count >= workoutCount { break }
         }
+        // The newest run always has a route, so the route plate is one tap
+        // from the top of the log instead of left to the seed.
+        if let newest = all.firstIndex(where: { $0.sport == "running" }) { all[newest].hasRoute = true }
         return all
     }()
 
@@ -156,8 +159,16 @@ enum ScaleFixtures {
     /// `/api/ios/activity?weeks=N&before=YYYY-MM-DD`, as the server pages it:
     /// weeks start on Monday, newest first, `before` is exclusive.
     /// A made-up but steady day of walking: 3,500 to 15,500 steps, about 0.75 m a step.
+    ///
+    /// Today and yesterday are the counts Today's page shows (`Today`), so the
+    /// Steps lens and Steps history agree with it.
     static func dailySteps(_ day: String) -> [String: Any] {
-        let steps = 3500 + stable(day + "steps") % 12_000
+        let steps: Int
+        switch day {
+        case today: steps = Today.stepsSoFar
+        case key(shift(date(today), days: -1)): steps = Today.stepsYesterday
+        default: steps = 3500 + stable(day + "steps") % 12_000
+        }
         return ["date": day, "steps": steps, "distance_m": Double(steps) * 0.75]
     }
 
@@ -258,15 +269,37 @@ enum ScaleFixtures {
 
     // MARK: Today
 
-    static var dashboard: String {
+    /// The figures Today's page shows. The metric histories end on the same
+    /// ones (`dailySeries(latest:mean:)`), so a figure read on Today is the
+    /// figure its history opens on.
+    enum Today {
+        static let recovery = 71.0
+        static let hrv = 64.2
+        static let hrvAverage = 61.8
+        static let restingHr = 52.0
+        static let restingHrAverage = 53.0
+        static let sleepHours = 6.9
+        static let stepsSoFar = 4210
+        static let stepsYesterday = 11_840
+        static let strainYesterday = 14.2
+    }
+
+    /// The last 30 days of recovery, oldest first, ending on today's score:
+    /// Today's ground and the first 30 days of Recovery history.
+    static let recoveryMonth: [[String: Any]] = {
         var rng = Rng(seed: 0xDA5B_0001)
         let end = date(today)
         var level = 62.0
-        let trend: [[String: Any]] = (0..<30).reversed().map { back in
-            level = min(95, max(25, level + rng.range(-12, 12)))
+        return (0..<30).reversed().map { back in
+            level = back == 0 ? Today.recovery : min(95, max(25, level + rng.range(-12, 12)))
             let day = key(shift(end, days: -back))
             return ["date": day, "raw": level.rounded(), "ma7": (level * 0.98).rounded(), "ma30": 62]
         }
+    }()
+
+    static var dashboard: String {
+        let end = date(today)
+        let trend = recoveryMonth
         let todays = workouts.filter { $0.date == today }.map { w -> [String: Any] in
             var json: [String: Any] = ["id": w.id, "sport": w.sport, "start_time_iso": w.start,
                                        "duration_sec": w.durationSec, "avg_hr": w.avgHr, "max_hr": w.avgHr + 24,
@@ -277,19 +310,21 @@ enum ScaleFixtures {
         let yesterday = key(shift(end, days: -1))
         let body: [String: Any] = [
             "data_date": today, "is_fallback": false,
-            "recovery_hero": ["score": 71, "hrv_ms": 64.2, "rhr_bpm": 52, "updated_at": "\(today)T07:30:00Z"] as [String: Any],
+            "recovery_hero": ["score": Today.recovery, "hrv_ms": Today.hrv, "rhr_bpm": Today.restingHr, "updated_at": "\(today)T07:30:00Z"] as [String: Any],
             "ai_insight": ["text": "A steady week. Keep the easy days easy.", "created_at": "\(today)T07:35:00Z",
                            "is_stale": false] as [String: Any],
             "insight_refreshing": false,
             // A scored night, so Today's sleep row carries a reading and opens its history.
-            "kpi": [["key": "sleep", "label": "Sleep", "value": 6.9, "unit": "h", "precision": 1, "delta": NSNull(),
+            "kpi": [["key": "sleep", "label": "Sleep", "value": Today.sleepHours, "unit": "h", "precision": 1, "delta": NSNull(),
                      "href": "/sleep", "color_hex": "#000000"] as [String: Any]],
             "prs": [String: Any](),
             "recovery_trend": trend,
             "today": ["date": today, "workouts": todays] as [String: Any],
             "brief": [
-                "sleep_need_hours": 7.8, "hrv_avg_30d": 61.5, "rhr_avg_30d": 53, "steps_today": 4210,
-                "yesterday": ["date": yesterday, "strain": 14.2, "hardest_on_record": false, "steps": 11840,
+                "sleep_need_hours": 7.8, "hrv_avg_30d": Today.hrvAverage, "rhr_avg_30d": Today.restingHrAverage,
+                "steps_today": Today.stepsSoFar,
+                "yesterday": ["date": yesterday, "strain": Today.strainYesterday, "hardest_on_record": false,
+                              "steps": Today.stepsYesterday,
                               "workouts": [["sport": "running", "distance_m": 8200, "duration_sec": 2900]]] as [String: Any],
             ] as [String: Any],
         ]
@@ -300,19 +335,38 @@ enum ScaleFixtures {
 
     /// One made-up daily series: a slow walk between `low` and `high`, the
     /// same every run. Every eleventh day has no reading, as a real account does.
-    private static func dailySeries(_ name: String, days: Int, low: Double, high: Double,
-                                    decimals: Double = 1) -> [[String: Any]] {
+    ///
+    /// `pinned` fixes the readings of given days (0 is today, 1 yesterday) to
+    /// the figures Today shows, and `mean` moves the other days of the newest
+    /// 30 so that window averages what Today says it does.
+    private static func dailySeries(_ name: String, days: Int, low: Double, high: Double, decimals: Double = 1,
+                                    pinned: [Int: Double] = [:], mean: Double? = nil) -> [[String: Any]] {
         var rng = Rng(seed: UInt64(truncatingIfNeeded: stable(name)))
         let end = date(today)
         var level = (low + high) / 2
         let step = (high - low) / 5
-        return (0..<days).reversed().map { back in
+        let scale = pow(10, decimals)
+        // (days back, reading), oldest first.
+        var readings: [(back: Int, value: Double?)] = (0..<days).reversed().map { back in
             level = min(high, max(low, level + rng.range(-step, step)))
+            if let value = pinned[back] { return (back, value) }
             let day = key(shift(end, days: -back))
-            let missing = back != 0 && stable(day + name) % 11 == 0
-            let scale = pow(10, decimals)
-            return ["date": day, "raw": missing ? NSNull() : (level * scale).rounded() / scale as Any,
-                    "ma7": NSNull(), "ma30": NSNull()]
+            return (back, back != 0 && stable(day + name) % 11 == 0 ? nil : level)
+        }
+        if let mean {
+            let month = readings.filter { $0.back < 30 }.compactMap { r in r.value.map { (r.back, $0) } }
+            let free = month.filter { pinned[$0.0] == nil }
+            if !free.isEmpty {
+                let nudge = (mean * Double(month.count) - month.map(\.1).reduce(0, +)) / Double(free.count)
+                for i in readings.indices where readings[i].back < 30 && pinned[readings[i].back] == nil {
+                    readings[i].value = readings[i].value.map { $0 + nudge }
+                }
+            }
+        }
+        return readings.map { back, value in
+            ["date": key(shift(end, days: -back)),
+             "raw": value.map { ($0 * scale).rounded() / scale as Any } ?? NSNull(),
+             "ma7": NSNull(), "ma30": NSNull()]
         }
     }
 
@@ -324,9 +378,14 @@ enum ScaleFixtures {
         let spo2 = dailySeries("spo2", days: count, low: 94.5, high: 98.5).map { ["date": $0["date"] as Any, "value": $0["raw"] as Any] }
         return json([
             "range_label": "\(count) days", "kpi": [] as [Any],
-            "recovery_trend": dailySeries("recovery", days: count, low: 28, high: 94, decimals: 0),
-            "hrv_trend": ["points": dailySeries("hrv", days: count, low: 48, high: 78), "anomalies": [] as [Any]] as [String: Any],
-            "rhr_trend": dailySeries("rhr", days: count, low: 49, high: 58, decimals: 0),
+            // The newest 30 days are Today's own ground.
+            "recovery_trend": Array(dailySeries("recovery", days: count, low: 28, high: 94, decimals: 0).dropLast(30))
+                + recoveryMonth,
+            "hrv_trend": ["points": dailySeries("hrv", days: count, low: 48, high: 78, pinned: [0: Today.hrv],
+                                                mean: Today.hrvAverage),
+                          "anomalies": [] as [Any]] as [String: Any],
+            "rhr_trend": dailySeries("rhr", days: count, low: 49, high: 58, decimals: 0, pinned: [0: Today.restingHr],
+                                     mean: Today.restingHrAverage),
             "spo2_trend": ["points": spo2, "avg": 96.4, "lowest": 94.6, "best": 98.4, "y_min": 92, "y_max": 100] as [String: Any],
         ])
     }
@@ -334,7 +393,7 @@ enum ScaleFixtures {
     /// `GET /api/ios/sleep?range=30d|90d`: hours a night and sleep performance.
     static func sleep(range: String?) -> String {
         let count = days(range)
-        let hours = dailySeries("sleep", days: count, low: 5.4, high: 8.6).map {
+        let hours = dailySeries("sleep", days: count, low: 5.4, high: 8.6, pinned: [0: Today.sleepHours]).map {
             ["date": $0["date"] as Any, "raw_hours": $0["raw"] as Any, "ma7": NSNull()]
         }
         return json([
@@ -351,7 +410,7 @@ enum ScaleFixtures {
             "range_label": "\(count) days", "kpi": [] as [Any],
             "today": ["date": today, "total_kilojoule": NSNull(), "total_kcal": NSNull(), "avg_hr": NSNull(),
                       "max_hr": NSNull(), "workout_count": 0, "workouts": [] as [Any]] as [String: Any],
-            "strain_trend": dailySeries("strain", days: count, low: 4, high: 18.5),
+            "strain_trend": dailySeries("strain", days: count, low: 4, high: 18.5, pinned: [1: Today.strainYesterday]),
             "avg_hr_trend": dailySeries("avg-hr", days: count, low: 58, high: 74, decimals: 0),
         ])
     }
@@ -509,6 +568,112 @@ enum ScaleFixtures {
         }
         return json(detail)
     }
+
+    // MARK: Plans
+
+    /// `GET /api/plans`: the week of recovery the page stands on and a long
+    /// account's saved plans, one Coach made and one the user wrote, with
+    /// the long names, long notes and rest days that stretch a plan's page.
+    /// `-COACH_UI_PLANS empty` keeps the recovery and leaves the list empty.
+    static var plans: String {
+        // The last seven days with a reading, from the series the recovery history draws.
+        let week = dailySeries("recovery", days: 30, low: 28, high: 94, decimals: 0)
+            .filter { !($0["raw"] is NSNull) }.suffix(7)
+            .map { ["date": $0["date"] as Any, "recovery_score": $0["raw"] as Any] }
+        let latest = week.last
+        let score = (latest?["recovery_score"] as? Double) ?? 60
+        let recovery: [String: Any] = [
+            "today": ["date": latest?["date"] ?? NSNull(), "recovery_score": score,
+                      "band": score >= 67 ? "high" : (score >= 34 ? "mid" : "low")] as [String: Any],
+            "week": Array(week),
+        ]
+        let empty = UserDefaults.standard.string(forKey: "COACH_UI_PLANS") == "empty"
+        return json(["plans": empty ? [] : savedPlans, "recovery": recovery])
+    }
+
+    private static func exercise(_ name: String, _ scheme: String, _ note: String? = nil) -> [String: Any] {
+        ["name": name, "scheme": scheme, "note": note.map { $0 as Any } ?? NSNull()]
+    }
+
+    private static func planDay(_ name: String, focus: String?, intensity: String,
+                                _ exercises: [[String: Any]]) -> [String: Any] {
+        ["name": name, "focus": focus.map { $0 as Any } ?? NSNull(), "intensity": intensity, "exercises": exercises]
+    }
+
+    private static var savedPlans: [[String: Any]] {
+        func stamp(_ back: Int) -> String { "\(key(shift(date(today), days: -back)))T08:00:00.000Z" }
+        let coach: [String: Any] = [
+            "id": 21, "title": "Half marathon build", "tag": "running",
+            "description": "Six days a week toward a first half marathon.",
+            "created_by": "coach", "is_active": true,
+            "plan": [
+                "days": [
+                    planDay("Easy run", focus: "aerobic base", intensity: "moderate", [
+                        exercise("Run", "45 min easy", "Talking pace, heart rate under 145"),
+                        exercise("Strides", "6 x 20 s", "Walk back between each"),
+                    ]),
+                    planDay("Intervals on the track", focus: "speed", intensity: "hard", [
+                        exercise("Warm up", "15 min", "Easy, then four strides"),
+                        exercise("800 m repeats", "6 x 800 m", "At 5K pace, 90 seconds easy between"),
+                        exercise("Cool down", "10 min"),
+                    ]),
+                    planDay("Strength for runners", focus: "legs, core", intensity: "moderate", [
+                        exercise("Split squat", "3x10/leg", "Slow on the way down"),
+                        exercise("Single-leg Romanian deadlift", "3x8/leg"),
+                        exercise("Calf raise", "4x15", "Full range, pause at the top"),
+                        exercise("Side plank", "3 x 40 s"),
+                        exercise("Dead bug", "3x12"),
+                    ]),
+                    planDay("Rest", focus: nil, intensity: "rest", []),
+                    planDay("Tempo run", focus: "threshold", intensity: "hard", [
+                        exercise("Warm up", "10 min"),
+                        exercise("Tempo", "3 x 10 min", "Comfortably hard, 2 minutes easy between"),
+                        exercise("Cool down", "10 min"),
+                    ]),
+                    planDay("Long run", focus: "endurance", intensity: "moderate", [
+                        exercise("Run", "11 mi", "Start slower than feels right and finish the last two at goal pace"),
+                    ]),
+                    planDay("Active recovery", focus: "mobility", intensity: "reduced", [
+                        exercise("Walk", "30 min"),
+                        exercise("Hip and ankle mobility", "Until the hips feel loose"),
+                    ]),
+                ],
+                "why": "Your weekly running has held for a month and the longest run is past ten miles, so the long run grows by a mile a week while the two hard days stay apart.",
+            ] as [String: Any],
+            "recovery_context": ["recovery_score": score(for: 21), "hrv_trend_pct": 9.0,
+                                 "note": "Recovery has held in the green most of this week."] as [String: Any],
+            "created_at": stamp(34), "updated_at": stamp(3),
+        ]
+        let user: [String: Any] = [
+            "id": 22, "title": "Garage strength", "tag": "strength",
+            "description": "Three lifting days I can do at home.",
+            "created_by": "user", "is_active": false,
+            "plan": [
+                "days": [
+                    planDay("Squat day", focus: "legs", intensity: "hard", [
+                        exercise("Back squat", "5x5 @ 80%", "Reset between reps"),
+                        exercise("Walking lunge", "3x12/leg"),
+                        exercise("Hanging knee raise", "3x15"),
+                    ]),
+                    planDay("Press day", focus: "chest, shoulders", intensity: "moderate", [
+                        exercise("Bench press", "4x6"),
+                        exercise("Overhead press", "4x8"),
+                        exercise("Push-up", "3 x 20"),
+                    ]),
+                    planDay("Pull day", focus: "back", intensity: "moderate", [
+                        exercise("Deadlift", "3x5 @ 85%"),
+                        exercise("Pull-up", "4x8"),
+                        exercise("Barbell row", "4x10"),
+                    ]),
+                ],
+            ] as [String: Any],
+            "recovery_context": NSNull(),
+            "created_at": stamp(120), "updated_at": stamp(120),
+        ]
+        return [coach, user]
+    }
+
+    private static func score(for id: Int) -> Double { Double(60 + stable("plan-\(id)") % 30) }
 
     // MARK: Encoding
 

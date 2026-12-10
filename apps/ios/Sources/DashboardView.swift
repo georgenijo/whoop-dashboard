@@ -39,6 +39,8 @@ struct DashboardView: View {
             // The page title is drawn by the screen itself, in its own type.
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            // So the first page pushed from this tab already knows where the bars are.
+            .measuresPageBars()
             .background(Theme.Palette.canvas)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

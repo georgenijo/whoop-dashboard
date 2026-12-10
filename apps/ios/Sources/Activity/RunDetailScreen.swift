@@ -25,6 +25,7 @@ struct RunDetailScreen: View {
     var onAskCoach: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
     /// How far the folded page with no route is scrolled; its ground sinks away with it.
     @State private var foldedScroll: CGFloat = 0
 
@@ -47,6 +48,8 @@ struct RunDetailScreen: View {
     static let foldedPlateHeroSize: CGFloat = 88
     /// The ground of a session with no route: a band this tall along the bottom of the left page.
     static let groundBand: CGFloat = 210
+    /// Folded, the map dissolves into the plate over this many points.
+    static let foldedBottomFade: CGFloat = 48
     /// Folded with no route, the ground along the bottom of the display is this tall.
     static let foldedGroundBand: CGFloat = 190
     /// Landscape's ground band: in a dense pane it stands as tall as the
@@ -76,10 +79,10 @@ struct RunDetailScreen: View {
     static let zoneLineHeight: CGFloat = 30
 
     private func layout(textLeading: CGFloat, textTrailing: CGFloat, routeInsets: PlateInsets,
-                        labelAbove: Bool = false, titleClear: CGRect? = nil, topFade: CGFloat = 0,
+                        titleClear: CGRect? = nil, topFade: CGFloat = 0,
                         bottomFade: CGFloat = 150) -> RoutePlateLayout {
         RoutePlateLayout(routeInsets: routeInsets, textLeading: textLeading, textTrailing: textTrailing,
-                         averageLabelAbove: labelAbove, usesMap: usesMap, titleClear: titleClear, topFade: topFade,
+                         usesMap: usesMap, titleClear: titleClear, topFade: topFade,
                          bottomFade: bottomFade)
     }
 
@@ -152,7 +155,6 @@ struct RunDetailScreen: View {
         let plateLayout = layout(
             textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
             routeInsets: PlateInsets(top: 30, leading: 300, bottom: 24, trailing: pane.size.width - pane.leftPage.upperBound),
-            labelAbove: true,
             titleClear: CGRect(x: -40, y: 40, width: pane.leftPage.lowerBound + 330 + 40, height: 84 + 64 + 6 - 40),
             // A shorter fade keeps the Maps logo, which sits where it begins,
             // at least 28 pt under the date's baseline (56 put it 5 pt under).
@@ -193,17 +195,18 @@ struct RunDetailScreen: View {
                 // band: the rows on the left, the zones and the capsule on the right.
                 let rowsTop = (pane.band?.upperBound ?? 491) + 23
                 let zonesHeight = CGFloat(model.zones.count) * Self.zoneLineHeight
+                let top = pane.contentTop(drawsTitle: drawsPageTitle)
+                let heroTop = pane.portraitHeroTop(drawsTitle: drawsPageTitle)
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 0) {
-                        titleBlock
+                        titleBlock.frame(minHeight: heroTop - top, alignment: .topLeading)
                         HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
                             heroFigure(size: Self.portraitHeroSize(figure: model.hero.figure)).fixedSize()
                             heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                     }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
-                    .padding(.top, pane.titleTop)
+                    .padding(.top, top)
                     HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                         rows.frame(width: widthOne, alignment: .topLeading)
                         VStack(alignment: .leading, spacing: 0) {
@@ -255,7 +258,12 @@ struct RunDetailScreen: View {
                    routeInsets: PlateInsets(top: RoutePlateLayout.foldedRouteTop, leading: pane.leftPage.lowerBound + 12,
                                             bottom: RoutePlateLayout.foldedRouteBottom,
                                             trailing: pane.size.width - pane.leftPage.upperBound + bleed + 12),
-                   topFade: RoutePlateLayout.foldedRouteTop)
+                   topFade: RoutePlateLayout.foldedRouteTop,
+                   // The route spans the text width here, so above a long
+                   // fade the Maps mark stood halfway up the plate under the
+                   // route's line. A short fade rests it in the plate's
+                   // bottom corner, as portrait's does.
+                   bottomFade: Self.foldedBottomFade)
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -267,7 +275,7 @@ struct RunDetailScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.titleTop(compact: compact))
+                .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
                 .padding(.bottom, Theme.Spacing.xl)
                 Color.clear
                     .frame(width: pane.size.width, height: plateHeight)
@@ -285,7 +293,7 @@ struct RunDetailScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .padding(.bottom, pane.scrollEndInset)
             }
             .frame(width: pane.size.width, alignment: .topLeading)
         }
@@ -346,8 +354,8 @@ struct RunDetailScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.titleTop(compact: compact))
-                .padding(.bottom, PaneGeometry.capsuleBottomInset)
+                .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
+                .padding(.bottom, pane.scrollEndInset)
                 .frame(width: pane.size.width, alignment: .topLeading)
                 // Always enough to scroll for the ground to sink clear of the capsule.
                 .frame(minHeight: pinsGround ? pane.size.height + Self.foldedScrollRoom : 0, alignment: .topLeading)
@@ -431,7 +439,8 @@ struct RunDetailScreen: View {
         let size = CGSize(width: width, height: height)
         if model.hasHeartRate {
             HeartRateGround(model: model, textLeading: pane.leftPage.lowerBound, textTrailing: pane.leftPage.upperBound,
-                            size: size, floor: HeartRateGround.floor + (pane.pose == .folded ? pane.groundLift : 0))
+                            size: size, floor: HeartRateGround.floor + (pane.pose == .folded ? pane.groundLift : 0),
+                            trailingEase: LandformShape.Layout.trailingEase(pane, frame: size, from: pane.leftPage.upperBound))
         } else if let ground = model.weekGround {
             WeekGroundView(ground: ground, pane: pane, size: size, textLeading: pane.leftPage.lowerBound,
                            textTrailing: pane.leftPage.upperBound)
