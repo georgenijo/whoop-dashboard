@@ -97,6 +97,18 @@ enum PlansLayout {
         return max(0, floor - foldedRidgeClearance)
     }
 
+    /// The least height of the folded page's scroll content. A column that
+    /// ends below the window (`columnBottom` past `window`, less the cut's
+    /// fade) is given scroll room to lift its end above the window even with
+    /// the ground still in place; one that ends above it needs none, and
+    /// without a ground (`window` infinite) nothing is cut.
+    static func foldedMinContentHeight(_ pane: PaneGeometry, columnBottom: CGFloat, window: CGFloat,
+                                       fade: CGFloat) -> CGFloat {
+        guard window.isFinite else { return 0 }
+        let overflow = columnBottom + fade - window
+        return overflow > 0 ? pane.size.height + overflow : 0
+    }
+
     /// How many rows of evidence the folded first screen may carry, most
     /// first: two, then one. The screen takes the first count whose column,
     /// capsule and link included, fits whole above the ridge. A display's

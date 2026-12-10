@@ -493,9 +493,10 @@ struct TodayScreen: View {
     }
 }
 
-private extension View {
+extension View {
     /// Keeps `offset` at how far this scroll view is scrolled: the scroll
-    /// geometry on iOS 18, a geometry reader in the content before that.
+    /// geometry on iOS 18, a geometry reader in the content before that
+    /// (which reports `FoldedScrollKey`, Today's and Plans' folded pages).
     @ViewBuilder
     func trackingScrollOffset(_ offset: Binding<CGFloat>) -> some View {
         if #available(iOS 18, *) {
@@ -508,7 +509,7 @@ private extension View {
     }
 }
 
-private struct FoldedScrollKey: PreferenceKey {
+struct FoldedScrollKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

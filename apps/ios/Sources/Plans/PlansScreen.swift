@@ -35,6 +35,10 @@ struct PlansScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Where landscape's right page ends, measured: the capsule follows it in a dense pane.
     @State private var rowsBottom: CGFloat = 0
+    /// How far the folded page is scrolled; the ground sinks away with it.
+    @State private var foldedScroll: CGFloat = 0
+    /// Height of the folded page's column, measured.
+    @State private var foldedColumnHeight: CGFloat = 0
 
     private var score: Double? { recovery?.today?.recoveryScore }
     private var band: RecoveryBand? {
@@ -50,7 +54,7 @@ struct PlansScreen: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if pinsActions { landformLayer }
+            if pinsActions { landformLayer.offset(y: pane.pose == .folded ? foldedSunk : 0) }
             if !pinsActions {
                 flowing
             } else {
@@ -205,46 +209,94 @@ struct PlansScreen: View {
         }
     }
 
-    /// One column in a window that ends above the ridge, so what scrolls up
-    /// disappears behind the ground rather than over it. With no saved plans
-    /// the first screen carries as many rows of evidence as leave the capsule
-    /// and its link whole above the ridge: the column is measured against the
-    /// window, never cut by it. What cannot fit even then (saved plans, larger
-    /// type) scrolls under a short fade.
+    /// One column. With no saved plans the first screen carries as many rows
+    /// of evidence as leave the capsule and its link whole above the ridge,
+    /// and stands still: the column is measured against the window, never cut
+    /// by it. Anything longer (saved plans, more evidence, larger type) is one
+    /// page that scrolls from anywhere, as Today does (`foldedPage`).
     private var folded: some View {
         let window = PlansLayout.foldedWindow(pane, hasGround: landformSamples != nil)
         let fitting = plans.isEmpty ? PlansLayout.foldedBuildOnCounts(available: allBuildOnRows.count) : []
         return ViewThatFits(in: .vertical) {
             ForEach(fitting, id: \.self) { count in
                 foldedColumn(rows: Array(allBuildOnRows.prefix(count)))
+                    // It fits only above the ridge: the rest of the pane is the ground's.
+                    .padding(.bottom, max(0, pane.size.height - window))
             }
-            // What cannot fit: the guidance stays at the top and the capsule
-            // and its link whole above the ground; only the rows scroll
-            // between them, under a short fade.
+            foldedPage
+        }
+        .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
+    }
+
+    /// The whole column as one page: the title, the guidance, the plans and
+    /// the capsule scroll together. The ground is pinned to the pane bottom
+    /// and sinks away three times as fast as the page scrolls; the column is
+    /// cut just above it, under a short fade, so a row never sits over the
+    /// ground, and what the cut hides can't be pressed (`AboveFoldedCut`).
+    private var foldedPage: some View {
+        let compact = compactFolded
+        let fade = Theme.Spacing.lg
+        let window = PlansLayout.foldedWindow(pane, hasGround: true)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 foldedHead
-                ScrollView {
-                    rightPage(rows: allBuildOnRows)
-                        .padding(.bottom, Theme.Spacing.lg)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .mask {
-                    VStack(spacing: 0) {
-                        Rectangle()
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Theme.Spacing.lg)
-                    }
-                }
-                .padding(.top, compactFolded ? Theme.Spacing.md : Theme.Spacing.xl)
-                actions.padding(.top, Theme.Spacing.xxs)
+                rightPage(rows: allBuildOnRows).padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
+                actions.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.lg)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedColumnHeight = $0 }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, pane.titleTop(compact: compactFolded))
+            .padding(.top, pane.titleTop(compact: compact))
+            .padding(.bottom, Self.foldedBottomPadding + pane.bottomBar)
+            // A column that fits the display but runs past the ridge must
+            // still scroll far enough to bring its end above the cut.
+            .frame(minHeight: PlansLayout.foldedMinContentHeight(
+                pane, columnBottom: pane.titleTop(compact: compact) + foldedColumnHeight,
+                window: foldedCut.map { _ in window } ?? .infinity, fade: fade), alignment: .top)
             .frame(width: pane.size.width, alignment: .topLeading)
+            .coordinateSpace(name: Self.foldedContentSpace)
+            .mask(alignment: .top) {
+                if let cut = foldedCut {
+                    VStack(spacing: 0) {
+                        Rectangle().frame(height: max(0, cut - fade))
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: fade)
+                    }
+                } else {
+                    Rectangle()
+                }
+            }
+            .background(alignment: .top) {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: FoldedScrollKey.self,
+                                           value: -proxy.frame(in: .named("plansFolded")).minY)
+                }
+            }
         }
-        .frame(width: pane.size.width, height: window, alignment: .topLeading)
+        .coordinateSpace(name: "plansFolded")
+        .trackingScrollOffset($foldedScroll)
+        // It answers a drag from anywhere even when it fits, as Today does,
+        // so pull to refresh works on a short page too.
+        .scrollBounceBehavior(.always)
+    }
+
+    /// The folded column's content coordinates, where `foldedCut` is measured.
+    static let foldedContentSpace = "plansFoldedContent"
+    /// Scroll room under the capsule and its link, as on Today: scrolled to
+    /// the end, the link sits clear of the bar and of the cut above the ground.
+    private static let foldedBottomPadding: CGFloat = PaneGeometry.capsuleBottomInset + 36
+
+    /// How far the folded ground has sunk: three times the scroll, at most the pane.
+    private var foldedSunk: CGFloat { min(max(foldedScroll, 0) * 3, pane.size.height) }
+
+    /// Where the folded column is cut, in its own coordinates: the window's
+    /// end on the pinned ground, moved down by how far the ground has sunk
+    /// and by how far the page has scrolled. Nil where nothing is cut (no
+    /// ground, another pose, accessibility sizes).
+    private var foldedCut: CGFloat? {
+        guard pane.pose == .folded, pinsActions, landformSamples != nil else { return nil }
+        let window = PlansLayout.foldedWindow(pane, hasGround: true)
+        return window + foldedSunk + max(foldedScroll, 0)
     }
 
     private var compactFolded: Bool { pane.size.height < 700 }
@@ -269,6 +321,7 @@ struct PlansScreen: View {
         .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
         .padding(.top, pane.titleTop(compact: compact))
         .frame(width: pane.size.width, alignment: .topLeading)
+        .coordinateSpace(name: Self.foldedContentSpace)
     }
 
     /// The accessibility-size fallback: nothing pinned, no ground. Landscape
@@ -393,6 +446,7 @@ struct PlansScreen: View {
                 if interactive {
                     NavigationLink { PlanDetailView(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles) } label: { row }
                         .buttonStyle(MarginRowButtonStyle())
+                        .modifier(AboveFoldedCut(cut: foldedCut))
                 } else {
                     row
                 }
@@ -408,7 +462,23 @@ struct PlansScreen: View {
                 .accessibilityIdentifier("plans-build")
             InkLink(title: "How Coach reads recovery", action: onOpenGuide)
         }
+        .modifier(AboveFoldedCut(cut: foldedCut))
         .allowsHitTesting(interactive)
+    }
+}
+
+/// Takes touches only while the element's middle is above the folded cut:
+/// a plan or the capsule still under the ground can't be pressed through it.
+private struct AboveFoldedCut: ViewModifier {
+    let cut: CGFloat?
+    @State private var midY: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(PlansScreen.foldedContentSpace)).midY
+            } action: { midY = $0 }
+            .allowsHitTesting(cut.map { midY < $0 } ?? true)
     }
 }
 

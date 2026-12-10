@@ -122,4 +122,9 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(thisYear.days(now: now, calendar: calendar, locale: Locale(identifier: "en_US")).map(\.heading),
                        ["Dec 1"])
     }
+
+    func testLaunchSheetIsAsTallAsItsListRoundedUp() {
+        XCTAssertEqual(WhatsNewLayout.fittedHeight(content: 300.2, topInset: 70), 371)
+        XCTAssertEqual(WhatsNewLayout.fittedHeight(content: 300, topInset: 70), 370)
+    }
 }

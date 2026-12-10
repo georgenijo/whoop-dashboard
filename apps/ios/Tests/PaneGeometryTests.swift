@@ -136,6 +136,32 @@ final class PaneGeometryTests: XCTestCase {
         XCTAssertEqual(folded.titleTop(compact: false), 22)
     }
 
+    // MARK: A phone tab's buttons sit in the title's row
+
+    func testTabButtonsGoInTheTitleRowOnlyOnAPhonesTopBar() {
+        XCTAssertTrue(TabActionsPlacement.inTitleRow(onSideRail: false, regularWidth: false, isPad: false),
+                      "a phone: the bar would hold nothing but the buttons")
+        XCTAssertFalse(TabActionsPlacement.inTitleRow(onSideRail: true, regularWidth: false, isPad: false),
+                       "iPhone Duo folded: the buttons go to the side rail")
+        XCTAssertFalse(TabActionsPlacement.inTitleRow(onSideRail: false, regularWidth: true, isPad: false),
+                       "the open inner display keeps its bar")
+        XCTAssertFalse(TabActionsPlacement.inTitleRow(onSideRail: false, regularWidth: false, isPad: true))
+    }
+
+    func testTitleRowButtonsAreCentredOnTheTitlesCapitals() {
+        var phone = PaneGeometry.resolve(size: CGSize(width: 402, height: 812), isRegular: false)
+        phone.bottomBar = 83
+        phone.underToolbar = true
+        let center = PaneGeometry.titleCapCenter(.large)
+        XCTAssertGreaterThan(center, 15)
+        XCTAssertLessThan(center, 26, "the middle of a 34 pt title's capitals, under its top")
+        let top = phone.titleRowActionsTop(.large)
+        XCTAssertEqual(top + PaneGeometry.titleRowActionsHeight / 2, phone.titleTop + center, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(top, 0, "the buttons start under the status bar, not over it")
+        XCTAssertGreaterThan(PaneGeometry.titleCapCenter(.accessibility5), center,
+                             "a larger title moves the buttons down with its capitals")
+    }
+
     // MARK: The Coach list sits on the hinge
 
     func testCoachListSitsOnTheHingeWhenThereIsOne() throws {
