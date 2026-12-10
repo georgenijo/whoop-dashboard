@@ -111,6 +111,8 @@ struct ChatView: View {
     /// The width this conversation was given: the column beside the list, or
     /// the whole pane when the list is hidden.
     @State private var columnWidth: CGFloat = 0
+    /// The conversation's height, composer included.
+    @State private var paneHeight: CGFloat = 0
     /// Where this conversation starts in the window. The fold is a fact of
     /// the window, so it is found from here, not from this view's own zero.
     @State private var columnMinX: CGFloat = 0
@@ -244,6 +246,17 @@ struct ChatView: View {
             }
             .trackScreen("coach.chat", tab: "coach")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // On the transcript, whose frame ends where the composer's bar
+            // begins. Drawn from the bar it would sit outside the bar's own
+            // frame, where a bar takes no touches.
+            .overlay(alignment: .bottom) {
+                JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty && queue.isEmpty) {
+                    jumpRequest += 1
+                }
+                .padding(.bottom, JumpToLatestButton.gap)
+                // Centered on the column.
+                .padding(.leading, columnStart)
+            }
             .modifier(ComposerBar(width: columnWidth, underlap: hasSideRail ? composerBottomInset : 0) {
                 VStack(spacing: 0) {
                     if hasNotice {
@@ -281,13 +294,6 @@ struct ChatView: View {
                     composer
                 }
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: hasNotice)
-                .overlay(alignment: .top) {
-                    JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty && queue.isEmpty) {
-                        jumpRequest += 1
-                    }
-                    .alignmentGuide(.top) { $0[.bottom] + JumpToLatestButton.gap }
-                }
-                // After the overlay, so the arrow is centered on the column.
                 .padding(.leading, columnStart)
             })
             // Measured outside the bar and from the width offered, never from
@@ -295,6 +301,7 @@ struct ChatView: View {
             // back would hold the column wide after the pane narrows.
             .frame(minWidth: 0, maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { paneHeight = $0 }
             // Only a display with a fold needs to know where the view sits,
             // so a pushed screen sliding in elsewhere never redraws for it.
             .onGeometryChange(for: CGFloat.self) { [hasHinge = fold.hinge != nil] proxy in
@@ -417,13 +424,14 @@ struct ChatView: View {
     private func notice<Actions: View>(_ text: String, hasActions: Bool = true,
                                        @ViewBuilder actions: () -> Actions) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(text)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            // Actions that do not fit on one line go onto the next, so a
-            // title is never squeezed into breaking mid-word.
-            ChatNoticeActionsLayout { actions() }
+            ChatNoticeText(text: text, pane: paneHeight)
+            // Actions that do not fit on one line go onto the next, each
+            // title whole on a line of its own.
+            // Large text fills each title's 44 pt, so the lines get air.
+            ChatNoticeActionsLayout(lineSpacing: dynamicTypeSize.isAccessibilitySize ? 6 : 0) { actions() }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.vertical, hasActions && dynamicTypeSize.isAccessibilitySize ? 6 : 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -757,7 +765,7 @@ struct ChatView: View {
     }
 
     /// The portrait fold band in the greeting's own coordinates, so the
-    /// greeting keeps to the upper page.
+    /// greeting keeps to one page.
     private var greetingBand: ClosedRange<CGFloat>? {
         guard pane?.pose == .portrait, let band = pane?.band, let contentTop else { return nil }
         return (band.lowerBound - contentTop) ... (band.upperBound - contentTop)
@@ -2369,6 +2377,42 @@ final class ChatScrollState {
     /// shows only space past the end. A scroll view can't get there by
     /// scrolling; it happens when estimated lazy rows shrink after a jump.
     static func isPastEnd(bottomEdge: CGFloat) -> Bool { bottomEdge < -1 }
+}
+
+/// A notice's sentence. A long one, or one at a large text size, scrolls in
+/// its share of the conversation's height, so the card never takes the
+/// transcript's place and its actions stay on screen beneath.
+private struct ChatNoticeText: View {
+    let text: String
+    let pane: CGFloat
+
+    @State private var height: CGFloat = 0
+
+    private static let fade: CGFloat = 20
+    private var shown: CGFloat { ChatLayoutRules.noticeTextHeight(content: height, pane: pane) }
+
+    var body: some View {
+        ScrollView {
+            Text(text)
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicatorsFlash(onAppear: true)
+        .frame(height: shown)
+        // A sentence that runs on fades out, so a cut line reads as more
+        // to scroll to and not as the end.
+        .mask {
+            LinearGradient(
+                stops: [.init(color: .black, location: 0),
+                        .init(color: .black, location: height > shown ? 1 - Self.fade / max(shown, Self.fade) : 1),
+                        .init(color: height > shown ? .clear : .black, location: 1)],
+                startPoint: .top, endPoint: .bottom)
+        }
+    }
 }
 
 /// Floats over the transcript's end, centered above the composer, whenever

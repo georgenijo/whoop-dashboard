@@ -77,18 +77,26 @@ enum ChatGreetingLayout {
     ///   - block: the greeting's own height.
     ///   - band: a horizontal fold band in the same space, when the display
     ///     is held with the fold across it. The greeting never sits on it:
-    ///     it moves up onto the upper page.
+    ///     it is centered on the lower page, the one that holds the
+    ///     composer, and on the upper page only when the lower has no room
+    ///     (the keyboard is up).
     static func centerY(height: CGFloat, block: CGFloat, band: ClosedRange<CGFloat>? = nil) -> CGFloat {
         let half = block / 2
-        var center = height / 2 - height * opticalLift
-        if let band {
-            let keepOut = (band.lowerBound - bandClearance) ... (band.upperBound + bandClearance)
-            if center + half > keepOut.lowerBound, center - half < keepOut.upperBound {
-                center = keepOut.lowerBound - half
+        var top: CGFloat = 0
+        var bottom = height
+        if let band, band.upperBound > 0, band.lowerBound < height {
+            let lowerPage = band.upperBound + bandClearance
+            let upperPage = band.lowerBound - bandClearance
+            if height - lowerPage >= block {
+                top = lowerPage
+            } else if upperPage >= block {
+                bottom = upperPage
             }
         }
+        let space = bottom - top
+        let center = top + space / 2 - space * opticalLift
         // Never off the top or under the composer.
-        return min(max(center, half), max(half, height - half))
+        return min(max(center, top + half), max(top + half, bottom - half))
     }
 }
 

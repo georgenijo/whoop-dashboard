@@ -325,14 +325,30 @@ final class CoachPagesTests: XCTestCase {
         XCTAssertEqual(ChatGreetingLayout.centerY(height: 60, block: 90), 45, "never off the top of a short space")
     }
 
-    func testPortraitGreetingKeepsOffTheFold() {
-        let band: ClosedRange<CGFloat> = 451 ... 491
-        let block: CGFloat = 90
-        let center = ChatGreetingLayout.centerY(height: 900, block: block, band: band)
-        XCTAssertEqual(center + block / 2, band.lowerBound - ChatGreetingLayout.bandClearance,
-                       "moved up onto the upper page")
-        let clear = ChatGreetingLayout.centerY(height: 400, block: block, band: band)
-        XCTAssertEqual(clear, 200 - 400 * ChatGreetingLayout.opticalLift, "already clear of the band: left alone")
+    func testPortraitGreetingSitsOnThePageThatHoldsTheComposer() {
+        let band: ClosedRange<CGFloat> = 349 ... 389
+        let block: CGFloat = 88
+        let lowerTop = band.upperBound + ChatGreetingLayout.bandClearance
+        let center = ChatGreetingLayout.centerY(height: 700, block: block, band: band)
+        XCTAssertEqual(center, lowerTop + (700 - lowerTop) * (0.5 - ChatGreetingLayout.opticalLift), accuracy: 0.001,
+                       "optically centered on the lower page")
+        XCTAssertGreaterThanOrEqual(center - block / 2, lowerTop, "clear of the fold")
+
+        // The keyboard leaves the lower page no room: the upper page.
+        let upperBottom = band.lowerBound - ChatGreetingLayout.bandClearance
+        let raised = ChatGreetingLayout.centerY(height: 440, block: block, band: band)
+        XCTAssertEqual(raised, upperBottom * (0.5 - ChatGreetingLayout.opticalLift), accuracy: 0.001)
+        XCTAssertLessThanOrEqual(raised + block / 2, upperBottom)
+
+        // A band outside the space is no band.
+        XCTAssertEqual(ChatGreetingLayout.centerY(height: 300, block: block, band: band),
+                       ChatGreetingLayout.centerY(height: 300, block: block))
+    }
+
+    func testNoticeSentenceKeepsToItsShareOfTheConversation() {
+        XCTAssertEqual(ChatLayoutRules.noticeTextHeight(content: 40, pane: 678), 40, "a short notice is as tall as it needs")
+        XCTAssertEqual(ChatLayoutRules.noticeTextHeight(content: 400, pane: 678), 203, "a long one scrolls inside its share")
+        XCTAssertEqual(ChatLayoutRules.noticeTextHeight(content: 400, pane: 0), 400, "not measured yet: left alone")
     }
 
     func testConversationKeepsToTheRightPageWhenItHasTheWholePane() throws {

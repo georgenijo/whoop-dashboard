@@ -48,6 +48,17 @@ enum ChatLayoutRules {
         return max(0, min(hinge.upperBound - minX, width))
     }
 
+    /// The most of the conversation's height a notice's sentence may take
+    /// above the composer; past it the sentence scrolls inside its card.
+    static let noticeShare: CGFloat = 0.3
+
+    /// The height of a notice's sentence: what it asks for, up to its share
+    /// of a `pane` tall conversation.
+    static func noticeTextHeight(content: CGFloat, pane: CGFloat) -> CGFloat {
+        guard pane > 0 else { return content }
+        return min(content, (pane * noticeShare).rounded())
+    }
+
     /// A horizontal inset wider than a landscape iPhone's sensor housing
     /// (about 60 pt) is the system side rail on iPhone Duo.
     static let sideRailMinimumInset: CGFloat = 80
@@ -339,6 +350,8 @@ struct ChatComposerLayout: Layout {
 /// onto further lines when they do not (several actions, large text).
 struct ChatNoticeActionsLayout: Layout {
     var spacing: CGFloat = 20
+    /// Space between one line of actions and the next.
+    var lineSpacing: CGFloat = 0
 
     /// Which line each item of `widths` goes on, filling each line in order.
     static func lines(widths: [CGFloat], available: CGFloat, spacing: CGFloat) -> [[Int]] {
@@ -373,6 +386,7 @@ struct ChatNoticeActionsLayout: Layout {
             total.width = max(total.width, lineWidth)
             total.height += line.map { sizes[$0].height }.max() ?? 0
         }
+        total.height += lineSpacing * CGFloat(max(0, lines.count - 1))
         return Placement(sizes: sizes, lines: lines, size: total)
     }
 
@@ -392,7 +406,7 @@ struct ChatNoticeActionsLayout: Layout {
                                       proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
-            y += height
+            y += height + lineSpacing
         }
     }
 }
