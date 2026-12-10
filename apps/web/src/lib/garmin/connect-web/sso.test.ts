@@ -146,8 +146,12 @@ describe("startLogin", () => {
       raw: string | null;
     };
     db.close();
+    // Stored values are base64 ciphertext, which never contains "-" or "_", so the
+    // dashed fixture tokens are a collision-free test. (A two-letter secret like
+    // "S1" turns up in random base64 by chance and made this test flaky.)
     expect(row.access_token).not.toContain("A2-token");
-    expect(row.refresh_token).not.toContain("S1");
+    expect(row.refresh_token).not.toContain("O1-ST-GOOD");
+    expect(row.refresh_token).not.toContain("mfa_token");
     expect(row.raw).toBeNull();
     // Nothing in the database file, including free pages and the WAL, holds the password or the email.
     for (const suffix of ["", "-wal"]) {
