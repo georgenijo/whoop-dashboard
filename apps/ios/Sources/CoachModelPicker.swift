@@ -180,6 +180,13 @@ struct CoachModelSheet: View {
     @State private var showsOlder: Set<CoachModelProvider> = []
     /// The provider word last tapped; nil follows the chosen model's provider.
     @State private var chosenLens: CoachModelProvider?
+    /// The list's own height and the bars around it (title, reasoning,
+    /// search, home indicator), so the sheet is as tall as what it holds.
+    @State private var listHeight: CGFloat = 0
+    @State private var chromeHeight: CGFloat = 0
+    /// Follows the fitted height as the list changes ("older", search), so
+    /// the sheet never stays at a height it no longer offers.
+    @State private var detent: PresentationDetent = .medium
 
     /// The one horizontal inset of everything in the sheet: the inline
     /// title's edge, which on the folded Duo is the 24 pt text edge.
@@ -211,7 +218,14 @@ struct CoachModelSheet: View {
                 .padding(.horizontal, Self.inset)
                 .padding(.top, 4)
                 .padding(.bottom, 16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { listHeight = $0 }
             }
+            .scrollBounceBehavior(.basedOnSize)
+            // Read inside the bars: the title, reasoning and search bars and
+            // the home indicator are the scroll view's insets.
+            .onGeometryChange(for: CGFloat.self) {
+                ($0.safeAreaInsets.top + $0.safeAreaInsets.bottom).rounded(.up)
+            } action: { chromeHeight = $0 }
             .safeAreaInset(edge: .bottom, spacing: 0) { reasoningBar }
             .sheetSurface()
             .modifier(SearchWhenLong(enabled: store.selection.options.count > Self.searchThreshold, text: $search))
@@ -238,9 +252,26 @@ struct CoachModelSheet: View {
         .task { await store.load(api: api, maxAge: 30) }
         // The lens follows the chosen model when its provider changes.
         .onChange(of: selection.selectedOption.provider) { _, provider in chosenLens = provider }
-        .presentationDetents([.large])
+        .presentationDetents(detents, selection: $detent)
+        .onChange(of: fittedHeight) { _, height in detent = height.map { .height($0) } ?? .medium }
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)
+    }
+
+    /// As tall as the list and its bars, so a short catalog does not leave a
+    /// band of empty sheet above Reasoning on a regular iPhone, and the sheet
+    /// floats clear of the display's edges with corners that follow it. A
+    /// list taller than the display is a full sheet that scrolls.
+    private var detents: Set<PresentationDetent> {
+        [fittedHeight.map { .height($0) } ?? .medium, .large]
+    }
+
+    private var fittedHeight: CGFloat? { Self.fittedHeight(list: listHeight, chrome: chromeHeight) }
+
+    /// The list and its bars, once both are measured; nil before.
+    static func fittedHeight(list: CGFloat, chrome: CGFloat) -> CGFloat? {
+        guard list > 0, chrome > 0 else { return nil }
+        return list + chrome
     }
 
     /// "Saving…", "Loading models…" or "Checking providers…"; nil when idle.

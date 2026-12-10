@@ -267,7 +267,7 @@ struct RunDetailScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, compact ? 20 : pane.titleTop)
+                .padding(.top, pane.titleTop(compact: compact))
                 .padding(.bottom, Theme.Spacing.xl)
                 Color.clear
                     .frame(width: pane.size.width, height: plateHeight)
@@ -346,7 +346,7 @@ struct RunDetailScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, compact ? 20 : pane.titleTop)
+                .padding(.top, pane.titleTop(compact: compact))
                 .padding(.bottom, PaneGeometry.capsuleBottomInset)
                 .frame(width: pane.size.width, alignment: .topLeading)
                 // Always enough to scroll for the ground to sink clear of the capsule.

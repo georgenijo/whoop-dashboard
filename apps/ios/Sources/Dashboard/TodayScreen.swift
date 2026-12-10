@@ -256,7 +256,7 @@ struct TodayScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, compact ? 20 : pane.titleTop)
+                .padding(.top, pane.titleTop(compact: compact))
                 .padding(.bottom, Self.foldedBottomPadding)
                 .frame(width: pane.size.width, alignment: .topLeading)
                 .coordinateSpace(name: "todayFoldedContent")

@@ -120,7 +120,7 @@ struct MetricHistoryScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, compact ? 20 : pane.titleTop)
+                .padding(.top, pane.titleTop(compact: compact))
                 .frame(width: pane.size.width, height: max(pane.size.height, 1), alignment: .topLeading)
                 .background(alignment: .topLeading) { landformLayer }
                 vitalRows

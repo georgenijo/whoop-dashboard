@@ -521,7 +521,7 @@ struct ActivityScreen: View {
             .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
             titleBlock
                 .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.top, compact ? 20 : pane.titleTop)
+                .padding(.top, pane.titleTop(compact: compact))
         }
         .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
     }
@@ -529,7 +529,7 @@ struct ActivityScreen: View {
     /// Where the folded window starts: just under the lens words.
     private var foldedWindowTop: CGFloat {
         let compact = pane.size.height < 700
-        return (compact ? 20 : pane.titleTop) + pane.lensBlockHeight + 2
+        return (pane.titleTop(compact: compact)) + pane.lensBlockHeight + 2
     }
 
     private func foldedPage(_ page: ActivityLens) -> some View {
@@ -543,7 +543,7 @@ struct ActivityScreen: View {
                                              gap: WholeRows.groundGap(dynamicTypeSize), dynamicTypeSize: dynamicTypeSize)
             : pane.size.height - 16
         let windowTop = foldedWindowTop
-        let heroInset = (compact ? 20 : pane.titleTop) + pane.lensBlockHeight + (compact ? 8 : 20) - windowTop
+        let heroInset = (pane.titleTop(compact: compact)) + pane.lensBlockHeight + (compact ? 8 : 20) - windowTop
         // The window spans the page and insets what it scrolls, so a hero
         // figure's optical overhang left of the text edge is not clipped.
         return WholeRowWindow(height: max(0, bottom - windowTop), rowPitch: pane.rowMinHeight) {
