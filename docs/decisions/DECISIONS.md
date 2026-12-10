@@ -1,8 +1,8 @@
 # Decisions Log
 
-Running log of architectural, scope, and process decisions for the Whoop Dashboard project. Newest entries at the top. Each entry is short — for deep rationale on a single locked decision, write an ADR alongside in `docs/decisions/YYYY-MM-DD-*.md` and reference it here.
+**Closed on 2026-12-10.** New decisions go in their own file, `docs/decisions/YYYY-MM-DD-<slug>.md` (see `README.md` here): every PR adding an entry at the top of this one file conflicted with every other. The entries below stay as the record up to that date; to supersede one, write a new file and flip that entry's Status.
 
-Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md` for the entry format and invocation rules.
+Running log of architectural, scope, and process decisions for the Whoop Dashboard project, newest at the top.
 
 ---
 

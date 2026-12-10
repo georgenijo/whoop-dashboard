@@ -254,6 +254,7 @@ the real Cursor catalog and credentials (the authenticated canary above).
 
 ```bash
 scripts/deploy --check
+scripts/deploy --contains <sha>   # exit 0 only if the serving build contains <sha>
 scripts/deploy
 ```
 
