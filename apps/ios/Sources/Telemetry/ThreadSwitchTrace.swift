@@ -42,9 +42,9 @@ enum ThreadSwitchTrace {
         return Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
     }
 
-    /// The transcript of `thread` entered the view tree. The interval ends on
-    /// the next turn of the main queue, after the commit that lays the
-    /// transcript out and draws its text, which is where the time goes.
+    /// The transcript of `thread` is shown: laid out, at rest at its end,
+    /// and no longer covered by the one being left. The interval ends on the
+    /// next turn of the main queue, after the commit that draws it.
     static func transcriptAppeared(thread: Int?, cached: Bool) {
         guard let current = pending, current.thread == thread else { return }
         pending = nil
