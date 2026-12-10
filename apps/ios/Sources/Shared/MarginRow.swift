@@ -6,7 +6,10 @@ import UIKit
 /// only where the caller says it is a Settings-style navigation row.
 ///
 /// The figure sits in a fixed left column (96 pt; 92 pt in portrait) and the
-/// label and note beside it align on the figure's first baseline. A row is at
+/// label and note beside it align on the figure's first baseline. A group
+/// whose widest figure needs more than that ("10.85 mi", "15,418") widens the
+/// column for all of its rows with `marginFigures(_:)`, so every label still
+/// starts on one edge and no figure is squeezed against its label. A row is at
 /// least 58 pt tall. Wrap it in a `Button` or `NavigationLink` with
 /// `.buttonStyle(MarginRowButtonStyle())` to make it tappable.
 ///
@@ -16,8 +19,7 @@ import UIKit
 ///   two-line date in a 52 pt column (48 in portrait) whose numeral's cap
 ///   height is level with the label's, and `.dayBlank` for the day's later
 ///   sessions;
-/// - `badge` puts a `MicroBadge` ("PB", "LONGEST") beside the label, and
-///   `trailing` puts quiet tabular metadata ("strain 18.3") at the row's
+/// - `trailing` puts quiet tabular metadata ("strain 18.3") at the row's
 ///   trailing edge on the label's line;
 /// - several sessions of one sport on one day collapse into one row by the
 ///   caller ("Two runs, 7.21 mi");
@@ -87,19 +89,18 @@ struct MarginRow: View {
     /// Overrides the label weight (semibold, or bold when emphasized); a rest
     /// day sets it regular.
     var labelWeight: Font.Weight?
-    /// A short tag beside the label ("PB", "LONGEST"), drawn as a `MicroBadge`.
-    var badge: String? = nil
-    var badgeColor: Color = Theme.Palette.run
     /// Quiet metadata at the row's trailing edge, on the label's line ("strain 18.3").
     var trailing: String? = nil
 
     @Environment(\.paneGeometry) private var pane
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The column its group measured for its widest figure (`marginFigures(_:)`).
+    @Environment(\.marginFigureColumn) private var groupColumn
 
     private var column: CGFloat {
-        if let figureColumn { return figureColumn }
-        if figure.isDay { return pane?.dayFigureColumn ?? 52 }
-        return pane?.figureColumn ?? 96
+        if figure.isDay { return figureColumn ?? pane?.dayFigureColumn ?? 52 }
+        let base = figureColumn ?? pane?.figureColumn ?? 96
+        return max(base, groupColumn ?? 0)
     }
     private var minHeight: CGFloat { minHeightOverride ?? pane?.rowMinHeight ?? 58 }
 
@@ -127,7 +128,9 @@ struct MarginRow: View {
                     Text(note)
                         .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
-                        .lineLimit(noteLineLimit)
+                        // At accessibility sizes a note is never cut: "By
+                        // Coach, active, updated…" lost the half that matters.
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : noteLineLimit)
                 }
             }
             .padding(.top, max(0, -capOffset))
@@ -145,27 +148,22 @@ struct MarginRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The label, with the badge beside it and the trailing metadata at the
-    /// row's end when the caller gives them.
+    /// The label, with the trailing metadata at the row's end when the caller
+    /// gives it.
     @ViewBuilder private var firstLine: some View {
-        if badge == nil && trailing == nil {
-            styledLabel
-        } else {
+        if let trailing {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 styledLabel
                     .layoutPriority(1)
-                if let badge {
-                    MicroBadge(text: badge, color: badgeColor)
-                }
-                if let trailing {
-                    Spacer(minLength: 8)
-                    Text(trailing)
-                        .font(.system(size: scaled(Self.trailingSize), weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+                Spacer(minLength: 8)
+                Text(trailing)
+                    .font(.system(size: scaled(Self.trailingSize), weight: .medium, design: .rounded).monospacedDigit())
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(1)
+                    .fixedSize()
             }
+        } else {
+            styledLabel
         }
     }
 
@@ -198,7 +196,7 @@ struct MarginRow: View {
     }
 
     private var valueFigure: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
+        HStack(alignment: .firstTextBaseline, spacing: Self.unitGap) {
             Text(figure.text)
                 .typeRole(.rowFigure)
                 // A missing figure is a quiet dash, not a heavy mark.
@@ -214,6 +212,41 @@ struct MarginRow: View {
                     .fixedSize()
             }
         }
+    }
+
+    // MARK: Figure column
+
+    /// The space between a value and its unit.
+    static let unitGap: CGFloat = 3
+    /// A measured column never takes more than this share of the row: past
+    /// it the figure shrinks instead, so the words keep most of the measure.
+    static let widestColumnShare: CGFloat = 0.46
+
+    /// How wide `figure` is drawn with its unit and the gutter after it, at
+    /// a text size: the column it needs to stand clear of its label.
+    static func figureWidth(_ figure: Figure, _ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        guard case .value(let text, let unit) = figure, !text.isEmpty else { return 0 }
+        let role = Theme.TypeRole.rowFigure
+        let size = role.scaledSize(dynamicTypeSize)
+        let base = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
+        let font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
+        var width = (text as NSString).size(withAttributes: [.font: font]).width + role.tracking * CGFloat(text.count)
+        if let unit, !unit.isEmpty {
+            let unitRole = Theme.TypeRole.rowUnit
+            let unitFont = UIFont.systemFont(ofSize: unitRole.scaledSize(dynamicTypeSize), weight: .medium)
+            width += unitGap + (unit as NSString).size(withAttributes: [.font: unitFont]).width
+        }
+        return ceil(width) + figureGutter
+    }
+
+    /// The column a group of rows shares: `base` (the pane's 96 pt), or as
+    /// wide as the group's widest figure when that needs more, up to
+    /// `widestColumnShare` of `rowWidth`.
+    static func figureColumn(for figures: [Figure], base: CGFloat, rowWidth: CGFloat,
+                             dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let widest = figures.map { figureWidth($0, dynamicTypeSize) }.max() ?? 0
+        let ceiling = max(base, (rowWidth * widestColumnShare).rounded(.down))
+        return min(max(base, widest), ceiling)
     }
 
     // MARK: Day figure
@@ -270,6 +303,45 @@ struct MarginRow: View {
         let base = UIFont.systemFont(ofSize: size, weight: weight)
         guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
         return UIFont(descriptor: descriptor, size: size)
+    }
+}
+
+private struct MarginFigureColumnKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    /// The figure column a group of `MarginRow`s shares, measured from its
+    /// widest figure; nil leaves each row its pane's column.
+    var marginFigureColumn: CGFloat? {
+        get { self[MarginFigureColumnKey.self] }
+        set { self[MarginFigureColumnKey.self] = newValue }
+    }
+}
+
+/// Measures a group's figures and hands every `MarginRow` under it one column.
+private struct MarginFigures: ViewModifier {
+    let figures: [MarginRow.Figure]
+    /// The rows' width; nil takes the pane's text column.
+    var rowWidth: CGFloat?
+    var base: CGFloat?
+    @Environment(\.paneGeometry) private var pane
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        let width = rowWidth ?? pane?.rightWidth ?? pane?.leftWidth ?? 320
+        let column = dynamicTypeSize.isAccessibilitySize ? nil : MarginRow.figureColumn(
+            for: figures, base: base ?? pane?.figureColumn ?? 96, rowWidth: width, dynamicTypeSize: dynamicTypeSize)
+        content.environment(\.marginFigureColumn, column)
+    }
+}
+
+extension View {
+    /// Gives the `MarginRow`s under this view one figure column, wide enough
+    /// for the widest of `figures`: list every figure the group shows, so
+    /// their labels start on one edge.
+    func marginFigures(_ figures: [MarginRow.Figure], rowWidth: CGFloat? = nil, base: CGFloat? = nil) -> some View {
+        modifier(MarginFigures(figures: figures, rowWidth: rowWidth, base: base))
     }
 }
 

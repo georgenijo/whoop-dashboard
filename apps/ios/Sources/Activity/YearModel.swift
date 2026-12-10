@@ -51,7 +51,8 @@ enum YearBuilder {
         let hours = Int((year.durationSec / 3600).rounded())
         var rest = "\(hours) \(hours == 1 ? "hour" : "hours")"
         if year.runDistanceM > 0 {
-            rest += ", and \(units.distanceWithUnit(meters: year.runDistanceM, fractionDigits: 1).replacingOccurrences(of: " mi", with: units.usesMiles ? " miles" : " km")) of running."
+            let distance = units.distanceText(meters: year.runDistanceM, fractionDigits: 1)
+            rest += " and \(distance) \(units.usesMiles ? "miles" : "km") of running."
         } else { rest += "." }
         let hero = YearModel.Hero(figure: String(year.sessions), lead: "Sessions in \(year.year).", rest: rest,
                                   quiet: sportsSentence(year.sports, total: year.sessions))
@@ -77,8 +78,13 @@ enum YearBuilder {
         let firstMonday = jan1.weekStart
         let inYear = weeks.filter { w in CalendarDay(key: w.start).map { $0 >= firstMonday } ?? false }
             .sorted { $0.start < $1.start }
-        let samples = inYear.enumerated().map { LandformShape.Sample(day: $0.offset, value: Double($0.element.totals.sessions)) }
-        // The week in progress would drag the ridge down; average the finished ones.
+        // The week in progress is not a week's worth of sessions yet. Drawn at
+        // its count so far it dropped the ridge off a cliff at the year's
+        // newest edge, so the ground and its average are the finished weeks:
+        // the ridge ends on the last whole week, at the trend.
+        let ground = inYear.filter { !$0.isCurrent }.count >= LandformShape.minimumSamples
+            ? inYear.filter { !$0.isCurrent } : inYear
+        let samples = ground.enumerated().map { LandformShape.Sample(day: $0.offset, value: Double($0.element.totals.sessions)) }
         let finished = inYear.filter { !$0.isCurrent }.map { Double($0.totals.sessions) }
         let average = finished.isEmpty ? nil : finished.reduce(0, +) / Double(finished.count)
 
@@ -93,9 +99,9 @@ enum YearBuilder {
                 months.append(.init(letter: String(day.format("MMM", locale: locale).prefix(1)), weekPosition: offset))
             }
         }
-        return YearModel(hero: hero, records: rows, consistency: consistency, samples: samples, weeks: inYear.count,
+        return YearModel(hero: hero, records: rows, consistency: consistency, samples: samples, weeks: ground.count,
                          average: average, averageLabel: average.map { "Average \(Int($0.rounded())) a week" },
-                         months: months, partialLast: inYear.last?.isCurrent ?? false)
+                         months: months, partialLast: ground.last?.isCurrent ?? false)
     }
 
     /// Weeks with training, the longest unbroken run of them, and the best
@@ -104,8 +110,16 @@ enum YearBuilder {
     static func consistencyRows(_ weeks: [ActivityPayload.Week], year: Int, firstMonday: CalendarDay,
                                 today: CalendarDay, locale: Locale) -> [YearModel.Row] {
         guard let first = weeks.first, first.start == firstMonday.key else { return [] }
+        // The page is the year's, so a range is told inside the year and up
+        // to today: the week holding January 1 starts in December, and a week
+        // still in progress ends on a Sunday that has not come. A streak that
+        // is still running read "Dec 29 to Dec 13" on December 10.
+        let yearStart = CalendarDay(year: year, month: 1, day: 1)
+        let yearEnd = CalendarDay(year: year, month: 12, day: 31)
         func range(_ a: ActivityPayload.Week, _ b: ActivityPayload.Week) -> String? {
-            guard let start = CalendarDay(key: a.start), let end = CalendarDay(key: b.end) else { return nil }
+            guard let first = CalendarDay(key: a.start), let last = CalendarDay(key: b.end) else { return nil }
+            let start = max(first, yearStart)
+            let end = max(start, min(last, yearEnd, today.year == year ? today : yearEnd))
             return CalendarDay.weekRange(start: start, end: end, locale: locale, abbreviated: true)
         }
         var rows: [YearModel.Row] = []
@@ -151,7 +165,7 @@ enum YearBuilder {
             switch kind {
             case .run: return "\(s.sessions) \(s.sessions == 1 ? "run" : "runs")"
             case .walk: return "\(s.sessions) \(s.sessions == 1 ? "walk" : "walks")"
-            case .other: return "\(s.sessions) \(TrendsFormat.sport(s.sport).lowercased()) \(s.sessions == 1 ? "session" : "sessions")"
+            case .other: return "\(s.sessions) \(TrendsFormat.sportInSentence(s.sport)) \(s.sessions == 1 ? "session" : "sessions")"
             }
         }
         let others = total - top.reduce(0) { $0 + $1.sessions }

@@ -490,9 +490,14 @@ struct CoachChartCard: View {
             averageLabel: nil, startLabel: ends.start, endLabel: ends.end,
             leadingEdge: insets.leading, trailingEdge: insets.leading + width, labelInset: 27)
             .frame(width: max(full, 1), height: Self.plotHeight, alignment: .topLeading)
-            .padding(.leading, -insets.leading)
-            .padding(.trailing, -(insets.trailing + rail))
-            .frame(height: Self.plotHeight)
+            .offset(x: -insets.leading)
+            // The bleed is drawn, never laid out: the plot takes the width the
+            // column offers. Sized from `width` it would hold the width it
+            // measured last, so a passing wide layout (the app switcher
+            // resizes the scene) widened the card, the card measured wide,
+            // and the whole transcript stayed wider than the screen.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.plotHeight,
+                   maxHeight: Self.plotHeight, alignment: .topLeading)
     }
 
     private func value(_ series: ChartBlock.Series, _ index: Int) -> Double? {

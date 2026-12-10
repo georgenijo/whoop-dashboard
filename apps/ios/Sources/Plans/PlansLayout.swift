@@ -136,11 +136,28 @@ enum PlansLayout {
     static func detailActionsTop(_ pane: PaneGeometry, hasGround: Bool) -> CGFloat {
         let pinned = pane.capsuleTop
         guard hasGround else { return pinned }
-        return min(pinned, pane.size.height - groundBand - 20 - PaneGeometry.actionsHeight)
+        return min(pinned, pane.size.height - detailGroundBand(pane) - 20 - PaneGeometry.actionsHeight)
     }
 
     /// Thickness of a plan page's ground at its highest point.
     static let groundBand: CGFloat = 112
+    /// A plan page's ground stands this far under its figures' centers.
+    static let detailGroundFloor: CGFloat = 47
+    /// A plan page's figures are centered this far above the pane's bottom.
+    static let detailLabelCenter: CGFloat = 19.5
+
+    /// The plan page's ground in a pane. Under a bar over the pane's foot
+    /// (the inner display held portrait) its figures are lifted clear of the
+    /// bar, so its foot rises to stay under them and its top by half as much:
+    /// the ridge keeps some relief and the capsule above it most of its room.
+    static func detailGroundBand(_ pane: PaneGeometry) -> CGFloat {
+        groundBand + (pane.pose == .portrait ? pane.groundLift / 2 : 0)
+    }
+
+    static func detailGroundFloor(_ pane: PaneGeometry) -> CGFloat {
+        guard pane.pose == .portrait, pane.groundLift > 0 else { return detailGroundFloor }
+        return max(detailGroundFloor, detailLabelCenter + pane.groundLift + Theme.Spacing.md)
+    }
 }
 
 /// What a plan with no running series stands on: its own week, as the effort

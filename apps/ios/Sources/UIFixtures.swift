@@ -173,6 +173,7 @@ enum UIFixtures {
         case "/api/ios/activity":
             return ScaleFixtures.activity(weeks: Int(query["weeks"] ?? "") ?? 6, before: query["before"])
         case "/api/threads": return ScaleFixtures.threads
+        case "/api/plans": return ScaleFixtures.plans
         default:
             if path.hasPrefix("/api/threads/"), let id = Int(path.dropFirst("/api/threads/".count)) {
                 return ScaleFixtures.threadDetail(id: id)

@@ -190,12 +190,14 @@ struct Landform: View {
                           top: shape.layout.size.height - labelInset - shape.layout.labelLift, in: shape)
                         .opacity(hairlineCrosses(startLabel, trailing: false, in: shape) ? 0 : 1)
                         .animation(scrubAnimation(0.15, release: 0.25), value: hairlineCrosses(startLabel, trailing: false, in: shape))
+                        .groundFootLabel(lifted: shape.layout.labelLift > 0)
                 }
                 if let endLabel {
                     label(endLabel, color: fill.labelColor, trailing: true,
                           top: shape.layout.size.height - labelInset - shape.layout.labelLift, in: shape)
                         .opacity(hairlineCrosses(endLabel, trailing: true, in: shape) ? 0 : 1)
                         .animation(scrubAnimation(0.15, release: 0.25), value: hairlineCrosses(endLabel, trailing: true, in: shape))
+                        .groundFootLabel(lifted: shape.layout.labelLift > 0)
                 }
             }
             .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
@@ -337,9 +339,11 @@ struct Landform: View {
                                   in shape: LandformShape) -> (rect: CGRect, overlap: LandformShape.Overlap) {
         let size = LandformShape.chartLabelSize(text, dynamicTypeSize)
         let top = lineY - LandformShape.Layout.averageLabelRise(dynamicTypeSize)
+        // It may rise by its own height: further and it would leave its rule.
         let placement = shape.averageLabelPlacement(width: size.width, top: top, height: size.height,
-                                                    leading: leadingEdge, trailing: trailingEdge)
-        return (CGRect(origin: CGPoint(x: placement.x, y: top), size: size), placement.overlap)
+                                                    leading: leadingEdge, trailing: trailingEdge,
+                                                    maxRise: size.height + Theme.Spacing.xs)
+        return (CGRect(origin: CGPoint(x: placement.x, y: top - placement.rise), size: size), placement.overlap)
     }
 
     /// The label at (`x`, `top`) inside a frame the size of the whole landform,
@@ -386,8 +390,27 @@ struct LandformPointLabels: View {
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        .groundFootLabel(lifted: layout.labelLift > 0)
         .accessibilityHidden(!LandformUITestHooks.exposed)
     }
+}
+
+/// Fades a ground's foot labels as the ground sinks under its page, on a pane
+/// whose foot a bar covers (`WholeRows.footLabelOpacity`).
+private struct GroundFootLabel: ViewModifier {
+    let lifted: Bool
+    @Environment(\.groundSink) private var groundSink
+
+    func body(content: Content) -> some View {
+        content.opacity(WholeRows.footLabelOpacity(sunk: groundSink, lifted: lifted))
+    }
+}
+
+extension View {
+    /// Marks labels along a ground's foot: they fade out before a sinking
+    /// ground carries them under a tab bar. `lifted` is whether the ground's
+    /// labels were raised to clear one (`LandformShape.Layout.labelLift`).
+    func groundFootLabel(lifted: Bool) -> some View { modifier(GroundFootLabel(lifted: lifted)) }
 }
 
 /// What the device-check UI tests (`DeviceChecksUITests`) read from a ground:

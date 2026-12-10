@@ -366,26 +366,6 @@ final class RunDetailTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(edges.last), 1, "None at the finish")
     }
 
-    // MARK: Folded fit
-
-    func testFoldedFitCountsTheRowsThatEndAboveTheGround() {
-        let pane = PaneGeometry.resolve(size: CGSize(width: 458, height: 667), isRegular: false)
-        let rows = Array(repeating: FoldedFit.Row(label: "Run, 5.20 mi", note: "1 h 11 min, strain 16.4"), count: 8)
-        let one = FoldedFit.height(of: rows[0], textWidth: pane.leftWidth - pane.figureColumn, minHeight: pane.rowMinHeight)
-        XCTAssertGreaterThanOrEqual(one, pane.rowMinHeight)
-        XCTAssertEqual(FoldedFit.count(rows: rows, top: 100, bottom: 100 + one * 3 + 1, pane: pane), 3)
-        XCTAssertEqual(FoldedFit.count(rows: rows, top: 100, bottom: 100 + one * 3 - 1, pane: pane), 2)
-        XCTAssertEqual(FoldedFit.count(rows: rows, top: 100, bottom: 90, pane: pane), 0)
-        XCTAssertEqual(FoldedFit.count(rows: rows, top: 0, bottom: 10_000, pane: pane), 8)
-    }
-
-    func testAWrappingLabelTakesMoreRoomThanAShortOne() {
-        let short = FoldedFit.Row(label: "Walk")
-        let long = FoldedFit.Row(label: "Longest run yet, and then a great many more words than one line holds", note: nil)
-        XCTAssertGreaterThan(FoldedFit.height(of: long, textWidth: 200, minHeight: 58),
-                             FoldedFit.height(of: short, textWidth: 200, minHeight: 58))
-    }
-
     // MARK: Average label spot
 
     func testTheAverageLabelMovesOffTheHeartRateLine() {

@@ -49,10 +49,17 @@ struct InkLink: View {
     var chevron = true
     let action: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
+        // At accessibility text sizes the link wraps instead of truncating
+        // ("How Coach reads recove…"), and its line grows with it.
+        let wraps = dynamicTypeSize.isAccessibilitySize
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: 6) {
                 Text(title).typeRole(.link)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: wraps)
                 if chevron {
                     Image(systemName: "chevron.right")
                         .font(Theme.FontStyle.sans(11, weight: .semibold))
@@ -63,7 +70,7 @@ struct InkLink: View {
             .foregroundStyle(Theme.Palette.ink2)
             // The line takes 18 pt of layout, as the design has it, but the
             // tap target is the full 44: padded out, then handed back.
-            .frame(height: 18, alignment: .leading)
+            .frame(minHeight: 18, maxHeight: wraps ? nil : 18, alignment: .leading)
             .padding(.vertical, 13)
             .contentShape(Rectangle())
             .padding(.vertical, -13)

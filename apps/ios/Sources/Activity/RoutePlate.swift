@@ -23,8 +23,6 @@ struct RoutePlateLayout: Equatable {
     var textTrailing: CGFloat
     /// Height of the heart-rate chart.
     var heartRateHeight: CGFloat = 95
-    /// The "Average 141 bpm" label sits above the dotted line instead of below.
-    var averageLabelAbove = false
     /// Show the plain ground instead of MapKit (snapshots and tests).
     var usesMap = true
     /// The title sits on the plate: the map fades out under this rectangle
@@ -208,7 +206,7 @@ struct RoutePlate: View {
 /// MapKit under the route: muted, flat, no points of interest, and not
 /// interactive. It carries no route of its own: the line is drawn above the
 /// map and its wash, so its colours are the zone colours exactly.
-private struct MapUnder: View {
+struct MapUnder: View {
     let projection: RouteProjection
     /// The text edge the Maps attribution is inset to.
     let textLeading: CGFloat
@@ -216,6 +214,19 @@ private struct MapUnder: View {
     let bottomFade: CGFloat
     /// Where MapKit puts the attribution by default, from the leading edge.
     static let attributionMargin: CGFloat = 11
+    /// The Maps logo and "Legal" together, as MapKit draws them, with a
+    /// little air: what a route drawn above the map must not cover.
+    static let attributionSize = CGSize(width: 92, height: 24)
+    /// The attribution's foot stands this far above the map's safe area.
+    static let attributionLift: CGFloat = 3
+
+    /// Where the attribution sits on a map `height` tall whose attribution is
+    /// inset to `textLeading` and raised above a `bottomFade`.
+    static func attributionFrame(textLeading: CGFloat, bottomFade: CGFloat, height: CGFloat) -> CGRect {
+        CGRect(x: textLeading - Theme.Spacing.xxs,
+               y: height - bottomFade - attributionLift - attributionSize.height,
+               width: attributionSize.width, height: attributionSize.height)
+    }
 
     /// The safe-area padding that moves the attribution onto the text edge and
     /// above the fade.
@@ -264,8 +275,19 @@ private struct RouteOverlay: View {
     var body: some View {
         let projected = model.route.map(projection.project)
         ZStack(alignment: .topLeading) {
-            Canvas { context, _ in
+            Canvas { context, size in
                 let style = { (width: CGFloat) in StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round) }
+                if layout.usesMap {
+                    // Apple's attribution stays legible: where the route
+                    // crosses the Maps logo and Legal, the line passes under
+                    // them, as a road passes under its label.
+                    let attribution = MapUnder.attributionFrame(
+                        textLeading: layout.textLeading, bottomFade: layout.bottomFade(forMapHeight: size.height),
+                        height: size.height)
+                    var around = Path(CGRect(origin: .zero, size: size))
+                    around.addRoundedRect(in: attribution, cornerSize: CGSize(width: 6, height: 6))
+                    context.clip(to: around, style: FillStyle(eoFill: true))
+                }
                 func path(_ segment: RouteSegment) -> Path {
                     var path = Path()
                     for (i, p) in segment.points.enumerated() {
@@ -341,6 +363,8 @@ struct HeartRateChart: View {
     let top: CGFloat
     let bottom: CGFloat
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         let samples = model.profile.heartRate
         ZStack(alignment: .topLeading) {
@@ -383,12 +407,20 @@ struct HeartRateChart: View {
                     }
                 }
                 if let label = model.averageHrLabel, let avg = model.averageHr {
+                    // Beside the dotted rule, in whichever span the line
+                    // stays out of, as the ground of a session with no route
+                    // places it: never drawn through the line.
+                    let spot = HeartRateGround.labelSpot(
+                        size: LandformShape.chartLabelSize(label, dynamicTypeSize), line: samples.map(point),
+                        ruleY: y(avg), textLeading: layout.textLeading, textTrailing: layout.textTrailing,
+                        limits: top - 24 ... bottom + 24)
                     Text(label)
                         .typeRole(.chartLabel)
                         .foregroundStyle(Theme.Palette.ink2)
                         .lineLimit(1)
-                        .frame(width: plotWidth, alignment: layout.averageLabelAbove ? .leading : .trailing)
-                        .offset(x: layout.textLeading, y: y(avg) + (layout.averageLabelAbove ? -26 : 8))
+                        .fixedSize()
+                        .frame(width: spot.width, alignment: spot.trailing ? .trailing : .leading)
+                        .offset(x: spot.trailing ? layout.textTrailing - spot.width : layout.textLeading, y: spot.y)
                 }
             }
         }
@@ -508,6 +540,9 @@ struct HeartRateGround: View {
     static let floor: CGFloat = 58
     /// This ground's own floor: taller where a bottom bar covers its foot.
     var floor: CGFloat = HeartRateGround.floor
+    /// How wide the trailing end eases down to its foot, where the frame
+    /// stops at the fold band (`LandformShape.addTrailingEnd`).
+    var trailingEase: CGFloat = 0
 
     /// The extent of y the line covers between two x, with the line's
     /// segments followed across the ends of the span, not only its samples:
@@ -585,8 +620,8 @@ struct HeartRateGround: View {
                     p.move(to: CGPoint(x: 0, y: size.height))
                     p.addLine(to: CGPoint(x: 0, y: line[0].y))
                     for point in line { p.addLine(to: point) }
-                    p.addLine(to: CGPoint(x: size.width, y: line[line.count - 1].y))
-                    p.addLine(to: CGPoint(x: size.width, y: size.height))
+                    LandformShape.addTrailingEnd(to: &p, from: line[line.count - 1], tail: size.width,
+                                                 bottom: size.height, eases: trailingEase > 0)
                     p.closeSubpath()
                 }
                 area.fill(Theme.Palette.ground)
@@ -648,8 +683,9 @@ struct WeekGroundView: View {
     let textTrailing: CGFloat
 
     var body: some View {
-        let layout = LandformShape.Layout(size: size, startX: -24, nowX: textTrailing - 7, band: size.height - 20,
-                                          floor: 56)
+        let layout = LandformShape.Layout(
+            size: size, startX: -24, nowX: textTrailing - 7, band: size.height - 20, floor: 56,
+            trailingEase: LandformShape.Layout.trailingEase(pane, frame: size, from: textTrailing - 7))
         let shape = LandformShape.make(samples: ground.samples, days: ground.days, average: nil, layout: layout,
                                        sigma: LandformShape.Sigma.weekly, partialLast: ground.partialLast)
         Landform(shape: shape, fill: ground.isRun ? .run : .ground, averageLabel: nil,

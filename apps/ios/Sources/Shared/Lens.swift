@@ -18,8 +18,12 @@ struct Lens<Option: Hashable>: View {
     var mark: (Option) -> LensMark? = { _ in nil }
     var identifier: (Option) -> String? = { _ in nil }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(spacing: Theme.Spacing.lg) {
+        // One line where the words fit; at larger text they wrap onto a
+        // second line at their full size instead of staying small.
+        LensFlow(spacing: Theme.Spacing.lg) {
             ForEach(options, id: \.self) { option in
                 let selected = option == selection
                 let mark = mark(option)
@@ -33,7 +37,7 @@ struct Lens<Option: Hashable>: View {
                             .fixedSize()
                         if let mark {
                             Image(systemName: mark.symbol)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: MarginRow.scaled(12, dynamicTypeSize), weight: .semibold))
                                 .foregroundStyle(mark.color)
                                 .accessibilityHidden(true)
                         }
@@ -47,9 +51,44 @@ struct Lens<Option: Hashable>: View {
                 .accessibilityIdentifier(identifier(option) ?? "")
             }
         }
-        // Four words share one line of a phone's width: they grow with the
-        // text size as far as that line allows.
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Lays the lens words out on one line, and wraps them onto further lines
+/// when the width runs out (large text on a phone).
+struct LensFlow: Layout {
+    var spacing: CGFloat
+
+    /// Where each word goes in a column `width` wide, and the size they take.
+    static func rows(sizes: [CGSize], width: CGFloat, spacing: CGFloat) -> (origins: [CGPoint], size: CGSize) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for size in sizes {
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight
+                rowHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (origins, CGSize(width: widest, height: y + rowHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return Self.rows(sizes: sizes, width: proposal.width ?? .infinity, spacing: spacing).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let rows = Self.rows(sizes: sizes, width: bounds.width, spacing: spacing)
+        for (subview, origin) in zip(subviews, rows.origins) {
+            subview.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), anchor: .topLeading,
+                          proposal: .unspecified)
+        }
     }
 }

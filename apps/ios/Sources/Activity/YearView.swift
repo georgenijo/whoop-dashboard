@@ -4,11 +4,9 @@ import SwiftUI
 /// sessions as ground with a month ruler.
 struct YearScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
     let model: YearModel
     let pane: PaneGeometry
-
-    /// Where the first folded screen's rows begin, measured.
-    @State private var foldedRowsTop: CGFloat = 330
 
     var body: some View {
         Group {
@@ -19,6 +17,12 @@ struct YearScreen: View {
             }
         }
         .environment(\.paneGeometry, pane)
+        // One figure column for the whole page, as wide as its widest figure
+        // ("10.85 mi"), so no figure runs into its label.
+        .marginFigures(allRows.map { .value($0.figure, unit: $0.unit) },
+                       rowWidth: pane.rightWidth ?? pane.columns.map { $0.leading.upperBound - $0.leading.lowerBound }
+                           ?? pane.leftWidth,
+                       base: pane.figureColumn)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -36,7 +40,8 @@ struct YearScreen: View {
     private func ground(size: CGSize) -> some View {
         let layout = groundLayout(size: size)
         let shape = LandformShape.make(samples: model.samples, days: max(model.weeks, 2), average: model.average,
-                                       layout: layout, sigma: LandformShape.Sigma.weekly, partialLast: model.partialLast)
+                                       layout: layout, sigma: LandformShape.Sigma.weekly, partialLast: model.partialLast,
+                                       scaleFloor: 0)
         return ZStack(alignment: .topLeading) {
             Landform(shape: shape, fill: .ground, averageLabel: model.averageLabel, startLabel: nil, endLabel: nil,
                      leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
@@ -48,10 +53,15 @@ struct YearScreen: View {
     /// ground. January's letter sits on the text edge; the others follow their tick.
     private func monthRuler(layout: LandformShape.Layout, height: CGFloat) -> some View {
         let step = (layout.nowX - layout.startX) / CGFloat(max(model.weeks - 1, 1))
+        // A month that starts at the ground's last week ("D" on December 10)
+        // has no room after its tick: its letter rests on the trailing text
+        // edge, with no tick, instead of running off the page.
+        let lastLetterX = pane.leftPage.upperBound - LandformShape.chartLabelSize("M", dynamicTypeSize).width
         return ZStack(alignment: .topLeading) {
             ForEach(Array(model.months.enumerated()), id: \.offset) { index, mark in
                 let x = layout.startX + CGFloat(mark.weekPosition) * step
-                if index > 0 {
+                let atEdge = x + 8 > lastLetterX
+                if index > 0, !atEdge {
                     Canvas { context, _ in
                         var tick = Path()
                         tick.move(to: CGPoint(x: x, y: height - 78 - layout.labelLift))
@@ -63,9 +73,10 @@ struct YearScreen: View {
                 Text(mark.letter)
                     .typeRole(.chartLabel)
                     .foregroundStyle(Theme.Palette.ink2)
-                    .offset(x: index == 0 ? layout.startX : x + 8, y: height - 45 - layout.labelLift)
+                    .offset(x: index == 0 ? layout.startX : min(x + 8, lastLetterX), y: height - 45 - layout.labelLift)
             }
         }
+        .groundFootLabel(lifted: layout.labelLift > 0)
         .allowsHitTesting(false)
     }
 
@@ -108,6 +119,8 @@ struct YearScreen: View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let heroSize = pane.activityHeroSize(for: model.hero.figure)
+        let top = pane.contentTop(drawsTitle: drawsPageTitle)
+        let heroTop = pane.portraitHeroTop(drawsTitle: drawsPageTitle)
         // Training records on the left, consistency on the right; with only
         // one group, it is split across the two columns.
         let columnRows: ([YearModel.Row], [YearModel.Row]) = {
@@ -119,6 +132,7 @@ struct YearScreen: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitleView(title: "Year", subtitle: yearText)
+                    .frame(minHeight: heroTop - top, alignment: .topLeading)
                 HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
                     HeroFigureView(figure: model.hero.figure, unit: nil, size: heroSize)
                         .frame(width: pane.portraitHeroColumn(figure: model.hero.figure, unit: nil, size: heroSize,
@@ -127,15 +141,14 @@ struct YearScreen: View {
                     caption.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(width: pane.leftWidth, alignment: .leading)
-                .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                     rows(columnRows.0).frame(width: widthOne, alignment: .topLeading)
                     rows(columnRows.1).frame(width: widthOne, alignment: .topLeading)
                 }
-                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (PaneGeometry.portraitHeroTop + heroSize)))
+                .padding(.top, max(24, (pane.lowerPageTop ?? 507) - (heroTop + heroSize)))
             }
             .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.top, pane.titleTop)
+            .padding(.top, top)
             .padding(.bottom, PaneGeometry.portraitGroundReserve)
             .frame(width: pane.size.width, alignment: .topLeading)
             .frame(minHeight: pane.size.height, alignment: .topLeading)
@@ -147,54 +160,42 @@ struct YearScreen: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    /// The first screen is one pane tall: title, hero and the records that
-    /// fit, the ground along its foot; the rest follow.
+    /// One column: the title, the hero and every record, in a window over the
+    /// ground, which is fixed to the foot of the pane. At rest the window ends
+    /// on a whole row above the ridge; scrolling sinks the ground away, so the
+    /// rest of the records are read on the whole page and no band of ground
+    /// sits between two groups of them. At accessibility text sizes nothing
+    /// is pinned and the ground is left out.
+    @ViewBuilder
     private var folded: some View {
         let compact = pane.size.height < 700
-        let count = foldedRowCount
-        let all = allRows
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    PageTitleView(title: "Year", subtitle: yearText)
-                    heroBlock.padding(.top, compact ? 8 : 20)
-                    rows(Array(all.prefix(count)))
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.foldedBlock)).minY } action: {
-                            foldedRowsTop = $0
-                        }
-                        .padding(.top, compact ? 16 : 24)
-                }
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.titleTop(compact: compact))
-                .frame(width: pane.size.width, height: max(pane.size.height, 1), alignment: .topLeading)
-                .coordinateSpace(name: Self.foldedBlock)
-                .background(alignment: .topLeading) {
-                    // The ground runs under the rail to the display's edge.
-                    GeometryReader { proxy in ground(size: proxy.size) }
-                        .ignoresSafeArea(.container, edges: .horizontal)
-                        .allowsHitTesting(false)
-                }
-                if count < all.count {
-                    rows(Array(all.dropFirst(count)))
-                        .padding(.leading, pane.leftPage.lowerBound)
-                        .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                        .padding(.top, 24)
-                        .padding(.bottom, PaneGeometry.capsuleBottomInset)
-                }
-            }
-            .frame(width: pane.size.width, alignment: .topLeading)
+        let column = VStack(alignment: .leading, spacing: 0) {
+            PageTitleView(title: "Year", subtitle: yearText)
+            heroBlock
+                .padding(.top, compact ? 8 : 20)
+                .reportsRestingBottom(true)
+            rows(allRows, resting: true).padding(.top, compact ? 16 : 24)
         }
-        .scrollBounceBehavior(.basedOnSize)
-    }
-
-    private static let foldedBlock = "yearFoldedBlock"
-
-    private var foldedRowCount: Int {
-        let bottom = LandformShape.Layout.textFloor(pane, averageLabel: model.averageLabel != nil, gap: 8,
-                                                        dynamicTypeSize: dynamicTypeSize)
-        return FoldedFit.count(rows: allRows.map { FoldedFit.Row(label: $0.label, suffix: nil, note: $0.note) },
-                               top: foldedRowsTop, bottom: bottom, pane: pane)
+        .padding(.leading, pane.leftPage.lowerBound)
+        .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+        .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
+        .frame(width: pane.size.width, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        if dynamicTypeSize.isAccessibilitySize {
+            ScrollView {
+                column.padding(.bottom, pane.scrollEndInset)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        } else {
+            GroundedScroll(pane: pane, floor: LandformShape.Layout.textFloor(
+                pane, averageLabel: model.averageLabel != nil, gap: 8, dynamicTypeSize: dynamicTypeSize)) { size in
+                ground(size: size)
+            } content: {
+                column.padding(.bottom, PaneGeometry.capsuleBottomInset)
+            }
+            // The ground runs under the rail to the display's edge.
+            .ignoresSafeArea(.container, edges: .horizontal)
+        }
     }
 
     // MARK: Pieces
@@ -210,7 +211,7 @@ struct YearScreen: View {
     private var heroBlock: some View {
         VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
             HeroFigureView(figure: model.hero.figure, unit: nil, size: pane.activityHeroSize(for: model.hero.figure))
-            caption.frame(maxWidth: 356, alignment: .leading)
+            caption.frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 356, alignment: .leading)
         }
     }
 
@@ -218,10 +219,12 @@ struct YearScreen: View {
         HeroCaptionView(lead: model.hero.lead, rest: model.hero.rest, quiet: model.hero.quiet)
     }
 
-    private func rows(_ rows: [YearModel.Row]) -> some View {
+    /// `resting` marks each row's foot as a place the folded window may rest.
+    private func rows(_ rows: [YearModel.Row], resting: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 MarginRow(figure: .value(row.figure, unit: row.unit), label: row.label, note: row.note)
+                    .reportsRestingBottom(resting)
             }
         }
     }
@@ -239,15 +242,14 @@ struct YearView: View {
         PaneReader { pane in
             Group {
                 if let model {
-                    YearScreen(model: model, pane: pane)
+                    TitledPane(pane: pane) { YearScreen(model: model, pane: $0) }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
         .background(Theme.Palette.canvas)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+        .pageTitle("Year")
         .trackScreen("activity.year", tab: "activity")
         .task { await load() }
     }
@@ -260,8 +262,12 @@ struct YearView: View {
         let allWeeks = await weeks
         let statsRecords = await stats?.records ?? []
         let today = CalendarDay(key: store.today) ?? CalendarDay(year: 1970, month: 1, day: 1)
-        model = YearBuilder.build(year: store.year, records: store.records, weeks: allWeeks,
-                                  statsRecords: statsRecords, units: store.units, today: today,
-                                  locale: .current)
+        let (year, records, units) = (store.year, store.records, store.units)
+        // A year of weeks is walked several times to build the page: off the
+        // main actor, so opening Year does not hold up the push.
+        model = await Task.detached(priority: .userInitiated) {
+            YearBuilder.build(year: year, records: records, weeks: allWeeks, statsRecords: statsRecords,
+                              units: units, today: today, locale: .current)
+        }.value
     }
 }

@@ -18,12 +18,13 @@ struct PlanDetailView: View {
 
     var body: some View {
         PaneReader { pane in
-            PlanDetailScreen(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles, pane: pane,
-                             onOpenGuide: { showsGuide = true })
+            TitledPane(pane: pane) { pane in
+                PlanDetailScreen(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles, pane: pane,
+                                 onOpenGuide: { showsGuide = true })
+            }
         }
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
         .background(Theme.Palette.canvas)
+        .pageTitle(plan.title)
         .sheet(isPresented: $showsGuide) { RecoveryGuideSheet() }
     }
 }
@@ -52,7 +53,7 @@ enum PlanRamp {
         guard weeks.count >= LandformShape.minimumSamples else { return nil }
         let values = weeks.map { miles ? $0 / 1609.344 : $0 / 1000 }
         let copy = TodayCopyContext(locale: locale, calendar: .current)
-        let labels = values.map { copy.number($0, fractionDigits: 0...1) }
+        let labels = values.map { copy.number($0, fractionDigits: 1...1) }
         let count = weeks.count
         let words = [3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"]
         let unit = miles ? "Miles" : "Kilometers"
@@ -74,7 +75,10 @@ struct PlanDetailScreen: View {
     var onOpenGuide: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
     @State private var selected: Int?
+    /// How far landscape's session window is scrolled.
+    @State private var sessionsScrolled: CGFloat = 0
 
     init(plan: WorkoutPlan, recovery: PlanRecovery? = nil, buildOn: PlanBuildContext? = nil, miles: Bool = true,
          pane: PaneGeometry, interactive: Bool = true, initialSelection: Int? = nil,
@@ -141,11 +145,15 @@ struct PlanDetailScreen: View {
         return nil
     }
 
+    /// The ground's caption starts this far above the ridge under it.
+    static let groundCaptionRise: CGFloat = 41
+
     @ViewBuilder
     private func landform(size: CGSize) -> some View {
         if let ground {
             let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
-            let layout = PlansScreen.groundLayout(pane: pane, frame: frame, band: PlansLayout.groundBand, floor: 47)
+            let layout = PlansScreen.groundLayout(pane: pane, frame: frame, band: PlansLayout.detailGroundBand(pane),
+                                                  floor: PlansLayout.detailGroundFloor(pane))
             let samples = ground.values.enumerated().map { LandformShape.Sample(day: $0.offset, value: $0.element) }
             let shape = LandformShape.make(samples: samples, days: ground.values.count, average: nil, layout: layout,
                                            sigma: LandformShape.Sigma.exact)
@@ -158,13 +166,13 @@ struct PlanDetailScreen: View {
             ZStack(alignment: .topLeading) {
                 Landform(shape: shape, fill: fill, averageLabel: nil, startLabel: nil, endLabel: nil,
                          leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
-                LandformPointLabels(labels: ground.labels, layout: layout, color: fill.labelColor, centerFromBottom: 19.5)
+                LandformPointLabels(labels: ground.labels, layout: layout, color: fill.labelColor, centerFromBottom: PlansLayout.detailLabelCenter)
                 Text(ground.caption)
                     .typeRole(.chartLabel)
                     .foregroundStyle(Theme.Palette.ink2)
                     .lineLimit(1)
                     .fixedSize()
-                    .offset(x: pane.leftPage.lowerBound, y: ridge - 41)
+                    .offset(x: pane.leftPage.lowerBound, y: ridge - Self.groundCaptionRise)
             }
             .frame(width: frame.width, height: frame.height, alignment: .topLeading)
         }
@@ -184,20 +192,27 @@ struct PlanDetailScreen: View {
     private var landscape: some View {
         let right = pane.rightPage ?? pane.leftPage
         let pageWidth = pane.leftPage.upperBound + PaneGeometry.pageGap
+        // A plan of many sessions scrolls in a window that ends above the
+        // ground's caption, never over the ground and its figures.
+        let leftWindow = ground == nil ? pane.size.height
+            : pane.size.height - PlansLayout.groundBand - Self.groundCaptionRise - Theme.Spacing.xs
         return ZStack(alignment: .topLeading) {
-            ScrollView {
+            // The window rests on a whole session (`WholeRowWindow`), as every
+            // other window over a ground does: the next session's number never
+            // shows as a stroke just above the ground's caption.
+            WholeRowWindow(height: leftWindow, fullHeight: leftWindow, sinkLimit: 0, rowPitch: pane.rowMinHeight,
+                           scrolled: $sessionsScrolled) {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                    sessionRows.padding(.top, PlansLayout.detailLandscapeSessionGap)
+                    header.reportsRestingBottom(true)
+                    sessionList(spacing: 0, resting: true).padding(.top, PlansLayout.detailLandscapeSessionGap)
                 }
                 .padding(.top, pane.titleTop)
-                .padding(.bottom, 24)
+                .padding(.bottom, ground == nil ? 24 : Theme.Spacing.xl)
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
                 .frame(width: pageWidth, alignment: .topLeading)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pageWidth, height: pane.size.height, alignment: .topLeading)
+            .frame(width: pageWidth, height: leftWindow, alignment: .topLeading)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     exerciseHead
@@ -225,7 +240,8 @@ struct PlanDetailScreen: View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
         let lowerTop = pane.lowerPageTop ?? 507
-        let upperHeight = max(0, (pane.upperPageBottom ?? 451) - 12 - pane.titleTop)
+        let top = pane.contentTop(drawsTitle: drawsPageTitle)
+        let upperHeight = max(0, (pane.upperPageBottom ?? 451) - 12 - top)
         let actionsTop = PlansLayout.detailActionsTop(pane, hasGround: ground != nil)
         let split = PlansLayout.exerciseSplit(current.map { days[$0].exercises } ?? [])
         let spacing = PlansLayout.sessionSpacing(count: days.count, pane: pane)
@@ -236,14 +252,14 @@ struct PlanDetailScreen: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: widthOne, height: upperHeight, alignment: .topLeading)
             .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
-            .padding(.top, pane.titleTop)
+            .padding(.top, top)
             ScrollView {
                 sessionList(spacing: spacing).frame(width: widthOne, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: widthOne, height: upperHeight, alignment: .topLeading)
             .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
-            .padding(.top, pane.titleTop)
+            .padding(.top, top)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     exerciseHead
@@ -282,11 +298,20 @@ struct PlanDetailScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.titleTop)
+                .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
                 .padding(.bottom, 24)
                 .frame(width: pane.size.width, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // A row that does not fit fades out above the capsule instead of
+            // being cut through its figure.
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle().padding(.top, -WholeRowWindow<EmptyView>.titleBleed)
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Theme.Spacing.lg)
+                }
+            }
             .frame(width: pane.size.width, height: pane.capsuleTop - 12, alignment: .topLeading)
             actions
                 .frame(width: pane.leftWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
@@ -309,8 +334,8 @@ struct PlanDetailScreen: View {
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, pane.titleTop)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
+            .padding(.top, pane.contentTop(drawsTitle: drawsPageTitle))
+            .padding(.bottom, pane.scrollEndInset)
             .frame(width: pane.size.width, alignment: .topLeading)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -322,11 +347,8 @@ struct PlanDetailScreen: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(plan.title)
-                .typeRole(.pageTitle)
-                .foregroundStyle(Theme.Palette.ink)
+            PageTitleText(plan.title)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
             Text(PlansPresentation.savedNote(plan))
                 .typeRole(.date)
                 .foregroundStyle(Theme.Palette.ink2)
@@ -344,16 +366,26 @@ struct PlanDetailScreen: View {
     private func note(_ day: WorkoutPlan.Day) -> String? {
         var parts: [String] = []
         if PlansPresentation.hasDetails(day) { parts.append(day.intensity.label) }
-        if let focus = day.focus, !focus.isEmpty { parts.append(focus.capitalized) }
+        // "Moderate, aerobic base": one sentence-case line, not Title Case.
+        if let focus = day.focus, !focus.isEmpty { parts.append(parts.isEmpty ? PlanScheme.sentenceStart(focus) : PlanScheme.midSentence(focus)) }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     private var sessionRows: some View { sessionList(spacing: 0) }
 
     /// The sessions, `spacing` apart: portrait spreads them over its upper page.
-    private func sessionList(spacing: CGFloat) -> some View {
+    /// `resting` marks each session's foot as a place a window may rest.
+    private func sessionList(spacing: CGFloat, resting: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                sessionRow(index, day).reportsRestingBottom(resting)
+            }
+        }
+        .accessibilityIdentifier("plan-sessions")
+    }
+
+    @ViewBuilder
+    private func sessionRow(_ index: Int, _ day: WorkoutPlan.Day) -> some View {
                 let number = numbers[index]
                 if !PlansPresentation.hasDetails(day) {
                     // A day with nothing to do: a quiet dash where a session's
@@ -370,7 +402,7 @@ struct PlanDetailScreen: View {
                         row
                     } else if pane.pose == .folded {
                         NavigationLink {
-                            PlanSessionPage(plan: plan, index: index, number: number)
+                            PlanSessionPage(plan: plan, index: index, number: number) { selected = index }
                         } label: { row }
                             .buttonStyle(MarginRowButtonStyle())
                     } else {
@@ -380,9 +412,6 @@ struct PlanDetailScreen: View {
                             .accessibilityHint("Shows the exercises")
                     }
                 }
-            }
-        }
-        .accessibilityIdentifier("plan-sessions")
     }
 
     /// The dot in the margin beside the session on the right page.
@@ -492,6 +521,8 @@ struct PlanExerciseRows: View {
                 MarginRow(figure: row.figure, label: row.label, note: row.note)
             }
         }
+        // "3 × 40 s" is wider than the pane's column: the session's rows share one that holds it.
+        .marginFigures(exercises.map { PlanScheme.row($0).figure })
         .accessibilityIdentifier(identifier)
     }
 }
@@ -501,45 +532,85 @@ struct PlanSessionPage: View {
     let plan: WorkoutPlan
     let index: Int
     let number: Int?
+    /// Called as the page hands its session back to the plan's page.
+    var onUnfold: () -> Void = {}
 
-    @Environment(\.paneGeometry) private var pane
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let day = plan.plan.days[index]
-        let inset = pane?.leftPage.lowerBound ?? PaneGeometry.foldedInset
-        // The capsule is pinned 32 pt above the bottom, below a window the
-        // exercises scroll in, instead of floating after the last row.
-        VStack(alignment: .leading, spacing: 0) {
+        PaneReader { pane in
+            TitledPane(pane: pane) { pane in
+                PlanSessionScreen(plan: plan, day: day, number: number, pane: pane)
+            }
+            // This page exists only for one column. Opened out, the plan's
+            // page shows a session beside its rows, so the session goes back
+            // there, chosen, instead of standing in one column beside an
+            // empty page.
+            .onChange(of: pane.pose == .folded) { _, folded in
+                guard !folded else { return }
+                onUnfold()
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { dismiss() }
+            }
+        }
+        .background(Theme.Palette.canvas)
+        .pageTitle(day.name)
+    }
+}
+
+/// One session's exercises in a window above the capsule, which is pinned in
+/// the same slot as every other page's (clear of an iPhone's tab bar) instead
+/// of floating after the last row.
+struct PlanSessionScreen: View {
+    let plan: WorkoutPlan
+    let day: WorkoutPlan.Day
+    let number: Int?
+    let pane: PaneGeometry
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
+
+    private var contentTop: CGFloat { pane.contentTop(drawsTitle: drawsPageTitle) }
+
+    var body: some View {
+        // At accessibility text sizes nothing is pinned: the capsule follows the last row.
+        let pins = !dynamicTypeSize.isAccessibilitySize
+        ZStack(alignment: .topLeading) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(day.name)
-                        .typeRole(.pageTitle)
-                        .foregroundStyle(Theme.Palette.ink)
+                    PageTitleText(day.name)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
                     PlanSessionHead(day: day, number: number, sessions: PlansPresentation.sessionCount(plan),
                                     showsName: false)
                         .padding(.top, 1)
                     PlanExerciseRows(day: day).padding(.top, 20)
+                    if !pins { capsule.padding(.top, Theme.Spacing.xl) }
                 }
-                .padding(.horizontal, inset)
-                .padding(.top, Theme.Spacing.xl)
-                .padding(.bottom, Theme.Spacing.md)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                // The column is the page's text width, then moved onto its edge.
+                .frame(width: pane.leftWidth, alignment: .topLeading)
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.top, contentTop)
+                .padding(.bottom, pins ? Theme.Spacing.md : pane.scrollEndInset)
+                .frame(width: pane.size.width, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            InkCapsule(title: "Adjust with Coach") {
-                CoachCompose.request(PlansPresentation.adjustDraft(planTitle: plan.title))
+            .frame(width: pane.size.width, height: pins ? pane.capsuleTop - 12 : pane.size.height, alignment: .topLeading)
+            if pins {
+                capsule
+                    .frame(width: pane.leftWidth, alignment: .topLeading)
+                    .padding(.leading, pane.leftPage.lowerBound)
+                    .padding(.top, pane.capsuleTop)
             }
-            .accessibilityHint("Opens Coach with a draft message. Nothing is sent until you send it.")
-            .padding(.horizontal, inset)
-            .padding(.top, 12)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .background(Theme.Palette.canvas)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var capsule: some View {
+        InkCapsule(title: "Adjust with Coach") {
+            CoachCompose.request(PlansPresentation.adjustDraft(planTitle: plan.title))
+        }
+        .accessibilityHint("Opens Coach with a draft message. Nothing is sent until you send it.")
     }
 }

@@ -220,7 +220,11 @@ final class ActivityRenderTests: XCTestCase {
         XCTAssertEqual(pageEdges.count, ActivityLens.allCases.count, "The folded Log pages sideways, one page per lens")
         let rows = try XCTUnwrap(scrolls.first { $0.contentSize.height > $0.bounds.height + 100 && $0.contentSize.width <= $0.bounds.width + 1 },
                                  "The rows window scrolls vertically")
-        XCTAssertLessThan(rows.bounds.height, outer.window.height - 250, "the window is a part of the screen, not all of it")
+        // The rows rest in a window above the ground, but the scroll view
+        // itself spans the ground too: a drag that starts on the chart
+        // scrolls the page, and the ground sinks out of its way.
+        XCTAssertGreaterThan(rows.bounds.height, outer.window.height - 250,
+                             "the scroll view reaches down over the ground, so a drag there scrolls the log")
     }
 
     /// Landscape pins the left page (hero and landform) and scrolls only the
