@@ -7,6 +7,10 @@ import SwiftUI
 /// capsule grows from its 50 pt to hold it.
 struct InkCapsule: View {
     let title: String
+    /// Set while the action runs ("Trying Again…"): the capsule keeps its
+    /// size, shows a spinner in place of the title, takes no taps, and
+    /// VoiceOver reads this instead of the title.
+    var busyTitle: String? = nil
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -18,13 +22,21 @@ struct InkCapsule: View {
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Theme.Spacing.xl)
-                .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xs : 0)
-                .frame(minHeight: 50)
-                .background(Theme.Palette.button, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+                .opacity(busyTitle == nil ? 1 : 0)
+                .overlay {
+                    if busyTitle != nil {
+                        ProgressView().tint(Theme.Palette.buttonInk)
+                    }
+                }
+            .padding(.horizontal, Theme.Spacing.xl)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xs : 0)
+            .frame(minHeight: 50)
+            .background(Theme.Palette.button, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
         }
         .buttonStyle(CapsulePressStyle())
+        .disabled(busyTitle != nil)
+        .accessibilityLabel(busyTitle ?? title)
     }
 }
 

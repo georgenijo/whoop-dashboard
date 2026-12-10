@@ -10,7 +10,7 @@ final class ClientLogger {
     private static let maxMessageLength = 1024
     static let maxDetailsBytes = 4096
 
-    private init(session: URLSession = .shared) {
+    private init(session: URLSession = APIClient.defaultSession) {
         self.session = session
     }
 

@@ -6,6 +6,9 @@ import Foundation
 enum MetricKind: String, Hashable, CaseIterable {
     case recovery, sleep, strain, steps, hrv, rhr
 
+    /// What a failed load could not show, as it reads after "load".
+    var historySubject: String { "your \(title.lowercased()) history" }
+
     var title: String {
         switch self {
         case .recovery: return "Recovery"

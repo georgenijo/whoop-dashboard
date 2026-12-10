@@ -188,7 +188,7 @@ struct MetricHistoryView: View {
         case loading
         case loaded(MetricHistoryModel)
         case empty
-        case failed(String)
+        case failed(LoadFailure)
     }
 
     var body: some View {
@@ -201,8 +201,12 @@ struct MetricHistoryView: View {
                     MetricHistoryScreen(kind: kind, model: model, window: $window, pane: pane)
                 case .empty:
                     message("No \(kind.title.lowercased()) readings in this window yet.", pane: pane)
-                case .failed(let text):
-                    message(text, pane: pane, retry: true)
+                case .failed(let failure):
+                    LoadFailurePage(title: kind.title, failure: failure, subject: kind.historySubject, pane: pane) {
+                        await load(retrying: true)
+                    } accessory: {
+                        Lens(options: MetricWindow.allCases, selection: $window, title: \.title).padding(.top, -10)
+                    }
                 }
             }
         }
@@ -212,12 +216,11 @@ struct MetricHistoryView: View {
         .task(id: window) { await load() }
     }
 
-    private func message(_ text: String, pane: PaneGeometry, retry: Bool = false) -> some View {
+    private func message(_ text: String, pane: PaneGeometry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(kind.title).typeRole(.pageTitle).foregroundStyle(Theme.Palette.ink)
             Lens(options: MetricWindow.allCases, selection: $window, title: \.title).padding(.top, -10)
             Text(text).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2).padding(.top, 16)
-            if retry { InkLink(title: "Retry") { Task { await load() } } }
         }
         .padding(.leading, pane.leadingEdge)
         .padding(.top, pane.titleTop)
@@ -225,10 +228,11 @@ struct MetricHistoryView: View {
     }
 
     @MainActor
-    private func load() async {
+    private func load(retrying: Bool = false) async {
         generation += 1
         let mine = generation
-        phase = .loading
+        // A retry keeps the failure up, its button busy, until the answer is in.
+        if !retrying { phase = .loading }
         do {
             let loaded = try await MetricHistoryLoader.load(kind: kind, window: window, api: api)
             guard mine == generation else { return }
@@ -241,7 +245,7 @@ struct MetricHistoryView: View {
             }
         } catch {
             guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error) else { return }
-            phase = .failed(TrendsLoadError.describe(error))
+            phase = .failed(LoadFailure(error))
         }
     }
 }

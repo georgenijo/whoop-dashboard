@@ -18,7 +18,8 @@ struct TodayScreen: View {
     let workouts: [StrainPayload.TodayWorkout]?
     /// Title of the quiet link to the last analysis; nil when there is none.
     let analysisTitle: String?
-    var refreshFailed = false
+    /// Why the last refresh failed, while the page still shows older readings.
+    var refreshFailure: LoadFailure?
     /// Waiting for the first load: the page is drawn as it will stand, every
     /// figure a quiet dash and no sentence, so nothing claims a reading is missing.
     var loading = false
@@ -283,17 +284,24 @@ struct TodayScreen: View {
             Text(dateText)
                 .typeRole(.date)
                 .foregroundStyle(Theme.Palette.ink2)
-            if refreshFailed {
-                InkLink(title: "Couldn’t refresh. Retry", action: onRetry)
+            if let refreshFailure {
+                InkLink(title: refreshFailure.refreshLine, chevron: false, action: onRetry)
+                    .accessibilityHint("Refreshes today’s readings")
             }
         }
     }
 
     private var dateText: String {
+        Self.dateText(now, locale: context.locale, calendar: context.calendar)
+    }
+
+    /// "Thursday, December 10": the line under the title, also on the page
+    /// Today shows when it could not load.
+    static func dateText(_ now: Date, locale: Locale = .current, calendar: Calendar = .current) -> String {
         let f = DateFormatter()
-        f.locale = context.locale
-        f.calendar = context.calendar
-        f.timeZone = context.calendar.timeZone
+        f.locale = locale
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
         f.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
         return f.string(from: now)
     }

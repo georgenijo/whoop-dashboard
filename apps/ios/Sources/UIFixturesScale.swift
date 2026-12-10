@@ -452,7 +452,12 @@ enum ScaleFixtures {
 
     /// One run with a route, a heart-rate series and laps, for the pages a run opens.
     static func workoutDetail(id: String) -> String? {
-        guard let w = workouts.first(where: { $0.id == id }) else { return nil }
+        workouts.first { $0.id == id }.map(workoutDetail)
+    }
+
+    /// One session's detail, made from its row in the log.
+    static func workoutDetail(_ w: Workout) -> String {
+        let id = w.id
         var rng = Rng(seed: 0x80AD_0000 &+ UInt64(stable(id)))
         let duration = Int(w.durationSec)
         let samples = duration / 5

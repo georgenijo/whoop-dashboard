@@ -54,7 +54,7 @@ final class TabSwitchingUITests: CoachUITestCase {
     func testSwitchingDuringLaunchAndRotation() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-COACH_UI_FIXTURES", "1", "-COACH_DEBUG_TOKEN", "ui-test-fixture"]
+        app.launchArguments = ["-COACH_UI_FIXTURES", "1", "-COACH_UI_PROBES", "1", "-COACH_DEBUG_TOKEN", "ui-test-fixture"]
         app.launch()
         for round in 0..<10 {
             for name in ["Coach", "Activity", "Today", "Plans", "Coach", "Today"] {

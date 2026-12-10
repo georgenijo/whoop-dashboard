@@ -14,7 +14,7 @@ struct RunDetailView: View {
     enum Phase {
         case loading
         case loaded(RunDetailModel)
-        case failed(String)
+        case failed(LoadFailure)
     }
 
     var body: some View {
@@ -29,14 +29,11 @@ struct RunDetailView: View {
                     RunDetailScreen(model: model, pane: pane) {
                         NotificationCenter.default.post(name: .coachComposeRequested, object: model.coachPrompt)
                     }
-                case .failed(let message):
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(message).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                        InkLink(title: "Retry") { Task { await load(force: true) } }
+                case .failed(let failure):
+                    LoadFailurePage(title: "Workout", failure: failure, subject: "this workout",
+                                    missing: "It may have been deleted.", pane: pane) {
+                        await load(force: true)
                     }
-                    .padding(.leading, pane.leadingEdge)
-                    .padding(.top, 96)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
         }
@@ -58,7 +55,8 @@ struct RunDetailView: View {
     @MainActor
     private func load(force: Bool) async {
         if !force, case .loaded = phase { return }
-        phase = .loading
+        // A retry (`force`) keeps the failure up, its button busy, until the answer is in.
+        if !force { phase = .loading }
         let api = api
         let store = store
         async let detail = WorkoutDetailService(api: api).load(id: id)
@@ -81,15 +79,9 @@ struct RunDetailView: View {
                 weeks: page?.weeks ?? store?.weeks ?? [], runDistanceByWeek: page?.runDistanceByWeek ?? store?.runDistanceByWeek ?? [],
                 dayStrain: dayStrain)
             phase = .loaded(RunDetailBuilder.build(workout, context: context))
-        } catch APIError.unauthorized {
-            phase = .failed("Session expired. Sign in again.")
-        } catch APIError.serverError(let code) {
-            phase = .failed(code == 404 ? "Workout not found." : "Server error (\(code))")
-        } catch APIError.network(let err) {
-            phase = .failed("Network error: \(err.localizedDescription)")
         } catch {
-            guard !Task.isCancelled else { return }
-            phase = .failed("Could not load")
+            guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
+            phase = .failed(LoadFailure(error))
         }
     }
 }

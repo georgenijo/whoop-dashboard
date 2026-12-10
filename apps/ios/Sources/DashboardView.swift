@@ -13,7 +13,7 @@ struct DashboardView: View {
     @State private var isLoading = false
     @State private var loads = DashboardLoadCoordinator()
     @State private var briefIsWriting = false
-    @State private var refreshError: String?
+    @State private var refreshError: LoadFailure?
     @State private var detail: MetricKind?
     /// The last analysis, shown from the quiet link under the capsule.
     @State private var analysis: DashboardPayload.AIInsight?
@@ -30,7 +30,7 @@ struct DashboardView: View {
     enum Phase {
         case loading
         case loaded(DashboardPayload)
-        case error(String)
+        case error(LoadFailure)
     }
 
     var body: some View {
@@ -107,8 +107,12 @@ struct DashboardView: View {
                     } else {
                         screen(payload, pane: pane, interactive: true)
                     }
-                case .error(let message):
-                    errorView(message, pane: pane)
+                case .error(let failure):
+                    LoadFailurePage(title: "Today", subtitle: TodayScreen.dateText(now), failure: failure,
+                                    subject: "today’s readings", pane: pane) {
+                        // No spinner: the failure stays up, its button busy, until this returns.
+                        await load(showSpinner: false)
+                    }
                 }
             }
         }
@@ -133,7 +137,7 @@ struct DashboardView: View {
             trend: payload.recoveryTrend,
             workouts: workouts,
             analysisTitle: Self.analysisTitle(payload.aiInsight),
-            refreshFailed: interactive && refreshError != nil,
+            refreshFailure: interactive ? refreshError : nil,
             now: now, pane: pane, interactive: interactive,
             onOpen: { detail = $0 },
             onReview: { NotificationCenter.default.post(name: .coachComposeRequested, object: brief.prompt) },
@@ -178,24 +182,6 @@ struct DashboardView: View {
         .accessibilityIdentifier("today-setup-prompt")
     }
 
-    private func errorView(_ message: String, pane: PaneGeometry) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Text("Couldn’t load today")
-                .typeRole(.rowLabel)
-                .foregroundStyle(Theme.Palette.ink)
-            Text(message)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            InkCapsule(title: "Retry") { Task { await load(showSpinner: true) } }
-                .padding(.top, Theme.Spacing.xs)
-        }
-        .frame(width: pane.leftWidth, alignment: .leading)
-        .padding(.leading, pane.leadingEdge)
-        .padding(.top, pane.titleTop + pane.titleBlockHeight)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
     /// The tab's task restarts every time the tab comes back, and a tab switch
     /// cancels it. Reload only when there is nothing to show yet (the first
     /// load never finished) or what is shown has gone stale; otherwise a fast
@@ -230,7 +216,7 @@ struct DashboardView: View {
             phase = .loading
         }
 
-        let failure: String
+        let failure: LoadFailure
         do {
             let payload = try await DashboardServiceV2(api: api).load(range: .d30)
             guard loads.isCurrent(generation) else { return }
@@ -245,16 +231,8 @@ struct DashboardView: View {
         } catch where APIError.isCancellation(error) || Task.isCancelled {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
             return
-        } catch APIError.unauthorized {
-            failure = "Your session expired. Sign in again."
-        } catch APIError.network(let err) {
-            failure = err.localizedDescription
-        } catch APIError.serverError(let code) {
-            failure = "The server returned an error (\(code))."
-        } catch APIError.decode, APIError.badResponse {
-            failure = "The server sent a response the app couldn't read."
         } catch {
-            failure = "Something went wrong. Pull down or tap Retry."
+            failure = LoadFailure(error, canBeMissing: false)
         }
         guard loads.shouldSurfaceFailure(token: generation, polling: polling) else { return }
         if hadLoadedData {

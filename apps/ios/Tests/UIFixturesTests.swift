@@ -14,6 +14,58 @@ final class UIFixturesTests: XCTestCase {
         return try decoder.decode(T.self, from: Data(json.utf8))
     }
 
+    // MARK: Offline
+
+    /// Anything that reaches the shared session during a fixture run is
+    /// refused before it leaves the device, and noted.
+    func testTheOfflineGuardRefusesAndRecordsARequest() async {
+        FixtureOfflineGuard.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureOfflineGuard.self]
+        let session = URLSession(configuration: configuration)
+        var request = URLRequest(url: URL(string: "https://offline-guard.invalid/api/log/client")!)
+        request.httpMethod = "POST"
+        do {
+            _ = try await session.data(for: request)
+            XCTFail("the request was answered")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet)
+        }
+        XCTAssertEqual(FixtureOfflineGuard.blocked, ["POST offline-guard.invalid/api/log/client"])
+        FixtureOfflineGuard.reset()
+    }
+
+    func testTheOfflineGuardLeavesOtherSchemesAlone() {
+        XCTAssertTrue(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "https://example.invalid")!)))
+        XCTAssertTrue(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "HTTP://example.invalid")!)))
+        XCTAssertFalse(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "file:///tmp/x")!)))
+        XCTAssertFalse(FixtureOfflineGuard.canInit(with: URLRequest(url: URL(string: "data:text/plain,x")!)))
+    }
+
+    /// The client log is answered in-process, so it has no reason to leave.
+    func testTheStubbedSessionAcceptsTheClientLog() async throws {
+        var request = URLRequest(url: URL(string: "https://fixture.invalid\(FixtureProtocol.clientLogPath)")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data(#"{"message":"foreground"}"#.utf8)
+        let (data, response) = try await UIFixtures.stubbedSession.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
+        XCTAssertTrue(data.isEmpty)
+    }
+
+    /// Outside a fixture run a client keeps the shared session.
+    func testAClientUsesTheSharedSessionWithoutFixtures() {
+        XCTAssertFalse(UIFixtures.isOn)
+        XCTAssertFalse(UIFixtures.probesOn)
+        XCTAssertTrue(APIClient.defaultSession === URLSession.shared)
+    }
+
+    func testEveryKeyboardCommandHasItsOwnKeyAndTitle() {
+        let commands = KeyboardCommand.allCases
+        XCTAssertEqual(Set(commands.map(\.key.character)).count, commands.count)
+        XCTAssertEqual(commands.map(\.title), ["Today", "Coach", "Activity", "Plans", "New Chat", "Settings…"])
+        XCTAssertEqual(KeyboardCommand.tabs.map(\.key.character), ["1", "2", "3", "4"])
+    }
+
     func testDashboardFixtureDecodes() throws {
         let payload = try decode(DashboardPayload.self, "/api/ios/dashboard")
         XCTAssertEqual(payload.recoveryHero.score, 71)
@@ -103,6 +155,30 @@ final class UIFixturesTests: XCTestCase {
         let first = try XCTUnwrap(detail.garmin?.route?.points.first)
         XCTAssertLessThan(abs(first[0]), 0.01)
         XCTAssertLessThan(abs(first[1]), 0.01)
+    }
+
+    /// The small fixtures answer every figure's history, so no figure on
+    /// Today opens onto a failure.
+    func testEveryMetricHistoryRouteAnswersInTheSmallFixtures() {
+        for path in ["/api/ios/recovery", "/api/ios/sleep", "/api/ios/strain", "/api/ios/steps"] {
+            XCTAssertNotNil(UIFixtures.body(for: path, query: ["range": "30d"], scale: false), path)
+        }
+    }
+
+    /// Every session the small Activity log lists opens its workout.
+    func testEveryWorkoutInTheSmallFixturesOpens() throws {
+        let sessions = try decode(ActivityPayload.self, "/api/ios/activity").weeks.flatMap(\.sessions)
+        XCTAssertEqual(sessions.count, 6)
+        for session in sessions {
+            let detail = try decode(WorkoutDetail.self, "/api/ios/workouts/\(session.id)")
+            XCTAssertEqual(detail.sport, session.sport, session.id)
+        }
+        XCTAssertNil(UIFixtures.body(for: "/api/ios/workouts/no-such-workout", scale: false))
+    }
+
+    /// No failure is staged unless a run asks for one.
+    func testNoLoadFailureIsStagedByDefault() {
+        XCTAssertNil(UIFixtures.loadFailure(for: "/api/ios/dashboard", method: "GET"))
     }
 
     func testUnknownRoutesAre404() {

@@ -16,8 +16,8 @@ struct AuthView: View {
     /// Counts failed attempts, so each one is felt, including a second
     /// failure that reads the same as the first.
     @State private var failedAttempts = 0
-    /// Apple's token from the last attempt, kept so "Try again" can finish
-    /// the sign-in without sending the person through Apple's sheet again.
+    /// Apple's token from the last attempt, kept so the button can finish the
+    /// sign-in without sending the person through Apple's sheet again.
     @State private var pendingToken: String? = AuthView.fixtureFailure?.canRetry == true ? "fixture" : nil
 
     /// With UI fixtures on, the page can open on a failure, which Apple's
@@ -35,7 +35,7 @@ struct AuthView: View {
             AuthIdentity()
         } notice: {
             if let failure {
-                AuthFailureNote(failure: failure, retry: retry)
+                AuthFailureNote(failure: failure)
             }
         } action: {
             action
@@ -64,6 +64,7 @@ struct AuthView: View {
             .id(colorScheme)
             .frame(height: AuthLayout.buttonHeight)
             .clipShape(Capsule())
+            .modifier(PendingSignIn(retry: retry))
             .alignmentGuide(.authActionLine) { $0[VerticalAlignment.center] }
             .opacity(isExchanging ? 0.5 : 1)
             .disabled(isExchanging)
@@ -151,7 +152,7 @@ struct AuthView: View {
     }
 
     /// An attempt that fails at once (no connection) still shows "Signing you
-    /// in…" long enough to be seen, so "Try again" visibly did something
+    /// in…" long enough to be seen, so trying again visibly did something
     /// before the same sentence comes back.
     @MainActor
     private func fail(_ failure: AuthFailure, attemptStarted: ContinuousClock.Instant) async {
@@ -185,15 +186,29 @@ enum AuthFailure: String, Equatable {
     /// The session could not be saved on this device.
     case storage
 
-    var message: String {
+    /// What happened, the semibold first sentence.
+    var lead: String {
         switch self {
-        case .apple: return "Sign in with Apple didn’t finish. Try again."
-        case .connection: return "Couldn’t sign you in. Check your connection and try again."
-        case .server: return "Couldn’t sign you in. Coach isn’t answering right now. Try again in a moment."
-        case .rejected: return "Couldn’t sign you in. Sign in with Apple once more."
-        case .storage: return "Couldn’t keep you signed in on this iPhone."
+        case .apple: return "Sign in with Apple didn’t finish."
+        case .connection, .server, .rejected: return "Couldn’t sign you in."
+        case .storage: return "Couldn’t save your sign-in on this iPhone."
         }
     }
+
+    /// What to do, the quiet line under it. The same words a failed load uses
+    /// for the same reason (`LoadFailure.advice`).
+    var advice: String {
+        switch self {
+        case .apple: return "Try again."
+        case .connection: return LoadFailure.offline.advice("")
+        case .server: return LoadFailure.server.advice("")
+        case .rejected: return "Sign in with Apple once more."
+        case .storage: return "Sign in again."
+        }
+    }
+
+    /// Both sentences, as VoiceOver speaks them.
+    var message: String { "\(lead) \(advice)" }
 
     /// True when sending the same Apple token again can succeed. A failure of
     /// Apple's sheet, or a token Coach refused, needs a new sign-in instead.
@@ -241,15 +256,16 @@ enum AuthLayout {
     static let buttonHeight: CGFloat = 50
     static let progressGap: CGFloat = 14
     static let progressHeight: CGFloat = 20
-    /// Between a failure's sentence and the button under it.
+    /// Between a failure's sentence and the button under it, in both poses.
     static let noticeGap: CGFloat = 16
     /// The least time "Signing you in…" shows before a failure replaces it.
-    static let minimumAttempt: Duration = .milliseconds(600)
+    static let minimumAttempt: Duration = LoadRetry.minimumAttempt
 
     /// The name's size, the same folded and open: the inner display gives the
     /// name more room, not more size.
     static let nameSize: CGFloat = 96
     /// Who does the reading: Coach is software, and the page says so.
+    static let promise = "Your recovery, sleep and training."
     static let tagline = "Explained every morning by your AI coach."
     /// How far a rounded capital's curve sits inside its own left edge, as a
     /// share of the type size. The name is pulled back by this much so its
@@ -298,38 +314,25 @@ extension AuthLayout {
     struct Spread: Equatable {
         /// The shared line: the middle of the name's capitals and of the button.
         var lineY: CGFloat
-        /// The top of a failure's sentence, under the button.
+        /// The top of a failure's sentence, above the button.
         var noticeY: CGFloat
         var height: CGFloat
     }
 
-    /// How far a failure's sentence is pulled up into the action's last line.
-    /// The progress line reserved under the button is empty whenever a failure
-    /// shows, so the sentence starts on it.
-    static var spreadNoticeRise: CGFloat {
-        #if COACH_LAB
-        // Coach Lab's demo link fills the foot of the action instead.
-        -noticeGap
-        #else
-        progressHeight
-        #endif
-    }
-
     /// The open inner display. The name is centred on its page and the button
-    /// sits level with it; a failure's sentence goes under the button, where
-    /// the page has room, so it can never be pushed off the top. A failure
-    /// moves nothing where there is room. When a page is taller than the
-    /// display (large text) the line moves up to `minimumGap` from the top,
-    /// then the page grows and scrolls.
-    static func spread(viewport: CGFloat, identity: Extent, action: Extent, notice: CGFloat,
-                       noticeRise: CGFloat = spreadNoticeRise) -> Spread {
-        let actionBelow = notice > 0 ? max(action.below, action.below - noticeRise + notice) : action.below
-        let above = max(identity.above, action.above)
-        let below = max(identity.below, actionBelow)
+    /// sits level with it; a failure's sentence goes directly above the
+    /// button, where it is on the compact page, and moves nothing where there
+    /// is room. When a page is taller than the display (large text) the line
+    /// moves down far enough to keep the sentence `minimumGap` from the top,
+    /// then the page grows and scrolls, so nothing leaves the display.
+    static func spread(viewport: CGFloat, identity: Extent, action: Extent, notice: CGFloat) -> Spread {
+        let noticeBlock = notice > 0 ? notice + noticeGap : 0
+        let above = max(identity.above, action.above + noticeBlock)
+        let below = max(identity.below, action.below)
         let height = max(viewport, minimumGap + above + below + minimumGap)
         let resting = (viewport - identity.above - identity.below) / 2 + identity.above
         let lineY = max(minimumGap + above, min(resting, height - minimumGap - below))
-        return Spread(lineY: lineY, noticeY: lineY + action.below - noticeRise, height: height)
+        return Spread(lineY: lineY, noticeY: lineY - action.above - noticeBlock, height: height)
     }
 }
 
@@ -372,8 +375,8 @@ private struct AuthColumn: Layout {
 }
 
 /// The open inner display's two pages, placed by `AuthLayout.spread`. Its
-/// subviews are the identity, the action and the notice (an empty view when
-/// there is none).
+/// subviews are the identity, the notice (an empty view when there is none)
+/// and the action.
 private struct AuthSpread: Layout {
     /// The visible height the pages fill when they fit.
     var viewport: CGFloat
@@ -389,12 +392,12 @@ private struct AuthSpread: Layout {
         let spread = spread(subviews)
         let line = bounds.minY + spread.lineY
         let identity = subviews[0].dimensions(in: leftPart)[.authActionLine]
-        let action = subviews[1].dimensions(in: rightPart)[.authActionLine]
+        let action = subviews[2].dimensions(in: rightPart)[.authActionLine]
         subviews[0].place(at: CGPoint(x: bounds.minX + left.lowerBound, y: line - identity),
                           anchor: .topLeading, proposal: leftPart)
-        subviews[1].place(at: CGPoint(x: bounds.minX + right.lowerBound, y: line - action),
+        subviews[1].place(at: CGPoint(x: bounds.minX + right.lowerBound, y: bounds.minY + spread.noticeY),
                           anchor: .topLeading, proposal: rightPart)
-        subviews[2].place(at: CGPoint(x: bounds.minX + right.lowerBound, y: bounds.minY + spread.noticeY),
+        subviews[2].place(at: CGPoint(x: bounds.minX + right.lowerBound, y: line - action),
                           anchor: .topLeading, proposal: rightPart)
     }
 
@@ -409,12 +412,12 @@ private struct AuthSpread: Layout {
     private func spread(_ subviews: Subviews) -> AuthLayout.Spread {
         guard subviews.count == 3 else { return .init(lineY: 0, noticeY: 0, height: viewport) }
         let identity = subviews[0].dimensions(in: leftPart)
-        let action = subviews[1].dimensions(in: rightPart)
+        let action = subviews[2].dimensions(in: rightPart)
         return AuthLayout.spread(
             viewport: viewport,
             identity: .init(above: identity[.authActionLine], below: identity.height - identity[.authActionLine]),
             action: .init(above: action[.authActionLine], below: action.height - action[.authActionLine]),
-            notice: subviews[2].sizeThatFits(rightPart).height)
+            notice: subviews[1].sizeThatFits(rightPart).height)
     }
 }
 
@@ -423,11 +426,10 @@ private struct AuthSpread: Layout {
 /// inner display, the name on the page before the hinge and the button on the
 /// page after it, level with the name, so nothing is centred across the crease.
 ///
-/// A failure's sentence appears beside the button: above it on a compact
-/// width, where the button is at the foot of the page, and under it on the
-/// open display, where the room is below. Where there is room it moves
-/// nothing; where there is not (large text), the page scrolls instead of
-/// drawing one part over another or off the display.
+/// A failure's sentence appears directly above the button in both poses, so
+/// it is read before the control that acts on it. Where there is room it
+/// moves nothing; where there is not (large text), the page scrolls instead
+/// of drawing one part over another or off the display.
 struct AuthPage<Identity: View, Notice: View, Action: View>: View {
     @ViewBuilder var identity: () -> Identity
     @ViewBuilder var notice: () -> Notice
@@ -442,10 +444,10 @@ struct AuthPage<Identity: View, Notice: View, Action: View>: View {
                     AuthSpread(viewport: proxy.size.height, left: pane.leftPage, right: right) {
                         identity()
                             .accessibilitySortPriority(3)
+                        noticeBlock
                         action()
                             .accessibilityElement(children: .contain)
-                            .accessibilitySortPriority(2)
-                        noticeBlock(sortPriority: 1)
+                            .accessibilitySortPriority(1)
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -457,7 +459,7 @@ struct AuthPage<Identity: View, Notice: View, Action: View>: View {
                     AuthColumn(viewport: max(0, proxy.size.height - PaneGeometry.capsuleBottomInset)) {
                         identity()
                             .accessibilitySortPriority(3)
-                        noticeBlock(sortPriority: 2)
+                        noticeBlock
                         action()
                             .accessibilityElement(children: .contain)
                             .accessibilitySortPriority(1)
@@ -471,11 +473,11 @@ struct AuthPage<Identity: View, Notice: View, Action: View>: View {
     }
 
     /// Always one view, empty when nothing failed, and read where it is seen:
-    /// before the button it sits above, after the button it sits under.
-    private func noticeBlock(sortPriority: Double) -> some View {
+    /// after the name and before the button it sits above.
+    private var noticeBlock: some View {
         VStack(alignment: .leading, spacing: 0) { notice() }
             .accessibilityElement(children: .contain)
-            .accessibilitySortPriority(sortPriority)
+            .accessibilitySortPriority(2)
     }
 }
 
@@ -504,18 +506,22 @@ private struct AuthIdentity: View {
                 }
                 .padding(.leading, -AuthLayout.nameSize * AuthLayout.nameSideBearing)
                 .padding(.top, 12)
-            Text("Your recovery, sleep and training.")
-                .typeRole(.heroCaption)
-                .fontWeight(.semibold)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(AuthLayout.tagline)
-                .typeRole(.heroCaption)
-                .foregroundStyle(Theme.Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
+            // "Coach" is the page's heading by itself; the two sentences
+            // under it are one element, read without a comma between them.
+            VStack(alignment: .leading, spacing: 0) {
+                Text(AuthLayout.promise)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.Palette.ink)
+                Text(AuthLayout.tagline)
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
+            .typeRole(.heroCaption)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(HeroCaptionView.spoken([AuthLayout.promise, AuthLayout.tagline]))
+            .accessibilityAddTraits(.isStaticText)
         }
         .frame(maxWidth: AuthLayout.actionWidth, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     /// The app icon itself, in its own colors in both appearances: the tile
@@ -535,24 +541,41 @@ private struct AuthIdentity: View {
     }
 }
 
-/// What went wrong, and "Try again" when the same sign-in can be sent again.
-private struct AuthFailureNote: View {
-    let failure: AuthFailure
+/// After a failure that spared Apple's token, the same button sends it
+/// again: one control, and no second trip through Apple's sheet. Apple's
+/// button cannot be given another action, so a clear layer over it takes the
+/// tap, and assistive technologies get one button with the same name.
+private struct PendingSignIn: ViewModifier {
     let retry: (() -> Void)?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(failure.message)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("sign-in-error")
-            if let retry {
-                InkTextButton("Try again", action: retry)
-                    .accessibilityIdentifier("sign-in-retry")
-            }
+    func body(content: Content) -> some View {
+        if let retry {
+            content
+                .accessibilityRepresentation {
+                    Button("Sign in with Apple", action: retry)
+                        .accessibilityIdentifier("sign-in-retry")
+                }
+                .overlay {
+                    Color.clear
+                        .contentShape(Capsule())
+                        .onTapGesture(perform: retry)
+                        .accessibilityHidden(true)
+                }
+        } else {
+            content
         }
-        .accessibilityElement(children: .contain)
+    }
+}
+
+/// What went wrong and what to do, set as every failure in the app is
+/// (`LoadFailureView`): a semibold sentence, then a quiet one. The button
+/// under it is the one way to act on it.
+private struct AuthFailureNote: View {
+    let failure: AuthFailure
+
+    var body: some View {
+        HeroCaptionView(lead: failure.lead, quiet: failure.advice)
+            .accessibilityIdentifier("sign-in-error")
     }
 }
 

@@ -22,12 +22,16 @@ struct ActivityView: View {
                     // The account button keeps its slot on every tab; Year takes the next one.
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         TabBarActions(openSettings: { showsSettings.wrappedValue = true }) {
-                            Button { path.append(.year) } label: {
-                                Label("Year", systemImage: "calendar")
-                                    .labelStyle(.iconOnly)
-                                    .frame(minWidth: 44, minHeight: 44)
+                            // The year is drawn from the loaded log: without one it
+                            // would report a year of no sessions.
+                            if store.phase == .loaded {
+                                Button { path.append(.year) } label: {
+                                    Label("Year", systemImage: "calendar")
+                                        .labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityIdentifier("activity-year")
                             }
-                            .accessibilityIdentifier("activity-year")
                         }
                     }
                 }
@@ -69,28 +73,18 @@ struct ActivityView: View {
                     ActivityScreen(model: store.model(lens: lens), lens: $lens, pane: pane,
                                    onLastWeekAppear: { Task { await store.loadMore(api: api) } },
                                    hasMore: store.hasMore, modelFor: { store.model(lens: $0) })
-                case .failed(let message):
-                    failure(message, pane: pane)
+                case .failed(let reason):
+                    failure(reason, pane: pane)
                 }
             }
         }
         .trackScreen("activity.log", tab: "activity")
     }
 
-    private func failure(_ message: String, pane: PaneGeometry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Couldn't load activity")
-                .typeRole(.rowLabel)
-                .foregroundStyle(Theme.Palette.ink)
-            Text(message)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            InkLink(title: "Retry") { Task { await store.reload(api: api) } }
+    private func failure(_ failure: LoadFailure, pane: PaneGeometry) -> some View {
+        LoadFailurePage(title: "Activity", failure: failure, subject: "your activity", pane: pane) {
+            await store.reload(api: api)
         }
-        .padding(.leading, pane.leadingEdge)
-        .padding(.top, pane.titleTop + 48)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -102,7 +96,7 @@ final class ActivityStore {
     enum Phase: Equatable {
         case loading
         case loaded
-        case failed(String)
+        case failed(LoadFailure)
     }
 
     private(set) var phase: Phase = .loading
@@ -115,6 +109,7 @@ final class ActivityStore {
     private(set) var nextBefore: String?
     private(set) var units = ActivityUnits(serverValue: nil)
     private var loadingMore = false
+    private var isReloading = false
 
     var hasMore: Bool { nextBefore != nil }
 
@@ -126,6 +121,10 @@ final class ActivityStore {
     }
 
     func reload(api: APIClient) async {
+        // One at a time: a second ask while one is out gets that one's answer.
+        guard !isReloading else { return }
+        isReloading = true
+        defer { isReloading = false }
         async let unit: Void = refreshUnits(api: api)
         do {
             let page = try await ActivityService(api: api).load()
@@ -140,7 +139,7 @@ final class ActivityStore {
         } catch {
             guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
             // A refresh that fails keeps what is on screen.
-            if case .loaded = phase { } else { phase = .failed(TrendsLoadError.describe(error)) }
+            if case .loaded = phase { } else { phase = .failed(LoadFailure(error, canBeMissing: false)) }
         }
         await unit
     }

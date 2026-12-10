@@ -133,9 +133,20 @@ final class APIClient {
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
+    /// The session a client uses unless handed one: the shared session, or
+    /// the in-process fixtures when a DEBUG run has them on, so no client made
+    /// anywhere in the app (push, Health, the client log) reaches a server
+    /// during a fixture run.
+    static var defaultSession: URLSession {
+        #if DEBUG
+        if UIFixtures.isOn { return UIFixtures.stubbedSession }
+        #endif
+        return .shared
+    }
+
     init(
         baseURL: URL = APIClient.defaultBaseURL,
-        session: URLSession = .shared
+        session: URLSession = APIClient.defaultSession
     ) {
         self.baseURL = baseURL
         self.session = session
