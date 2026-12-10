@@ -229,6 +229,8 @@ final class CoachPagesTests: XCTestCase {
     func testSavedPlansSayWhoMadeThem() throws {
         let plan = try XCTUnwrap(PlansSample.plans.first)
         XCTAssertTrue(PlansPresentation.savedNote(plan).hasPrefix("By Coach"))
+        XCTAssertEqual(PlansPresentation.wrappingByPart("By Coach, active, updated Dec 4"),
+                       "By\u{00A0}Coach, active, updated\u{00A0}Dec\u{00A0}4", "A note wraps after a comma only")
     }
 
     func testRecoveryLandformIsOneReadingPerDay() throws {

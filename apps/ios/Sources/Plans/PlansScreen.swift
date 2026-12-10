@@ -388,8 +388,8 @@ struct PlansScreen: View {
                 // The figure column is 96 at every width, so "3 sessions" never crowds the title.
                 let row = MarginRow(
                     figure: .value("\(count)", unit: count == 1 ? "session" : "sessions"),
-                    label: plan.title, note: PlansPresentation.savedNote(plan),
-                    noteLineLimit: 1, figureColumn: 96)
+                    label: plan.title, note: PlansPresentation.wrappingByPart(PlansPresentation.savedNote(plan)),
+                    noteLineLimit: 2, figureColumn: 96)
                 if interactive {
                     NavigationLink { PlanDetailView(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles) } label: { row }
                         .buttonStyle(MarginRowButtonStyle())

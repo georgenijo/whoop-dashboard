@@ -81,7 +81,7 @@ struct ActivityRowView: View {
         .frame(maxWidth: .infinity, minHeight: pane?.rowMinHeight ?? 58, alignment: .topLeading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .reportsRestingBottom(pane?.pose == .folded)
+        .reportsRestingBottom(pane.map { $0.pose != .landscape } ?? false)
     }
 
     @ViewBuilder
@@ -234,7 +234,7 @@ struct ActivityWeekView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ActivityHeadingView(heading: week.heading, interactive: interactive)
-                .reportsRestingBottom(pane?.pose == .folded, heading: true)
+                .reportsRestingBottom(pane.map { $0.pose != .landscape } ?? false, heading: true)
                 .padding(.bottom, Theme.Spacing.sm)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(week.rows) { ActivityRowView(row: $0, interactive: interactive) }
@@ -284,8 +284,9 @@ struct ActivityHeadingView: View {
 ///   landform along its foot); the right page scrolls on its own through one
 ///   continuous log, the hero week's rows first, then each earlier week under
 ///   a compact heading;
-/// - portrait: the hero across the upper page, the sessions in two columns,
-///   the landform along the bottom; past weeks follow in two columns;
+/// - portrait: the upper page is pinned (title, lens, hero); the lower page
+///   scrolls the sessions and the past weeks in two columns, in a window over
+///   the landform along the bottom;
 /// - folded: one column, hero, sessions, the landform, then past weeks.
 struct ActivityScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -391,9 +392,96 @@ struct ActivityScreen: View {
 
     // MARK: Portrait
 
+    /// The upper page is pinned, as landscape's left page is: the title, the
+    /// lens and the week's figure. The lower page is a window over the ground
+    /// that scrolls the log in two columns, this week's sessions and then
+    /// each earlier week, so a week with nothing in it yet starts on the last
+    /// one that has, instead of leaving the lower page empty above the ridge.
+    /// At rest the window ends on a whole row above the ridge; scrolling sinks
+    /// the ground away and the log takes the page down to the tab bar.
+    ///
+    /// At accessibility text sizes nothing is pinned (`portraitFlowing`).
+    @ViewBuilder
     private var portrait: some View {
-        let columns = pane.columns
-        let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
+        if dynamicTypeSize.isAccessibilitySize {
+            portraitFlowing
+        } else {
+            let widthOne = portraitColumnWidth
+            let heroSize = pane.activityHeroSize(for: model.hero.figure)
+            let floor: CGFloat? = model.landform == nil ? nil : LandformShape.Layout.textFloor(
+                pane, averageLabel: model.landform?.averageLabel != nil,
+                gap: WholeRows.groundGap(dynamicTypeSize), dynamicTypeSize: dynamicTypeSize)
+            ZStack(alignment: .topLeading) {
+                GroundedScroll(pane: pane, top: pane.lowerPageTop ?? 507, floor: floor) { size in
+                    landform(size: size)
+                } content: {
+                    portraitLog(widthOne: widthOne)
+                        .frame(width: pane.leftWidth, alignment: .topLeading)
+                        .padding(.leading, pane.leftPage.lowerBound)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                // The ground runs to the display's edges, under the tab bar.
+                .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+                VStack(alignment: .leading, spacing: 0) {
+                    titleBlock
+                    HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
+                        // A wide figure ("16.4 mi") takes the room it needs; the caption keeps the rest.
+                        heroFigure.frame(width: pane.portraitHeroColumn(figure: model.hero.figure, unit: model.hero.unit,
+                                                                        size: heroSize, minimum: widthOne),
+                                         alignment: .leading)
+                        heroCaption.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.lensBlockHeight))
+                }
+                .frame(width: pane.leftWidth, alignment: .topLeading)
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.top, pane.titleTop)
+            }
+            .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
+        }
+    }
+
+    private var portraitColumnWidth: CGFloat {
+        pane.columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
+    }
+
+    /// What portrait's lower page scrolls: this week's sessions in two
+    /// columns, then the earlier weeks two abreast.
+    private func portraitLog(widthOne: CGFloat) -> some View {
+        let split = Self.splitRows(model.heroRows)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if !model.heroRows.isEmpty {
+                HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                    VStack(alignment: .leading, spacing: 0) { rows(split.0) }
+                        .frame(width: widthOne, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 0) { rows(split.1) }
+                        .frame(width: widthOne, alignment: .topLeading)
+                }
+            }
+            ForEach(Array(stride(from: 0, to: model.history.count, by: 2)), id: \.self) { i in
+                weekPair(from: i, widthOne: widthOne)
+                    .padding(.top, i == 0 && model.heroRows.isEmpty ? 0 : Theme.Spacing.xxl)
+            }
+            loadMoreFooter
+        }
+    }
+
+    /// Two earlier weeks side by side, the newer on the left.
+    private func weekPair(from i: Int, widthOne: CGFloat) -> some View {
+        let pair = Array(model.history[i..<min(i + 2, model.history.count)])
+        return HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+            weekPage(pair[0], index: i).frame(width: widthOne, alignment: .topLeading)
+            Group {
+                if pair.count > 1 { weekPage(pair[1], index: i + 1) } else { Color.clear }
+            }
+            .frame(width: widthOne, alignment: .topLeading)
+        }
+    }
+
+    /// The accessibility-size page: one scroll, with the ground at the foot
+    /// of its first screen.
+    private var portraitFlowing: some View {
+        let widthOne = portraitColumnWidth
         let split = Self.splitRows(model.heroRows)
         let heroSize = pane.activityHeroSize(for: model.hero.figure)
         return ScrollView {
@@ -429,16 +517,9 @@ struct ActivityScreen: View {
                     }
                 }
                 ForEach(Array(stride(from: 0, to: model.history.count, by: 2)), id: \.self) { i in
-                    let pair = Array(model.history[i..<min(i + 2, model.history.count)])
-                    HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
-                        weekPage(pair[0], index: i).frame(width: widthOne, alignment: .topLeading)
-                        Group {
-                            if pair.count > 1 { weekPage(pair[1], index: i + 1) } else { Color.clear }
-                        }
-                        .frame(width: widthOne, alignment: .topLeading)
-                    }
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.top, Theme.Spacing.xxl)
+                    weekPair(from: i, widthOne: widthOne)
+                        .padding(.leading, pane.leftPage.lowerBound)
+                        .padding(.top, Theme.Spacing.xxl)
                 }
                 loadMoreFooter
             }
@@ -513,6 +594,10 @@ struct ActivityScreen: View {
                 .padding(.leading, pane.leftPage.lowerBound)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        // A page keeps to itself: the next lens's ground starts a point left
+        // of its page (its rule's round first dot), and once this page's
+        // ground had sunk that dot showed as a tick on the display's edge.
+        .clipped()
     }
 
     /// What the window scrolls: the hero, this week's rows, then earlier weeks.
@@ -610,6 +695,8 @@ struct ActivityScreen: View {
     }
 
     /// Two columns for portrait, balanced by rows and never splitting a day.
+    /// When two cuts balance as well, the leading column takes the extra: a
+    /// week of one session starts on the left, not beside an empty column.
     static func splitRows(_ rows: [ActivityLogModel.Row]) -> ([ActivityLogModel.Row], [ActivityLogModel.Row]) {
         // A day starts where the day changes.
         let starts = rows.indices.filter { $0 == 0 || rows[$0].day != rows[$0 - 1].day }
@@ -617,7 +704,7 @@ struct ActivityScreen: View {
         var bestGap = Int.max
         for cut in starts + [rows.count] {
             let gap = abs(cut - (rows.count - cut))
-            if gap < bestGap { bestGap = gap; best = cut }
+            if gap <= bestGap { bestGap = gap; best = cut }
         }
         return (Array(rows[..<best]), Array(rows[best...]))
     }
@@ -870,6 +957,9 @@ final class HorizontalPanRules: NSObject, UIGestureRecognizerDelegate {
 /// A place the folded window may rest: the bottom of a row or of a week's
 /// heading, in the scrolled content's coordinates.
 struct RestingPlace: Equatable {
+    /// The top of what ends at `bottom`: a window may not rest on one
+    /// column's row partway down another column's.
+    var top: CGFloat
     var bottom: CGFloat
     /// A week's heading: a place to rest only with a row of its week under it.
     var isHeading = false
@@ -892,7 +982,8 @@ extension View {
                 GeometryReader { proxy in
                     Color.clear.preference(
                         key: RowBottomsKey.self,
-                        value: [RestingPlace(bottom: proxy.frame(in: .named(WholeRows.contentSpace)).maxY,
+                        value: [RestingPlace(top: proxy.frame(in: .named(WholeRows.contentSpace)).minY,
+                                             bottom: proxy.frame(in: .named(WholeRows.contentSpace)).maxY,
                                              isHeading: heading)])
                 }
             }
@@ -934,10 +1025,18 @@ enum WholeRows {
     /// that it keeps its height, and the heading and the top of its first row
     /// pass under the fade: the log visibly goes on, where resting on the row
     /// before left a first screen that looked finished over an empty band.
-    static func restHeight(rowBottoms: [CGFloat], headings: [CGFloat] = [], available: CGFloat,
-                           rowPitch: CGFloat) -> CGFloat {
+    ///
+    /// Where rows stand side by side (the inner display held portrait sets the
+    /// log in two columns), a row's foot in one column is no place to rest
+    /// while a row in the other (`spans`) runs through it: the window ended
+    /// under "Walk, 2.07 mi" and cut the run beside it off above its note.
+    static func restHeight(rowBottoms: [CGFloat], headings: [CGFloat] = [], spans: [ClosedRange<CGFloat>] = [],
+                           available: CGFloat, rowPitch: CGFloat) -> CGFloat {
         func isHeading(_ bottom: CGFloat) -> Bool { headings.contains { abs($0 - bottom) < 0.5 } }
-        let rows = rowBottoms.filter { $0 > 0 && $0 <= available && !isHeading($0) }
+        func cuts(_ bottom: CGFloat) -> Bool {
+            spans.contains { $0.lowerBound < bottom - 0.5 && $0.upperBound > bottom + 0.5 }
+        }
+        let rows = rowBottoms.filter { $0 > 0 && $0 <= available && !isHeading($0) && !cuts($0) }
         guard let rest = rows.max() else { return available }
         return available - rest <= rowPitch ? rest : available
     }
@@ -970,11 +1069,16 @@ enum WholeRows {
     /// counting the `padding` the content already ends with. Once the ground
     /// is gone, or with none, the content ends `endInset` above the display's
     /// foot (a tab bar's height).
+    ///
+    /// The scroll view already keeps `systemInset` clear at its foot (the
+    /// home indicator, a tab bar): over a standing ground that is part of the
+    /// room, not more of it. Counted twice, it left the last row a home
+    /// indicator's height further above the ground than the first screen's.
     static func endMargin(full: CGFloat, rest: CGFloat, sinkLimit: CGFloat, padding: CGFloat, fade: CGFloat,
-                          endInset: CGFloat) -> CGFloat {
+                          endInset: CGFloat, systemInset: CGFloat = 0) -> CGFloat {
         let room = max(0, full - rest)
         guard room > 0, sinkLimit < room else { return endInset }
-        return max(0, room - sinkLimit + fade - max(0, padding))
+        return max(0, room - sinkLimit + fade - max(0, padding) - max(0, systemInset))
     }
 
     /// How visible a ground's foot labels are once it has sunk `sunk`, on a
@@ -984,6 +1088,18 @@ enum WholeRows {
     static func footLabelOpacity(sunk: CGFloat, lifted: Bool) -> CGFloat {
         guard lifted else { return 1 }
         return min(1, max(0, 1 - sunk / Theme.Spacing.xs))
+    }
+
+    /// How visible a mark standing on a sinking ground is (its average and
+    /// the dot on its last reading): whole until its foot, `bottom` down the
+    /// ground's frame, comes within 8 pt of the bar's top, and gone as it
+    /// gets there. The foot labels go first; without this the average, its
+    /// rule and the dot rode the ground down and were parked half behind the
+    /// glass wherever the scroll stopped. With no bar (`barTop` nil) they
+    /// sink with the ground.
+    static func markOpacity(bottom: CGFloat, sunk: CGFloat, barTop: CGFloat?) -> CGFloat {
+        guard let barTop, sunk > 0 else { return 1 }
+        return min(1, max(0, (barTop - (bottom + sunk)) / Theme.Spacing.xs))
     }
 
     /// Whether a window resting at `height` cuts through what it scrolls: it
@@ -1011,9 +1127,15 @@ enum WholeRows {
     }
 
     /// The window's height once the ground has sunk by `sunk`: it grows by
-    /// what the ground gave up, to all of `full`.
-    static func visibleHeight(rest: CGFloat, sunk: CGFloat, full: CGFloat) -> CGFloat {
-        min(full, rest + sunk)
+    /// what the ground gave up, to all of `full`. Over a ground that stands
+    /// it still grows as the page scrolls, from the whole row it rested on
+    /// down to `floor`, the lowest the text may reach: resting on a whole row
+    /// is for the first screen, and a scrolled page that kept that height
+    /// ended its last row a row's pitch higher than it needed to.
+    static func visibleHeight(rest: CGFloat, sunk: CGFloat, full: CGFloat, scrolled: CGFloat = 0,
+                              floor: CGFloat? = nil) -> CGFloat {
+        let grown = min(max(rest, floor ?? rest), rest + max(0, scrolled))
+        return min(full, max(grown, rest + sunk))
     }
 }
 
@@ -1092,6 +1214,14 @@ struct WholeRowWindow<Content: View>: View {
     let rowPitch: CGFloat
     /// Room the end of the content keeps clear of the foot of the pane (a tab bar).
     var endInset: CGFloat = 0
+    /// True for a window that ends above something fixed under it (a capsule,
+    /// a ground that never sinks) and not at the foot of the display: a row
+    /// it cannot rest on leaves under a fade, never through a hard edge.
+    var fadesFoot = false
+    /// False for a window that starts under something other than the page's
+    /// title (the lower page of the inner display held portrait): its rows
+    /// leave under a fade at its top, even where the system bar draws the title.
+    var opensUnderTitle = true
     /// How far the window is scrolled, for whoever moves the ground.
     @Binding var scrolled: CGFloat
     /// How much of the content the resting window leaves unseen, for whoever
@@ -1103,6 +1233,9 @@ struct WholeRowWindow<Content: View>: View {
 
     @State private var rowBottoms: [CGFloat] = []
     @State private var headingBottoms: [CGFloat] = []
+    @State private var rowSpans: [ClosedRange<CGFloat>] = []
+    /// What the system keeps clear at the scroll view's foot.
+    @State private var systemInset: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @State private var restHeight: CGFloat?
     /// What the resting window leaves unseen; unknown until it is measured.
@@ -1118,7 +1251,7 @@ struct WholeRowWindow<Content: View>: View {
         let longest = WholeRows.fade(dynamicTypeSize)
         let fade = min(longest, max(0, scrolled))
         let rest = min(restHeight ?? height, height)
-        let visible = WholeRows.visibleHeight(rest: rest, sunk: sunk, full: fullHeight)
+        let visible = WholeRows.visibleHeight(rest: rest, sunk: sunk, full: fullHeight, scrolled: scrolled, floor: height)
         let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: rest, available: height)
         // The window reaches the foot of the pane only once the ground is gone.
         let atFoot = visible >= fullHeight
@@ -1128,6 +1261,7 @@ struct WholeRowWindow<Content: View>: View {
                 .onPreferenceChange(RowBottomsKey.self) { places in
                     rowBottoms = places.map(\.bottom)
                     headingBottoms = places.filter(\.isHeading).map(\.bottom)
+                    rowSpans = places.map { min($0.top, $0.bottom) ... $0.bottom }
                     settle()
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -1150,10 +1284,11 @@ struct WholeRowWindow<Content: View>: View {
         // ground leaves it, and no further: nothing is left to scroll into an
         // empty display.
         .contentMargins(.bottom, WholeRows.endMargin(
-            full: fullHeight, rest: rest, sinkLimit: sinkLimit,
+            full: fullHeight, rest: height, sinkLimit: sinkLimit,
             padding: WholeRows.endPadding(rowBottoms: rowBottoms, contentHeight: contentHeight), fade: longest,
-            endInset: endInset),
+            endInset: endInset, systemInset: systemInset),
                         for: .scrollContent)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { systemInset = $0 }
         // A page that is whole on its first screen has nowhere to go.
         .scrollDisabled(unseen <= 0)
         .tracksScroll($scrolled)
@@ -1161,7 +1296,7 @@ struct WholeRowWindow<Content: View>: View {
         .scrollIndicators(.hidden)
         .mask {
             VStack(spacing: 0) {
-                if drawsPageTitle {
+                if drawsPageTitle || !opensUnderTitle {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
                 } else {
                     // Under a title the system bar draws, the window is open
@@ -1171,7 +1306,7 @@ struct WholeRowWindow<Content: View>: View {
                         .overlay(alignment: .bottom) { Rectangle().frame(height: fade / 2 + Self.titleBleed) }
                 }
                 Rectangle()
-                if !atFoot {
+                if !atFoot || fadesFoot {
                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                         .frame(height: cut ? longest : fade)
                 }
@@ -1189,7 +1324,7 @@ struct WholeRowWindow<Content: View>: View {
     private func settle() {
         defer { measureOverflow() }
         guard scrolled <= 0 else { return }
-        let rest = WholeRows.restHeight(rowBottoms: rowBottoms, headings: headingBottoms, available: height,
+        let rest = WholeRows.restHeight(rowBottoms: rowBottoms, headings: headingBottoms, spans: rowSpans, available: height,
                                         rowPitch: rowPitch)
         if restHeight != rest { restHeight = rest }
         if resting.wrappedValue != rest { resting.wrappedValue = rest }

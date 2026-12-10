@@ -90,6 +90,15 @@ enum PlansPresentation {
         return parts.joined(separator: ", ")
     }
 
+    /// `note` with each of its parts held on one line, so a note that wraps in
+    /// a narrow column breaks after a comma ("By Coach, active," / "updated
+    /// Dec 4"), never between "updated" and its date.
+    static func wrappingByPart(_ note: String) -> String {
+        note.components(separatedBy: ", ")
+            .map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }
+            .joined(separator: ", ")
+    }
+
     /// "Made by Coach on Nov 2, updated Nov 9"
     static func provenance(_ plan: WorkoutPlan) -> String? {
         var parts: [String] = []

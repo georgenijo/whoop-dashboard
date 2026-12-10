@@ -92,29 +92,36 @@ final class PlansSettingsLayoutTests: XCTestCase {
         XCTAssertEqual(PlansLayout.detailLandscapeSessionGap, 32)
     }
 
-    func testExercisesSplitOnlyWhenThereAreMoreThanTwo() {
-        XCTAssertEqual(PlansLayout.exerciseSplit([1, 2]).leading, [1, 2])
-        XCTAssertTrue(PlansLayout.exerciseSplit([1, 2]).trailing.isEmpty)
-        XCTAssertEqual(PlansLayout.exerciseSplit([1, 2, 3]).leading, [1, 2])
-        XCTAssertEqual(PlansLayout.exerciseSplit([1, 2, 3]).trailing, [3])
-        let four = PlansLayout.exerciseSplit([1, 2, 3, 4])
-        XCTAssertEqual(four.leading, [1, 2])
-        XCTAssertEqual(four.trailing, [3, 4])
-        let five = PlansLayout.exerciseSplit([1, 2, 3, 4, 5])
-        XCTAssertEqual(five.leading.count, 3)
-        XCTAssertEqual(five.trailing.count, 2)
-        XCTAssertTrue(PlansLayout.exerciseSplit([Int]()).leading.isEmpty)
+    func testExercisesRunTwoAbreastInOrder() {
+        XCTAssertEqual(PlansLayout.exerciseLines([1]), [[1]])
+        XCTAssertEqual(PlansLayout.exerciseLines([1, 2]), [[1, 2]], "Two exercises share one line: both are read above the capsule")
+        XCTAssertEqual(PlansLayout.exerciseLines([1, 2, 3]), [[1, 2], [3]])
+        XCTAssertEqual(PlansLayout.exerciseLines([1, 2, 3, 4, 5]), [[1, 2], [3, 4], [5]])
+        XCTAssertTrue(PlansLayout.exerciseLines([Int]()).isEmpty)
     }
 
-    func testSessionSpacingFillsThePageWithinBounds() {
-        for count in 1...10 {
-            let spacing = PlansLayout.sessionSpacing(count: count, pane: portrait)
-            XCTAssertGreaterThanOrEqual(spacing, 8)
-            XCTAssertLessThanOrEqual(spacing, 28)
-        }
-        XCTAssertEqual(PlansLayout.sessionSpacing(count: 4, pane: portrait), 28)
-        XCTAssertEqual(PlansLayout.sessionSpacing(count: 10, pane: portrait), 8)
-        XCTAssertEqual(PlansLayout.sessionSpacing(count: 0, pane: portrait), 0)
+    func testSessionsFillTheUpperPageAndStayWhole() {
+        // Room to spare: spread, 28 pt apart at most.
+        XCTAssertEqual(PlansLayout.sessionRhythm(count: 4, available: 399, rowHeight: 58).spacing, 28)
+        XCTAssertEqual(PlansLayout.sessionRhythm(count: 4, available: 399, rowHeight: 58).row, 58)
+        let five = PlansLayout.sessionRhythm(count: 5, available: 399, rowHeight: 58)
+        XCTAssertEqual(5 * five.row + 4 * five.spacing, 399, accuracy: 0.01, "The last session ends at the foot of the page")
+        // Under a navigation bar the page is shorter: six sessions are set closer and all still show.
+        let six = PlansLayout.sessionRhythm(count: 6, available: 313, rowHeight: 58)
+        XCTAssertEqual(six.spacing, 0)
+        XCTAssertEqual(six.row, 52)
+        XCTAssertLessThanOrEqual(6 * six.row, 313)
+        XCTAssertGreaterThanOrEqual(six.row, PlansLayout.compactSessionRow)
+        // Too many to fit even so: the list scrolls, and the page ends partway down the next session.
+        let ten = PlansLayout.sessionRhythm(count: 10, available: 313, rowHeight: 58)
+        XCTAssertEqual(ten.spacing, 0)
+        XCTAssertEqual(ten.row, 55)
+        let shown = 313 / ten.row
+        XCTAssertEqual(shown - shown.rounded(.down), PlansLayout.sessionPeek, accuracy: 0.1, "Five sessions and the sixth's name")
+        XCTAssertGreaterThanOrEqual(PlansLayout.sessionRhythm(count: 10, available: 120, rowHeight: 58).row,
+                                    PlansLayout.compactSessionRow)
+        XCTAssertEqual(PlansLayout.sessionRhythm(count: 0, available: 313, rowHeight: 58).spacing, 0)
+        XCTAssertEqual(PlansLayout.sessionRhythm(count: 1, available: 313, rowHeight: 58).row, 58)
     }
 
     func testDetailCapsuleIsBottomAlignedAndKeepsAboveGround() {

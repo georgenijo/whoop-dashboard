@@ -149,14 +149,17 @@ struct Landform: View {
                         p.addLine(to: CGPoint(x: shape.layout.size.width, y: y))
                     }
                     let dots = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0.1, 6])
-                    line.stroke(Theme.Palette.ink3, style: dots)
-                    // Where the line crosses the fill it is drawn darker.
-                    line.stroke(fill.ruleColor, style: dots).clipShape(area)
-                    if let averageLabel {
-                        averageLabelView(averageLabel, lineY: y, area: area, in: shape)
-                            .opacity(active == nil ? 1 : 0)
-                            .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
+                    Group {
+                        line.stroke(Theme.Palette.ink3, style: dots)
+                        // Where the line crosses the fill it is drawn darker.
+                        line.stroke(fill.ruleColor, style: dots).clipShape(area)
+                        if let averageLabel {
+                            averageLabelView(averageLabel, lineY: y, area: area, in: shape)
+                                .opacity(active == nil ? 1 : 0)
+                                .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
+                        }
                     }
+                    .groundMark(bottom: y, barTop: shape.layout.barTop)
                 }
                 let dot = dotPoint(in: shape)
                 if scrub != nil {
@@ -170,14 +173,17 @@ struct Landform: View {
                         .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                 }
                 if showsDot {
-                    Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
-                        .position(dot)
-                        .opacity(drawn ? 1 : 0)
-                        .animation(scrubAnimation(0.1, release: 0.25), value: active)
-                    Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14)
-                        .position(dot)
-                        .opacity(drawn ? 1 : 0)
-                        .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                    Group {
+                        Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
+                            .position(dot)
+                            .opacity(drawn ? 1 : 0)
+                            .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                        Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14)
+                            .position(dot)
+                            .opacity(drawn ? 1 : 0)
+                            .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                    }
+                    .groundMark(bottom: dot.y + 9, barTop: shape.layout.barTop)
                 }
                 if let scrub, let unit = active ?? lastShown,
                    let reading = scrub.readings.readings.first(where: { $0.unit == unit }) {
@@ -406,7 +412,27 @@ private struct GroundFootLabel: ViewModifier {
     }
 }
 
+/// Fades a mark that stands on a ground (its average and the dot on its last
+/// reading) as the sinking ground carries it down to a tab bar
+/// (`WholeRows.markOpacity`).
+private struct GroundMark: ViewModifier {
+    let bottom: CGFloat
+    let barTop: CGFloat?
+    @Environment(\.groundSink) private var groundSink
+
+    func body(content: Content) -> some View {
+        content.opacity(WholeRows.markOpacity(bottom: bottom, sunk: groundSink, barTop: barTop))
+    }
+}
+
 extension View {
+    /// Marks something drawn on a ground whose foot is `bottom` down the
+    /// ground's frame: it is gone before a sinking ground carries it under
+    /// the bar whose top is `barTop` (`LandformShape.Layout.barTop`).
+    func groundMark(bottom: CGFloat, barTop: CGFloat?) -> some View {
+        modifier(GroundMark(bottom: bottom, barTop: barTop))
+    }
+
     /// Marks labels along a ground's foot: they fade out before a sinking
     /// ground carries them under a tab bar. `lifted` is whether the ground's
     /// labels were raised to clear one (`LandformShape.Layout.labelLift`).
