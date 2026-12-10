@@ -50,6 +50,9 @@ struct CoachPaneLayout: Equatable {
 }
 
 struct CoachView: View {
+    /// Settings is a page pushed onto the conversation's stack while the root says so.
+    var showsSettings: Binding<Bool> = .constant(false)
+    var onSignOut: () -> Void = {}
     @Environment(\.appNavigation) private var navigation
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -82,8 +85,15 @@ struct CoachView: View {
             highlightedThreadId: highlightedThreadId,
             blankChat: blankChat,
             chat: { chat(for: $0) },
-            newChat: { selection = .new(id: UUID(), draft: nil); compactColumn = .detail }
+            newChat: { selection = .new(id: UUID(), draft: nil); compactColumn = .detail },
+            showsSettings: showsSettings,
+            onSignOut: onSignOut
         )
+        // The conversation's stack holds Settings, so a collapsed layout
+        // showing the list brings the conversation forward first.
+        .onChange(of: showsSettings.wrappedValue) { _, shown in
+            if shown { compactColumn = .detail }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { paneTop = $0 }
         .environment(\.coachPaneTop, paneTop)
         .measuresFold()
@@ -171,6 +181,8 @@ private struct CoachSplit<Chat: View>: View {
     let blankChat: UUID
     let chat: (CoachSelection) -> Chat
     let newChat: () -> Void
+    let showsSettings: Binding<Bool>
+    let onSignOut: () -> Void
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.foldGeometry) private var fold
 
@@ -201,6 +213,7 @@ private struct CoachSplit<Chat: View>: View {
                             .accessibilityIdentifier("coach-new-chat")
                         }
                     }
+                    .settingsDestination(isPresented: showsSettings, tab: "coach", onSignOut: onSignOut)
             }
         }
         .navigationSplitViewStyle(.balanced)

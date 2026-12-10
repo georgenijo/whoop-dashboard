@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct DashboardView: View {
-    /// Settings is a page pushed onto Today's stack, so the root decides when
-    /// it is open (the profile button, ⌘, and a Whoop reconnect push).
+    /// Settings is a page pushed onto this tab's stack while the root says so
+    /// (the account button, ⌘, and a Whoop reconnect push).
     var showsSettings: Binding<Bool> = .constant(false)
     var onSignOut: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,11 +43,7 @@ struct DashboardView: View {
             .background(Theme.Palette.canvas)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showsSettings.wrappedValue = true } label: {
-                        Label("Settings", systemImage: "person.crop.circle")
-                            .labelStyle(.iconOnly)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
+                    SettingsToolbarButton { showsSettings.wrappedValue = true }
                 }
             }
             .trackScreen("today", tab: "today")
@@ -55,9 +51,7 @@ struct DashboardView: View {
             .sheet(item: $analysis) { insight in
                 InsightFullSheet(insight: insight, historical: !insight.isCurrent)
             }
-            .navigationDestination(isPresented: showsSettings) {
-                SettingsView(onSignOut: onSignOut)
-            }
+            .settingsDestination(isPresented: showsSettings, tab: "today", onSignOut: onSignOut)
             .navigationDestination(item: $detail) { href in
                 MetricHistoryView(kind: href)
             }

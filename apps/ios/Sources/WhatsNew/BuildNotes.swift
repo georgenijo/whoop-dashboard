@@ -29,6 +29,9 @@ struct BuildNotes: Decodable, Equatable {
 
     /// The notes bundled with this build, if any.
     static let bundled: BuildNotes? = {
+        #if DEBUG
+        if UIFixtures.isOn { return UIFixtures.buildNotes }
+        #endif
         guard let url = Bundle.main.url(forResource: "BuildNotes", withExtension: "json"),
               let data = try? Data(contentsOf: url) else { return nil }
         return decode(data)

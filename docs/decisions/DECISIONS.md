@@ -6,6 +6,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-10: iOS Settings reworked: one set of parts for every page, opened from any tab
+
+**Decision:** (1) Settings is grouped as Devices, Coach, Provider keys, Preferences, Data, About, Sign out, and "What's new" is a link on the title's line. Devices lists one row per device the server reports, with "Main", "Connected" or "Not connected" as its value; every row opens the Devices page, which owns connections and the choice of main device. (2) Every page Settings opens (Devices, Whoop, Instructions, a provider key, ChatGPT) is built from the same parts as Settings itself (`SettingsPage`, `InsetGroup`, `SettingsRow`): the drawn title, one text edge, a page's one primary action as the ink capsule, a destructive action alone on its own surface in the danger color. No system `Form`. (3) The distance unit is chosen in place with the app's segmented control instead of a system menu; at accessibility text sizes it becomes one row per unit with a check. A row's value drops under its name when the two don't fit on a line, and the name is never squeezed. A value on a row that opens nothing (Version) ends on the row's trailing edge. (4) Settings is still a pushed page (2026-12-08), but it is pushed onto the stack of the tab it was opened from, Coach included, so Back returns to where the person was. Today, Activity and Plans carry the account button; Coach opens it through `RootView`'s `showsSettings` (⌘, and the Coach list). (5) The unit is saved one request at a time (`PendingChoice`), so quick taps always end on the last pick. (6) A Notifications row that has never asked requests permission in the app; iOS Settings has no entry for the app until it has.
+
+**Rationale:** The page was one flat list with a stock menu, a Version value that looked indented (a chevron's width was reserved on a row with no chevron), child pages in three different styles, and rows that disagreed with the pages they opened (Apple Health "Manage" against "Not connected"; a rejected key whose page said "connected"). Opening Settings from Activity jumped to the Today tab. A sheet was already rejected on 2026-12-08.
+
+**Status:** active; supersedes the "values end in one column whether or not the row has a chevron" part of 2026-12-09. Feature flags are not part of this: the runtime flag system and iOS Settings → Features were removed on main in #774 to #776.
+
+**References:** `apps/ios/Sources/SettingsView.swift`, `apps/ios/Sources/CoachAccountSettings.swift`, `apps/ios/Sources/Devices/DevicesView.swift`, `apps/ios/Sources/WhoopConnectorCard.swift`, `apps/ios/Sources/RootView.swift`, `docs/design/coach-design-system.md`
+
+---
+
 ## 2026-12-09: Garmin can be a main device
 
 **Decision:** Garmin joins Whoop and Apple Health as a main-device choice. A user who wears only a Garmin pastes their own Garmin personal API key (created at `connect.garmin.com/app/settings/personalApiToken`) and Garmin then supplies their sleep, HRV, resting heart rate and, when Garmin has one, a recovery-type score. This supersedes, for Garmin-main users only, the 2026-12-04 decision "Whoop stays the all-day source; Garmin supplies per-run detail and VO2 max", and the "Garmin is never a main device" line of the 2026-12-09 one-main-device entry. For a user whose main device is Whoop (or Apple Health) nothing changes: Garmin still only adds activities and VO2 max.

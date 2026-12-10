@@ -48,10 +48,12 @@ enum UIFixtures {
         case "/api/threads": return threads
         case "/api/plans": return #"{"plans":[],"recovery":null}"#
         case "/api/me/devices": return devices
+        case "/api/connectors/whoop": return whoopConnector
         case "/api/settings": return settings
         case "/api/me/anthropic-models": return #"{"status":"invalid_key","models":[],"recent_failure":null}"#
         case "/api/me/cursor-models": return cursorModels
         case "/api/me/chatgpt-models": return #"{"status":"not_configured","models":[]}"#
+        case "/api/me/chatgpt": return #"{"status":"not_connected","source":null}"#
         case "/api/me/anthropic-key": return #"{"present":true,"masked":"sk-ant-…a1b2","fallback_available":false}"#
         case "/api/me/cursor-key": return #"{"present":true,"masked":"key_…9f3c","fallback_available":false}"#
         default:
@@ -61,14 +63,14 @@ enum UIFixtures {
         }
     }
 
-    /// `-COACH_UI_DEVICES whoop|both|none` turns Multiple devices on for the
-    /// fixtures: `whoop` (Whoop main, Apple Health not connected), `both` (both
-    /// connected, Whoop main) or `none` (nothing connected, no main device, so
-    /// "What do you wear?" and the Today setup prompt show). Unset, the route
-    /// 404s, which is Multiple devices off, as in every other UI test.
-    private static var devicesMode: String? {
-        ProcessInfo.processInfo.environment["COACH_UI_DEVICES"]
+    /// `-COACH_UI_DEVICES whoop|both|none` picks the fixture account's
+    /// devices: `whoop` (Whoop main, Apple Health not connected; the default),
+    /// `both` (both connected, Whoop main) or `none` (nothing connected, no
+    /// main device, so "What do you wear?" and the Today setup prompt show).
+    private static var devicesMode: String {
+        let mode = ProcessInfo.processInfo.environment["COACH_UI_DEVICES"]
             ?? UserDefaults.standard.string(forKey: "COACH_UI_DEVICES")
+        return mode.flatMap { ["whoop", "both", "none"].contains($0) ? $0 : nil } ?? "whoop"
     }
 
     static func deviceJSON(_ id: String, _ label: String, connected: Bool, canBeMain: Bool, main: Bool, last: String?) -> String {
@@ -76,11 +78,11 @@ enum UIFixtures {
         return #"{"id":"\#(id)","label":"\#(label)","connected":\#(connected),"can_be_main":\#(canBeMain),"is_main":\#(main),"last_data_date":\#(lastValue)}"#
     }
 
-    private static var devices: String? {
+    private static var devices: String {
         func device(_ id: String, _ label: String, connected: Bool, canBeMain: Bool, main: Bool, last: String?) -> String {
             deviceJSON(id, label, connected: connected, canBeMain: canBeMain, main: main, last: last)
         }
-        guard let mode = devicesMode, ["whoop", "both", "none"].contains(mode) else { return nil }
+        let mode = devicesMode
         let whoopConnected = mode != "none"
         let appleConnected = mode == "both"
         let list = [
@@ -114,6 +116,21 @@ enum UIFixtures {
     #endif
 
     // MARK: Payloads
+
+    #if DEBUG
+    /// A local build bundles no notes, so the fixtures supply some: Settings
+    /// then shows "What's new" as a released build does.
+    static let buildNotes = BuildNotes(build: "212", commit: "f1x7ure", changes: [
+        .init(sha: "f1x7ure", title: "Settings is one tap from every tab", date: "2026-12-07T09:12:00-05:00"),
+        .init(sha: "f1x7ur3", title: "Choose miles or kilometers in place", date: "2026-12-06T18:40:00-05:00"),
+        .init(sha: "f1x7ur2", title: "Garmin can be your main device", date: "2026-12-05T11:05:00-05:00"),
+    ])
+    #endif
+
+    static let whoopConnector = """
+    {"provider": "whoop", "status": "connected", "expires_at": null, "scope": null, "source": "oauth",
+     "last_sync_at": "2026-12-07T13:21:00Z"}
+    """
 
     static let dashboard = """
     {
@@ -188,7 +205,7 @@ enum UIFixtures {
     private static var settings: String {
         let (model, effort) = savedChoice.value
         return """
-        {"system_prompt":"","distance_unit":"mi","distance_unit_set":true,
+        {"system_prompt":"","distance_unit":"\(savedChoice.distanceUnit)","distance_unit_set":true,
          "model_pref":"\(model)","coach_effort":"\(effort)","cursor_model_params":{},"cursor_available":true}
         """
     }
@@ -210,11 +227,12 @@ enum UIFixtures {
         return raw.flatMap(TimeInterval.init)
     }
 
-    /// POST /api/settings: remember a new model or reasoning for this run, so
+    /// POST /api/settings: remember a new model, reasoning or distance unit for this run, so
     /// a choice made in one screen is what the server answers everywhere.
     static func save(settings body: Data?) {
         guard let body, let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
         savedChoice.update(model: sent["model_pref"] as? String, effort: sent["coach_effort"] as? String)
+        if let unit = sent["distance_unit"] as? String { savedChoice.distanceUnit = unit }
     }
 
     private static let cursorModels = """
@@ -350,6 +368,13 @@ final class FixtureModelChoice: @unchecked Sendable {
     }
 
     var value: (String, String) { lock.withLock { (model, effort) } }
+
+    private var unit = "mi"
+    /// The distance unit a fixture session saved; starts as miles.
+    var distanceUnit: String {
+        get { lock.withLock { unit } }
+        set { lock.withLock { unit = newValue } }
+    }
 
     func update(model: String?, effort: String?) {
         lock.withLock {

@@ -33,6 +33,10 @@ final class UIFixturesTests: XCTestCase {
         let detail = try decode(ChatThreadDetail.self, "/api/threads/1")
         XCTAssertEqual(detail.messages.count, 2)
         _ = try decode(PlansResponse.self, "/api/plans")
+        let whoop = try decode(WhoopConnector.self, "/api/connectors/whoop")
+        XCTAssertEqual(whoop.status, .connected)
+        let devices = try decode(ConnectedDevices.self, "/api/me/devices")
+        XCTAssertEqual(devices.mainDevice, "whoop", "devices are always on, and the fixture account wears a Whoop")
         let settings = try decode(InstructionSettings.self, "/api/settings")
         XCTAssertEqual(settings.distanceUnit, "mi")
     }

@@ -17,44 +17,28 @@ struct DevicesView: View {
     @State private var showsGarminKey = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Your main device supplies your sleep, recovery, HRV, resting heart rate and strain. Every other device you connect adds workouts.")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 20)
-                if let devices {
-                    mainSection(devices)
-                    devicesSection(devices)
-                } else if loadFailed {
-                    Text("Couldn’t load your devices.")
-                        .typeRole(.rowLabel)
-                        .foregroundStyle(Theme.Palette.ink)
-                    InkTextButton("Retry") { Task { await load() } }
-                } else {
-                    ProgressView()
+        SettingsPage(title: "Devices") {
+            if let devices {
+                mainSection(devices)
+                devicesSection(devices)
+            } else if loadFailed {
+                InsetGroup(title: nil) {
+                    Button { Task { await load() } } label: {
+                        SettingsRow(title: "Couldn’t load your devices", value: "Retry", accessory: .refresh)
+                    }
+                    .buttonStyle(MarginRowButtonStyle())
                 }
-                if let message {
-                    Text(message)
-                        .typeRole(.rowNote)
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
-                        .accessibilityIdentifier("devices-message")
-                }
-                #if DEBUG || COACH_LAB
-                previewSetupRow
-                #endif
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 88)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 32)
+            if let message {
+                SettingsNote(message, color: Theme.Palette.ink)
+                    .accessibilityIdentifier("devices-message")
+            }
+            #if DEBUG || COACH_LAB
+            previewSetupRow
+            #endif
         }
-        .background(Theme.Palette.canvas)
-        .navigationTitle("Devices")
-        .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $showsSetupPreview) {
             DeviceOnboardingView(mode: .preview) { showsSetupPreview = false }
                 .environment(\.api, api)
@@ -90,27 +74,28 @@ struct DevicesView: View {
     /// Debug and Coach Lab builds only: replays "What do you wear?" without
     /// changing anything.
     private var previewSetupRow: some View {
-        Button { showsSetupPreview = true } label: {
-            SettingsRow(title: "Preview setup",
-                        detail: "See the first-time device choice. Nothing is saved.", chevron: true)
+        InsetGroup(title: nil) {
+            Button { showsSetupPreview = true } label: {
+                SettingsRow(title: "Preview setup",
+                            detail: "See the first-time device choice. Nothing is saved.", chevron: true)
+            }
+            .buttonStyle(MarginRowButtonStyle())
+            .accessibilityIdentifier("devices-preview-setup")
         }
-        .buttonStyle(MarginRowButtonStyle())
-        .padding(.top, 24)
-        .accessibilityIdentifier("devices-preview-setup")
     }
     #endif
 
     // MARK: Main device
 
+    /// The main device's name with the choice under it. With two or more
+    /// connected devices the choice is a `Lens`; with one, its name stands.
     @ViewBuilder
     private func mainSection(_ devices: ConnectedDevices) -> some View {
         let choices = DevicesPresentation.mainChoices(devices)
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Main device")
-                .typeRole(.sectionLabel)
-                .foregroundStyle(Theme.Palette.ink2)
-                .padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
+        SettingsNotedGroup(
+            title: "Main device",
+            note: "Your main device supplies your sleep, recovery, HRV, resting heart rate and strain. Every other device you connect adds workouts. Switching keeps your history."
+        ) {
             if choices.count >= 2 {
                 Lens(
                     options: choices.map(\.id),
@@ -119,72 +104,60 @@ struct DevicesView: View {
                         set: { id in Task { await choose(id) } }),
                     title: { id in choices.first { $0.id == id }?.label ?? id })
                     .disabled(saving)
+                    .padding(.horizontal, InsetGroupMetrics.rowInset)
+                    .padding(.vertical, 2)
                     .accessibilityIdentifier("devices-main-toggle")
-                Text("Switching changes which device your sleep and recovery come from. Your history stays.")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
             } else if let only = choices.first {
-                Text(only.label)
-                    .typeRole(.rowLabel)
-                    .foregroundStyle(Theme.Palette.ink)
-                    .padding(.vertical, 8)
-                Text("Connect Whoop, Garmin or Apple Health as a second device to switch.")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
+                SettingsRow(title: only.label, detail: "Connect a second device to switch.")
             } else {
-                Text("Connect Whoop, Garmin or Apple Health to choose a main device.")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
+                SettingsRow(title: "None yet", detail: "Connect Whoop, Garmin or Apple Health to choose a main device.")
             }
         }
-        .padding(.bottom, 24)
     }
 
     // MARK: Devices
 
-    @ViewBuilder
     private func devicesSection(_ devices: ConnectedDevices) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Devices")
-                .typeRole(.sectionLabel)
-                .foregroundStyle(Theme.Palette.ink2)
-                .padding(.bottom, 8)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(DevicesPresentation.shown(devices)) { device in
+        let shown = DevicesPresentation.shown(devices)
+        return InsetGroup(title: "Devices") {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, device in
+                if index > 0 { InsetGroupDivider() }
                 row(device)
             }
         }
     }
 
+    /// A device's row, which is also its one action: Whoop opens its
+    /// connection, Garmin its key, and an Apple Health that isn't connected
+    /// asks for Health access.
     @ViewBuilder
     private func row(_ device: ConnectedDevice) -> some View {
-        let title = SettingsRow(
-            title: device.label,
-            detail: DevicesPresentation.detail(device),
-            value: device.isMain ? "Main" : DevicesPresentation.status(device),
-            chevron: device.id == ConnectedDevice.whoopID)
-        VStack(alignment: .leading, spacing: 0) {
+        let state = device.isMain ? "Main" : DevicesPresentation.status(device)
+        Group {
             switch device.id {
             case ConnectedDevice.whoopID:
-                NavigationLink { WhoopConnectionPage() } label: { title }
-                    .buttonStyle(MarginRowButtonStyle())
-            default:
-                title
-            }
-            if device.id == ConnectedDevice.appleHealthID, !device.connected {
-                InkTextButton(connecting ? "Connecting…" : "Connect Apple Health") {
-                    Task { await connectAppleHealth() }
+                NavigationLink { WhoopConnectionPage() } label: {
+                    SettingsRow(title: device.label, detail: DevicesPresentation.detail(device), value: state, chevron: true)
                 }
+                .buttonStyle(MarginRowButtonStyle())
+            case ConnectedDevice.garminID:
+                Button { showsGarminKey = true } label: {
+                    SettingsRow(title: device.label,
+                                detail: DevicesPresentation.detail(device) + (device.connected ? " Tap to replace the key." : ""),
+                                value: device.connected ? state : "Connect", chevron: true,
+                                valueColor: device.connected ? Theme.Palette.ink2 : Theme.Palette.ink)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+            case ConnectedDevice.appleHealthID where !device.connected:
+                Button { Task { await connectAppleHealth() } } label: {
+                    SettingsRow(title: device.label, detail: DevicesPresentation.detail(device),
+                                value: connecting ? "Connecting…" : "Connect",
+                                valueColor: Theme.Palette.ink, accessory: connecting ? .busy : .chevron)
+                }
+                .buttonStyle(MarginRowButtonStyle())
                 .disabled(connecting)
-                .padding(.top, -8)
-            }
-            if device.id == ConnectedDevice.garminID {
-                InkTextButton(device.connected ? "Replace Garmin key" : "Connect Garmin") {
-                    showsGarminKey = true
-                }
-                .padding(.top, -8)
-                .accessibilityIdentifier("devices-garmin-key")
+            default:
+                SettingsRow(title: device.label, detail: DevicesPresentation.detail(device), value: state)
             }
         }
         .accessibilityIdentifier("device-\(device.id)")

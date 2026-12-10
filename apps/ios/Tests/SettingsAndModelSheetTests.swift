@@ -60,9 +60,150 @@ final class SettingsAndModelSheetTests: XCTestCase {
 
     // MARK: Settings rows
 
-    func testTrailingValuesShareOneColumnWithOrWithoutAChevron() {
-        XCTAssertEqual(SettingsRowLayout.valueTrailingInset(.chevron), SettingsRowLayout.valueTrailingInset(.none))
-        XCTAssertEqual(SettingsRowLayout.valueTrailingInset(.menu), SettingsRowLayout.valueTrailingInset(.none))
+    func testAValueEndsOnTheTextEdgeUnlessTheRowHasAnAccessory() {
+        // "Version 1.4 (212)" opens nothing, so its value is flush with the row's trailing edge.
+        XCTAssertEqual(SettingsRowLayout.valueTrailingInset(.none), 0)
+        // Rows that open something end in the accessory; their values share one column.
+        XCTAssertEqual(SettingsRowLayout.valueTrailingInset(.chevron), 22)
+        XCTAssertEqual(SettingsRowLayout.valueTrailingInset(.external), SettingsRowLayout.valueTrailingInset(.chevron))
+        XCTAssertEqual(SettingsRowLayout.Accessory.external.symbol, "arrow.up.right")
+        XCTAssertEqual(SettingsRowLayout.Accessory.refresh.symbol, "arrow.clockwise")
+        XCTAssertNil(SettingsRowLayout.Accessory.busy.symbol)
+        XCTAssertNil(SettingsRowLayout.Accessory.none.symbol)
+    }
+
+    func testSegmentsAreAsWideAsTheWidestLabelAndShareANarrowerOffer() {
+        XCTAssertEqual(SettingsSegmentedMetrics.segmentWidth(widest: 98, count: 2, offered: nil), 98)
+        XCTAssertEqual(SettingsSegmentedMetrics.segmentWidth(widest: 98, count: 2, offered: 400), 98)
+        XCTAssertEqual(SettingsSegmentedMetrics.segmentWidth(widest: 98, count: 2, offered: 150), 75)
+        XCTAssertEqual(SettingsSegmentedMetrics.segmentWidth(widest: 98, count: 0, offered: 150), 0)
+        XCTAssertGreaterThanOrEqual(SettingsSegmentedMetrics.hitHeight, 44)
+        // The tap area reaches past the 32 pt track instead of taking room in the row.
+        XCTAssertEqual(SettingsSegmentedMetrics.trackHeight + 2 * SettingsSegmentedMetrics.hitOutset,
+                       SettingsSegmentedMetrics.hitHeight)
+    }
+
+    func testTheLastGroupClearsABottomTabBar() {
+        // iPhone's tab bar covers the bottom of the page; iPhone Duo's rail does not.
+        XCTAssertEqual(SettingsRowLayout.bottomPadding(inset: 83), 115)
+        XCTAssertEqual(SettingsRowLayout.bottomPadding(inset: 0), 32)
+        XCTAssertEqual(SettingsRowLayout.bottomPadding(inset: -4), 32)
+    }
+
+    func testANameAndItsValueShareALineOnlyWhenBothFitWhole() {
+        // "Version" + "1.4 (212)" in a 306 pt row.
+        XCTAssertTrue(SettingsRowLayout.fitsInline(title: 62, value: 70, accessory: nil, spacing: 8, width: 306))
+        // At an accessibility size the two no longer fit: the value drops under the name.
+        XCTAssertFalse(SettingsRowLayout.fitsInline(title: 190, value: 150, accessory: 24, spacing: 8, width: 306))
+        // The accessory's slot counts against the line.
+        XCTAssertTrue(SettingsRowLayout.fitsInline(title: 100, value: 190, accessory: nil, spacing: 8, width: 300))
+        XCTAssertFalse(SettingsRowLayout.fitsInline(title: 100, value: 190, accessory: 14, spacing: 8, width: 300))
+        // A row with no value is always one line; its name wraps by words if it must.
+        XCTAssertTrue(SettingsRowLayout.fitsInline(title: 400, value: nil, accessory: 14, spacing: 8, width: 300))
+    }
+
+    func testDeviceRowsSayMainConnectedOrNotAndFlagALapsedWhoop() throws {
+        let devices = try JSONDecoder().decode(ConnectedDevices.self, from: Data("""
+        {"main_device":"whoop","devices":[
+          {"id":"whoop","label":"Whoop","connected":true,"can_be_main":true,"is_main":true,"last_data_date":null},
+          {"id":"apple_health","label":"Apple Health","connected":false,"can_be_main":true,"is_main":false,"last_data_date":null},
+          {"id":"garmin","label":"Garmin","connected":true,"can_be_main":true,"is_main":false,"last_data_date":null}]}
+        """.utf8))
+        let rows = SettingsFormat.deviceRows(devices, whoop: .connected)
+        XCTAssertEqual(rows.map(\.label), ["Whoop", "Apple Health", "Garmin"])
+        XCTAssertEqual(rows.map(\.value), ["Main", "Not connected", "Connected"])
+        // The row and the Devices page it opens use the same sentence.
+        XCTAssertEqual(rows[1].detail, DevicesPresentation.detail(devices.devices[1]))
+        XCTAssertFalse(rows.contains(where: \.needsAttention))
+
+        let lapsed = SettingsFormat.deviceRows(devices, whoop: .needsReconnect)
+        XCTAssertEqual(lapsed[0].value, "Reconnect needed")
+        XCTAssertTrue(lapsed[0].needsAttention)
+        XCTAssertFalse(lapsed[2].needsAttention)
+    }
+
+    func testAProviderPageOpensWithTheProblemItsSettingsRowShows() {
+        let own = ProviderKeyState(present: true, masked: "sk-ant-…a1b2", fallbackAvailable: false)
+        XCTAssertEqual(ProviderKeyWording.title(own), "Your key")
+        XCTAssertEqual(ProviderKeyWording.detail(own), "sk-ant-…a1b2")
+        XCTAssertEqual(ProviderKeyWording.problem(.keyRejected, provider: .anthropic),
+                       ProviderSummary(provider: .anthropic, health: .keyRejected, key: own).detail)
+        XCTAssertNil(ProviderKeyWording.problem(.ready, provider: .anthropic))
+        XCTAssertNil(ProviderKeyWording.problem(nil, provider: .cursor))
+        let shared = ProviderKeyState(present: false, masked: nil, fallbackAvailable: true)
+        XCTAssertEqual(ProviderKeyWording.title(shared), "Shared key")
+        XCTAssertEqual(ProviderKeyWording.title(ProviderKeyState(present: false, masked: nil, fallbackAvailable: false)), "No key")
+    }
+
+    // MARK: Saving a choice
+
+    func testAPickIsShownAtOnceAndSavedOneRequestAtATime() {
+        var choice = PendingChoice("mi")
+        XCTAssertNil(choice.choose("mi"), "the server already has it")
+        XCTAssertEqual(choice.choose("km"), "km")
+        XCTAssertEqual(choice.shown, "km")
+        XCTAssertEqual(choice.finish(saved: "km"), .settled)
+        XCTAssertEqual(choice.confirmed, "km")
+    }
+
+    func testQuickTapsEndOnTheLastPickWhateverOrderTheServerAnswers() {
+        // Km, then Miles before the first save returns: the second waits.
+        var choice = PendingChoice("mi")
+        XCTAssertEqual(choice.choose("km"), "km")
+        XCTAssertNil(choice.choose("mi"), "a save is running, so nothing else is sent yet")
+        XCTAssertEqual(choice.shown, "mi")
+        // The first save lands; the server holds km but the person wants miles.
+        XCTAssertEqual(choice.finish(saved: "km"), .send("mi"))
+        XCTAssertEqual(choice.shown, "mi")
+        XCTAssertEqual(choice.finish(saved: "mi"), .settled)
+        XCTAssertEqual(choice.confirmed, "mi")
+        XCTAssertEqual(choice.shown, "mi")
+
+        // Km, Miles, Km: the middle pick is never sent.
+        var burst = PendingChoice("mi")
+        XCTAssertEqual(burst.choose("km"), "km")
+        XCTAssertNil(burst.choose("mi"))
+        XCTAssertNil(burst.choose("km"))
+        XCTAssertEqual(burst.finish(saved: "km"), .settled)
+        XCTAssertEqual(burst.shown, "km")
+    }
+
+    func testAFailedSaveGoesBackToWhatTheServerHasUnlessANewerPickWaits() {
+        var choice = PendingChoice("mi")
+        XCTAssertEqual(choice.choose("km"), "km")
+        XCTAssertEqual(choice.finish(saved: nil), .failed)
+        XCTAssertEqual(choice.shown, "mi")
+
+        // The first save fails, but the person has already gone back to miles:
+        // the server still has miles, so there is nothing to send or report.
+        var changed = PendingChoice("mi")
+        XCTAssertEqual(changed.choose("km"), "km")
+        XCTAssertNil(changed.choose("mi"))
+        XCTAssertEqual(changed.finish(saved: nil), .settled)
+        XCTAssertEqual(changed.shown, "mi")
+    }
+
+    func testALoadedValueNeverOverwritesAPickBeingSaved() {
+        var choice = PendingChoice("mi")
+        XCTAssertEqual(choice.choose("km"), "km")
+        choice.load("mi")
+        XCTAssertEqual(choice.shown, "km")
+        XCTAssertEqual(choice.finish(saved: "km"), .settled)
+        choice.load("mi")
+        XCTAssertEqual(choice.shown, "mi")
+        // A locale default is stored once even though it is what is shown.
+        XCTAssertEqual(choice.choose("mi", always: true), "mi")
+    }
+
+    // MARK: Opening Settings
+
+    func testSettingsIsOneColumnWhereTheWidthCannotHoldTwoPages() {
+        // iPhone Duo open: the whole pane beside the rail.
+        XCTAssertTrue(SettingsRowLayout.isTwoPage(width: 867, regular: true))
+        XCTAssertTrue(SettingsRowLayout.isTwoPage(width: 669, regular: true))
+        // Coach's conversation column beside its list.
+        XCTAssertFalse(SettingsRowLayout.isTwoPage(width: 372, regular: true))
+        XCTAssertFalse(SettingsRowLayout.isTwoPage(width: 867, regular: false))
     }
 
     // MARK: Model sheet
