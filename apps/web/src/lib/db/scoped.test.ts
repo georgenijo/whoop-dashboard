@@ -157,6 +157,10 @@ const DOMAIN_TABLES = [
   "apple_cycles",
   "apple_sleep",
   "apple_daily_summary",
+  "garmin_recovery",
+  "garmin_cycles",
+  "garmin_sleep",
+  "garmin_daily_summary",
   "body_measurements",
   "garmin_activities",
   "garmin_activity_files",
@@ -195,6 +199,9 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   // HealthKit daily metrics (Apple Watch main device): writes bind user_id on
   // the write connection; reads of the apple_* tables go through forDaily().
   "src/lib/healthkit/daily-ingest.ts",
+  // Garmin daily wellness (Garmin main device): writes bind user_id on the
+  // write connection; reads of the garmin_* daily tables go through forDaily().
+  "src/lib/garmin/daily-store.ts",
   // Garmin Personal API activities: the write helper binds user_id on the
   // caller's write connection; the read module routes through forUser().
   "src/lib/garmin/store.ts",

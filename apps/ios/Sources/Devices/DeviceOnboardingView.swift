@@ -28,6 +28,9 @@ enum DeviceOnboardingOutcome: Equatable {
 protocol DeviceOnboardingActions {
     func connectWhoop() async -> DeviceOnboardingOutcome
     func connectAppleHealth() async -> DeviceOnboardingOutcome
+    /// Connects Garmin with the personal API key the person pasted, then makes
+    /// it the main device.
+    func connectGarmin(key: String) async -> DeviceOnboardingOutcome
     /// "I’ll do this later".
     func later()
 }
@@ -54,6 +57,9 @@ struct PreviewDeviceOnboardingActions: DeviceOnboardingActions {
     func connectAppleHealth() async -> DeviceOnboardingOutcome {
         .stay(message: LiveDeviceOnboardingActions.appleHealthPendingMessage, appleHealthPending: true)
     }
+
+    /// Any key is "accepted": nothing is sent.
+    func connectGarmin(key: String) async -> DeviceOnboardingOutcome { .finished }
 
     func later() {}
 }
@@ -88,6 +94,27 @@ struct LiveDeviceOnboardingActions: DeviceOnboardingActions {
         } catch {
             if APIError.isCancellation(error) { return .unchanged }
             return .stay(message: "Whoop didn’t connect. Try again.", appleHealthPending: false)
+        }
+    }
+
+    /// Validates the key with Garmin (the connect route), which also runs the
+    /// first sync, then Garmin becomes the main device.
+    @MainActor
+    func connectGarmin(key: String) async -> DeviceOnboardingOutcome {
+        let service = DevicesService(api: api)
+        do {
+            try await service.connectGarmin(key: key)
+        } catch {
+            if APIError.isCancellation(error) { return .unchanged }
+            return .stay(message: DevicesPresentation.garminMessage(for: error), appleHealthPending: false)
+        }
+        NotificationCenter.default.post(name: .coachDataDidSync, object: nil)
+        do {
+            _ = try await service.setMain(ConnectedDevice.garminID)
+            return .finished
+        } catch {
+            // The key is saved. Say so, and let the person go on.
+            return .stay(message: DevicesPresentation.garminNotMainMessage, appleHealthPending: true)
         }
     }
 
@@ -129,14 +156,51 @@ struct DeviceOnboardingView: View {
     @State private var message: String?
     /// Set when Health access was granted but no data has arrived yet.
     @State private var appleHealthPending = false
+    /// The Garmin key-entry step is showing instead of the choice.
+    @State private var enteringGarminKey = false
 
     private static let whoop = ConnectedDevice.whoopID
     private static let appleHealth = ConnectedDevice.appleHealthID
+    private static let garmin = ConnectedDevice.garminID
 
     private var actions: DeviceOnboardingActions { mode.actions(api: api) }
 
     var body: some View {
         ScrollView {
+            if enteringGarminKey {
+                garminKeyStep
+            } else {
+                choiceStep
+            }
+        }
+        .background(Theme.Palette.canvas)
+        .interactiveDismissDisabled()
+        .accessibilityIdentifier("device-onboarding")
+    }
+
+    private var garminKeyStep: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if mode == .preview {
+                Text("Preview — nothing is saved")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.top, 16)
+            }
+            GarminKeyEntryView(
+                submit: { key in await actions.connectGarmin(key: key) },
+                backTitle: "Choose a different device",
+                onBack: { enteringGarminKey = false },
+                onFinish: { onFinish() })
+                .padding(.top, mode == .preview ? 8 : 40)
+        }
+        .frame(maxWidth: 560, alignment: .leading)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 32)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var choiceStep: some View {
+        Group {
             VStack(alignment: .leading, spacing: 0) {
                 if mode == .preview {
                     Text("Preview — nothing is saved")
@@ -164,6 +228,13 @@ struct DeviceOnboardingView: View {
                        detail: "Allow access to Health on this iPhone.") {
                     await run(Self.appleHealth) { await actions.connectAppleHealth() }
                 }
+                // Garmin takes a pasted key, so choosing it opens the key step.
+                option(id: Self.garmin, title: "Garmin",
+                       detail: "Connect with your Garmin personal API key.") {
+                    message = nil
+                    appleHealthPending = false
+                    enteringGarminKey = true
+                }
 
                 if let message {
                     Text(message)
@@ -190,9 +261,6 @@ struct DeviceOnboardingView: View {
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .background(Theme.Palette.canvas)
-        .interactiveDismissDisabled()
-        .accessibilityIdentifier("device-onboarding")
     }
 
     private func option(id: String, title: String, detail: String, action: @escaping () async -> Void) -> some View {
@@ -208,8 +276,7 @@ struct DeviceOnboardingView: View {
     }
 
     @MainActor
-    private func run(_ id: String, _ action: () async -> DeviceOnboardingOutcome) async {
-        working = id
+    private func run(_ id: String, _ action: () async -> DeviceOnboardingOutcome) async {        working = id
         message = nil
         appleHealthPending = false
         defer { working = nil }

@@ -67,6 +67,17 @@ export type TodayFacts = {
    * hero leads with HRV or resting heart rate instead of an empty dash.
    */
   vitalsHero?: boolean;
+  /**
+   * The sentence after the vital when there is no score. Defaults to Apple
+   * Health's; Garmin's names Body Battery.
+   */
+  vitalsNote?: string;
+  /**
+   * What the score is when the main device's own number stands in for
+   * recovery ("Body Battery" for Garmin). The hero then names it, shows it
+   * with no percent sign and never calls it a recovery band.
+   */
+  scoreName?: string;
 };
 
 export type CopyContext = { distanceUnit: DistanceUnit; tz: string };
@@ -140,7 +151,7 @@ export function dateLine(day: string): string {
 
 /** No recovery score but HRV or resting heart rate exist (Apple Health as the main device). */
 export function vitalsHero(facts: TodayFacts): Hero | null {
-  const note = "Apple Health doesn’t score recovery.";
+  const note = facts.vitalsNote ?? "Apple Health doesn’t score recovery.";
   const hrv = facts.hrv !== null ? number(round(facts.hrv)) : null;
   const rhr = facts.rhr !== null ? number(round(facts.rhr)) : null;
   if (hrv !== null) {
@@ -185,6 +196,28 @@ export function hero(facts: TodayFacts, context: CopyContext = DEFAULT_CONTEXT):
   const band = recoveryBand(facts.score);
   const figure = number(round(facts.score));
   const quiet = comparison(facts.score, facts.recoveryAverage);
+  if (facts.scoreName) {
+    // The device's own score (Garmin's Body Battery at wake), named as such.
+    if (facts.isFallback) {
+      const whose = facts.scoreDate ? `${weekday(facts.scoreDate)}’s` : "the latest day’s";
+      return {
+        figure,
+        lead: "Today’s reading hasn’t arrived.",
+        rest: `This is ${whose} ${facts.scoreName}.`,
+        quiet,
+        hasReading: true,
+        unit: "",
+      };
+    }
+    return {
+      figure,
+      lead: `${facts.scoreName} ${figure} at wake.`,
+      rest: drivers(facts, context),
+      quiet,
+      hasReading: true,
+      unit: "",
+    };
+  }
   if (facts.isFallback) {
     const whose = facts.scoreDate ? `${weekday(facts.scoreDate)}’s` : "the latest day’s";
     return {

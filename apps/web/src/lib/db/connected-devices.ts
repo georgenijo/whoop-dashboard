@@ -70,6 +70,9 @@ function probeWhoop(db: DB, userId: number): Probe {
   return { connected, last_data_date: last };
 }
 
+// The Garmin daily tables (see GARMIN_DAILY_TABLES in daily-source.ts).
+const GARMIN_DAILY_PROBE_TABLES = ["garmin_recovery", "garmin_cycles", "garmin_sleep"] as const;
+
 function probeGarmin(db: DB, userId: number): Probe {
   const connected =
     scalar<number>(
@@ -84,6 +87,9 @@ function probeGarmin(db: DB, userId: number): Probe {
       userId,
     ),
     scalar<string>(db, "SELECT MAX(calendar_date) AS v FROM garmin_vo2max WHERE user_id = ?", userId),
+    ...GARMIN_DAILY_PROBE_TABLES.map((table) =>
+      scalar<string>(db, `SELECT MAX(date) AS v FROM ${table} WHERE user_id = ?`, userId),
+    ),
   );
   return { connected, last_data_date: last };
 }

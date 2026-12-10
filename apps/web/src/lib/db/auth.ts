@@ -132,6 +132,11 @@ export const USER_FK_CONFLICT_TABLES = [
   "apple_cycles",
   "apple_sleep",
   "apple_daily_summary",
+  // Garmin daily wellness tables, same keys as the Apple ones; survivor wins.
+  "garmin_recovery",
+  "garmin_cycles",
+  "garmin_sleep",
+  "garmin_daily_summary",
   "failure_incidents",
   // Garmin Personal API activities, PK (user_id, activity_id). Both accounts
   // can hold the same Garmin activity (same watch, two sign-ins); survivor wins.

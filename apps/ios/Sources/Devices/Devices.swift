@@ -74,11 +74,12 @@ enum DevicesPresentation {
         guard device.connected else {
             switch device.id {
             case ConnectedDevice.appleHealthID: return "Allow access to Health on this iPhone to connect."
-            case ConnectedDevice.garminID: return "Add your Garmin personal API key on the web to connect."
+            case ConnectedDevice.garminID: return "Paste your Garmin personal API key to connect."
             default: return "Not connected yet."
             }
         }
-        let extra = device.id == ConnectedDevice.garminID ? " Adds runs and VO2 max." : ""
+        // A Garmin that is not the main device only adds runs and VO2 max.
+        let extra = device.id == ConnectedDevice.garminID && !device.isMain ? " Adds runs and VO2 max." : ""
         guard let last = device.lastDataDate, let text = shortDate(last, calendar: calendar, locale: locale) else {
             return "No data yet." + extra
         }
@@ -106,6 +107,23 @@ enum DevicesPresentation {
         }
         return "Couldn’t change your main device. Check your connection and try again."
     }
+
+    /// Garmin's own page for creating a personal API key.
+    static let garminKeyURL = URL(string: "https://connect.garmin.com/app/settings/personalApiToken")!
+
+    static let garminKeyInstructions = "Garmin lets you create a personal API key for your own data. In Garmin Connect on the web, open the personal API key page, create a key and copy it. Garmin shows it only once. Paste it here."
+
+    /// What went wrong when pasting a Garmin key, as the connect route answers it.
+    static func garminMessage(for error: Error) -> String {
+        if case APIError.serverError(let code) = error {
+            if code == 400 { return "Garmin didn’t accept that key. Check you copied all of it and that it hasn’t expired." }
+            if code == 502 { return "Couldn’t reach Garmin. Try again in a moment." }
+            if code == 404 { return "Garmin isn’t available right now." }
+        }
+        return "Couldn’t connect Garmin. Check your connection and try again."
+    }
+
+    static let garminNotMainMessage = "Garmin is connected, but couldn’t be made your main device. Choose it in Settings → Devices."
 
     /// Whether the app should offer the "What do you wear?" choice on launch:
     /// only with the feature on, no main device, and nothing skipped.
@@ -141,6 +159,11 @@ enum DeviceOnboardingState {
     }
 }
 
+/// `POST /api/connectors/garmin`: only the connection status matters here.
+struct GarminConnectResponse: Decodable {
+    let status: String?
+}
+
 struct DevicesService {
     let api: APIClient
 
@@ -165,6 +188,27 @@ struct DevicesService {
         let updated: ConnectedDevices = try await api.put("/api/me/devices", body: Body(mainDevice: id))
         await MainActor.run { NotificationCenter.default.post(name: .coachDevicesDidChange, object: nil) }
         return updated
+    }
+
+    /// Validates a pasted Garmin personal API key and stores it: the same
+    /// route the web uses, which exchanges the key with Garmin, saves it
+    /// encrypted and runs the first sync (90 days of daily data). Throws
+    /// `APIError.serverError(400)` for a key Garmin rejects. In Coach Lab's
+    /// demo any text is accepted and nothing leaves the device.
+    func connectGarmin(key: String) async throws {
+        #if DEBUG || COACH_LAB
+        if DemoSession.isActive {
+            DemoSession.update { $0.connect(ConnectedDevice.garminID) }
+            return
+        }
+        #endif
+        struct Body: Encodable { let apiKey: String
+            enum CodingKeys: String, CodingKey { case apiKey = "api_key" }
+        }
+        let _: GarminConnectResponse = try await api.post(
+            "/api/connectors/garmin", body: Body(apiKey: key.trimmingCharacters(in: .whitespacesAndNewlines)),
+            // The first sync runs inside this request (90 days of daily data and recent runs).
+            timeout: 130)
     }
 
     static func isFeatureOff(_ error: Error) -> Bool {

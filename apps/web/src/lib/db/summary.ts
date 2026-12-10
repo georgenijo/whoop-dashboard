@@ -284,13 +284,18 @@ export function getOverview(userId: number, days = 30, stepsSource: StepsSource 
 
 
 export function getHealthContext(userId: number, days = 30): string {
-  const appleMain = getDailySource(userId) === "apple_health";
+  const main = getDailySource(userId);
   const lines: string[] = [
-    appleMain
+    main === "apple_health"
       ? `=== APPLE HEALTH DATA (last ${days} days) ===\n` +
         "Main device is Apple Watch: there is no recovery score or strain score (shown n/a), " +
         "and HRV is SDNN, not Whoop's RMSSD. Judge HRV only against this user's own trend.\n"
-      : `=== WHOOP DATA (last ${days} days) ===\n`,
+      : main === "garmin"
+        ? `=== GARMIN DATA (last ${days} days) ===\n` +
+          "Main device is Garmin: there is no strain score (shown n/a). Recovery, when shown, is Garmin's " +
+          "Body Battery at wake (0-100), not a Whoop recovery score, and n/a when Garmin gave none. " +
+          "HRV is Garmin's overnight average; judge it against this user's own trend.\n"
+        : `=== WHOOP DATA (last ${days} days) ===\n`,
   ];
   const limit = safeDays(days);
 

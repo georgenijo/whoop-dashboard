@@ -149,11 +149,53 @@ final class DemoModeTests: XCTestCase {
         }
         do {
             _ = try await DevicesService(api: demoAPI()).setMain(ConnectedDevice.garminID)
+            XCTFail("expected a 409: Garmin can be main now, but it is not connected")
+        } catch APIError.serverError(let code) {
+            XCTAssertEqual(code, 409)
+        }
+        do {
+            _ = try await DevicesService(api: demoAPI()).setMain("oura")
             XCTFail("expected a 400")
         } catch APIError.serverError(let code) {
             XCTAssertEqual(code, 400)
         }
         XCTAssertEqual(DemoSession.devices.main, ConnectedDevice.whoopID)
+    }
+
+    // MARK: Garmin
+
+    func testChoosingGarminWithAnyTextConnectsItAsMainWithoutANetwork() async throws {
+        startDemo()
+        let outcome = await DemoDeviceOnboardingActions().connectGarmin(key: "not a real key")
+        XCTAssertEqual(outcome, .finished)
+        let devices = try await loadDevices()
+        XCTAssertEqual(devices.mainDevice, ConnectedDevice.garminID)
+        XCTAssertEqual(devices.device(ConnectedDevice.garminID)?.connected, true)
+        XCTAssertEqual(devices.device(ConnectedDevice.garminID)?.canBeMain, true)
+        XCTAssertEqual(devices.device(ConnectedDevice.whoopID)?.connected, false)
+        XCTAssertFalse(DevicesPresentation.needsSetupPrompt(devices))
+    }
+
+    func testDemoGarminKeyFromSettingsConnectsAndCanBeSwitchedTo() async throws {
+        startDemo()
+        _ = await DemoDeviceOnboardingActions().connectWhoop()
+        let service = DevicesService(api: demoAPI())
+        try await service.connectGarmin(key: "anything")
+        let connected = try await loadDevices()
+        XCTAssertEqual(connected.device(ConnectedDevice.garminID)?.connected, true)
+        XCTAssertEqual(connected.mainDevice, ConnectedDevice.whoopID, "connecting does not move the main device")
+        let switched = try await service.setMain(ConnectedDevice.garminID)
+        XCTAssertEqual(switched.mainDevice, ConnectedDevice.garminID)
+        XCTAssertEqual(DevicesPresentation.mainChoices(switched).map(\.id), [ConnectedDevice.whoopID, ConnectedDevice.garminID])
+    }
+
+    func testDemoStateGarminTransitions() {
+        var devices = DemoDevices.new
+        XCTAssertEqual(devices.setMain(ConnectedDevice.garminID), 409)
+        devices.connect(ConnectedDevice.garminID)
+        XCTAssertEqual(devices.main, ConnectedDevice.garminID)
+        XCTAssertEqual(devices.setMain(ConnectedDevice.garminID), 200)
+        XCTAssertEqual(devices.setMain("oura"), 400)
     }
 
     func testStateTransitions() {

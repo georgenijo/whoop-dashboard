@@ -109,6 +109,15 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
     })),
     yesterday: brief.yesterday.date,
     ...(mainDevice === "apple_health" ? { vitalsHero: true } : {}),
+    // Garmin: its Body Battery at wake stands in for the score when it has one
+    // (named as such); without one the hero leads with HRV or resting heart rate.
+    ...(mainDevice === "garmin"
+      ? {
+          vitalsHero: true,
+          vitalsNote: "Garmin gave no Body Battery reading this morning.",
+          scoreName: "Body Battery",
+        }
+      : {}),
   };
 
   const samples = landformSamples(trend30, today);

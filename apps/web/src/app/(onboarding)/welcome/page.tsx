@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { getUserSettings } from "@/lib/db";
 import { isFeatureEnabled } from "@/lib/feature-flags";
+import { isGarminEnabled } from "@/lib/garmin-flag";
 import { canPreviewOnboarding } from "@/lib/onboarding-preview";
 import WelcomeClient from "./WelcomeClient";
 
@@ -47,6 +48,7 @@ export default async function WelcomePage({ searchParams }: Props) {
       initialStage={initialStage}
       initialGoals={settings?.coach_goals ?? []}
       multiDevice={multiDevice}
+      garminEnabled={isGarminEnabled()}
       preview={preview}
     />
   );

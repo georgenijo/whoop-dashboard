@@ -143,7 +143,7 @@ describe("primary device setting", () => {
     expect(getUserSettings(WHOOP_INFERRED)).toBeNull();
     expect(getUserSettings(OURA_CHOSEN)?.primary_device).toBe("oura");
     expect(() =>
-      upsertUserSettings({ user_id: WHOOP_INFERRED, primary_device: "garmin" as never }),
+      upsertUserSettings({ user_id: WHOOP_INFERRED, primary_device: "fitbit" as never }),
     ).toThrow(/primary_device/);
     expect(getUserSettings(WHOOP_INFERRED)).toBeNull();
   });
@@ -274,7 +274,7 @@ describe("connected devices read model", () => {
     expect(d.devices.map((x) => x.id)).toEqual(["whoop", "garmin", "apple_health", "oura"]);
     const by = Object.fromEntries(d.devices.map((x) => [x.id, x]));
     expect(by.whoop).toMatchObject({ connected: true, can_be_main: true, is_main: true, last_data_date: "2026-03-02" });
-    expect(by.garmin).toMatchObject({ connected: true, can_be_main: false, is_main: false });
+    expect(by.garmin).toMatchObject({ connected: true, can_be_main: true, is_main: false });
     expect(by.apple_health).toMatchObject({ connected: false, can_be_main: true, last_data_date: null });
     expect(by.oura).toMatchObject({ connected: false, can_be_main: true, is_main: false, last_data_date: null });
   });
@@ -299,7 +299,9 @@ describe("setMainDevice", () => {
   it("rejects unknown, non-main-capable and unconnected devices without writing", () => {
     expect(setMainDevice(WHOOP_INFERRED, "fitbit")).toEqual({ ok: false, reason: "unknown_device" });
     expect(setMainDevice(WHOOP_INFERRED, 5)).toEqual({ ok: false, reason: "unknown_device" });
-    expect(setMainDevice(WHOOP_INFERRED, "garmin")).toEqual({ ok: false, reason: "not_main_capable" });
+    // Garmin is main-capable now; a user without a key is rejected as not connected.
+    expect(setMainDevice(NOTHING, "garmin")).toEqual({ ok: false, reason: "not_connected" });
+    expect(setMainDevice(WHOOP_CHOSEN, "garmin")).toEqual({ ok: false, reason: "not_connected" });
     expect(setMainDevice(WHOOP_INFERRED, "oura")).toEqual({ ok: false, reason: "not_connected" });
     expect(setMainDevice(WHOOP_INFERRED, "apple_health")).toEqual({ ok: false, reason: "not_connected" });
     expect(setMainDevice(NOTHING, "whoop")).toEqual({ ok: false, reason: "not_connected" });

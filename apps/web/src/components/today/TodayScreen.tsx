@@ -59,7 +59,7 @@ export default function TodayScreen({
               <div className={styles.caption}>
                 <p>
                   <strong>Choose your main device.</strong> It supplies your sleep, recovery, HRV and resting
-                  heart rate. Connect Whoop here, or connect Apple Health from the Coach app on your iPhone.
+                  heart rate. Connect Whoop or Garmin here, or Apple Health from the Coach app on your iPhone.
                 </p>
               </div>
             </div>

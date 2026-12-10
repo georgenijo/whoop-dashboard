@@ -74,7 +74,7 @@ export type UserSettingsInput = {
 
 export class InvalidPrimaryDeviceError extends Error {
   constructor(value: unknown) {
-    super(`primary_device must be "whoop", "oura" or "apple_health", got ${JSON.stringify(value)}`);
+    super(`primary_device must be "whoop", "oura", "apple_health" or "garmin", got ${JSON.stringify(value)}`);
     this.name = "InvalidPrimaryDeviceError";
   }
 }

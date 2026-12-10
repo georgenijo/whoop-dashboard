@@ -252,10 +252,23 @@ function goalSentenceLabel(id: string): string | undefined {
  * the user's `user_settings.tz` (falls back to America/New_York).
  */
 /**
- * Per-user note for a user whose main device is Apple Health. Empty for Whoop
+ * Per-user note for a user whose main device is Apple Health or Garmin. Empty for Whoop
  * (the prompts above already describe Whoop data) and for no main device.
  */
 export function mainDeviceDirective(dailySource: PrimaryDevice | null): string {
+  if (dailySource === "garmin") {
+    return (
+      "This user's main device is a Garmin watch, not a Whoop strap. " +
+      "Their daily recovery, sleep, HRV and resting heart rate tools return Garmin data. " +
+      "Garmin has no strain score: strain is always null, so never quote, estimate or invent it. " +
+      "recovery_score is Garmin's Body Battery at wake (0-100), not a Whoop recovery score, and it is null on days " +
+      "Garmin gave none: name it Body Battery when you quote it, never estimate it, and do not call it Whoop recovery. " +
+      "Sleep stages and duration are real; the sleep performance figure is Garmin's Sleep Score (0-100), and consistency is null. " +
+      "HRV is Garmin's overnight average: compare it with this user's own trend, not with Whoop norms. " +
+      "Garmin data arrives from Garmin Connect about every half hour. The Whoop part of trigger_whoop_sync does not apply to them, " +
+      "but its garmin result shows whether a fresh Garmin pull worked."
+    );
+  }
   if (dailySource !== "apple_health") return "";
   return (
     "This user's main device is an Apple Watch (Apple Health), not a Whoop strap. " +

@@ -1,0 +1,24 @@
+{
+ "hrvSummaries": [
+  {
+   "calendarDate": "2026-11-30",
+   "weeklyAvg": null,
+   "lastNightAvg": 38,
+   "lastNight5MinHigh": 66,
+   "baseline": null,
+   "status": "NONE",
+   "feedbackPhrase": "ONBOARDING_1",
+   "createTimeStamp": "2026-11-30T11:48:14.220"
+  },
+  {
+   "calendarDate": "2026-12-01",
+   "weeklyAvg": null,
+   "lastNightAvg": 40,
+   "lastNight5MinHigh": 63,
+   "baseline": null,
+   "status": "NONE",
+   "feedbackPhrase": "ONBOARDING_1",
+   "createTimeStamp": "2026-12-04T01:41:21.358"
+  }
+ ]
+}

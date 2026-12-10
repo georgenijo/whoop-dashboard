@@ -37,7 +37,8 @@ struct DemoDevices: Equatable {
     /// PUT /api/me/devices as the server answers it: 200, 409 when the device
     /// isn't connected, 400 when it can't be a main device.
     mutating func setMain(_ id: String) -> Int {
-        guard id == ConnectedDevice.whoopID || id == ConnectedDevice.appleHealthID else { return 400 }
+        guard id == ConnectedDevice.whoopID || id == ConnectedDevice.appleHealthID || id == ConnectedDevice.garminID
+        else { return 400 }
         guard connected.contains(id) else { return 409 }
         main = id
         return 200
@@ -105,7 +106,7 @@ enum DemoFixtures {
         }
         let list = [
             device(ConnectedDevice.whoopID, "Whoop", canBeMain: true),
-            device(ConnectedDevice.garminID, "Garmin", canBeMain: false),
+            device(ConnectedDevice.garminID, "Garmin", canBeMain: true),
             device(ConnectedDevice.appleHealthID, "Apple Health", canBeMain: true),
             device("oura", "Oura", canBeMain: true),
         ].joined(separator: ",")
@@ -158,6 +159,13 @@ struct DemoDeviceOnboardingActions: DeviceOnboardingActions {
     /// watch whose data has arrived: connected, and the main device.
     func connectAppleHealth() async -> DeviceOnboardingOutcome {
         DemoSession.update { $0.choose(ConnectedDevice.appleHealthID) }
+        return .finished
+    }
+
+    /// The key-entry screen accepts any text and sends nothing: Garmin becomes
+    /// connected and the main device, as if the key had been accepted.
+    func connectGarmin(key: String) async -> DeviceOnboardingOutcome {
+        DemoSession.update { $0.choose(ConnectedDevice.garminID) }
         return .finished
     }
 
