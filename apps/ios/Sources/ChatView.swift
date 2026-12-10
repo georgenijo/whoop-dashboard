@@ -258,7 +258,7 @@ struct ChatView: View {
                 // Centered on the column.
                 .padding(.leading, columnStart)
             }
-            .modifier(ComposerBar(width: columnWidth, underlap: hasSideRail ? composerBottomInset : 0) {
+            .modifier(ComposerBar(width: columnWidth) {
                 VStack(spacing: 0) {
                     if hasNotice {
                         // The transcript shows through the bar, so what the
@@ -2465,27 +2465,17 @@ private struct JumpToLatestButton: View {
 }
 
 /// The composer and its notices as a bar over the transcript's end. The
-/// transcript scrolls under it: on iOS 26 the system's soft scroll edge
-/// blurs and fades the lines as they pass beneath the glass, and before that
-/// they fade into the canvas. Never an opaque slab.
+/// transcript scrolls under it untouched, as it does under a floating
+/// composer in a desktop chat app: on iOS 26 only the composer's own glass
+/// frosts what passes beneath, with no blurred or tinted band across the
+/// screen's foot. A band stopped short at the side rail, leaving content
+/// beside it sharp, and read as a slab. Before iOS 26 the lines fade into
+/// the canvas instead.
 private struct ComposerBar<Bar: View>: ViewModifier {
     /// The conversation's width. A bar is offered no width of its own, and
     /// would shrink to the composer's narrowest.
     let width: CGFloat
-    /// Space left under the composer where the bars are on a side rail.
-    /// Lines that have passed beneath the composer fade out across it
-    /// instead of showing again, smeared, below the glass.
-    let underlap: CGFloat
     @ViewBuilder let bar: () -> Bar
-
-    init(width: CGFloat, underlap: CGFloat = 0, @ViewBuilder bar: @escaping () -> Bar) {
-        self.width = width
-        self.underlap = underlap
-        self.bar = bar
-    }
-
-    /// The fade starts this far up behind the composer's glass.
-    private static var fadeLead: CGFloat { ChatComposerRules.controlHeight / 2 }
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -2493,22 +2483,8 @@ private struct ComposerBar<Bar: View>: ViewModifier {
                 .safeAreaBar(edge: .bottom, spacing: 0) {
                     bar()
                         .frame(width: width > 0 ? width : nil)
-                        .background(alignment: .bottom) {
-                            if underlap > 0 {
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: Theme.Palette.canvas.opacity(0), location: 0),
-                                        .init(color: Theme.Palette.canvas, location: Self.fadeLead / (Self.fadeLead + underlap)),
-                                        .init(color: Theme.Palette.canvas, location: 1)
-                                    ],
-                                    startPoint: .top, endPoint: .bottom
-                                )
-                                .frame(height: Self.fadeLead + underlap)
-                                .allowsHitTesting(false)
-                            }
-                        }
                 }
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .scrollEdgeEffectHidden(true, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
                 bar().background {
