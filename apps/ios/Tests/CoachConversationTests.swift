@@ -235,14 +235,27 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertFalse(ChatHandoff.holds(asked + [.optimistic(id: UUID(), content: "And?", attachments: [])], atEnd: true))
     }
 
-    func testANewTranscriptHasComeToRestOnlyOnceItsEndIsMeasuredInView() {
-        let scroll = ChatScrollState()
-        XCTAssertFalse(scroll.isMeasuredAtEnd, "nothing measured yet")
-        scroll.viewportHeight = 600
-        scroll.update(bottomEdge: 1_400)
-        XCTAssertFalse(scroll.isMeasuredAtEnd, "estimated rows left it short of its end")
-        scroll.update(bottomEdge: 600)
-        XCTAssertTrue(scroll.isMeasuredAtEnd)
+    func testANewTranscriptIsAtRestOnlyOnceItsEndHasStayedOnTheViewportsFoot() {
+        var settle = ChatSettle()
+        XCTAssertEqual(settle.step(end: nil, viewport: 600), .wait, "nothing measured yet")
+        XCTAssertEqual(settle.step(end: 600, viewport: 600), .wait,
+                       "the first layout puts the end on the foot before the rows above are measured")
+        XCTAssertEqual(settle.step(end: 1_400, viewport: 600), .goToEnd, "estimated rows left it short of its end")
+        XCTAssertEqual(settle.step(end: 510, viewport: 600), .goToEnd,
+                       "rows shrank: the end is above the foot, canvas under the last line")
+        XCTAssertEqual(settle.step(end: 600, viewport: 600), .wait)
+        XCTAssertEqual(settle.step(end: 600, viewport: 600), .atRest)
+    }
+
+    func testATranscriptShorterThanTheViewportRestsOnceItWillNotMove() {
+        var settle = ChatSettle()
+        XCTAssertEqual(settle.step(end: 240, viewport: 600), .goToEnd)
+        XCTAssertEqual(settle.step(end: 240, viewport: 600), .goToEnd)
+        XCTAssertEqual(settle.step(end: 240, viewport: 600), .atRest)
+        var moving = ChatSettle()
+        XCTAssertEqual(moving.step(end: 240, viewport: 600), .goToEnd)
+        XCTAssertEqual(moving.step(end: 240, viewport: 600), .goToEnd)
+        XCTAssertEqual(moving.step(end: 300, viewport: 600), .goToEnd, "a move starts the count again")
     }
 
     func testTheHeldTranscriptIsNeverKeptLongerThanTheLoadingLineWaits() {
@@ -284,5 +297,46 @@ final class CoachConversationTests: XCTestCase {
         handoff.show([message(1, .user), message(2, .assistant)], title: nil, owner: next, scroll: scroll)
         handoff.clear()
         XCTAssertNil(handoff.held())
+    }
+
+    // MARK: First frame, header band, keyboard
+
+    func testAConversationsFirstFrameIsLaidOutForWhereTheBarsAre() {
+        let rail = EdgeInsets(top: 0, leading: 0, bottom: 43, trailing: 104)
+        let folded = ChatChrome.measured(insets: rail, regularWidth: false)
+        XCTAssertEqual(folded, ChatChrome(hasSideRail: true, namesItsOwnPage: true))
+        let open = ChatChrome.measured(insets: EdgeInsets(), regularWidth: true)
+        XCTAssertEqual(open, ChatChrome(hasSideRail: true, namesItsOwnPage: true))
+        let phone = ChatChrome.measured(insets: EdgeInsets(top: 59, leading: 0, bottom: 83, trailing: 0), regularWidth: false)
+        XCTAssertEqual(phone, ChatChrome(), "a phone has bars along its edges")
+        let typing = ChatChrome.measured(insets: EdgeInsets(top: 0, leading: 0, bottom: 320, trailing: 104), regularWidth: false)
+        XCTAssertEqual(typing, ChatChrome(hasSideRail: false, namesItsOwnPage: true))
+    }
+
+    func testNothingOfTheTranscriptShowsNearTheHeadersName() {
+        XCTAssertGreaterThanOrEqual(ChatHeaderRules.below, 12, "canvas runs a line's descent below the name")
+        let stops = ChatHeaderRules.fadeStops
+        XCTAssertEqual(stops.first?.opacity, 1)
+        XCTAssertEqual(stops.last?.opacity, 0)
+        XCTAssertEqual(stops.map(\.location), stops.map(\.location).sorted())
+        XCTAssertEqual(stops.map(\.opacity), stops.map(\.opacity).sorted(by: >))
+        // A third of the way down a resting line is still mostly canvas.
+        XCTAssertGreaterThanOrEqual(stops.first { $0.location >= 0.3 }?.opacity ?? 0, 0.6)
+        XCTAssertGreaterThanOrEqual(ChatView.transcriptTopUnderHeader, ChatHeaderRules.fade,
+                                    "the first line starts clear of the fade")
+        XCTAssertLessThan(ChatHeaderRules.largestTextSize, DynamicTypeSize.accessibility3)
+    }
+
+    func testHideKeyboardIsOfferedOnlyBesideTheRail() {
+        XCTAssertTrue(ChatKeyboardRules.showsHideButton(focused: true, besideRail: true))
+        XCTAssertFalse(ChatKeyboardRules.showsHideButton(focused: true, besideRail: false),
+                       "a phone's bar keeps its name centred while typing")
+        XCTAssertFalse(ChatKeyboardRules.showsHideButton(focused: false, besideRail: true))
+    }
+
+    func testThinkingIsTheOnlyRowThatLeavesWithoutAFade() {
+        XCTAssertTrue(ChatThinkingCue.isIdleWorkRow(.typing))
+        XCTAssertFalse(ChatThinkingCue.isIdleWorkRow(.streaming(id: UUID(), content: "Keep")))
+        XCTAssertFalse(ChatThinkingCue.isIdleWorkRow(message(1, .user)))
     }
 }

@@ -89,6 +89,38 @@ enum ChatLayoutRules {
     }
 }
 
+/// Where the system bars sit around a conversation, as its layout reads it.
+struct ChatChrome: Equatable {
+    /// The bars are on a side rail, so the bottom inset holds nothing.
+    var hasSideRail = false
+    /// No bar runs along the top, so the page draws the conversation's name.
+    var namesItsOwnPage = false
+
+    static func measured(insets: EdgeInsets, regularWidth: Bool, isPad: Bool = false) -> ChatChrome {
+        ChatChrome(
+            hasSideRail: ChatLayoutRules.hasSideRail(insets: insets, regularWidth: regularWidth, isPad: isPad),
+            namesItsOwnPage: ChatLayoutRules.namesItsOwnPage(insets: insets, regularWidth: regularWidth, isPad: isPad)
+        )
+    }
+
+    /// What the conversation on screen last measured. The next one to open
+    /// starts from it: a conversation that began from nothing would lay its
+    /// first frame out for a phone, then move its header, composer and
+    /// transcript one frame later when its own measurement arrived.
+    @MainActor static var last = ChatChrome()
+}
+
+/// The width a conversation is given and where it sits in the window.
+struct ChatColumn: Equatable {
+    var minX: CGFloat = 0
+    var width: CGFloat = 0
+
+    /// What the conversation on screen last measured, for the next one's
+    /// first frame (see `ChatChrome.last`): laid out at no width its lines
+    /// wrap differently, and the transcript opens short of or past its end.
+    @MainActor static var last = ChatColumn()
+}
+
 enum ChatComposerRules {
     /// Lines the composer grows to before it scrolls. Fewer at accessibility
     /// text sizes, where six lines would fill the folded display.

@@ -35,9 +35,13 @@ struct ChatView: View {
     @State private var composerFieldWidth: CGFloat = 0
     /// Bumped on submit to rebuild the field; see `submit()`.
     @State private var composerResetCount = 0
-    @State private var hasSideRail = false
+    /// Where the system bars are. A conversation opens with what the one
+    /// before it measured, so its first frame is already laid out for the
+    /// rail and the page header and its transcript opens at rest.
+    @State private var chrome = ChatChrome.last
+    private var hasSideRail: Bool { chrome.hasSideRail }
     /// No bar runs along the top, so the page draws the conversation's name.
-    @State private var namesItsOwnPage = false
+    private var namesItsOwnPage: Bool { chrome.namesItsOwnPage }
     /// Identifies the running dropped-reply recovery. Bumping it (on a send, a
     /// history refresh or "Stop waiting") makes an older probe loop stand down
     /// without touching rows or in-flight state.
@@ -81,6 +85,10 @@ struct ChatView: View {
     /// The transcript that was on screen when this conversation opened with
     /// nothing of its own to draw yet; see `ChatHandoff`.
     @State private var heldTranscript: ChatHandoff.Held?
+    /// The transcript has been seen resting at its end once. Until then it
+    /// is laid out but not drawn, so a first frame that sits off its end is
+    /// never on screen.
+    @State private var transcriptAtRest = false
     /// The opening draft is a request already made ("Review with Coach") and
     /// goes out as soon as a model is ready; see `ChatOpeningSend`.
     @State private var sendsDraftOnOpen = false
@@ -119,12 +127,15 @@ struct ChatView: View {
     @State private var contentTopGlobal: CGFloat?
     /// The width this conversation was given: the column beside the list, or
     /// the whole pane when the list is hidden.
-    @State private var columnWidth: CGFloat = 0
+    private var columnWidth: CGFloat { column.width }
+    /// Both read in one measurement, and begun from what the conversation
+    /// before this one measured, so the first frame is laid out in place.
+    @State private var column = ChatColumn.last
     /// The conversation's height, composer included.
     @State private var paneHeight: CGFloat = 0
     /// Where this conversation starts in the window. The fold is a fact of
     /// the window, so it is found from here, not from this view's own zero.
-    @State private var columnMinX: CGFloat = 0
+    private var columnMinX: CGFloat { column.minX }
     /// Width of the model button in the one-row composer.
     @State private var modelButtonWidth: CGFloat = ChatComposerRules.controlHeight
     /// A message is waiting for a model change to finish saving.
@@ -170,8 +181,15 @@ struct ChatView: View {
             self._rows = State(initialValue: Self.historyRows(cached.messages))
             self._currentTitle = State(initialValue: cached.thread.title)
             self._openedFromCache = State(initialValue: true)
-        } else if seed == nil, threadId != nil {
+        }
+        if seed == nil, threadId != nil {
+            // Cached or not, a transcript's first frames can sit off its
+            // end; the one being left covers them.
             self._heldTranscript = State(initialValue: ChatHandoff.shared.held())
+        } else {
+            // A conversation that starts here grows from its first
+            // question: there is no history to come to rest.
+            self._transcriptAtRest = State(initialValue: true)
         }
         if let seed {
             var seeded = seed.messages.map { ChatRow.persisted($0) }
@@ -347,33 +365,33 @@ struct ChatView: View {
             // the bar's own: the bar is given this width, so measuring it
             // back would hold the column wide after the pane narrows.
             .frame(minWidth: 0, maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { paneHeight = $0 }
             // Only a display with a fold needs to know where the view sits,
             // so a pushed screen sliding in elsewhere never redraws for it.
-            .onGeometryChange(for: CGFloat.self) { [hasHinge = fold.hinge != nil] proxy in
-                hasHinge ? proxy.frame(in: .global).minX.rounded() : 0
-            } action: { columnMinX = $0 }
+            // The width and the place are read together: one without the
+            // other would put the fold inside the column for a frame.
+            .onGeometryChange(for: ChatColumn.self) { [hasHinge = fold.hinge != nil] proxy in
+                ChatColumn(minX: hasHinge ? proxy.frame(in: .global).minX.rounded() : 0, width: proxy.size.width)
+            } action: { measured in
+                column = measured
+                ChatColumn.last = measured
+            }
         // iPhone Duo draws its system bars on a side rail on both displays, so
         // the bottom inset holds no home indicator and only leaves a gap under
         // the composer. Ordinary iPhones keep it. Keyboard avoidance is kept.
         .ignoresSafeArea(.container, edges: hasSideRail ? .bottom : [])
-        .onGeometryChange(for: Bool.self) { proxy in
-            ChatLayoutRules.hasSideRail(
-                insets: proxy.safeAreaInsets,
-                regularWidth: sizeClass == .regular,
-                isPad: UIDevice.current.userInterfaceIdiom == .pad
-            )
-        } action: { hasSideRail = $0 }
         // Where the name goes is read apart from the bottom inset, which the
         // keyboard raises: focusing the composer must not move the name.
-        .onGeometryChange(for: Bool.self) { proxy in
-            ChatLayoutRules.namesItsOwnPage(
+        .onGeometryChange(for: ChatChrome.self) { proxy in
+            ChatChrome.measured(
                 insets: proxy.safeAreaInsets,
                 regularWidth: sizeClass == .regular,
                 isPad: UIDevice.current.userInterfaceIdiom == .pad
             )
-        } action: { namesItsOwnPage = $0 }
+        } action: { measured in
+            chrome = measured
+            ChatChrome.last = measured
+        }
         // A phone's bar names the conversation between Threads and New chat.
         // Beside the side rail the bar draws nothing (the page's own header
         // does), and a new chat has no name to show.
@@ -382,7 +400,10 @@ struct ChatView: View {
         .toolbar {
             // A navigation-bar item (not `.keyboard`, which floats over the composer),
             // so iPhone Duo's cover display puts it on the side rail with Back/New chat.
-            if isComposerFocused {
+            // A phone's bar keeps its two buttons, so the conversation's name
+            // stays centred while typing: there the transcript puts the
+            // keyboard away on a scroll, and VoiceOver's escape does too.
+            if ChatKeyboardRules.showsHideButton(focused: isComposerFocused, besideRail: namesItsOwnPage) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isComposerFocused = false
@@ -649,8 +670,11 @@ struct ChatView: View {
         } else {
             transcript
                 // Lazy rows are measured as they draw, so a transcript's
-                // first frames can sit short of its end. The one being left
-                // covers them until this one has come to rest.
+                // first frames can sit short of its end or past it. They
+                // are not drawn, and the one being left covers them until
+                // this one has come to rest.
+                .opacity(transcriptAtRest ? 1 : 0)
+                .task { await uncoverWhenSettled() }
                 .overlay {
                     if let held = heldRows {
                         heldPage(held).background(Theme.Palette.canvas)
@@ -659,16 +683,28 @@ struct ChatView: View {
         }
     }
 
-    /// Takes the held transcript away once this one rests at its end.
+    /// Shows the transcript, and takes the held one away, once this one
+    /// rests at its end.
     @MainActor
     private func uncoverWhenSettled() async {
-        guard heldTranscript != nil else { return }
-        for _ in 0 ..< ChatHandoff.settleChecks {
-            try? await Task.sleep(for: .milliseconds(ChatHandoff.frameMilliseconds))
-            if scrollState.isMeasuredAtEnd { break }
+        guard !rows.isEmpty else {
+            heldTranscript = nil
+            return
         }
-        // One more frame, for the last jump to be on screen.
-        try? await Task.sleep(for: .milliseconds(2 * ChatHandoff.frameMilliseconds))
+        guard heldTranscript != nil || !transcriptAtRest else { return }
+        // Watched a frame at a time. Lazy rows are measured as they draw,
+        // and for a few frames the end moves about under the scroll view;
+        // one left resting above the foot is sent back to it.
+        var settle = ChatSettle()
+        watching: for _ in 0 ..< ChatHandoff.settleChecks {
+            try? await Task.sleep(for: .milliseconds(ChatHandoff.frameMilliseconds))
+            switch settle.step(end: scrollState.endEdge, viewport: scrollState.viewportHeight) {
+            case .atRest: break watching
+            case .goToEnd: scrollState.onHoldBottom?()
+            case .wait: break
+            }
+        }
+        transcriptAtRest = true
         heldTranscript = nil
     }
 
@@ -1017,6 +1053,7 @@ struct ChatView: View {
                         .lineLimit(ChatComposerRules.lineLimit(dynamicTypeSize))
                         .textFieldStyle(.plain)
                         .focused($isComposerFocused)
+                        .accessibilityAction(.escape) { isComposerFocused = false }
                         .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount,
                                                   textSize: dynamicTypeSize))
                         .padding(.leading, composerStacks ? ChatComposerRules.stackedFieldInset : 8)
@@ -2133,6 +2170,9 @@ private struct ChatTurnView: View {
                 bubble(row, .whole)
                     .padding(.top, index == 0 ? 0 : MessageBubble.gapBefore(row))
                     .id(row.id)
+                    // "Thinking…" goes the moment the answer's first words
+                    // take its place, so the two are never drawn together.
+                    .transition(ChatThinkingCue.isIdleWorkRow(row) ? .identity : .opacity)
             }
             if thinking { thinkingCue }
         }
@@ -2615,9 +2655,8 @@ final class ChatScrollState {
     /// Gaps between the re-jumps after a fold, about one split-view animation.
     static let settleDelaysMilliseconds = [120, 250, 400]
 
-    /// The end has been measured and is in view: the transcript has come to
-    /// rest where it opens.
-    var isMeasuredAtEnd: Bool { viewportHeight > 0 && lastBottomEdge != nil && isAtBottom }
+    /// Where the transcript's end marker was last measured in the viewport.
+    var endEdge: CGFloat? { lastBottomEdge }
 
     /// A split-view reappearance during folding must not repeat the initial jump.
     func takeInitialPosition() -> Bool {
@@ -2662,6 +2701,49 @@ final class ChatScrollState {
     /// shows only space past the end. A scroll view can't get there by
     /// scrolling; it happens when estimated lazy rows shrink after a jump.
     static func isPastEnd(bottomEdge: CGFloat) -> Bool { bottomEdge < -1 }
+}
+
+/// Decides when a transcript that has just opened has come to rest, from one
+/// reading a frame of where its end is.
+struct ChatSettle {
+    enum Step: Equatable {
+        /// Not there yet; look again next frame.
+        case wait
+        /// The end is off the viewport's foot: scroll to it, then look again.
+        case goToEnd
+        case atRest
+    }
+
+    private var lastEnd: CGFloat?
+    private var onFoot = 0
+    private var unmoved = 0
+
+    /// Frames the end must hold to count as rest. The first layout puts the
+    /// end on the foot before the lazy rows above it are measured, so one
+    /// frame there proves nothing.
+    static let stillFrames = 2
+
+    static func isOnFoot(end: CGFloat, viewport: CGFloat) -> Bool {
+        viewport > 0 && abs(end - viewport) <= ChatScrollState.endSlack
+    }
+
+    /// At rest once the end has stayed on the viewport's foot. Off the foot
+    /// (rows shrank and left canvas under the last line, or grew and pushed
+    /// it below) the transcript is sent to its end. One that will not move
+    /// is at rest where it is: a transcript shorter than the viewport never
+    /// reaches the foot.
+    mutating func step(end: CGFloat?, viewport: CGFloat) -> Step {
+        guard viewport > 0, let end else { return .wait }
+        defer { lastEnd = end }
+        if Self.isOnFoot(end: end, viewport: viewport) {
+            unmoved = 0
+            onFoot += 1
+            return onFoot >= Self.stillFrames ? .atRest : .wait
+        }
+        onFoot = 0
+        unmoved = end == lastEnd ? unmoved + 1 : 0
+        return unmoved >= Self.stillFrames ? .atRest : .goToEnd
+    }
 }
 
 /// A notice's sentence. A long one, or one at a large text size, scrolls in
@@ -2856,10 +2938,11 @@ private struct ConversationBarTitle: ViewModifier {
 }
 
 /// The conversation's name at the top of its page, where the system bars are
-/// on the side rail: one quiet line on the transcript's text edge. It stays
-/// put while the transcript scrolls. Lines blur out under it through the
-/// system's soft scroll edge, as they do under a phone's bar, and fade into
-/// the canvas from the name's baseline down.
+/// on the side rail: one quiet line on the transcript's text edge, in a band
+/// of canvas of its own, as a bar would hold it. It stays put while the
+/// transcript scrolls. Nothing of the transcript shows inside the band, so no
+/// passing line is read against the name; below the band lines fade out of
+/// the canvas over about one line.
 private struct ConversationHeader: ViewModifier {
     let shown: Bool
     let title: String?
@@ -2867,10 +2950,9 @@ private struct ConversationHeader: ViewModifier {
     let columnStart: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// How far below the name's baseline the transcript fades out: about one
-    /// line of the transcript, at any text size.
-    @ScaledMetric(relativeTo: .body) private var fade: CGFloat = 24
-    private static let below: CGFloat = 6
+    /// How far below the band the transcript fades in: about one line of the
+    /// transcript, at any text size.
+    @ScaledMetric(relativeTo: .body) private var fade: CGFloat = ChatHeaderRules.fade
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -2889,6 +2971,12 @@ private struct ConversationHeader: ViewModifier {
                 .foregroundStyle(Theme.Palette.ink2)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                // Capped as a system bar's title is; the full name at the
+                // largest sizes is in the large content viewer.
+                .dynamicTypeSize(...ChatHeaderRules.largestTextSize)
+                .accessibilityShowsLargeContentViewer {
+                    Text(title ?? "")
+                }
                 .id(title)
                 .transition(.opacity)
                 // The transcript's own column, so the name starts on
@@ -2899,26 +2987,26 @@ private struct ConversationHeader: ViewModifier {
                 .frame(maxWidth: ChatLayoutRules.readingColumn)
                 .frame(maxWidth: .infinity)
                 .padding(.leading, columnStart)
-                .padding(.top, 4)
-                .padding(.bottom, Self.below)
+                .padding(.top, ChatHeaderRules.above)
+                .padding(.bottom, ChatHeaderRules.below)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: title)
-                .background {
-                    // Canvas behind the name, then the fade from its
-                    // baseline down.
-                    VStack(spacing: 0) {
-                        Theme.Palette.canvas
-                        LinearGradient(
-                            stops: [
-                                .init(color: Theme.Palette.canvas, location: 0),
-                                .init(color: Theme.Palette.canvas.opacity(0.8), location: 0.3),
-                                .init(color: Theme.Palette.canvas.opacity(0.4), location: 0.65),
-                                .init(color: Theme.Palette.canvas.opacity(0), location: 1)
-                            ],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                        .frame(height: fade)
+                .background(alignment: .top) {
+                    // Canvas the whole height of the band, then the fade
+                    // hanging below it over the transcript.
+                    GeometryReader { band in
+                        VStack(spacing: 0) {
+                            Theme.Palette.canvas
+                                .frame(height: band.size.height)
+                            LinearGradient(
+                                stops: ChatHeaderRules.fadeStops.map {
+                                    .init(color: Theme.Palette.canvas.opacity($0.opacity), location: $0.location)
+                                },
+                                startPoint: .top, endPoint: .bottom
+                            )
+                            .frame(height: fade)
+                        }
+                        .frame(height: band.size.height, alignment: .top)
                     }
-                    .padding(.bottom, Self.below - fade)
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
                 }
@@ -2926,6 +3014,35 @@ private struct ConversationHeader: ViewModifier {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("chat-title")
         }
+    }
+}
+
+/// The page header's band and the fade under it.
+enum ChatHeaderRules {
+    /// Space above the name.
+    static let above: CGFloat = 6
+    /// Canvas kept below the name before any of the transcript shows: more
+    /// than a line's descent, so no passing line touches the name.
+    static let below: CGFloat = 12
+    /// Height of the fade under the band at the default text size.
+    static let fade: CGFloat = 24
+    /// The canvas's strength down the fade. It holds nearly full for the
+    /// first part, so a line resting just under the band stays well below
+    /// the name's own contrast, then lets go.
+    static let fadeStops: [(opacity: Double, location: Double)] = [
+        (1, 0), (0.92, 0.35), (0.5, 0.7), (0, 1)
+    ]
+    /// The name grows with the text size this far, as a bar's title does.
+    static let largestTextSize: DynamicTypeSize = .accessibility1
+}
+
+/// When the bar offers "Hide keyboard".
+enum ChatKeyboardRules {
+    /// Only beside the side rail, where the button joins the rail and the
+    /// bar draws no name. Along a phone's top bar it would push the
+    /// conversation's name off centre every time the composer is focused.
+    static func showsHideButton(focused: Bool, besideRail: Bool) -> Bool {
+        focused && besideRail
     }
 }
 
@@ -3040,11 +3157,16 @@ enum ChatThinkingCue {
     /// until there is something to show; once the answer's words are
     /// arriving they say it, and the line would only sit above them. A row
     /// with tools to report stays.
+    static func isIdleWorkRow(_ row: ChatView.ChatRow) -> Bool {
+        if case .typing = row { return true }
+        return false
+    }
+
     static func withoutIdleWorkRow(_ rows: [ChatView.ChatRow], hasTools: Bool) -> [ChatView.ChatRow] {
         guard !hasTools, rows.contains(where: { if case .streaming = $0 { return true }; return false }) else {
             return rows
         }
-        return rows.filter { if case .typing = $0 { return false }; return true }
+        return rows.filter { !isIdleWorkRow($0) }
     }
 }
 
