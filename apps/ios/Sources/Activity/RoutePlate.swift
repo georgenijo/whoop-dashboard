@@ -206,7 +206,7 @@ struct RoutePlate: View {
 /// MapKit under the route: muted, flat, no points of interest, and not
 /// interactive. It carries no route of its own: the line is drawn above the
 /// map and its wash, so its colours are the zone colours exactly.
-private struct MapUnder: View {
+struct MapUnder: View {
     let projection: RouteProjection
     /// The text edge the Maps attribution is inset to.
     let textLeading: CGFloat
@@ -214,6 +214,19 @@ private struct MapUnder: View {
     let bottomFade: CGFloat
     /// Where MapKit puts the attribution by default, from the leading edge.
     static let attributionMargin: CGFloat = 11
+    /// The Maps logo and "Legal" together, as MapKit draws them, with a
+    /// little air: what a route drawn above the map must not cover.
+    static let attributionSize = CGSize(width: 92, height: 24)
+    /// The attribution's foot stands this far above the map's safe area.
+    static let attributionLift: CGFloat = 3
+
+    /// Where the attribution sits on a map `height` tall whose attribution is
+    /// inset to `textLeading` and raised above a `bottomFade`.
+    static func attributionFrame(textLeading: CGFloat, bottomFade: CGFloat, height: CGFloat) -> CGRect {
+        CGRect(x: textLeading - Theme.Spacing.xxs,
+               y: height - bottomFade - attributionLift - attributionSize.height,
+               width: attributionSize.width, height: attributionSize.height)
+    }
 
     /// The safe-area padding that moves the attribution onto the text edge and
     /// above the fade.
@@ -262,8 +275,19 @@ private struct RouteOverlay: View {
     var body: some View {
         let projected = model.route.map(projection.project)
         ZStack(alignment: .topLeading) {
-            Canvas { context, _ in
+            Canvas { context, size in
                 let style = { (width: CGFloat) in StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round) }
+                if layout.usesMap {
+                    // Apple's attribution stays legible: where the route
+                    // crosses the Maps logo and Legal, the line passes under
+                    // them, as a road passes under its label.
+                    let attribution = MapUnder.attributionFrame(
+                        textLeading: layout.textLeading, bottomFade: layout.bottomFade(forMapHeight: size.height),
+                        height: size.height)
+                    var around = Path(CGRect(origin: .zero, size: size))
+                    around.addRoundedRect(in: attribution, cornerSize: CGSize(width: 6, height: 6))
+                    context.clip(to: around, style: FillStyle(eoFill: true))
+                }
                 func path(_ segment: RouteSegment) -> Path {
                     var path = Path()
                     for (i, p) in segment.points.enumerated() {

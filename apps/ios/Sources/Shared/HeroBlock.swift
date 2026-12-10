@@ -76,10 +76,13 @@ struct HeroCaptionView: View {
     /// `text` with every figure tied to the word after it by a no-break
     /// space, so a line never ends on a number whose unit starts the next:
     /// "658.1 / miles", "6.9 / hours", "24 / functional fitness sessions".
-    /// A duration's parts ("3h 52m") stay together the same way.
+    /// A duration's parts ("3h 52m") stay together the same way, and a
+    /// compound that starts with a figure ("5.1-mile", "30-day") takes a
+    /// non-breaking hyphen, so it is never split "5.1-" / "mile".
     static func bound(_ text: String) -> String {
         text.replacingOccurrences(of: #"(?<=\d) (?=\p{L})"#, with: "\u{00A0}", options: .regularExpression)
             .replacingOccurrences(of: #"(?<=\d[hm]) (?=\d)"#, with: "\u{00A0}", options: .regularExpression)
+            .replacingOccurrences(of: #"(?<=\d)-(?=\p{L})"#, with: "\u{2011}", options: .regularExpression)
     }
 }
 

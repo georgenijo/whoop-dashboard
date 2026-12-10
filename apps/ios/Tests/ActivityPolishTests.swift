@@ -71,7 +71,7 @@ final class ActivityPolishTests: XCTestCase {
                        "One column runs off the display's edge")
     }
 
-    func testTheGroundFallsAwayToItsFootAtTheBand() {
+    func testTheGroundEndsLevelAtTheBandWithARoundedShoulder() {
         let from = CGPoint(x: 360, y: 100)
         var eased = Path()
         eased.move(to: CGPoint(x: 0, y: 300))
@@ -79,10 +79,25 @@ final class ActivityPolishTests: XCTestCase {
         eased.addLine(to: from)
         LandformShape.addTrailingEnd(to: &eased, from: from, tail: 400, bottom: 300, eases: true)
         eased.closeSubpath()
-        XCTAssertTrue(eased.contains(CGPoint(x: 361, y: 104)), "Level at the last reading")
-        XCTAssertFalse(eased.contains(CGPoint(x: 398, y: 104)), "No wall beside the hinge: the corner is canvas")
+        // Nothing falls after the last reading: the ground is level to the
+        // band, less only the shoulder's corner.
+        let radius = LandformShape.shoulderRadius
+        for x in stride(from: CGFloat(361), through: 400 - radius, by: 3) {
+            XCTAssertTrue(eased.contains(CGPoint(x: x, y: 101)), "Level at the last reading at x \(x)")
+        }
+        XCTAssertTrue(eased.contains(CGPoint(x: 399, y: 100 + radius + 1)), "Whole beside the band under the shoulder")
+        XCTAssertFalse(eased.contains(CGPoint(x: 399.5, y: 100.5)), "The corner is rounded")
         XCTAssertTrue(eased.contains(CGPoint(x: 398, y: 296)), "It meets the band at its foot")
         XCTAssertLessThanOrEqual(eased.boundingRect.maxX, 400.01, "Nothing crosses into the band")
+        XCTAssertGreaterThanOrEqual(eased.boundingRect.minY, 99.99, "Nothing rises above the last reading")
+
+        // With less room than the radius the shoulder shrinks to fit.
+        var tight = Path()
+        tight.move(to: CGPoint(x: 0, y: 300))
+        tight.addLine(to: CGPoint(x: 396, y: 100))
+        LandformShape.addTrailingEnd(to: &tight, from: CGPoint(x: 396, y: 100), tail: 400, bottom: 300, eases: true)
+        tight.closeSubpath()
+        XCTAssertLessThanOrEqual(tight.boundingRect.maxX, 400.01)
 
         var whole = Path()
         whole.move(to: CGPoint(x: 0, y: 300))
@@ -90,7 +105,7 @@ final class ActivityPolishTests: XCTestCase {
         whole.addLine(to: from)
         LandformShape.addTrailingEnd(to: &whole, from: from, tail: 400, bottom: 300, eases: false)
         whole.closeSubpath()
-        XCTAssertTrue(whole.contains(CGPoint(x: 398, y: 104)), "Off the display's edge the ground is whole")
+        XCTAssertTrue(whole.contains(CGPoint(x: 399.5, y: 100.5)), "Off the display's edge the ground is whole")
     }
 
     // MARK: A count's ground
@@ -174,26 +189,73 @@ final class ActivityPolishTests: XCTestCase {
     func testTheWindowNeverRestsOnAWeeksHeadingAlone() {
         // Rows end at 250 and 306, then a week's heading at 388 and its first row at 444.
         let bottoms: [CGFloat] = [250, 306, 388, 444]
-        XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [388], available: 400, rowPitch: 56), 306,
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [388], available: 350, rowPitch: 56), 306,
                        "The heading has none of its rows: the window rests on the row before it")
         XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [388], available: 450, rowPitch: 56), 444,
                        "With a row under it the heading is shown")
         XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [388], available: 440, rowPitch: 40), 440,
                        "Too far up to rest: the window ends in its fade")
-        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306, 520, 600], headings: [520], available: 560, rowPitch: 56),
-                       306, "The heading and the break above it are given up together")
-        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306, 420, 476], headings: [420], available: 400, rowPitch: 56),
-                       306, "A heading cut by the window's foot is given up too, however far up the last row ends")
         XCTAssertEqual(WholeRows.restHeight(rowBottoms: [388], headings: [388], available: 400, rowPitch: 56), 400)
     }
 
-    func testAShortPageSinksItsGroundOnlyAsFarAsItNeeds() {
-        XCTAssertEqual(WholeRows.sinkLimit(overflow: 0, rest: 300, full: 600), 0, "A page whole on its first screen")
-        XCTAssertEqual(WholeRows.sinkLimit(overflow: 120, rest: 300, full: 600), 90,
-                       "The page scrolls 30 and the ground gives up 90")
-        XCTAssertEqual(WholeRows.sinkLimit(overflow: 4000, rest: 300, full: 600), 300, "A long log sinks it all")
-        XCTAssertEqual(WholeRows.sinkLimit(overflow: .infinity, rest: 300, full: 600), 300, "Not measured yet")
-        XCTAssertEqual(WholeRows.sunk(scrolled: 200, rest: 300, full: 600, limit: 90), 90)
+    func testTheWindowGivesUpNoMoreThanARowToAvoidAHeading() {
+        // One row this week, then the break, last week's heading and its first row.
+        let bottoms: [CGFloat] = [414, 470, 575, 631]
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [575], available: 636, rowPitch: 56), 631,
+                       "The heading and its first row fit: the window shows them")
+        // The first row of last week does not fit. Resting on the row before
+        // the heading would leave 160 pt of empty canvas over the ground.
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [575], available: 630, rowPitch: 56), 630,
+                       "The window keeps its height and the heading passes under its fade")
+        XCTAssertTrue(WholeRows.cutsContent(rowBottoms: bottoms, height: 630, available: 630), "It ends in the fade")
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306, 520, 600], headings: [520], available: 560, rowPitch: 56),
+                       560, "A heading alone under a long break is shown, never an empty band")
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306, 420, 476], headings: [420], available: 400, rowPitch: 56),
+                       400, "A heading cut by the window's foot fades with it")
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [250, 306, 420, 476], headings: [420], available: 350, rowPitch: 56),
+                       306, "Within a row of the last whole row, the window rests on it")
+    }
+
+    func testAGroundSinksAwayOrStandsAndNeverStopsPartWay() {
+        XCTAssertEqual(WholeRows.sinkLimit(overflow: 0, room: 300), 0, "A page whole on its first screen")
+        XCTAssertEqual(WholeRows.sinkLimit(overflow: 168, room: 233), 0,
+                       "Year's three more records: the ground stands and they scroll in the window")
+        XCTAssertEqual(WholeRows.sinkLimit(overflow: 399, room: 300), 0)
+        XCTAssertEqual(WholeRows.sinkLimit(overflow: 400, room: 300), 300, "Long enough to need the room: it all goes")
+        XCTAssertEqual(WholeRows.sinkLimit(overflow: 4000, room: 300), 300, "A long log sinks it all")
+        XCTAssertEqual(WholeRows.sinkLimit(overflow: .infinity, room: 300), 300, "Not measured yet")
+        XCTAssertEqual(WholeRows.sinkLimit(overflow: 120, room: 0), 0, "No ground")
+        XCTAssertEqual(WholeRows.sunk(scrolled: 200, rest: 300, full: 600, limit: 0), 0)
+    }
+
+    func testThePagesEndComesToRestAtTheWindowsFoot() {
+        // A ground that stands: the last row stops clear of the window's 20 pt
+        // fade, the content's own 32 pt of end padding counted, with or without a bar.
+        XCTAssertEqual(WholeRows.endMargin(full: 678, rest: 445, sinkLimit: 0, padding: 32, fade: 20, endInset: 0), 221)
+        XCTAssertEqual(WholeRows.endMargin(full: 874, rest: 640, sinkLimit: 0, padding: 32, fade: 20, endInset: 83), 222,
+                       "Under a tab bar the standing ground's window is already above the bar")
+        // A ground that goes: the page ends clear of the bar, and no further.
+        XCTAssertEqual(WholeRows.endMargin(full: 874, rest: 640, sinkLimit: 234, padding: 32, fade: 20, endInset: 83), 83)
+        XCTAssertEqual(WholeRows.endMargin(full: 678, rest: 445, sinkLimit: 233, padding: 32, fade: 20, endInset: 0), 0)
+        XCTAssertEqual(WholeRows.endMargin(full: 678, rest: 678, sinkLimit: 0, padding: 24, fade: 20, endInset: 0), 0, "No ground")
+        XCTAssertEqual(WholeRows.endPadding(rowBottoms: [200, 480], contentHeight: 512), 32)
+        XCTAssertEqual(WholeRows.endPadding(rowBottoms: [200, 480], contentHeight: 2400), 0, "A lazy log's later rows")
+    }
+
+    func testFootLabelsAreGoneBeforeASinkingGroundTakesThemUnderABar() {
+        XCTAssertEqual(WholeRows.footLabelOpacity(sunk: 0, lifted: true), 1)
+        XCTAssertEqual(WholeRows.footLabelOpacity(sunk: 4, lifted: true), 0.5)
+        XCTAssertEqual(WholeRows.footLabelOpacity(sunk: 8, lifted: true), 0, "The 8 pt between the labels and the bar")
+        XCTAssertEqual(WholeRows.footLabelOpacity(sunk: 200, lifted: true), 0)
+        XCTAssertEqual(WholeRows.footLabelOpacity(sunk: 200, lifted: false), 1, "No bar: they sink with the ground")
+        let phone = PaneGeometry.resolve(size: CGSize(width: 402, height: 874), isRegular: false)
+        var barred = phone
+        barred.bottomBar = 83
+        XCTAssertGreaterThan(LandformShape.Layout.pane(barred, frame: barred.size).labelLift, 0)
+        XCTAssertEqual(LandformShape.Layout.pane(phone, frame: phone.size).labelLift, 0)
+    }
+
+    func testAShortPageKeepsItsEndPaddingOutOfItsContent() {
         XCTAssertEqual(WholeRows.contentEnd(rowBottoms: [200, 480], contentHeight: 512), 480, "Padding is not content")
         XCTAssertEqual(WholeRows.contentEnd(rowBottoms: [200, 480], contentHeight: 2400), 2400, "A lazy log's later rows")
         XCTAssertEqual(WholeRows.contentEnd(rowBottoms: [], contentHeight: 512), 512)
@@ -207,7 +269,10 @@ final class ActivityPolishTests: XCTestCase {
                        "274\(nbsp)hours and 658.1\(nbsp)miles of running.")
         XCTAssertEqual(HeroCaptionView.bound("4 sessions · 3h 52m"), "4\(nbsp)sessions · 3h\(nbsp)52m")
         XCTAssertEqual(HeroCaptionView.bound("Sessions in 2026."), "Sessions in 2026.")
-        XCTAssertEqual(HeroCaptionView.bound("A 5.1-mile run on Sunday"), "A 5.1-mile run on Sunday")
+        XCTAssertEqual(HeroCaptionView.bound("A 5.1-mile run on Sunday"), "A 5.1\u{2011}mile run on Sunday",
+                       "A compound is never split after its hyphen")
+        XCTAssertEqual(HeroCaptionView.bound("23 above your 30-day average."), "23\(nbsp)above your 30\u{2011}day average.")
+        XCTAssertEqual(HeroCaptionView.bound("Nov 16-22"), "Nov 16-22", "A range of figures keeps its hyphen")
     }
 
     // MARK: Sport names
@@ -247,5 +312,55 @@ final class ActivityPolishTests: XCTestCase {
         let model = RunDetailBuilder.build(detail, context: .init(units: ActivityFixtures.units))
         XCTAssertTrue(model.hasRoute, "The route plate is one tap from the top of the log")
         XCTAssertTrue(model.hasHeartRate)
+    }
+
+    func testTheScaleFixturesHistoriesEndOnTodaysFigures() throws {
+        struct Point: Decodable { let date: String; let raw: Double? }
+        struct Hours: Decodable { let date: String; let raw_hours: Double? }
+        struct HRV: Decodable { let points: [Point] }
+        struct Recovery: Decodable { let recovery_trend: [Point]; let hrv_trend: HRV; let rhr_trend: [Point] }
+        struct Sleep: Decodable { let duration_trend: [Hours] }
+        struct Strain: Decodable { let strain_trend: [Point] }
+        struct Steps: Decodable { let steps_trend: [Point] }
+        func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+            try JSONDecoder().decode(T.self, from: Data(json.utf8))
+        }
+        func mean(_ points: [Point]) -> Double {
+            let values = points.compactMap(\.raw)
+            return values.reduce(0, +) / Double(values.count)
+        }
+        let today = ScaleFixtures.Today.self
+        for range in ["30d", "90d"] {
+            let recovery = try decode(Recovery.self, ScaleFixtures.recovery(range: range))
+            XCTAssertEqual(recovery.recovery_trend.count, range == "30d" ? 30 : 90)
+            XCTAssertEqual(recovery.recovery_trend.last?.date, ScaleFixtures.today)
+            XCTAssertEqual(recovery.recovery_trend.last?.raw, today.recovery)
+            XCTAssertEqual(recovery.hrv_trend.points.last?.raw, today.hrv)
+            XCTAssertEqual(recovery.rhr_trend.last?.raw, today.restingHr)
+            XCTAssertEqual(mean(Array(recovery.hrv_trend.points.suffix(30))).rounded(), today.hrvAverage.rounded(),
+                           "Today says the average is 62")
+            XCTAssertEqual(mean(Array(recovery.rhr_trend.suffix(30))).rounded(), today.restingHrAverage)
+            XCTAssertEqual(try decode(Sleep.self, ScaleFixtures.sleep(range: range)).duration_trend.last?.raw_hours,
+                           today.sleepHours)
+            XCTAssertEqual(try decode(Strain.self, ScaleFixtures.strain(range: range)).strain_trend.dropLast().last?.raw,
+                           today.strainYesterday)
+            let steps = try decode(Steps.self, ScaleFixtures.steps(range: range)).steps_trend
+            XCTAssertEqual(steps.last?.raw, Double(today.stepsSoFar))
+            XCTAssertEqual(steps.dropLast().last?.raw, Double(today.stepsYesterday))
+        }
+        // Recovery history's month is Today's own ground.
+        struct Dashboard: Decodable { let recovery_trend: [Point] }
+        let dashboard = try decode(Dashboard.self, ScaleFixtures.dashboard)
+        let history = try decode(Recovery.self, ScaleFixtures.recovery(range: "30d"))
+        XCTAssertEqual(dashboard.recovery_trend.map(\.raw), history.recovery_trend.map(\.raw))
+    }
+
+    func testTheRouteLeavesTheMapsAttributionClear() {
+        // The folded plate: text edge 24, a 48 pt fade under a 300 pt map.
+        let frame = MapUnder.attributionFrame(textLeading: 24, bottomFade: 48, height: 300)
+        XCTAssertLessThanOrEqual(frame.minX, 24, "From the text edge the logo starts on")
+        XCTAssertGreaterThanOrEqual(frame.maxX, 24 + 83, "Past the end of Legal")
+        XCTAssertLessThanOrEqual(frame.maxY, 300 - 48, "Above the fade")
+        XCTAssertEqual(frame.height, MapUnder.attributionSize.height)
     }
 }

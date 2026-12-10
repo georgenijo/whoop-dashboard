@@ -77,6 +77,8 @@ struct PlanDetailScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.drawsPageTitle) private var drawsPageTitle
     @State private var selected: Int?
+    /// How far landscape's session window is scrolled.
+    @State private var sessionsScrolled: CGFloat = 0
 
     init(plan: WorkoutPlan, recovery: PlanRecovery? = nil, buildOn: PlanBuildContext? = nil, miles: Bool = true,
          pane: PaneGeometry, interactive: Bool = true, initialSelection: Int? = nil,
@@ -195,24 +197,20 @@ struct PlanDetailScreen: View {
         let leftWindow = ground == nil ? pane.size.height
             : pane.size.height - PlansLayout.groundBand - Self.groundCaptionRise - Theme.Spacing.xs
         return ZStack(alignment: .topLeading) {
-            ScrollView {
+            // The window rests on a whole session (`WholeRowWindow`), as every
+            // other window over a ground does: the next session's number never
+            // shows as a stroke just above the ground's caption.
+            WholeRowWindow(height: leftWindow, fullHeight: leftWindow, sinkLimit: 0, rowPitch: pane.rowMinHeight,
+                           scrolled: $sessionsScrolled) {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                    sessionRows.padding(.top, PlansLayout.detailLandscapeSessionGap)
+                    header.reportsRestingBottom(true)
+                    sessionList(spacing: 0, resting: true).padding(.top, PlansLayout.detailLandscapeSessionGap)
                 }
                 .padding(.top, pane.titleTop)
                 .padding(.bottom, ground == nil ? 24 : Theme.Spacing.xl)
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
                 .frame(width: pageWidth, alignment: .topLeading)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .mask {
-                VStack(spacing: 0) {
-                    Rectangle()
-                    LinearGradient(colors: [.black, ground == nil ? .black : .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Theme.Spacing.lg)
-                }
             }
             .frame(width: pageWidth, height: leftWindow, alignment: .topLeading)
             ScrollView {
@@ -376,9 +374,18 @@ struct PlanDetailScreen: View {
     private var sessionRows: some View { sessionList(spacing: 0) }
 
     /// The sessions, `spacing` apart: portrait spreads them over its upper page.
-    private func sessionList(spacing: CGFloat) -> some View {
+    /// `resting` marks each session's foot as a place a window may rest.
+    private func sessionList(spacing: CGFloat, resting: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                sessionRow(index, day).reportsRestingBottom(resting)
+            }
+        }
+        .accessibilityIdentifier("plan-sessions")
+    }
+
+    @ViewBuilder
+    private func sessionRow(_ index: Int, _ day: WorkoutPlan.Day) -> some View {
                 let number = numbers[index]
                 if !PlansPresentation.hasDetails(day) {
                     // A day with nothing to do: a quiet dash where a session's
@@ -395,7 +402,7 @@ struct PlanDetailScreen: View {
                         row
                     } else if pane.pose == .folded {
                         NavigationLink {
-                            PlanSessionPage(plan: plan, index: index, number: number)
+                            PlanSessionPage(plan: plan, index: index, number: number) { selected = index }
                         } label: { row }
                             .buttonStyle(MarginRowButtonStyle())
                     } else {
@@ -405,9 +412,6 @@ struct PlanDetailScreen: View {
                             .accessibilityHint("Shows the exercises")
                     }
                 }
-            }
-        }
-        .accessibilityIdentifier("plan-sessions")
     }
 
     /// The dot in the margin beside the session on the right page.
@@ -528,12 +532,27 @@ struct PlanSessionPage: View {
     let plan: WorkoutPlan
     let index: Int
     let number: Int?
+    /// Called as the page hands its session back to the plan's page.
+    var onUnfold: () -> Void = {}
+
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let day = plan.plan.days[index]
         PaneReader { pane in
             TitledPane(pane: pane) { pane in
                 PlanSessionScreen(plan: plan, day: day, number: number, pane: pane)
+            }
+            // This page exists only for one column. Opened out, the plan's
+            // page shows a session beside its rows, so the session goes back
+            // there, chosen, instead of standing in one column beside an
+            // empty page.
+            .onChange(of: pane.pose == .folded) { _, folded in
+                guard !folded else { return }
+                onUnfold()
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { dismiss() }
             }
         }
         .background(Theme.Palette.canvas)

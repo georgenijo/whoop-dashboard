@@ -370,7 +370,11 @@ enum ActivityLogBuilder {
         let count = lens == .all ? week.totals.sessions : filtered.count
         let duration = lens == .all ? week.totals.durationSec : filtered.reduce(0) { $0 + $1.durationSec }
         let runMeters = lens == .all ? week.totals.runDistanceM : filtered.reduce(0) { $0 + ($1.distanceM ?? 0) }
-        let distance = units.distanceWithUnit(meters: runMeters, fractionDigits: 1)
+        // A week of one run is that run: its total is written as the run's
+        // own row under it is ("4.13 mi"), not rounded a second way ("4.1 mi").
+        let counted = lens == .all ? week.sessions : filtered
+        let oneRun = counted.filter { ActivitySport($0.sport) == .run && ($0.distanceM ?? 0) > 0 }.count == 1
+        let distance = units.distanceWithUnit(meters: runMeters, fractionDigits: oneRun ? 2 : 1)
         let time = ActivityWords.compactDuration(seconds: duration)
 
         var parts: [String] = []

@@ -265,6 +265,17 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertFalse(heading.opensRecovery, "No recovery in the line, nothing to open")
     }
 
+    func testAWeekOfOneRunIsWrittenAsThatRunIs() {
+        let run = ActivityFixtures.session("a", "2026-11-18", "running", seconds: 2220, meters: 6646, strain: 9)
+        let week = ActivityPayload.Week(
+            start: "2026-11-16", end: "2026-11-22", sessions: [run],
+            totals: .init(sessions: 1, durationSec: 2220, runDistanceM: 6646), recoveryAvg: nil, sleepAvgHours: nil)
+        let heading = ActivityLogBuilder.weekHeading(week, filtered: week.sessions, lens: .runs, context: context)
+        XCTAssertEqual(heading.summary, "1 run · 4.13 mi", "The same figure as the run's own row under it")
+        XCTAssertEqual(ActivityLogBuilder.weekHeading(week, filtered: week.sessions, lens: .all, context: context).summary,
+                       "1 session · 4.13 mi")
+    }
+
     func testFilteredLensSkipsWeeksWithNoMatch() {
         // Other is everything but running: last week's soccer and walk, and the week before's walk.
         let model = build(lens: .other)
@@ -299,7 +310,7 @@ final class ActivityLogTests: XCTestCase {
 
         let last = try XCTUnwrap(model.history.first)
         XCTAssertEqual(last.heading.title, "November 30 to December 6")
-        XCTAssertEqual(last.heading.summary, "avg 11,486 a day · 39.0 mi")
+        XCTAssertEqual(last.heading.summary, "Average 11,486 a day · 39.0 mi")
         XCTAssertEqual(last.heading.opens, .steps)
         XCTAssertEqual(last.rows.map(\.dayNumber), ["6", "5", "4", "3", "2", "1", "30"], "Newest day first")
         XCTAssertEqual(last.rows.map(\.hard), [true, true, false, true, false, false, true], "10,000+ days are bold")
@@ -315,7 +326,7 @@ final class ActivityLogTests: XCTestCase {
         XCTAssertTrue(landform.partialLast)
         XCTAssertEqual(landform.endLabel, "This week")
         XCTAssertEqual(landform.readings.readings.last?.valueText, "4,210 a day")
-        XCTAssertEqual(landform.averageLabel?.hasPrefix("12-week avg "), true)
+        XCTAssertEqual(landform.averageLabel?.hasPrefix("Average "), true)
     }
 
     func testStepsLensWithoutHealthDataSaysWhereStepsComeFrom() {

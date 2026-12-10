@@ -84,14 +84,14 @@ enum StepsLogBuilder {
                      lead: "Steps a day, \(lead.lowercased())", quiet: quiet.joined(separator: " · "))
     }
 
-    /// "November 23 to 29" and "avg 8,412 · 27.4 mi"; tapping opens Steps history.
+    /// "November 23 to 29" and "Average 8,412 a day · 27.4 mi"; tapping opens Steps history.
     static func heading(_ week: ActivityPayload.Week, context: ActivityLogBuilder.Context) -> ActivityLogModel.Heading {
         let locale = context.locale
         let title = (CalendarDay(key: week.start).flatMap { s in
             CalendarDay(key: week.end).map { CalendarDay.weekRange(start: s, end: $0, locale: locale) }
         }) ?? week.start
         let t = totals(week.steps)
-        var parts = ["avg \(count(t.average, locale: locale)) a day"]
+        var parts = ["Average \(count(t.average, locale: locale)) a day"]
         if let meters = t.meters, meters > 0 {
             parts.append(context.units.distanceWithUnit(meters: meters, fractionDigits: 1))
         }
@@ -129,7 +129,7 @@ enum StepsLogBuilder {
                                                       locale: context.locale, abbreviated: true))
         })
         return .init(samples: samples, days: series.count, average: average,
-                     averageLabel: "12-week avg \(count(Int(average.rounded()), locale: context.locale)) a day",
+                     averageLabel: "Average \(count(Int(average.rounded()), locale: context.locale)) a day",
                      startLabel: start.monthDay(context.locale), endLabel: heroIsCurrent ? "This week" : "Last week",
                      readings: readings, partialLast: heroIsCurrent && series.last?.start == currentStart)
     }

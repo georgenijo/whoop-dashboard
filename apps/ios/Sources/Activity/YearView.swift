@@ -76,6 +76,7 @@ struct YearScreen: View {
                     .offset(x: index == 0 ? layout.startX : min(x + 8, lastLetterX), y: height - 45 - layout.labelLift)
             }
         }
+        .groundFootLabel(lifted: layout.labelLift > 0)
         .allowsHitTesting(false)
     }
 

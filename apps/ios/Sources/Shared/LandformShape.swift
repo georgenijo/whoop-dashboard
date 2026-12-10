@@ -44,10 +44,10 @@ struct LandformShape: Equatable {
         /// How far the labels along the ground's foot are raised from their
         /// usual place, to clear a bar over the pane's bottom edge.
         var labelLift: CGFloat = 0
-        /// How wide the ground's trailing end eases down to its foot, where
-        /// the frame stops short of the display's edge (the fold band on the
-        /// inner display). 0 where the ground runs off the display: there it
-        /// is whole to the edge.
+        /// The room between the last reading and where the frame stops short
+        /// of the display's edge (the fold band on the inner display): there
+        /// the ground's end is finished with a rounded shoulder. 0 where the
+        /// ground runs off the display: there it is whole to the edge.
         var trailingEase: CGFloat = 0
 
         /// The spec's landform for a pane. It bleeds 24 pt off the leading
@@ -300,8 +300,8 @@ struct LandformShape: Equatable {
 
     /// The filled area: the ridge, flat to the trailing edge of the frame at
     /// the newest reading, then down and back along the bottom. Where the
-    /// frame stops at the fold band the ridge eases down to its foot there
-    /// instead (`addTrailingEnd`).
+    /// frame stops at the fold band its top corner there is rounded
+    /// (`addTrailingEnd`).
     func areaPath() -> Path {
         var path = Path()
         let bottom = layout.size.height
@@ -315,24 +315,27 @@ struct LandformShape: Equatable {
         return path
     }
 
-    /// Ends a ground's outline from its last point `from`. Where the ground
-    /// runs off the display it is level to `tail` and drops there, out of
-    /// sight. Where it stops at the fold band (`eases`) it falls away to its
-    /// foot at the band in a quarter of an ellipse: level at the last
-    /// reading, steepening to the band. A level ridge cut off at the band
-    /// stood beside the hinge as a wall, and fading it out left the wall
-    /// blurred.
+    /// The radius of a ground's shoulder at the fold band.
+    static let shoulderRadius: CGFloat = 12
+
+    /// Ends a ground's outline from its last point `from`. It is level at the
+    /// last reading all the way to `tail`, and drops there: the ground ends
+    /// where the data ends and says nothing the data does not. Off the
+    /// display's edge the drop is out of sight. Where the ground stops at the
+    /// fold band (`eases`) the corner is rounded by `shoulderRadius`, so the
+    /// end reads as finished instead of cut off. A ridge that curved down to
+    /// its foot before the band drew a fall after the last reading (recovery
+    /// peaking and collapsing after today), and a faded end was a blurred wall.
     static func addTrailingEnd(to path: inout Path, from: CGPoint, tail: CGFloat, bottom: CGFloat, eases: Bool) {
-        guard eases, tail > from.x, bottom > from.y else {
+        let radius = eases ? min(shoulderRadius, tail - from.x, bottom - from.y) : 0
+        guard radius > 0 else {
             path.addLine(to: CGPoint(x: tail, y: from.y))
             path.addLine(to: CGPoint(x: tail, y: bottom))
             return
         }
-        // The cubic that approximates a quarter ellipse.
-        let k: CGFloat = 0.5523
-        path.addCurve(to: CGPoint(x: tail, y: bottom),
-                      control1: CGPoint(x: from.x + (tail - from.x) * k, y: from.y),
-                      control2: CGPoint(x: tail, y: bottom - (bottom - from.y) * k))
+        path.addLine(to: CGPoint(x: tail - radius, y: from.y))
+        path.addQuadCurve(to: CGPoint(x: tail, y: from.y + radius), control: CGPoint(x: tail, y: from.y))
+        path.addLine(to: CGPoint(x: tail, y: bottom))
     }
 
     // MARK: Reading the ridge
