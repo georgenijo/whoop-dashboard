@@ -43,7 +43,7 @@ enum CoachSidebarLayout {
     /// The widths a sidebar may take in one container.
     struct Metrics: Equatable {
         var range: ClosedRange<CGFloat>
-        /// The fold band, when the sidebar is pinned to one.
+        /// The fold band, when the sidebar opens onto one.
         var hinge: ClosedRange<CGFloat>?
         var defaultWidth: CGFloat
 
@@ -91,6 +91,12 @@ enum CoachSidebarLayout {
             return clamped
         }
 
+        /// Whether an edge at `width` lies on the fold's far side.
+        func restsOnFold(_ width: CGFloat) -> Bool {
+            guard let hinge else { return false }
+            return abs(width - hinge.upperBound) < 1
+        }
+
         /// The width to show for what was saved; nothing saved is the default.
         func width(stored: CGFloat?) -> CGFloat {
             guard let stored, stored > 0 else { return defaultWidth }
@@ -135,9 +141,22 @@ final class CoachDrawerModel {
     private(set) var offset: CGFloat = 0
     /// Whether the drawer is, or is settling, open.
     private(set) var isOpen = false
+    /// Whether any of the drawer can be on screen: open, under a finger, or
+    /// still sliding shut. The list stays built until the slide has ended,
+    /// so it is wiped away whole rather than emptied part way.
+    private(set) var isMounted = false
+    /// Whether the page is aside or still sliding back. The tab bar of an
+    /// ordinary iPhone stays away for as long, so it never lands on the
+    /// drawer mid-slide.
+    private(set) var holdsPage = false
     /// The sidebar width under the finger while its edge is dragged.
     var liveSidebarWidth: CGFloat?
     @ObservationIgnored private var dragOrigin: CGFloat?
+    /// Runs a slide and says when it has ended. Tests replace it to stand in
+    /// the middle of a slide, which has no length without a screen.
+    @ObservationIgnored var slide: (Animation, () -> Void, @escaping () -> Void) -> Void = { animation, change, ended in
+        withAnimation(animation, change, completion: ended)
+    }
 
     nonisolated init() {}
 
@@ -151,6 +170,7 @@ final class CoachDrawerModel {
     func drag(translation: CGFloat, width: CGFloat) {
         let origin = dragOrigin ?? offset
         dragOrigin = origin
+        isMounted = true
         offset = CoachSidebarLayout.drawerOffset(origin + translation, width: width)
     }
 
@@ -174,23 +194,41 @@ final class CoachDrawerModel {
         dragOrigin = nil
         offset = 0
         isOpen = false
+        isMounted = false
+        holdsPage = false
         liveSidebarWidth = nil
+    }
+
+    /// The slide has come to rest. Shut, the list is put away and the tab
+    /// bar comes back; a drawer reopened or caught again mid-slide is left be.
+    func settled() {
+        guard !isOpen, offset == 0, dragOrigin == nil else { return }
+        isMounted = false
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.18)) {
+            holdsPage = false
+        }
     }
 
     private func settle(open: Bool, width: CGFloat, velocity: CGFloat = 0) {
         let target = open ? width : 0
         let distance = target - offset
-        if open {
-            // The list takes the screen: a keyboard left up would cover it.
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
+        // Opening, the list takes the screen and a keyboard left up would
+        // cover it. Closing, the search's keyboard goes with the list, or the
+        // page slides home with its composer lifted over it.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         let animation: Animation = UIAccessibility.isReduceMotionEnabled
             ? .easeOut(duration: 0.2)
             : .interpolatingSpring(duration: 0.36, bounce: 0, initialVelocity: abs(distance) > 1 ? velocity / distance : 0)
-        withAnimation(animation) {
+        if open {
+            isMounted = true
+            holdsPage = true
+        }
+        slide(animation, {
             offset = target
             isOpen = open
-        }
+        }, { [weak self] in
+            self?.settled()
+        })
     }
 }
 
@@ -216,6 +254,22 @@ struct CoachView: View {
     /// Transcripts opened in this session, so going back to one shows it at
     /// once. It lives and dies with the signed-in tab.
     @State private var transcripts = ChatTranscriptCache()
+    /// A conversation picked in the list whose transcript is still on its
+    /// way. The one on screen stays until it arrives (or a moment passes),
+    /// so the pane is never emptied between two conversations.
+    @State private var arriving: Int?
+    @State private var arrival: Task<Void, Never>?
+    /// The page is drawn empty: the drawer has gone and the page is sliding
+    /// home ahead of a transcript still on its way. It comes back with the
+    /// transcript, at its end, rather than showing the conversation before
+    /// it or one that fills in and scrolls while the page is moving.
+    @State private var veiled = false
+    /// A software keyboard is on screen (the drawer's search).
+    @State private var keyboardUp = false
+    /// The model sheet is presented from here, not from the composer's
+    /// button, so it stays up, on the page it was on, while the device opens
+    /// or folds.
+    @State private var modelSheet = CoachModelSheetHost()
 
     /// One container at every width. On a regular width the list is a sidebar
     /// beside the conversation; on a compact one it is a drawer under it.
@@ -227,18 +281,39 @@ struct CoachView: View {
             drawer: drawer,
             selection: openConversation,
             highlightedThreadId: highlightedThreadId,
-            chat: { chat(for: selection ?? .new(id: blankChat, draft: nil)) },
+            chat: {
+                chat(for: selection ?? .new(id: blankChat, draft: nil))
+                    .opacity(veiled ? 0 : 1)
+                    .accessibilityHidden(veiled)
+            },
             newChat: startNewChat,
+            onPick: bringConversationForward,
             showsSettings: showsSettings,
             onSignOut: onSignOut
         )
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { paneTop = $0 }
         .environment(\.coachPaneTop, paneTop)
         .environment(\.chatTranscripts, transcripts)
+        .hostsCoachModelSheet(modelSheet)
         .measuresFold()
         .task { consumeComposeRequest() }
         .onChange(of: navigation.composeRequest) { _, _ in consumeComposeRequest() }
         .onChange(of: ObjectIdentifier(api)) { _, _ in transcripts.removeAll() }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        // Gone, not on its way down: a conversation put on the page while
+        // the keyboard was still leaving was laid out for the room over it,
+        // and one that ends on a question came to rest a keyboard's height
+        // short of its end.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardUp = false
+        }
+        .onDisappear {
+            arrival?.cancel()
+            arriving = nil
+            veiled = false
+        }
         .onChange(of: selection) { old, new in
             // Once the blank conversation has been used and left, the next
             // empty conversation must be a genuinely new chat.
@@ -260,15 +335,96 @@ struct CoachView: View {
 
     private func consumeComposeRequest() {
         guard let request = navigation.composeRequest else { return }
-        selection = .new(id: request.id, draft: request.draft)
+        show(.new(id: request.id, draft: request.draft))
         showsSettings.wrappedValue = false
         drawer.close()
         navigation.composeRequest = nil
     }
 
     private func startNewChat() {
-        selection = .new(id: UUID(), draft: nil)
+        show(.new(id: UUID(), draft: nil))
         drawer.close()
+    }
+
+    /// Puts a conversation on screen now, in place of any still arriving.
+    private func show(_ conversation: CoachSelection?) {
+        arrival?.cancel()
+        arrival = nil
+        arriving = nil
+        veiled = false
+        selection = conversation
+    }
+
+    /// A row was tapped, the open conversation's included: the drawer goes.
+    /// Not while a picked thread is still arriving: the drawer waits for it,
+    /// so the page slides back showing that thread, not the one before it.
+    private func bringConversationForward() {
+        if arriving == nil { drawer.close() }
+    }
+
+    /// Opens what the list picked. A thread whose transcript is in memory
+    /// is shown at once. Any other is fetched first, and the list's
+    /// highlight moves now. For `ChatTranscriptCache.holdLimit` nothing else
+    /// does, which is where a fetch begun on touch down lands. After that a
+    /// drawer goes at once, and its page slides home empty until the
+    /// transcript is there; beside a sidebar the conversation on screen
+    /// stays. Either way the pane changes once, to a transcript at its end.
+    /// One that has not come by `arrivalLimit` is opened without it and
+    /// loads itself.
+    ///
+    /// Picked from the drawer's search, with the keyboard up, the page also
+    /// slides home empty, and the conversation is put on it once the
+    /// keyboard has gone: one laid out over a keyboard arrives at its top and
+    /// scrolls its whole length as the page moves, and one laid out while the
+    /// keyboard is leaving can come to rest short of its end.
+    private func open(_ conversation: CoachSelection?) {
+        guard case .thread(let id, _) = conversation, conversation != selection else {
+            show(conversation)
+            return
+        }
+        let overKeyboard = CoachArrival.waitsForKeyboard(drawerOpen: drawer.isOpen, keyboardUp: keyboardUp)
+        guard overKeyboard || !transcripts.contains(id) else {
+            show(conversation)
+            return
+        }
+        arrival?.cancel()
+        arriving = id
+        if overKeyboard {
+            veiled = true
+            drawer.close()
+        }
+        arrival = Task { [transcripts, api] in
+            var detail = await transcripts.transcript(for: id, api: api, within: ChatTranscriptCache.holdLimit)
+            guard !Task.isCancelled else { return }
+            if detail == nil {
+                if drawer.isOpen {
+                    veiled = true
+                    drawer.close()
+                }
+                detail = await transcripts.transcript(
+                    for: id, api: api, within: ChatTranscriptCache.arrivalLimit - ChatTranscriptCache.holdLimit)
+                guard !Task.isCancelled else { return }
+            }
+            if overKeyboard {
+                let started = ContinuousClock.now
+                while keyboardUp, ContinuousClock.now - started < CoachArrival.keyboardLimit {
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                guard !Task.isCancelled else { return }
+            }
+            guard veiled else {
+                show(conversation)
+                drawer.close()
+                return
+            }
+            // The conversation is laid out, at its end, before it is seen.
+            arriving = nil
+            selection = conversation
+            try? await Task.sleep(for: CoachArrival.layout)
+            guard !Task.isCancelled else { return }
+            arrival = nil
+            withAnimation(.easeOut(duration: 0.15)) { veiled = false }
+        }
     }
 
     /// Selection as the list sets it.
@@ -282,12 +438,13 @@ struct CoachView: View {
                 if newValue == nil, selection == nil, createdThreads[blankChat] != nil {
                     blankChat = UUID()
                 }
-                selection = newValue
+                open(newValue)
             }
         )
     }
 
     private var highlightedThreadId: Int? {
+        if let arriving { return arriving }
         switch selection {
         case .thread(let id, _): return id
         case .new(let id, _): return createdThreads[id]
@@ -310,6 +467,19 @@ struct CoachView: View {
     }
 }
 
+/// When a conversation picked in the drawer is put on its page.
+enum CoachArrival {
+    /// How long the page waits for a keyboard to be gone.
+    static let keyboardLimit: Duration = .milliseconds(350)
+    /// Between putting a conversation on a page drawn empty and showing it:
+    /// two frames, for its first layout.
+    static let layout: Duration = .milliseconds(34)
+
+    /// Whether a pick waits for the keyboard to go: only the drawer's search
+    /// has one up over the list.
+    static func waitsForKeyboard(drawerOpen: Bool, keyboardUp: Bool) -> Bool { drawerOpen && keyboardUp }
+}
+
 /// The list and the conversation, placed for the width. Separate from
 /// CoachView so the fold measured around it reaches it through the environment.
 private struct CoachPanes<Chat: View>: View {
@@ -318,6 +488,8 @@ private struct CoachPanes<Chat: View>: View {
     let highlightedThreadId: Int?
     let chat: () -> Chat
     let newChat: () -> Void
+    /// A row of the list was tapped.
+    let onPick: () -> Void
     let showsSettings: Binding<Bool>
     let onSignOut: () -> Void
 
@@ -348,7 +520,7 @@ private struct CoachPanes<Chat: View>: View {
             NavigationStack {
                 chat()
                     .modifier(EdgeSwipe(pan: leadingEdgePan(placement)))
-                    .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: hasSideRail))
+                    .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: hasSideRail, insideStack: true))
                     .modifier(DrawerPage(drawer: drawer, placement: placement, hidesTabBar: !hasSideRail))
                     .modifier(ConversationPlacement(drawer: drawer, placement: placement))
                     .environment(\.coachSidebarEdge, placement.isSplit && !hidden ? width : 0)
@@ -420,15 +592,21 @@ private struct CoachPanes<Chat: View>: View {
             selection: selection,
             highlightedThreadId: highlightedThreadId,
             isPane: isPane,
-            onPick: { drawer.close() },
+            onPick: onPick,
             onNewChat: newChat,
             onOpenSettings: openSettings,
             besideRail: hasSideRail
         )
     }
 
+    /// Settings is pushed over the conversation. The drawer is put away in
+    /// the same step, without a slide: sliding it shut under the push drew
+    /// the list's rows over the incoming page and held both up. The push is
+    /// the one motion.
     private func openSettings() {
-        drawer.close()
+        var still = Transaction(animation: nil)
+        still.disablesAnimations = true
+        withTransaction(still) { drawer.reset() }
         showsSettings.wrappedValue = true
     }
 
@@ -446,11 +624,15 @@ private struct CoachPanes<Chat: View>: View {
         return EdgePan(strip: strip, direction: .trailing, onBegin: { collapsed = false })
     }
 
-    /// A drag on the sidebar's edge resizes it.
+    /// A drag on the sidebar's edge resizes it. While the edge rests on a
+    /// fold the whole band is the handle: no row lies under it, so a sideways
+    /// drag there can only move the edge, never swipe a row's actions out
+    /// over the crease.
     private func sidebarEdgePan(metrics: CoachSidebarLayout.Metrics?, width: CGFloat, hidden: Bool) -> EdgePan? {
         guard let metrics, !hidden, metrics.isResizable else { return nil }
+        let strip = DrawerEdgeRules.sidebarStrip(edge: width, hinge: metrics.hinge)
         return EdgePan(
-            strip: DrawerEdgeRules.sidebarStrip(edge: width), direction: .either,
+            strip: strip, direction: .either,
             onChange: { [drawer] in drawer.liveSidebarWidth = metrics.resting(width + $0) },
             onEnd: { [drawer] _ in
                 storedWidth = Double(drawer.liveSidebarWidth ?? width)
@@ -546,7 +728,9 @@ private struct SidebarPlacement: ViewModifier {
                     .frame(width: placement.isSplit ? width : drawer.offset)
                     .ignoresSafeArea()
             }
-            .opacity(isShown ? 1 : 0)
+            // A drawer is shown by its mask alone: fading it as well laid its
+            // rows over the conversation while the page slid back.
+            .opacity(placement.isSplit && placement.collapsed ? 0 : 1)
             .allowsHitTesting(placement.isSplit ? !placement.collapsed : drawer.isOpen)
             // Open, the page behind the drawer is hidden from VoiceOver, so
             // the drawer and the area that closes it are all there is to
@@ -558,7 +742,7 @@ private struct SidebarPlacement: ViewModifier {
     }
 
     private var isShown: Bool {
-        placement.isSplit ? !placement.collapsed : drawer.isRevealed
+        placement.isSplit ? !placement.collapsed : drawer.isMounted
     }
 
     private func offset(width: CGFloat) -> CGFloat {
@@ -584,35 +768,102 @@ private struct ConversationPlacement: ViewModifier {
 /// navigation stack slides, bar and all. Beside iPhone Duo's side rail the
 /// stack stays put and the page inside it slides: a stack moved under the rail
 /// is given a wider safe area by the system and rewraps on every frame.
+///
+/// What slides is one geometry group. Picking a thread replaces the
+/// conversation in the same moment the page starts back; without the group
+/// the new conversation, having no earlier position to move from, was drawn
+/// already at rest behind the open drawer while everything else slid.
+///
+/// The page inside the stack is moved in drawing only (`insideStack`). A
+/// page moved in layout no longer counts the rail as its trailing inset, so
+/// the conversation took itself for one on an ordinary iPhone and lifted its
+/// composer 18 pt for as long as the drawer was open, dropping it back in one
+/// frame when the slide came to rest.
 private struct DrawerSlide: ViewModifier {
     let drawer: CoachDrawerModel
     let placement: CoachPanePlacement
     let isActive: Bool
+    var insideStack = false
 
     func body(content: Content) -> some View {
+        let x = isActive && !placement.isSplit ? drawer.offset : 0
         content
             .background(Theme.Palette.canvas)
-            .offset(x: isActive && !placement.isSplit ? drawer.offset : 0)
+            .geometryGroup()
+            .modifier(DrawnSlide(x: insideStack ? x : 0).ignoredByLayout())
+            .offset(x: insideStack ? 0 : x)
+    }
+}
+
+/// A sideways move that layout never sees: the view keeps its place, its
+/// size and its safe area, and is only drawn `x` further along.
+private struct DrawnSlide: GeometryEffect {
+    var x: CGFloat
+
+    var animatableData: CGFloat {
+        get { x }
+        set { x = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: x, y: 0))
     }
 }
 
 /// The conversation's page while the drawer is open: out of VoiceOver's
 /// reach, unmoved by the keyboard, and on an ordinary iPhone without the tab
-/// bar, which would otherwise float half over the drawer and half over the page.
+/// bar, which would otherwise float half over the drawer and half over the
+/// page. The bar comes back once the page has slid home, not as it sets off.
 private struct DrawerPage: ViewModifier {
     let drawer: CoachDrawerModel
     let placement: CoachPanePlacement
     let hidesTabBar: Bool
+    /// The bottom inset as it is now, and as it was with the tab bar showing.
+    @State private var bottomInset: CGFloat = 0
+    @State private var barInset: CGFloat = 0
+    /// The bar has been asked back but its inset has not arrived yet.
+    @State private var awaitsBar = false
 
     func body(content: Content) -> some View {
         let open = !placement.isSplit && drawer.isOpen
+        let holds = !placement.isSplit && drawer.holdsPage
+        let hidesBar = holds && hidesTabBar
+        let reserve = DrawerEdgeRules.tabBarReserve(
+            hidden: hidesBar || awaitsBar, shown: barInset, current: bottomInset)
         content
+            // The hidden bar keeps its room, so the composer and the
+            // transcript rest where they will when it returns: the bar fades
+            // back in and nothing under it moves. The room is given back
+            // only as the bar's own inset arrives, which is a moment after
+            // the bar is asked for, and never animated: the two swap in one
+            // step.
+            .safeAreaPadding(.bottom, reserve)
+            .animation(nil, value: reserve)
             .accessibilityHidden(open)
             .environment(\.coachPageCovered, open)
             // The drawer's search brings up a keyboard; the page behind must
-            // not lift its composer over it into the strip left in view.
-            .ignoresSafeArea(.keyboard, edges: open ? .bottom : [])
-            .toolbar(open && hidesTabBar ? .hidden : .automatic, for: .tabBar)
+            // not lift its composer over it into the strip left in view, nor
+            // on its way home while that keyboard is still going down.
+            .ignoresSafeArea(.keyboard, edges: open || holds ? .all : [])
+            .toolbar(hidesBar ? .hidden : .automatic, for: .tabBar)
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
+                bottomInset = inset
+                if !hidesBar, !awaitsBar {
+                    barInset = inset
+                } else if !hidesBar, DrawerEdgeRules.tabBarIsBack(shown: barInset, current: inset) {
+                    awaitsBar = false
+                }
+            }
+            .onChange(of: hidesBar) { _, hidden in
+                awaitsBar = !hidden
+            }
+            .task(id: awaitsBar) {
+                // An inset that never comes back (the display turned while
+                // the drawer was open) must not leave the room kept for good.
+                guard awaitsBar else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { awaitsBar = false }
+            }
     }
 }
 
@@ -674,6 +925,27 @@ enum DrawerEdgeRules {
     /// The strip around a sidebar edge at `edge`.
     static func sidebarStrip(edge: CGFloat) -> ClosedRange<CGFloat> {
         edge - sidebarReach ... edge + sidebarReach
+    }
+
+    /// The strip around a sidebar edge at `edge`. An edge resting on the
+    /// fold's far side takes the whole fold band as well.
+    static func sidebarStrip(edge: CGFloat, hinge: ClosedRange<CGFloat>?) -> ClosedRange<CGFloat> {
+        let strip = sidebarStrip(edge: edge)
+        guard let hinge, abs(edge - hinge.upperBound) < 1 else { return strip }
+        return min(strip.lowerBound, hinge.lowerBound - sidebarReach) ... strip.upperBound
+    }
+
+    /// Room kept under the page while the drawer hides the tab bar: what the
+    /// bar took from the bottom inset (`shown` with it, `current` without).
+    /// A keyboard, which makes the inset larger, takes none.
+    static func tabBarReserve(hidden: Bool, shown: CGFloat, current: CGFloat) -> CGFloat {
+        hidden ? max(0, shown - current) : 0
+    }
+
+    /// Whether the returning tab bar's inset has arrived: the bottom inset
+    /// is back to what it was with the bar showing.
+    static func tabBarIsBack(shown: CGFloat, current: CGFloat) -> Bool {
+        current >= shown - 0.5
     }
 
     /// A drag opens the drawer when it heads right more than it heads up or down.
@@ -804,7 +1076,9 @@ private struct SidebarEdge: View {
         let shown = drawer.liveSidebarWidth ?? width
         Rectangle()
             .fill(Theme.Palette.ink3)
-            .opacity(0.5)
+            // Resting on a fold the crease is the divider: a hairline drawn
+            // beside it would sit off the crease and hug one page.
+            .opacity(metrics.restsOnFold(shown) ? 0 : 0.5)
             .frame(width: 1 / UIScreen.main.scale)
             .frame(maxHeight: .infinity)
             .ignoresSafeArea(edges: .vertical)

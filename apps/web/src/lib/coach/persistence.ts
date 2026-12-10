@@ -423,8 +423,12 @@ export async function titleChatThread(
   } finally {
     releaseSettingLock(lock);
   }
-  if (!title) title = deriveTitleFromText(firstUserText);
+  // The reply's own title is already on the thread (`deriveTitleFromText`,
+  // written when the turn was stored). The generated one replaces that, and
+  // only that: a title the person typed meanwhile stays.
+  const derived = deriveTitleFromText(firstUserText);
+  if (!title) title = derived;
   if (title) {
-    setChatThreadTitle(threadId, title);
+    setChatThreadTitle(threadId, title, derived || null);
   }
 }

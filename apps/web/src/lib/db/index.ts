@@ -138,6 +138,8 @@ export {
   createChatThread,
   setChatThreadTitle,
   deleteChatThread,
+  renameChatThread,
+  CHAT_THREAD_TITLE_MAX,
   resolveChatThread,
   getChatThreadContext,
   setChatThreadContext,

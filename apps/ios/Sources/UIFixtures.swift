@@ -278,7 +278,7 @@ enum UIFixtures {
         let prompt = (try? JSONEncoder().encode(savedChoice.instructions)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
         return """
         {"account_email":"alex.rivera@icloud.com","system_prompt":\(prompt),"distance_unit":"\(savedChoice.distanceUnit)","distance_unit_set":true,
-         "model_pref":"\(model)","coach_effort":"\(effort)","cursor_model_params":{},"cursor_available":true}
+         "model_pref":"\(model)","coach_effort":"\(effort)","cursor_model_params":\(savedChoice.cursorParams),"cursor_available":true}
         """
     }
 
@@ -355,6 +355,10 @@ enum UIFixtures {
         savedChoice.update(model: sent["model_pref"] as? String, effort: sent["coach_effort"] as? String)
         if let unit = sent["distance_unit"] as? String { savedChoice.distanceUnit = unit }
         if let prompt = sent["system_prompt"] as? String { savedChoice.instructions = prompt }
+        if let update = sent["cursor_model_params"] as? [String: Any],
+           let model = update["model_id"] as? String, let params = update["params"] {
+            savedChoice.setCursorParams(params, model: model)
+        }
     }
 
     private static let cursorModels = """
@@ -506,6 +510,19 @@ final class FixtureModelChoice: @unchecked Sendable {
         set { lock.withLock { prompt = newValue } }
     }
 
+    private var cursor: [String: Any] = [:]
+    /// The reasoning a fixture session chose for its Cursor models, as the
+    /// settings payload's `cursor_model_params` JSON; starts empty.
+    var cursorParams: String {
+        lock.withLock {
+            (try? JSONSerialization.data(withJSONObject: cursor)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+    }
+
+    func setCursorParams(_ params: Any, model: String) {
+        lock.withLock { cursor[model] = params }
+    }
+
     func update(model: String?, effort: String?) {
         lock.withLock {
             if let model { self.model = model }
@@ -588,6 +605,65 @@ final class FixtureChatReply: @unchecked Sendable {
     }
 }
 
+/// The titles a fixture session gave its threads, so a rename shows in the
+/// list and is still there when the list reloads.
+final class FixtureThreadTitles: @unchecked Sendable {
+    private let lock = NSLock()
+    private var titles: [Int: String] = [:]
+
+    var all: [Int: String] { lock.withLock { titles } }
+
+    func set(_ title: String, for thread: Int) {
+        lock.withLock { titles[thread] = title }
+    }
+
+    func removeAll() {
+        lock.withLock { titles.removeAll() }
+    }
+}
+
+extension UIFixtures {
+    static let threadTitles = FixtureThreadTitles()
+
+    private static func threadId(in path: String) -> Int? {
+        path.hasPrefix("/api/threads/") ? Int(path.dropFirst("/api/threads/".count)) : nil
+    }
+
+    private static func encoded(_ object: Any) -> String? {
+        (try? JSONSerialization.data(withJSONObject: object)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// PATCH /api/threads/<id>: remembers the title and answers as the
+    /// server does. Nil for any other path or a body without a title.
+    static func rename(path: String, body: Data?) -> String? {
+        guard let id = threadId(in: path), let body,
+              let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let title = sent["title"] as? String else { return nil }
+        threadTitles.set(title, for: id)
+        return encoded(["thread": ["id": id, "title": title]])
+    }
+
+    /// The thread list, or one thread, with this session's renames applied.
+    static func renamed(_ body: String?, path: String) -> String? {
+        let titles = threadTitles.all
+        guard !titles.isEmpty, let body, path == "/api/threads" || threadId(in: path) != nil,
+              let parsed = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return body }
+        if var list = parsed as? [[String: Any]] {
+            for index in list.indices {
+                if let id = list[index]["id"] as? Int, let title = titles[id] { list[index]["title"] = title }
+            }
+            return encoded(list) ?? body
+        }
+        if var detail = parsed as? [String: Any], var thread = detail["thread"] as? [String: Any],
+           let id = thread["id"] as? Int, let title = titles[id] {
+            thread["title"] = title
+            detail["thread"] = thread
+            return encoded(detail) ?? body
+        }
+        return body
+    }
+}
+
 final class FixtureProtocol: URLProtocol {
     static let clientLogPath = "/api/log/client"
 
@@ -653,8 +729,12 @@ final class FixtureProtocol: URLProtocol {
             let sent = Self.bodyData(of: request).map { String(decoding: $0.prefix(160), as: UTF8.self) } ?? ""
             NSLog("CoachFixture POST %@ saved_model=%@ body=%@", path, UIFixtures.savedModel, sent)
         }
-        var body = UIFixtures.body(for: path, query: query)
+        var body = UIFixtures.renamed(UIFixtures.body(for: path, query: query), path: path)
         var status = body == nil ? 404 : 200
+        if request.httpMethod == "PATCH", let saved = UIFixtures.rename(path: path, body: Self.bodyData(of: request)) {
+            body = saved
+            status = 200
+        }
         if DemoSession.isActive, request.httpMethod == "PUT", path == "/api/me/devices" {
             // Switching the main device in the demo.
             (status, body) = DemoFixtures.putDevices(body: Self.bodyData(of: request))

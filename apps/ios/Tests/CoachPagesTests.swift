@@ -512,9 +512,9 @@ final class CoachPagesTests: XCTestCase {
     func testThreadListTextEdgesFollowThePaneAndStopBeforeTheFold() {
         let hinge: ClosedRange<CGFloat> = 455 ... 495
         XCTAssertEqual(ThreadListEdges.resolve(pose: .landscape, width: 495, hinge: hinge),
-                       ThreadListEdges(leading: 32, trailing: 64), "text runs 32…431 on the left page")
+                       ThreadListEdges(leading: 32, trailing: 64, fold: 40, top: 28), "text runs 32…431 on the left page")
         XCTAssertEqual(ThreadListEdges.resolve(pose: .landscape, width: 360, hinge: hinge),
-                       ThreadListEdges(leading: 32, trailing: 24), "a sidebar that ends before the fold needs no extra inset")
+                       ThreadListEdges(leading: 32, trailing: 24, top: 28), "a sidebar that ends before the fold needs no extra inset")
         XCTAssertEqual(ThreadListEdges.resolve(pose: .portrait, width: 300, hinge: nil),
                        ThreadListEdges(leading: 24, trailing: 24))
         XCTAssertEqual(ThreadListEdges.resolve(pose: nil, width: 330, hinge: nil),

@@ -21,6 +21,11 @@ struct ChatThread: Decodable, Identifiable, Hashable {
         }
         return "Untitled thread"
     }
+
+    /// The same thread under a new title.
+    func retitled(_ title: String) -> ChatThread {
+        ChatThread(id: id, title: title, updatedAt: updatedAt, messageCount: messageCount, lastPreview: lastPreview)
+    }
 }
 
 struct ChatMessage: Decodable, Identifiable, Hashable {

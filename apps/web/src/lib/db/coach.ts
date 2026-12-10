@@ -324,13 +324,56 @@ export function setChatThreadContext(
   }
 }
 
-export function setChatThreadTitle(threadId: number, title: string | null): void {
+/**
+ * Gives a thread its automatic title. It never replaces a title a person
+ * chose (`renameChatThread`): it writes only while the thread has no title,
+ * or still carries `replaces`, the earlier automatic title this one refines.
+ * A rename that lands while the first reply is streaming therefore survives
+ * the title generated once the reply has ended.
+ */
+export function setChatThreadTitle(
+  threadId: number,
+  title: string | null,
+  replaces: string | null = null
+): void {
   const db = openWrite();
   if (!db) return;
   try {
     db.prepare(
-      "UPDATE chat_threads SET title = ?, updated_at = datetime('now') WHERE id = ?"
-    ).run(title, threadId);
+      `UPDATE chat_threads SET title = ?, updated_at = datetime('now')
+       WHERE id = ? AND (title IS NULL OR title = '' OR title = ?)`
+    ).run(title, threadId, replaces);
+  } finally {
+    db.close();
+  }
+}
+
+/** The longest title a person can give a thread. */
+export const CHAT_THREAD_TITLE_MAX = 120;
+
+/**
+ * Renames a thread its owner picked a title for. Scoped to `userId`, so one
+ * account can never retitle another's thread. `updated_at` is left alone: a
+ * rename is not activity, and must not reorder the list.
+ */
+export function renameChatThread(
+  threadId: number,
+  userId: number,
+  title: string
+): ChatThread | null {
+  const db = openWrite();
+  if (!db) return null;
+  try {
+    const result = db
+      .prepare("UPDATE chat_threads SET title = ? WHERE id = ? AND user_id = ?")
+      .run(title, threadId, userId);
+    if (result.changes === 0) return null;
+    const row = db
+      .prepare(
+        "SELECT id, user_id, title, created_at, updated_at FROM chat_threads WHERE id = ? AND user_id = ? LIMIT 1"
+      )
+      .get(threadId, userId) as ChatThread | undefined;
+    return row ?? null;
   } finally {
     db.close();
   }

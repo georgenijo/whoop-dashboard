@@ -417,47 +417,69 @@ final class DeviceChecksUITests: XCTestCase {
 
     // MARK: Model sheet
 
-    /// The model sheet on the folded display: the provider lens over one
-    /// list, reasoning pinned under it, nothing to scroll for the common case.
+    /// The model sheet on the folded display: the providers over one list,
+    /// reasoning under it, nothing to scroll for the common case.
     func testModelSheet() throws {
         try eachPose([.folded]) { app, pose in
             openChat(app)
             let trigger = element("coach-model-picker-trigger", in: app)
             XCTAssertTrue(trigger.waitForExistence(timeout: 8), "no model button in the composer")
             trigger.tap()
-            let track = element("coach-reasoning-track", in: app)
-            XCTAssertTrue(track.waitForExistence(timeout: 10), "the sheet never showed its reasoning track")
+            let reasoning = element("coach-reasoning", in: app)
+            XCTAssertTrue(reasoning.waitForExistence(timeout: 10), "the sheet never showed its reasoning choice")
             Thread.sleep(forTimeInterval: 1)
 
-            // a. Open: lens, list and the pinned track, all on screen.
+            // a. Open: providers, list and reasoning, all on screen. Six
+            // levels are one pop-up button, not a second list of rows.
             for provider in ["anthropic", "cursor", "chatgpt"] {
-                XCTAssertTrue(element("coach-provider-\(provider)", in: app).exists, "no \(provider) word on the lens")
+                XCTAssertTrue(element("coach-provider-\(provider)", in: app).exists, "no \(provider) choice")
             }
             XCTAssertFalse(app.staticTexts["Now using"].exists)
-            XCTAssertFalse(element("coach-model-recheck", in: app).exists, "a working provider offers a recheck")
             let fable = element("coach-model-anthropic:claude-fable-5-2", in: app)
             let opus = element("coach-model-anthropic:claude-opus-5-5", in: app)
+            let older = element("coach-models-older-anthropic", in: app)
             XCTAssertTrue(fable.exists, "no Claude Fable 5.2 row")
             XCTAssertTrue(opus.exists, "no Claude Opus 5.5 row")
-            XCTAssertTrue(track.isHittable, "the track is not reachable")
-            XCTAssertLessThanOrEqual(track.frame.maxY, window(app).height, "the track is below the window: \(track.frame)")
-            XCTAssertLessThan(opus.frame.maxY, track.frame.minY, "the list runs under the track: \(opus.frame) \(track.frame)")
-            XCTAssertEqual(track.value as? String, "Medium")
+            XCTAssertTrue(older.isHittable, "the older models are out of reach")
+            XCTAssertFalse(element("coach-reasoning-high", in: app).exists, "six levels are laid out as rows or segments")
+            XCTAssertTrue(reasoning.isHittable, "the reasoning choice is not reachable")
+            XCTAssertLessThanOrEqual(reasoning.frame.maxY, window(app).height, "reasoning is below the window: \(reasoning.frame)")
+            XCTAssertLessThan(older.frame.maxY, reasoning.frame.minY, "the list runs under reasoning: \(older.frame) \(reasoning.frame)")
+            XCTAssertEqual(reasoning.value as? String, "Medium", "the saved level is not the chosen one")
+            let providers = element("coach-provider-anthropic", in: app).frame
+            XCTAssertEqual(reasoning.frame.minX, providers.minX - 3, accuracy: 1, "the two controls do not share a leading edge")
             shot(app, "model-sheet", pose)
 
-            // b. A tap on the High stop (the fourth of six) sets it.
-            let frame = track.frame
-            let stopX = 11 + (frame.width - 22) * 3 / 5
-            track.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: stopX, dy: 22)).tap()
-            let high = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "High"), object: track)
-            XCTAssertEqual(XCTWaiter().wait(for: [high], timeout: 6), .completed, "the track did not move to High: \(String(describing: track.value))")
+            // b. The pop-up sets a level.
+            reasoning.tap()
+            let high = app.buttons["High"]
+            XCTAssertTrue(high.waitForExistence(timeout: 5), "the pop-up did not list High")
+            high.tap()
+            let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'High'"), object: reasoning)
+            XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 6), .completed, "choosing High did not set it")
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, "model-sheet-high", pose)
 
-            // c. Another provider's list keeps the track on the chosen model.
+            // c. Another provider's list keeps reasoning on the chosen model,
+            // under the same label, names that model in its caption, and
+            // leaves the control under the finger exactly where it was.
+            // Reasoning follows straight under the listed provider's rows:
+            // a shorter list leaves its spare room at the sheet's end.
+            let controlBefore = element("coach-provider-cursor", in: app).frame
             element("coach-provider-cursor", in: app).tap()
-            XCTAssertTrue(element("coach-provider-fix-cursor", in: app).waitForExistence(timeout: 5), "no fix link for Cursor's usage")
-            XCTAssertTrue(app.staticTexts["For Claude Fable 5.2"].waitForExistence(timeout: 3), "the track does not name its model")
+            let fix = element("coach-provider-fix-cursor", in: app)
+            XCTAssertTrue(fix.waitForExistence(timeout: 5), "no fix link for Cursor's usage")
+            Thread.sleep(forTimeInterval: 0.6)
+            XCTAssertEqual(element("coach-provider-cursor", in: app).frame, controlBefore, "the control moved under the finger")
+            XCTAssertLessThan(fix.frame.maxY, reasoning.frame.minY, "the fix is not with its provider")
+            let lastRow = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH 'coach-model-cursor:'")).allElementsBoundByIndex
+                .filter(\.isHittable).map(\.frame.maxY).max() ?? fix.frame.maxY
+            XCTAssertLessThan(reasoning.frame.minY - lastRow, 80,
+                              "a hole between the listed models and reasoning: \(lastRow) \(reasoning.frame)")
+            XCTAssertTrue(app.staticTexts["Reasoning"].exists, "the label changed with the provider")
+            let caption = element("coach-reasoning-caption", in: app)
+            XCTAssertTrue(caption.label.contains("Claude Fable 5.2"), "the caption does not name its model: \(caption.label)")
             XCTAssertTrue(element("coach-model-recheck", in: app).exists, "a broken provider offers no recheck")
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, "model-sheet-cursor", pose)
