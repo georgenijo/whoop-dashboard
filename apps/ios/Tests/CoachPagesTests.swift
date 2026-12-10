@@ -456,13 +456,14 @@ final class CoachPagesTests: XCTestCase {
     }
 
     func testComposerControlsShareTheFirstLinesCenter() {
-        // At the default size a 17 pt line is about 20.3 pt tall: the row is a 44 pt target.
-        XCTAssertEqual(ChatComposerRules.rowHeight(lineHeight: 20.29), 44)
+        // At the default size a 17 pt line is about 20.3 pt tall: a slim 33 pt
+        // row whose controls still take touches across 44 pt.
+        XCTAssertEqual(ChatComposerRules.rowHeight(lineHeight: 20.29), 33)
         // At a large text size the row grows with the line, so the centers still agree.
         XCTAssertEqual(ChatComposerRules.rowHeight(lineHeight: 40.2), 41 + 2 * ChatComposerRules.fieldPadding)
         for lineHeight: CGFloat in [18, 20.29, 28, 40.2, 63.5] {
             let row = ChatComposerRules.rowHeight(lineHeight: lineHeight)
-            XCTAssertGreaterThanOrEqual(row, ChatComposerRules.controlHeight)
+            XCTAssertGreaterThanOrEqual(row, ChatComposerRules.rowMinimum)
             XCTAssertGreaterThanOrEqual(row, lineHeight + 2 * ChatComposerRules.fieldPadding)
         }
     }

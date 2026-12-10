@@ -28,6 +28,7 @@ struct ChatView: View {
     @State private var rows: [ChatRow] = []
     @State private var currentTitle: String?
     @State private var input: String = ""
+    @State private var dictation = DictationController()
     /// Width the composer field was last laid out at. A multi-line field keeps the
     /// height it measured at its first width, so a draft injected while the
     /// screen is still settling would leave it too tall.
@@ -294,7 +295,7 @@ struct ChatView: View {
     /// Something to say above the composer.
     private var hasNotice: Bool {
         recoveryStatus == .waiting || (loadError != nil && !rows.isEmpty) || sendError != nil
-            || savingModelBeforeSend || (queuePaused && !queue.isEmpty)
+            || savingModelBeforeSend || (queuePaused && !queue.isEmpty) || dictation.errorMessage != nil
     }
 
     var body: some View {
@@ -354,6 +355,9 @@ struct ChatView: View {
                             }
                             if queuePaused && !queue.isEmpty {
                                 queuePausedBar
+                            }
+                            if dictation.errorMessage != nil {
+                                dictationErrorBar
                             }
                         }
                         .coachGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -487,6 +491,13 @@ struct ChatView: View {
             // conversation no longer on screen. A reply already running keeps
             // going (it is recovered when the conversation reopens).
             if savingModelBeforeSend { sendTask?.cancel() }
+            dictation.cancel()
+        }
+        .onChange(of: input) { _, _ in dictation.draftChanged() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                dictation.interrupt("Dictation stopped when Coach went to the background.")
+            }
         }
         .onChange(of: drainReady) { _, ready in
             if ready { Task { await sendNextQueued() } }
@@ -1032,6 +1043,7 @@ struct ChatView: View {
                 // a longer draft, or large text, takes the whole width and
                 // the controls move to a row beneath it. The same four views
                 // either way, so the field keeps its focus and its caret.
+                ZStack(alignment: .bottom) {
                 ChatComposerLayout(stacked: composerStacks) {
                     PhotosPicker(
                         selection: $photoPickerItems,
@@ -1085,11 +1097,32 @@ struct ChatView: View {
                             if modelButtonIsCompact { modelButtonWidth = width }
                         }
 
+                    if showsDictateButton {
+                        dictateButton
+                    }
+
                     composerAction
                         .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
                 }
+                .modifier(DictationFlip(degrees: dictation.isActive ? 90 : 0, height: composerRowHeight,
+                                        reduceMotion: reduceMotion))
+                .allowsHitTesting(!dictation.isActive)
+                .accessibilityHidden(dictation.isActive)
+
+                if showsDictateButton {
+                    DictationRow(controller: dictation, height: composerRowHeight,
+                                 diameter: ChatComposerRules.controlDiameter(textScale: textScale, row: composerRowHeight),
+                                 targetWidth: composerControlWidth, glyph: composerGlyph)
+                        .modifier(DictationFlip(degrees: dictation.isActive ? 0 : -90, height: composerRowHeight,
+                                                reduceMotion: reduceMotion))
+                        .allowsHitTesting(dictation.isActive)
+                        .accessibilityHidden(!dictation.isActive)
+                }
+                }
                 .padding(.horizontal, ChatComposerRules.glassInset)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: composerStacks)
+                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .easeInOut(duration: 0.26),
+                           value: dictation.isActive)
             }
             .padding(.top, pendingImages.isEmpty && !isPreparingImages ? 3 : 8)
             .padding(.bottom, 3)
@@ -1109,6 +1142,53 @@ struct ChatView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-composer")
+    }
+
+    /// Dictate shows only where the device can transcribe its language.
+    private var showsDictateButton: Bool { dictation.isAvailable }
+
+    private var dictateButton: some View {
+        Button {
+            startDictation()
+        } label: {
+            Image(systemName: "mic")
+                .font(.system(size: composerGlyph(17), weight: .medium))
+                .foregroundStyle(Theme.Palette.ink)
+                .frame(width: composerControlDiameter, height: composerControlDiameter)
+                .frame(width: composerControlWidth, height: composerControlHeight)
+                .contentShape(ComposerHitTarget())
+        }
+        .buttonStyle(ChatPressStyle())
+        .disabled(isCovered)
+        .accessibilityLabel("Dictate")
+        .accessibilityIdentifier("chat-dictate")
+        .accessibilityHidden(isCovered)
+    }
+
+    @MainActor
+    private func startDictation() {
+        onComposerInteraction?()
+        isComposerFocused = false
+        dictation.start(read: { input }, write: { input = $0 })
+    }
+
+    private var dictationErrorBar: some View {
+        notice(dictation.errorMessage ?? "") {
+            switch dictation.errorAction {
+            case .retry:
+                InkTextButton("Try again") { dictation.retry() }
+            case .settings:
+                InkTextButton("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    dictation.dismissError()
+                }
+            case nil:
+                EmptyView()
+            }
+            InkTextButton("Dismiss") { dictation.dismissError() }
+                .accessibilityLabel("Dismiss dictation error")
+        }
+        .accessibilityIdentifier("chat-dictation-error")
     }
 
     /// Send, Queue, or Stop while a reply streams and there is nothing to queue.
@@ -1188,7 +1268,8 @@ struct ChatView: View {
         return ChatComposerRules.stacks(
             text: input,
             lineWidth: (input as NSString).size(withAttributes: [.font: font]).width,
-            available: ChatComposerRules.fieldWidth(composer: composerFieldWidth, modelButton: modelButtonWidth),
+            available: ChatComposerRules.fieldWidth(composer: composerFieldWidth, modelButton: modelButtonWidth,
+                                                    dictation: showsDictateButton),
             accessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
 
@@ -1230,7 +1311,7 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        chatModel.visibleOption != nil && ChatComposerRules.canSubmit(
+        chatModel.visibleOption != nil && !dictation.blocksSubmission && ChatComposerRules.canSubmit(
             text: input,
             imageCount: pendingImages.count,
             isPreparingImages: isPreparingImages
