@@ -504,7 +504,10 @@ enum ScaleFixtures {
             messages.append(message)
         }
         let title = titleTopics[(id - 1) % titleTopics.count]
-        return json(["thread": ["id": id, "title": title] as [String: Any], "messages": messages])
+        // How much of the model's context the latest turn used: room to
+        // spare, filling up, nearly full, in turn, so the model sheet shows each.
+        let context: [String: Any] = ["tokens": [42_180, 152_400, 183_000][(id - 1) % 3], "approximate": false]
+        return json(["thread": ["id": id, "title": title] as [String: Any], "messages": messages, "context": context])
     }
 
     // MARK: Run detail

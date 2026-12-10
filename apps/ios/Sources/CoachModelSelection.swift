@@ -398,6 +398,16 @@ struct CoachModelSelection: Equatable {
         return anthropicModels.first(where: { $0.id == rawID })?.efforts ?? []
     }
 
+    /// The chosen model's context window: the catalog's figure when it has
+    /// one, as the web's meter reads it.
+    var contextWindow: Int {
+        let prefix = CoachModelProvider.anthropic.preferencePrefix
+        let catalog = modelPref.hasPrefix(prefix)
+            ? anthropicModels.first(where: { $0.id == String(modelPref.dropFirst(prefix.count)) })?.maxInputTokens
+            : nil
+        return CoachContextWindow.window(modelPref: modelPref, catalogMaxInputTokens: catalog)
+    }
+
     /// Mirrors effectiveAnthropicEffort on the server while preserving the
     /// stored preference for later model switches.
     var effectiveEffort: CoachEffort {
@@ -688,10 +698,14 @@ struct AnthropicCoachModel: Decodable, Identifiable, Equatable {
     let displayName: String
     let thinking: String
     let efforts: [CoachEffort]
+    /// The model's context window from Anthropic's Models API; nil when the
+    /// catalog doesn't say.
+    var maxInputTokens: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, thinking, efforts
         case displayName = "display_name"
+        case maxInputTokens = "max_input_tokens"
     }
 }
 

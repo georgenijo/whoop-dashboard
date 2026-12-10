@@ -59,6 +59,8 @@ struct ChatView: View {
     @State private var showModelPicker = false
     @State private var queuedModelConfirmation: QueuedModelConfirmation?
     @State private var showQueuedModelConfirmation = false
+    /// How much of the model's context the latest turn used, from the thread.
+    @State private var threadContext: ChatThreadContext?
     @State private var loadError: String?
     @State private var sendError: String?
     /// What the current send error offers (Retry, Provider keys). Its actions
@@ -198,6 +200,7 @@ struct ChatView: View {
             // refreshed by the usual history load.
             self._rows = State(initialValue: Self.historyRows(cached.messages))
             self._currentTitle = State(initialValue: cached.thread.title)
+            self._threadContext = State(initialValue: cached.context)
             self._openedFromCache = State(initialValue: true)
         }
         if seed == nil, threadId != nil {
@@ -1080,6 +1083,8 @@ struct ChatView: View {
                     CoachModelPicker(disabled: isSending, compact: modelButtonIsCompact, height: composerControlHeight,
                                      scale: composerControlDiameter / ChatComposerRules.controlDiameter,
                                      store: chatModel, presenting: $showModelPicker)
+                        // The sheet it opens says how full this conversation is.
+                        .environment(\.coachThreadContext, threadContext)
                         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: modelButtonIsCompact)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                             if modelButtonIsCompact { modelButtonWidth = width }
@@ -1429,6 +1434,9 @@ struct ChatView: View {
                 rows.append(.optimistic(id: UUID(), content: pending, attachments: []))
             }
             currentTitle = detail.thread.title
+            // A failed or stopped turn leaves the last figure on the server,
+            // so this is always the latest completed turn's.
+            if detail.context != threadContext { threadContext = detail.context }
             // In-flight removal is NOT owned here. The live turn clears it in
             // send() on done/error; a turn recovered after backgrounding is
             // cleared by CoachApp.reconcileInFlight once it is terminal. A bare
@@ -2401,14 +2409,23 @@ private struct MessageBubble: View {
                 }
             }
             if !content.isEmpty {
+                let asked = ChatRowStyle.askedAt(row).map { ChatMessageTime.label($0) }
                 ChatQuestionBubble(text: content, ink: ChatRowStyle.questionInk(row))
+                    // When it was asked heads its menu, as the web shows it
+                    // on hover: "Today 4:12 PM".
                     .contextMenu {
-                        Button {
+                        let copy = Button {
                             UIPasteboard.general.string = content
                         } label: {
                             Label("Copy", systemImage: "doc.on.doc")
                         }
+                        if let asked {
+                            Section(asked.short) { copy }
+                        } else {
+                            copy
+                        }
                     }
+                    .accessibilityCustomContent(AccessibilityCustomContentKey("Sent"), asked.map { Text($0.full) })
             }
         }
         .padding(.leading, part == .margin ? 0 : ChatQuestionBubble.gutter(dynamicTypeSize))
@@ -3149,6 +3166,13 @@ enum ChatThinkingCue {
 /// used to have read as a failed send.
 enum ChatRowStyle {
     static func questionInk(_ row: ChatView.ChatRow) -> Color { Theme.Palette.ink }
+
+    /// When a saved question was asked. A question still on its way has no
+    /// saved time yet (the web shows none either); history gives it one.
+    static func askedAt(_ row: ChatView.ChatRow) -> Date? {
+        guard case .persisted(let message) = row, message.role == .user else { return nil }
+        return message.createdAt
+    }
 }
 
 /// How a turn is laid out held portrait.

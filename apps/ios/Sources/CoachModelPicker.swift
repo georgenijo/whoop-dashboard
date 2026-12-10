@@ -184,6 +184,9 @@ private struct ModelLineButtonStyle: ButtonStyle {
 /// the crease, reasoning after.
 struct CoachModelSheet: View {
     let store: CoachModelStore
+    /// How full the conversation the sheet was opened from is; nil from
+    /// Settings, or before a turn has reported it.
+    var context: ChatThreadContext? = nil
 
     @Environment(\.api) private var api
     @Environment(\.dismiss) private var dismiss
@@ -343,7 +346,7 @@ struct CoachModelSheet: View {
         CoachModelSheetLayout.FitKey(
             lens: lensProvider, showsOlder: showsOlder, searching: isSearching, twoPages: SheetFold.columns(fold) != nil,
             placeholder: store.showsPlaceholder, loaded: store.hasLoadedSettings, loading: store.isLoading,
-            hasError: store.errorMessage != nil, selected: selection.selectedOption.id)
+            hasError: store.errorMessage != nil, selected: selection.selectedOption.id, context: context != nil)
     }
 
     private var isSearching: Bool {
@@ -414,10 +417,11 @@ struct CoachModelSheet: View {
         }
     }
 
-    /// Reasoning and the recheck, under the models.
+    /// Reasoning, the conversation's context, and the recheck, under the models.
     private var foot: some View {
         VStack(alignment: .leading, spacing: 0) {
             reasoning(for: selection.selectedOption)
+            contextMeter
             recheck
         }
         .padding(.horizontal, Self.inset)
@@ -459,6 +463,7 @@ struct CoachModelSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if !store.showsPlaceholder {
                         reasoning(for: selection.selectedOption)
+                        contextMeter
                         recheck
                     }
                 }
@@ -785,6 +790,38 @@ struct CoachModelSheet: View {
             .accessibilityIdentifier("coach-reasoning-caption")
     }
 
+    /// How full the conversation's context is under the chosen model, the
+    /// figure the web shows beside its model picker: a bar and one line,
+    /// which names the model because the window is the model's. A
+    /// conversation filling up says so in ink, and its bar takes the warning
+    /// color (red when nearly full).
+    @ViewBuilder
+    private var contextMeter: some View {
+        if let context {
+            let reading = CoachContextWindow.reading(context, window: selection.contextWindow,
+                                                     model: selection.selectedOption.label)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Context")
+                    .typeRole(.sectionLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .frame(minHeight: 22)
+                ContextMeterBar(fraction: reading.fraction, level: reading.level)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+                Text(reading.caption)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(reading.level == .ok ? Theme.Palette.ink2 : Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.top, 16)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Context window")
+            .accessibilityValue(reading.spoken)
+            .accessibilityIdentifier("coach-context-meter")
+        }
+    }
+
     // MARK: Actions
 
     /// Asking the providers again: the sheet's one action of its own, apart
@@ -832,12 +869,29 @@ struct CoachModelSheet: View {
 final class CoachModelSheetHost {
     var isPresented = false
     private(set) var store: CoachModelStore = .shared
+    /// The conversation whose button asked for the sheet: how full its
+    /// context is. Kept current while the sheet is up.
+    var context: ChatThreadContext?
 
     nonisolated init() {}
 
-    func present(_ store: CoachModelStore) {
+    func present(_ store: CoachModelStore, context: ChatThreadContext? = nil) {
         self.store = store
+        self.context = context
         isPresented = true
+    }
+}
+
+private struct CoachThreadContextKey: EnvironmentKey {
+    static let defaultValue: ChatThreadContext? = nil
+}
+
+extension EnvironmentValues {
+    /// How full the open conversation's context is, for the model sheet its
+    /// model button opens. Nil outside a conversation (Settings).
+    var coachThreadContext: ChatThreadContext? {
+        get { self[CoachThreadContextKey.self] }
+        set { self[CoachThreadContextKey.self] = newValue }
     }
 }
 
@@ -857,7 +911,9 @@ extension View {
     /// Presents the model sheet for every model button inside this view.
     func hostsCoachModelSheet(_ host: CoachModelSheetHost) -> some View {
         environment(\.coachModelSheetHost, host)
-            .sheet(isPresented: Bindable(host).isPresented) { CoachModelSheet(store: host.store) }
+            .sheet(isPresented: Bindable(host).isPresented) {
+                CoachModelSheet(store: host.store, context: host.context)
+            }
     }
 }
 
@@ -867,6 +923,7 @@ struct CoachModelSheetPresentation: ViewModifier {
     @Binding var isPresented: Bool
     let store: CoachModelStore
     @Environment(\.coachModelSheetHost) private var host
+    @Environment(\.coachThreadContext) private var context
 
     func body(content: Content) -> some View {
         if let host {
@@ -874,15 +931,48 @@ struct CoachModelSheetPresentation: ViewModifier {
                 // A button built again while its sheet is up finds the host
                 // already presenting; one whose flag was set before it
                 // appeared asks now.
-                .onAppear { if isPresented, !host.isPresented { host.present(store) } }
+                .onAppear { if isPresented, !host.isPresented { host.present(store, context: context) } }
                 .onChange(of: isPresented) { _, shows in
-                    if shows { host.present(store) } else { host.isPresented = false }
+                    if shows { host.present(store, context: context) } else { host.isPresented = false }
                 }
                 .onChange(of: host.isPresented) { _, shows in
                     if !shows { isPresented = false }
                 }
+                // A turn that ends with the sheet up brings a new figure.
+                .onChange(of: context) { _, figure in
+                    if isPresented, host.isPresented { host.context = figure }
+                }
         } else {
-            content.sheet(isPresented: $isPresented) { CoachModelSheet(store: store) }
+            content.sheet(isPresented: $isPresented) { CoachModelSheet(store: store, context: context) }
+        }
+    }
+}
+
+/// The context meter's bar: a hairline track filled as far as the
+/// conversation has used, quiet ink until it fills up.
+private struct ContextMeterBar: View {
+    let fraction: Double
+    let level: CoachContextWindow.Level
+
+    var body: some View {
+        Capsule()
+            .fill(Theme.Palette.separator)
+            .frame(height: 4)
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(4, proxy.size.width * fraction))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var color: Color {
+        switch level {
+        case .ok: Theme.Palette.ink2
+        case .warn: Theme.Palette.warning
+        case .danger: Theme.Palette.danger
         }
     }
 }
@@ -986,6 +1076,8 @@ enum CoachModelSheetLayout {
         var loading: Bool
         var hasError: Bool
         var selected: String
+        /// The conversation's context figure is shown (it can arrive while the sheet is up).
+        var context: Bool = false
     }
 
     struct FitInputs: Equatable {

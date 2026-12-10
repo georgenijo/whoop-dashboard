@@ -195,10 +195,28 @@ struct ChatAttachment: Decodable, Identifiable, Hashable {
 struct ChatThreadDetail: Decodable {
     let thread: ThreadInfo
     let messages: [ChatMessage]
+    /// How much of the model's context the latest turn used; nil until one reports it.
+    let context: ChatThreadContext?
 
     struct ThreadInfo: Decodable {
         let id: Int
         let title: String?
+    }
+
+    init(thread: ThreadInfo, messages: [ChatMessage], context: ChatThreadContext? = nil) {
+        self.thread = thread
+        self.messages = messages
+        self.context = context
+    }
+
+    enum CodingKeys: String, CodingKey { case thread, messages, context }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        thread = try c.decode(ThreadInfo.self, forKey: .thread)
+        messages = try c.decode([ChatMessage].self, forKey: .messages)
+        // A figure that doesn't read only leaves the meter out; the transcript still loads.
+        context = (try? c.decodeIfPresent(ChatThreadContext.self, forKey: .context)) ?? nil
     }
 }
 

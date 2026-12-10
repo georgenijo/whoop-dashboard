@@ -149,7 +149,7 @@ final class ChatTranscriptCache: @unchecked Sendable {
         lock.withLock {
             guard let detail = recent.peek(thread) else { return }
             recent.update(ChatThreadDetail(thread: .init(id: detail.thread.id, title: title),
-                                           messages: detail.messages), for: thread)
+                                           messages: detail.messages, context: detail.context), for: thread)
         }
     }
 
