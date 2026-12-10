@@ -73,7 +73,10 @@ enum DevicesPresentation {
     }
 
     /// The row's sentence under its name.
-    static func detail(_ device: ConnectedDevice, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    ///
+    /// - Parameter adding: more to say about a connected device, after its data.
+    static func detail(_ device: ConnectedDevice, adding: [String] = [], calendar: Calendar = .current,
+                       locale: Locale = .current) -> String {
         guard device.connected else {
             switch device.id {
             case ConnectedDevice.appleHealthID: return "Allow access to Health on this iPhone to connect."
@@ -81,12 +84,21 @@ enum DevicesPresentation {
             default: return "Not connected yet."
             }
         }
-        // A Garmin that is not the main device only adds runs and VO2 max.
-        let extra = device.id == ConnectedDevice.garminID && !device.isMain ? " Adds runs and VO2 max." : ""
-        guard let last = device.lastDataDate, let text = shortDate(last, calendar: calendar, locale: locale) else {
-            return "No data yet." + extra
+        var parts: [String]
+        if let last = device.lastDataDate, let text = shortDate(last, calendar: calendar, locale: locale) {
+            parts = ["Last data \(text)"]
+        } else {
+            parts = ["No data yet"]
         }
-        return "Last data \(text)." + extra
+        // A Garmin that is not the main device only adds runs and VO2 max.
+        if device.id == ConnectedDevice.garminID && !device.isMain { parts.append("Adds runs and VO2 max") }
+        return sentences(parts + adding)
+    }
+
+    /// One phrase stands as a label, with no full stop, like the other rows'
+    /// details ("Last sync Dec 7, 8:21 AM"); two or more read as sentences.
+    static func sentences(_ parts: [String]) -> String {
+        parts.count == 1 ? parts[0] : parts.map { $0 + "." }.joined(separator: " ")
     }
 
     static func shortDate(_ day: String, calendar: Calendar = .current, locale: Locale = .current) -> String? {

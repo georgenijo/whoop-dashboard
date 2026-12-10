@@ -395,7 +395,7 @@ final class CoachPagesRenderTests: XCTestCase {
         SettingsSummary(
             whoop: .connected,
             devices: [
-                SettingsDeviceRow(id: "whoop", label: "Whoop", detail: "Last data Dec 7.", value: "Main"),
+                SettingsDeviceRow(id: "whoop", label: "Whoop", detail: "Last data Dec 7", value: "Main"),
                 SettingsDeviceRow(id: "apple_health", label: "Apple Health",
                                   detail: "Reads Health on this iPhone", value: "Connect", action: .appleHealth),
                 SettingsDeviceRow(id: "garmin", label: "Garmin", detail: "Last data Dec 7. Adds runs and VO2 max.", value: "Connected"),

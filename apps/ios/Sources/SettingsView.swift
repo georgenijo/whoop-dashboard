@@ -93,13 +93,20 @@ enum SettingsFormat {
 
     /// The Devices rows: one per device the server lists, each with what it
     /// is to this account and the one thing tapping it does. The main device
-    /// says "Main"; a device that isn't connected says "Connect"; a Whoop
+    /// says "Main"; a device that isn't connected says its verb (`connectVerb`); a Whoop
     /// whose sign-in lapsed says so, since the device list still counts it as
     /// connected.
     ///
     /// `healthAsked`: iOS has already shown its Health access sheet. It shows
     /// it once and never says whether reading was allowed, so from then on an
     /// Apple Health with no data points at the Health app instead of asking.
+    /// The verb on a device that isn't connected. Garmin's is "Add key",
+    /// which is what its sheet does: "Garmin" beside "Connect" reads as
+    /// Garmin Connect, the name of Garmin's own service.
+    static func connectVerb(_ deviceID: String) -> String {
+        deviceID == ConnectedDevice.garminID ? "Add key" : "Connect"
+    }
+
     static func deviceRows(_ devices: ConnectedDevices, whoop: WhoopConnectorStatus?,
                            healthAsked: Bool = false) -> [SettingsDeviceRow] {
         DevicesPresentation.shown(devices).map { device in
@@ -107,7 +114,7 @@ enum SettingsFormat {
             let healthPending = device.id == ConnectedDevice.appleHealthID && !device.connected && healthAsked
             let value = lapsed ? connectionLabel(whoop)
                 : healthPending ? "Open Health"
-                : !device.connected ? "Connect"
+                : !device.connected ? connectVerb(device.id)
                 : device.isMain ? "Main" : "Connected"
             let action: SettingsDeviceRow.Action
             // Beside a value that already says "Connect", the sentence says
@@ -118,7 +125,9 @@ enum SettingsFormat {
                 action = .whoop
             case ConnectedDevice.garminID:
                 action = .garminKey
-                detail = device.connected ? detail + " Tap to replace the key." : "Uses your Garmin personal API key"
+                detail = device.connected
+                    ? DevicesPresentation.detail(device, adding: ["Tap to replace the key"])
+                    : "Uses your Garmin personal API key"
             case ConnectedDevice.appleHealthID where healthPending:
                 action = .healthApp
                 detail = "No Health data has arrived yet"

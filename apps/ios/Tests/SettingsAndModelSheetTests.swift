@@ -66,7 +66,9 @@ final class SettingsAndModelSheetTests: XCTestCase {
 
     func testProviderKeyCopyIsInTheUsersTerms() {
         XCTAssertEqual(ProviderKeyWording.saveNote,
-                       "We check the key before saving it. Coach only shows its last four characters.")
+                       "Coach checks the key before saving it, then shows only its first and last few characters.")
+        // Coach is the one speaking; there is no "we".
+        XCTAssertFalse(ProviderKeyWording.saveNote.lowercased().hasPrefix("we "))
         XCTAssertEqual(ProviderKeyWording.removeNote(.cursor, sharedKey: true),
                        "Coach goes back to the shared Cursor key. Your chosen model stays the same.")
         XCTAssertEqual(ProviderKeyWording.removeNote(.anthropic, sharedKey: false),
@@ -319,7 +321,9 @@ final class SettingsAndModelSheetTests: XCTestCase {
         // Each row does the one thing its device allows, with no page between.
         XCTAssertEqual(rows.map(\.action), [.whoop, .appleHealth, .garminKey])
         XCTAssertEqual(rows[1].detail, "Reads Health on this iPhone")
-        XCTAssertTrue(rows[2].detail.hasSuffix("Tap to replace the key."))
+        XCTAssertEqual(rows[2].detail, "No data yet. Adds runs and VO2 max. Tap to replace the key.")
+        // One phrase is a label, with no full stop, like "Last sync …".
+        XCTAssertEqual(rows[0].detail, "No data yet")
         XCTAssertFalse(rows.contains(where: \.needsAttention))
 
         // Two connected devices could be the main one, so Settings offers the choice.
@@ -346,7 +350,9 @@ final class SettingsAndModelSheetTests: XCTestCase {
         """.utf8))
         let rows = SettingsFormat.deviceRows(devices, whoop: nil)
         XCTAssertEqual(rows.map(\.action), [.none, .garminKey])
-        XCTAssertEqual(rows.map(\.value), ["Main", "Connect"])
+        // "Garmin" beside "Connect" would read as Garmin Connect, Garmin's own service.
+        XCTAssertEqual(rows.map(\.value), ["Main", "Add key"])
+        XCTAssertEqual(SettingsFormat.connectVerb(ConnectedDevice.appleHealthID), "Connect")
         XCTAssertFalse(rows[1].detail.contains("replace"))
     }
 

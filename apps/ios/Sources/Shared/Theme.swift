@@ -54,6 +54,11 @@ enum Theme {
         /// data needs 3:1 (3.3:1 on white, 3.6:1 on the dark canvas) and
         /// stays quieter than `ink2`.
         static let ink3 = adaptive("#1C1B19", 0.50, "#F5F3F0", 0.40, highContrastAlpha: 0.62)
+        /// The fill of the system Paste button, whose label the system draws
+        /// in white: opaque and mid-weight, so white reads on it at 4.5:1 or
+        /// more in both appearances and it stays quieter than a prominent
+        /// action.
+        static let pasteFill = adaptive("#6D6A66", "#5C5A57", lightHighContrast: "#3A3835", highContrast: "#4A4845")
         /// A hairline between two rows on one surface. Quieter than `ink3`,
         /// which marks data.
         static let separator = adaptive("#1C1B19", 0.14, "#F5F3F0", 0.14, highContrastAlpha: 0.32)

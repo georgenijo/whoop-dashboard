@@ -35,7 +35,7 @@ struct KeyField: View {
             }
             .labelStyle(.titleOnly)
             .buttonBorderShape(.capsule)
-            .tint(Theme.Palette.ink3)
+            .tint(Theme.Palette.pasteFill)
             .accessibilityIdentifier("\(identifier)-paste")
         }
         .padding(.leading, InsetGroupMetrics.rowInset)

@@ -107,6 +107,18 @@ final class InstructionsDraftTests: XCTestCase {
         XCTAssertTrue(InstructionsDraft.restoredNote.contains("discard"))
     }
 
+    func testARestoredDraftShowsOneNoteBeforeAndAfterItIsEdited() {
+        // As it came back: "Save to keep them", and no promise about leaving.
+        XCTAssertEqual(InstructionsDraft.restoredNote(text: "old draft", restored: "old draft"),
+                       InstructionsDraft.restoredNote)
+        XCTAssertFalse(InstructionsDraft.note(text: "old draft", restored: "old draft").contains("when you leave"))
+        // Edited: leaving saves it, so only that is said.
+        XCTAssertNil(InstructionsDraft.restoredNote(text: "old draft, plus", restored: "old draft"))
+        XCTAssertTrue(InstructionsDraft.note(text: "old draft, plus", restored: "old draft").contains("when you leave"))
+        // A page that opened with what Coach has never shows the restored note.
+        XCTAssertNil(InstructionsDraft.restoredNote(text: "typed", restored: nil))
+    }
+
     func testTheDraftGoesWithTheAccount() {
         draft.keep("I play soccer on Thursdays")
         // Sign-out, an expired session, the demo starting or ending.

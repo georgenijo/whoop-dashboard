@@ -53,8 +53,8 @@ final class DevicesTests: XCTestCase {
     func testDetailSentences() throws {
         let list = try devices()
         let (calendar, locale) = ctx
-        XCTAssertEqual(DevicesPresentation.detail(list.device("whoop")!, calendar: calendar, locale: locale), "Last data Dec 8.")
-        XCTAssertEqual(DevicesPresentation.detail(list.device("apple_health")!, calendar: calendar, locale: locale), "Last data Dec 7.")
+        XCTAssertEqual(DevicesPresentation.detail(list.device("whoop")!, calendar: calendar, locale: locale), "Last data Dec 8")
+        XCTAssertEqual(DevicesPresentation.detail(list.device("apple_health")!, calendar: calendar, locale: locale), "Last data Dec 7")
         XCTAssertTrue(DevicesPresentation.detail(list.device("garmin")!).contains("personal API key"))
     }
 
@@ -71,7 +71,7 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(DevicesPresentation.summary(list), "Main: Garmin")
         let (calendar, locale) = ctx
         let main = DevicesPresentation.detail(list.device("garmin")!, calendar: calendar, locale: locale)
-        XCTAssertEqual(main, "Last data Dec 8.", "as the main device it is not described as workouts-only")
+        XCTAssertEqual(main, "Last data Dec 8", "as the main device it is not described as workouts-only")
         // Not main: it still only adds runs and VO2 max.
         let other = try devices()
         XCTAssertTrue(DevicesPresentation.detail(other.device("garmin")!).contains("personal API key"))

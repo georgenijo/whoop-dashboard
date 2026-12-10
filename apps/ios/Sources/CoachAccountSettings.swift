@@ -76,6 +76,12 @@ struct InstructionsDraft {
 
     /// Under the editor when it opened with a draft that was put back.
     static let restoredNote = "Your unsaved changes are back. Save to keep them, or discard them to go back to what Coach has."
+    /// `restoredNote` while the draft is as it came back. Once it is edited
+    /// it is an edit like any other, and `note` says leaving saves it, so
+    /// only one of the two is ever shown.
+    static func restoredNote(text: String, restored: String?) -> String? {
+        restored != nil && text == restored ? restoredNote : nil
+    }
     /// Under the editor group: what the text is for, and when it is saved.
     static func note(text: String, restored: String?) -> String {
         guard fits(text) else {
@@ -130,6 +136,11 @@ struct CoachAccountSettings: View {
 
     private var note: String { InstructionsDraft.note(text: instructions, restored: restored) }
 
+    /// What went wrong, or that an untouched draft was put back.
+    private var shownMessage: String? {
+        message ?? InstructionsDraft.restoredNote(text: instructions, restored: restored)
+    }
+
     var body: some View {
         SettingsPage(title: "Instructions") {
             SettingsNotedGroup(title: "Personal instructions", note: note) {
@@ -155,14 +166,16 @@ struct CoachAccountSettings: View {
                     .accessibilityLabel("Coach instructions")
                     .accessibilityIdentifier("instructions-editor")
             }
-            if let message {
-                VStack(alignment: .leading, spacing: 0) {
-                    SettingsNote(message, color: Theme.Palette.ink)
-                        .accessibilityIdentifier("instructions-message")
+            if shownMessage != nil || restored != nil {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let shownMessage {
+                        SettingsNote(shownMessage, color: Theme.Palette.ink)
+                            .accessibilityIdentifier("instructions-message")
+                    }
+                    // Still the way back to what Coach has once the draft is edited.
                     if restored != nil {
                         InkLink(title: "Discard changes", chevron: false, action: discardRestored)
                             .padding(.horizontal, InsetGroupMetrics.rowInset)
-                            .padding(.top, 12)
                             .accessibilityIdentifier("instructions-discard")
                     }
                 }
@@ -219,7 +232,7 @@ struct CoachAccountSettings: View {
             if let unsaved = draft.restoring(over: settings.systemPrompt) {
                 instructions = unsaved
                 restored = unsaved
-                message = InstructionsDraft.restoredNote
+                message = nil
             } else {
                 instructions = settings.systemPrompt
                 restored = nil
@@ -342,7 +355,7 @@ enum ProviderKeyWording {
     }
 
     /// Under the key field.
-    static let saveNote = "We check the key before saving it. Coach only shows its last four characters."
+    static let saveNote = "Coach checks the key before saving it, then shows only its first and last few characters."
 
     /// Under "Remove personal key": what Coach uses for this provider afterwards.
     static func removeNote(_ provider: CoachModelProvider, sharedKey: Bool) -> String {
@@ -415,19 +428,20 @@ struct ProviderKeySettings: View {
                 }
             }
         } aside: {
-            SettingsNotedGroup(
-                title: state?.present == true ? "Replace key" : "Add key",
-                note: ProviderKeyWording.saveNote
-            ) {
-                KeyField(label: "\(provider.rawValue) API key", text: $key, focused: $keyFocused,
-                         submitLabel: .done, identifier: "provider-key") {
-                    if canSave { Task { await save() } }
+            VStack(alignment: .leading, spacing: 8) {
+                InsetGroup(title: state?.present == true ? "Replace key" : "Add key") {
+                    KeyField(label: "\(provider.rawValue) API key", text: $key, focused: $keyFocused,
+                             submitLabel: .done, identifier: "provider-key") {
+                        if canSave { Task { await save() } }
+                    }
+                    .disabled(busy)
                 }
-                .disabled(busy)
-            }
-            if let message {
-                KeyFieldNote(text: message, failed: messageIsFailure)
-                    .accessibilityIdentifier("provider-key-message")
+                // What came of the key is the first line under its field.
+                if let message {
+                    KeyFieldNote(text: message, failed: messageIsFailure)
+                        .accessibilityIdentifier("provider-key-message")
+                }
+                SettingsNote(ProviderKeyWording.saveNote)
             }
             if state?.present == true {
                 SettingsNotedGroup(

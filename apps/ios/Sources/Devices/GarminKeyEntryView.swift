@@ -138,14 +138,23 @@ struct GarminKeyEntryView: View {
         guard !working, !trimmedKey.isEmpty else { return }
         working = true
         message = nil
-        defer { working = false }
-        switch await submit(trimmedKey) {
+        let outcome = await submit(trimmedKey)
+        working = false
+        switch outcome {
         case .finished:
             key = ""
             onFinish()
         case .stay(let note, let pending):
             message = note
-            if pending { connectedWithNote = true; key = "" }
+            if pending {
+                connectedWithNote = true
+                key = ""
+            } else if case .sheet = style {
+                // The field was disabled while connecting and gave up the
+                // caret: hand it back, ready for a corrected key.
+                await Task.yield()
+                keyFocused = true
+            }
         }
     }
 }
