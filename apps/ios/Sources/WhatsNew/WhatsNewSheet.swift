@@ -13,7 +13,7 @@ struct WhatsNewSheet: View {
             // One column; on iPhone Duo's open inner display the title
             // takes the leading page and stays there while the list scrolls
             // on the trailing one, its first heading level with the title.
-            SheetPages(trailingRise: WhatsNewLayout.dayGap) {
+            SheetPages(trailingRise: WhatsNewLayout.dayGap, firstLines: (.pageTitle, .sectionLabel)) {
                 header
             } trailing: {
                 changes

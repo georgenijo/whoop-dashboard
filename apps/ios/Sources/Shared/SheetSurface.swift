@@ -82,6 +82,21 @@ enum SheetFold {
         top + height <= viewport
     }
 
+    /// Where a role's capitals start below the top of its first line's frame:
+    /// half the role's extra leading, then the font's ascender less its cap
+    /// height.
+    static func capTop(_ role: Theme.TypeRole, _ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
+        return role.extraLeading(dynamicTypeSize) / 2 + font.ascender - font.capHeight
+    }
+
+    /// How far the trailing page moves down so its first line's capitals start
+    /// level with the leading page's. Two frames with level tops put a small
+    /// heading's capitals above a large title's.
+    static func capDrop(leading: Theme.TypeRole, trailing: Theme.TypeRole, _ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        capTop(leading, dynamicTypeSize) - capTop(trailing, dynamicTypeSize)
+    }
+
     /// The two text columns either side of the hinge, in the sheet's
     /// coordinates, or nil for one column (no hinge, or a page too narrow).
     static func columns(_ fold: Measure) -> (leading: ClosedRange<CGFloat>, trailing: ClosedRange<CGFloat>)? {
@@ -110,6 +125,11 @@ enum SheetFold {
 /// so a long list never leaves half the sheet empty. Anywhere else they stack
 /// in one column at the sheet margin and scroll together.
 ///
+/// The leading page is for reading only: a title and its captions. While it
+/// is pinned it takes no touches, so a flick that starts on it scrolls the
+/// list, and a button or link placed there would not respond on the open
+/// display. Controls go on the trailing page or in the toolbar.
+///
 /// It is the sheet's scroll view: place it directly in the sheet's
 /// `NavigationStack`. It takes the full width and measures the hinge itself.
 ///
@@ -121,16 +141,21 @@ struct SheetPages<Leading: View, Trailing: View>: View {
     /// How far the trailing page is pulled up beside the leading one, for
     /// content that opens with its own top spacing.
     var trailingRise: CGFloat = 0
+    /// The type roles of each page's first line. Side by side, the trailing
+    /// page is set so the two lines' capitals start level.
+    var firstLines: (leading: Theme.TypeRole, trailing: Theme.TypeRole)?
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
 
     @State private var fold = SheetFold.Measure()
     @State private var viewport: CGFloat = 0
     @State private var leadingHeight: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let columns = SheetFold.columns(fold)
         let pinned = SheetFold.pinsLeading(height: leadingHeight, viewport: viewport)
+        let capDrop = firstLines.map { SheetFold.capDrop(leading: $0.leading, trailing: $0.trailing, dynamicTypeSize) } ?? 0
         ScrollView {
             Group {
                 if let columns {
@@ -145,7 +170,7 @@ struct SheetPages<Leading: View, Trailing: View>: View {
                             .readAsOnePage(first: false)
                             .frame(width: columns.trailing.upperBound - columns.trailing.lowerBound, alignment: .leading)
                             .padding(.leading, columns.trailing.lowerBound - columns.leading.upperBound)
-                            .padding(.top, -trailingRise)
+                            .padding(.top, capDrop - trailingRise)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: spacing) {

@@ -189,7 +189,7 @@ enum AuthFailure: String, Equatable {
         case .connection: return "Couldn’t sign you in. Check your connection and try again."
         case .server: return "Couldn’t sign you in. Coach isn’t answering right now. Try again in a moment."
         case .rejected: return "Couldn’t sign you in. Sign in with Apple once more."
-        case .storage: return "Couldn’t keep you signed in on this iPhone. Try again."
+        case .storage: return "Couldn’t keep you signed in on this iPhone."
         }
     }
 

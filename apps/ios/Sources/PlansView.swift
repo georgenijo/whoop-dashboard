@@ -159,6 +159,7 @@ struct RecoveryGuideSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheetSurface()
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

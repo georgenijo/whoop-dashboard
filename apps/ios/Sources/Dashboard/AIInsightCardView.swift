@@ -226,7 +226,7 @@ struct InsightFullSheet: View {
         NavigationStack {
             // The title and when it was written on the leading page, the
             // analysis on the trailing one; stacked on a compact width.
-            SheetPages(spacing: 16) {
+            SheetPages(spacing: 16, firstLines: (.pageTitle, .heroCaption)) {
                 head
             } trailing: {
                 MarkdownView(content: insight.text ?? "")

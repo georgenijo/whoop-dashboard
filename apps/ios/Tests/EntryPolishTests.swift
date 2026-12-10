@@ -20,8 +20,25 @@ final class EntryPolishTests: XCTestCase {
             for word in ["server", "token", "error", "(", "response", "nil"] {
                 XCTAssertFalse(message.localizedCaseInsensitiveContains(word), "\(message) says \(word)")
             }
+            // The "Try again" button under the sentence gives the instruction.
+            if failure.canRetry {
+                XCTAssertFalse(message.hasSuffix("Try again."), message)
+            }
         }
         XCTAssertEqual(AuthFailure.connection.message, "Couldn’t sign you in. Check your connection and try again.")
+    }
+
+    func testSideBySideSheetPagesStartTheirCapitalsLevel() {
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility3] {
+            for trailing in [Theme.TypeRole.sectionLabel, .heroCaption] {
+                let drop = SheetFold.capDrop(leading: .pageTitle, trailing: trailing, size)
+                // A small first line sits lower, by a few points, never a line.
+                XCTAssertGreaterThan(drop, 0)
+                XCTAssertLessThan(drop, Theme.TypeRole.pageTitle.scaledSize(size) / 2)
+                XCTAssertEqual(SheetFold.capTop(trailing, size) + drop, SheetFold.capTop(.pageTitle, size), accuracy: 0.001)
+            }
+        }
+        XCTAssertEqual(SheetFold.capDrop(leading: .pageTitle, trailing: .pageTitle, .large), 0)
     }
 
     func testAnExchangeErrorMapsToWhatThePersonCanDo() {
