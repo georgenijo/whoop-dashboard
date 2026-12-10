@@ -1,80 +1,124 @@
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg"><img src="docs/banner.svg" alt="whoop-dashboard — Health analytics with an AI coach" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg"><img src="docs/banner.svg" alt="Coach OS — a training coach across Whoop, Apple Watch and Garmin" width="100%"></picture>
 
-# Whoop Dashboard
+# Coach OS
 
-A personal health data hub for Whoop and Apple Health. The project combines a
-Next.js web app, a native SwiftUI app, a multi-tenant SQLite store, and an
-AI Coach that can analyze health data and author recovery-aware workout plans.
+A personal training coach that runs on your own wearable data. Coach OS
+gathers recovery, sleep, heart rate variability, resting heart rate and
+workouts from **Whoop, Apple Watch (Apple Health) or Garmin** into one store.
+It shows you what today should look like, answers questions from your own
+numbers with the AI model of your choice, and sends structured workouts to
+your Garmin watch.
 
-The web and iOS clients share the same authenticated `/api/*` backend. Whoop
-data arrives through OAuth syncs and signed webhooks; HealthKit workouts arrive
-from the iOS app and enrich or supplement the Whoop workout history.
+It started as a Whoop dashboard (hence the repository name) and has grown into
+a multi-user, multi-device product: a Next.js web app and API, a native SwiftUI
+app for iPhone and iPad, and an LLM Coach that reads and writes your data through
+tools. Public site: <https://coachos.georgenijo.com>.
 
-This is an active, production-oriented personal project. The application is
-multi-tenant, but the checked-in infrastructure and Apple identifiers are
-specific to the current deployment rather than a turnkey hosted service.
+> Coach OS is an independent, invite-only project, not a turnkey hosted
+> service. The checked-in infrastructure, Apple identifiers and hostnames belong
+> to the current deployment. Whoop, Apple and Garmin are trademarks of their
+> owners; Coach OS is not affiliated with or endorsed by them.
 
-## What it includes
+## What it does
 
-- Recovery, sleep, strain, workout, trend, personal-record, and all-time
-  analytics
-- A persistent AI Coach with Anthropic and Cursor provider support, selectable
-  models, configurable Anthropic reasoning effort, image attachments, and
-  expandable work receipts
-- Coach-authored workout plans that are shared between web and iOS
-- Sign in with Apple for web cookies and iOS bearer sessions
-- Per-user encrypted Whoop OAuth tokens and optional Anthropic/Cursor API keys
-- Manual seven-day Whoop syncs, signed real-time webhooks, and a replayable
-  webhook dead-letter queue
-- HealthKit workout and heart-rate ingestion from iOS, including duplicate
-  matching against Whoop workouts
-- APNs device registration, structured server/client logs, web-vitals capture,
-  and production build identity
+**One picture of your day, from whichever device you wear**
+
+- Pick a main device (Whoop, Apple Watch or Garmin). Daily sleep, HRV, resting
+  heart rate and activity come from it, and every screen and Coach tool reads
+  from that source.
+- Whoop: OAuth sync, signed real-time webhooks and a replayable dead-letter
+  queue.
+- Apple Health: the iOS app uploads workouts, heart rate, sleep and daily
+  measurements through HealthKit with background delivery. Apple has no
+  recovery, strain or sleep score, so Coach calculates its own on Whoop's
+  scales, each compared with your own history, and labels them as calculated.
+- Garmin: daily sleep, HRV and resting HR; activities with FIT-file heart
+  rate, pace and elevation streams, route maps, lap splits, running dynamics
+  and VO2 max.
+- Workouts recorded by more than one device merge by time overlap, with source
+  badges on each row.
+
+**A coach you can ask**
+
+- Persistent Coach threads on web and iOS, with image attachments, inline
+  charts, a live work status and expandable receipts of every tool call.
+- Each account brings its own inference: an Anthropic API key, a Cursor key
+  (Claude, GPT and the other models in Cursor's catalog, via `cursor-agent`), or a personal
+  ChatGPT plan connection. Models load from each provider's live catalog, with
+  per-model reasoning effort.
+- A provider-neutral tool registry gives every provider the same tools, all
+  bound to the signed-in user (see [Coach](#coach)).
+- A daily brief written when new data arrives, in your own units (km or
+  miles) and local time.
+
+**Plans that reach your watch**
+
+- Coach writes recovery-aware workout plans that are shared between web and
+  iOS.
+- It builds structured Garmin workouts (warm-up, intervals with pace targets,
+  recoveries, cool-down) and schedules them onto your Garmin calendar so the
+  watch guides each step.
+
+**Around it**
+
+- Sign in with Apple (web cookie, iOS bearer token), per-user encrypted
+  credentials, invite-only accounts.
+- Today, Activity (training log, run detail, metric history, year) and Plans
+  on web and iOS, with a shared Coach design system. The iOS app supports
+  iPhone, iPad and folding layouts, plus a Coach Lab demo target with fake data.
+- Push notifications, failure alerts, structured server and client logs
+  (including iOS hangs and crashes), web vitals and a production build
+  identity.
+- A read-only Home Assistant bridge for a morning brief on a wall frame.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     whoop["Whoop API<br/>OAuth, sync, webhooks"] --> api["Next.js web + API"]
-    web["Web client<br/>SIWA cookie"] --> api
-    ios["SwiftUI iOS app<br/>SIWA bearer token"] --> api
-    health["Apple HealthKit<br/>workouts + heart rate"] --> ios
+    garmin["Garmin<br/>Personal API + Connect"] <--> api
+    health["Apple HealthKit<br/>workouts, HR, sleep"] --> ios["SwiftUI app<br/>iPhone + iPad"]
+    ios --> api
+    web["Web client"] --> api
     api --> db[("SQLite<br/>shared/whoop_data.db")]
-    api --> coach["Coach provider layer"]
+    api --> coach["Coach provider runner<br/>+ tool registry"]
     coach --> anthropic["Anthropic API"]
-    coach --> cursor["Cursor agent + MCP"]
+    coach --> cursor["cursor-agent ACP + MCP"]
+    coach --> chatgpt["ChatGPT plan"]
 ```
 
-SQLite is the canonical store. Domain rows, integrations, settings, chat
-history, encrypted attachments, plans, logs, and device tokens all live in the
-same database and are scoped by `user_id` where applicable.
+SQLite is the canonical store. Health data, integrations, settings, chat
+history, encrypted attachments, plans, scheduled workouts, logs and device
+tokens all live in one database, scoped by `user_id`.
 
 ## Stack
 
 | Layer | Technology |
 |---|---|
-| Web and API | Next.js 16.2.4 App Router · React 19.2 · TypeScript 5 · Tailwind 4 |
-| Native app | SwiftUI · iOS 17+ · Swift 5.9 · HealthKit · AuthenticationServices |
-| Charts and UI | Recharts 3.8 · Lucide · Geist |
-| Coach | Anthropic SDK 0.91 · live Anthropic and Cursor model catalogs · `cursor-agent` |
-| Content and images | marked 18 · DOMPurify · Sharp |
+| Web and API | Next.js 16.2.4 App Router · React 19.2 · TypeScript 5 · Tailwind 4 · Hono + zod-openapi |
+| Native app | SwiftUI · iOS 17+ (iPhone and iPad) · HealthKit · AuthenticationServices · APNs |
+| Charts, maps, UI | Recharts 3.8 · MapLibre GL · Lucide · Geist |
+| Coach | Anthropic SDK · Agent Client Protocol (`cursor-agent`) · ChatGPT OAuth · stdio MCP server |
+| Device data | Whoop API · Garmin Personal API and FIT SDK · Garmin Connect · HealthKit |
+| Content and images | marked · DOMPurify · Sharp |
 | Data | SQLite WAL via better-sqlite3 12 |
 | Auth and encryption | Sign in with Apple · JOSE · TweetNaCl secretbox |
-| Operations | GitHub Actions CI · Fleet · user systemd · Cloudflare Tunnel · Optiplex |
+| Operations | GitHub Actions CI · pull-based auto-deploy · Xcode Cloud / TestFlight · user systemd · Cloudflare Tunnel · Fleet |
 
 ## Repository layout
 
 ```text
 apps/
-├── web/                 Next.js dashboard, API, sync, Coach, and DB layer
-└── ios/                 SwiftUI app generated from project.yml with xcodegen
+├── web/                 Next.js web app, API, device syncs, Coach, and DB layer
+└── ios/                 SwiftUI app (and Coach Lab target) generated from project.yml
+site/coachos/            Static public site, privacy policy and terms
 shared/                  Canonical SQLite database location
 scripts/                 Deploy, Coach inspection, benchmarks, and migrations
 streamlit/whoop/         Retained Python helpers for scripts and tests only
 tests/                   Python helper tests
 docs/                    Architecture, decisions, contracts, and operations
 infra/terraform/         Retired Oracle Cloud provisioning history
-systemd/                 Active opti web and Cloudflare Tunnel user units
+systemd/                 opti web, keepalive and auto-deploy units
 prompts/                 Repository task and build prompts
 ```
 
@@ -87,10 +131,11 @@ prompts/                 Repository task and build prompts
 ### Prerequisites
 
 - Node.js 20 and npm
-- A Whoop developer application for OAuth and live sync
+- A Whoop developer application for OAuth and live sync (or use Apple Health
+  or Garmin as the main device)
 - Sign in with Apple web credentials for an interactive authenticated session
-- At least one Coach credential: Anthropic, Cursor, or a per-user key added
-  later in Settings
+- A Coach credential for your account: an Anthropic or Cursor key, or a
+  ChatGPT connection, added in Settings
 - Python 3 only if you need the retained migration utilities or Python tests
 
 ### Setup
@@ -196,10 +241,11 @@ the session only into that simulator process. It never prints the signing key or
 session token, and Release builds continue to require Sign in with Apple. Set
 `COACH_DEV_USER_ID` to target a different development user.
 
-The iOS app provides Home, Trends, Stats, Coach, Plans, and Settings tabs.
-Trends contains the Recovery, Sleep, Strain, and Workouts surfaces. It also
-registers for push notifications and incrementally ingests HealthKit workouts
-with anchored background delivery.
+The iOS app has Today, Coach, Activity and Plans tabs, with Settings one tap
+away from each (devices, Garmin Connect, Coach models and keys, units). It
+registers for push notifications and incrementally uploads HealthKit data with
+anchored background delivery. The `CoachLab` target is a side-by-side demo
+build with fake data and no sign-in.
 
 Xcode Cloud regenerates the project after cloning and archives changes under
 `apps/ios/**` from `main`. See [the iOS CI guide](apps/ios/CI.md) for the
@@ -209,59 +255,49 @@ current workflow and signing identifiers.
 
 | Path | Purpose |
 |---|---|
-| `/` | Recovery hero, KPI strip, AI insight, trends, and personal records |
-| `/recovery` | Recovery, HRV/RHR, illness, rebound, and overtraining signals |
-| `/sleep` | Sleep need, stages, debt, consistency, naps, and recovery relationships |
-| `/strain` | Daily strain, training balance, heart rate, and today’s workouts |
-| `/workouts` | Workout history, distance/zones, and detailed heart-rate analytics |
-| `/stats` | All-time totals, yearly comparisons, sport mix, records, and monthly rollups |
-| `/coach` | Persistent Coach threads, images, model picker, and tool work receipts |
-| `/plans` | Coach-authored, recovery-aware workout plans |
-| `/logs` | Unified sync, chat, route, server, client, and webhook diagnostics |
-| `/perf` | Web performance metrics and recent measurements |
-| `/settings` | Connections, Coach keys/model/prompt, preferences, and account controls |
-| `/welcome` | First-run goals, Whoop connection, and initial sync |
+| `/` | Today: recovery, sleep, today's workouts and the daily brief |
+| `/activity` | Training log by week, with run detail at `/workouts/[id]` |
+| `/activity/year` | The year in training |
+| `/history/[metric]` | History of one metric: recovery, HRV, resting HR, sleep, strain, steps |
+| `/coach` | Coach threads, images, model picker and tool work receipts |
+| `/plans` | Coach-authored plans and workouts scheduled to the watch |
+| `/settings` | Devices, connections, Coach providers/models/keys, units, account |
+| `/logs` | Sync, chat, route, server, client and webhook diagnostics |
+| `/perf` | Web performance metrics |
+| `/welcome` | First run: goals, main device and first sync |
 
 ## Coach
 
 `POST /api/chat` supports streaming SSE and non-streaming JSON responses.
-Conversations persist complete provider content blocks, tool calls/results,
-encrypted image attachments, and a bounded user-visible work receipt. New
-threads receive deterministic titles with an optional Haiku 4.5 refinement.
+Conversations persist complete provider content blocks, tool calls and
+results, encrypted image attachments and a bounded, user-visible work receipt.
 
-The shared tool layer contains:
+One runner (`apps/web/src/lib/coach/provider-runner.ts`) drives three
+providers:
 
-- `query_recovery`
-- `query_sleep`
-- `query_strain`
-- `query_workouts`
-- `query_naps`
-- `query_steps`
-- `query_journal`
-- `query_daily_snapshot`
-- `query_workout_plans`
-- `save_workout_plan`
-- `trigger_whoop_sync`
+| Provider | How a turn runs | Credential |
+|---|---|---|
+| Anthropic | Messages API loop in the Next.js process | the account's Anthropic API key |
+| Cursor | persistent `cursor-agent acp` sessions per user, thread and credential; tools over the bundled stdio MCP server in `apps/web/src/coach-mcp/` | the account's Cursor key |
+| ChatGPT | the account's own ChatGPT plan, connected by OAuth | the account's ChatGPT connection |
 
-The Anthropic loop calls these in process. Cursor reaches the same set through
-the bundled stdio MCP server in `apps/web/src/coach-mcp/` — including the
-`save_workout_plan` and `trigger_whoop_sync` writes — plus `view_chat_image`.
-With `COACH_CURSOR_TRANSPORT=acp` (the production setting) Cursor turns run on
-persistent ACP sessions isolated per user, thread, credential and prompt; the
-legacy transport (code default) runs each turn in a throwaway workspace.
+Inference always runs on the requesting account's own credentials. Shared
+server keys serve only accounts `COACH_SHARED_KEYS` allows, and Coach never
+falls back to another account's key or connection; when access is missing it
+asks rather than switching provider.
 
-All data access is bound to the authenticated user. The Anthropic loop is
-capped at eight tool iterations and 16,384 output tokens. Personal encrypted
-keys take precedence over shared server fallbacks; Settings can validate,
-store, mask, and remove both Anthropic and Cursor keys.
+The tool registry (`apps/web/src/lib/coach/tool-registry.ts`) is
+provider-neutral, and each account can choose which tool groups Coach gets:
 
-To use a paid Anthropic account, open Settings → Coach → Anthropic access and
-save your API key. The web model picker and Settings load the models available
-to that key; reasoning options follow each model's advertised capabilities.
-Anthropic and Cursor groups collapse independently, and model search spans both.
-Unavailable models remain visible as saved choices but cannot be selected.
-Removing a key preserves the chosen provider and model; Coach asks for access
-instead of silently switching to another paid provider.
+- Health data: `query_recovery`, `query_sleep`, `query_strain`,
+  `query_workouts`, `query_naps`, `query_steps`, `query_journal`,
+  `query_daily_snapshot`, `trigger_whoop_sync`
+- Plans: `query_workout_plans`, `save_workout_plan`
+- Garmin workouts: `schedule_garmin_workouts`, `list_scheduled_workouts`,
+  `remove_scheduled_workout`
+
+Every tool is bound to the authenticated user. Coach reasons and replies in
+the user's local time and distance unit.
 
 ## Data and authentication flow
 
@@ -276,11 +312,17 @@ instead of silently switching to another paid provider.
 4. Signed Whoop webhooks map the provider user ID back to a local user and
    update or delete individual resources. Failures remain replayable in
    `webhook_events`.
-5. The iOS HealthKit pipeline matches workouts by time and sport, enriches
-   existing Whoop rows with heart-rate streams where possible, and inserts
-   unmatched HealthKit-only workouts.
-6. Web pages, iOS routes, and Coach tools read through the same user-scoped DB
-   helpers.
+5. The iOS HealthKit pipeline uploads workouts, heart rate, sleep and daily
+   measurements. Workouts are matched by time and sport, enrich existing rows
+   with heart-rate streams where possible, and otherwise insert as
+   HealthKit-only workouts. For an Apple Watch main device, Coach calculates
+   recovery, strain and sleep scores from the raw measurements.
+6. Garmin syncs with a personal API key: daily sleep, HRV and resting HR,
+   activities with FIT-file streams, and VO2 max. Garmin Connect is signed into
+   once to keep encrypted OAuth tokens (the password is never stored) and
+   carries Coach's structured workouts to the watch.
+7. Web pages, iOS routes and Coach tools read through the same user-scoped DB
+   helpers, from the account's chosen main device.
 
 The public auth exemptions are deliberately narrow: sign-in/auth callbacks,
 the signed Whoop webhook, admin routes with their own bearer gate, static
@@ -294,42 +336,45 @@ assets, and build-only `/api/health`.
   through `openWrite()`.
 - Domain reads go through `forUser(userId)`; direct unscoped domain SQL is
   blocked by tests.
-- Only scored Whoop recovery, cycle, and sleep records are processed. Workouts
+- Only scored Whoop recovery, cycle, and sleep records count. Workouts
   do not use the same score-state gate.
 - Naps are stored but excluded from nightly sleep queries.
+- Schema changes are additive and safe to replay: the production database is
+  never recreated.
 - The database runs in WAL mode. Never back up a live deployment with a raw
   file copy; use SQLite’s online backup API.
 
 ## Production and deployment
 
-Production lives entirely on the Optiplex Fleet node `opti`. The system
-`whoop-web.service` runs `next start` on `127.0.0.1:8501` from a plain git
-checkout at `/home/george/Documents/whoop-dashboard`; the box's shared
-`cloudflared.service` tunnel (`opti-murmur`) publishes both public hostnames
-outbound-only. Sign in with Apple and the app JWT protect the application. No
-inbound port, nginx, or Oracle VM is part of the active path.
+Production runs on the Fleet node `opti`. `whoop-web.service` runs
+`next start` on `127.0.0.1:8501` from a git checkout, and the shared
+`cloudflared.service` tunnel publishes the web and API hostnames outbound-only.
+Sign in with Apple and the app JWT protect the application; there is no inbound
+port.
 
-GitHub Actions is CI only: it runs install, test, build, and deploy-script
-syntax checks. Deployment is an explicit operator action from a trusted
-machine with the Fleet CLI. `scripts/deploy` takes a host-side lock, backs up
-the live SQLite database with the online backup API, resets the checkout to
-the exact revision, installs and builds in place with the Node version from
-`.nvmrc` (keeping the previous build in `.next.prev`), restarts the service,
-and verifies the running SHA and public health.
-
-Manual operator commands:
+**Merging to `main` is a release.** GitHub Actions runs CI only. On opti, a
+pull-based deployer (`scripts/auto-deploy`, on a ~2-minute timer) deploys
+`main`'s HEAD once its Web CI run succeeds. The deploy itself is
+`scripts/deploy --ref <sha>`: it takes a host lock, backs up the live SQLite
+database with the online backup API, builds in place with the Node version
+from `.nvmrc` (keeping the previous build), restarts the service, and verifies
+the running SHA and public health. A failed deploy opens a GitHub issue.
 
 ```bash
 scripts/deploy --check              # read-only main/live drift report
 scripts/deploy --contains <sha>     # exit 0 only if the live build contains <sha>
-scripts/deploy --ref <full-sha>     # deploy the CI-validated revision
+scripts/deploy --ref <full-sha>     # deploy a CI-validated revision by hand
+scripts/coach deploys               # auto-deploy history and pause state
 ```
 
+iOS ships through Xcode Cloud to TestFlight from `main`; `scripts/ios-beta.py`
+follows the build that contains a given commit.
+
 Do not reproduce the deploy sequence with ad hoc SSH or Git commands. Runtime
-secrets (`apps/web/.env.local` plus a root-owned systemd drop-in) and the
-canonical database stay on `opti`; CI never contains them. The full runbook,
-including the status of the former Oracle VM, is
+secrets and the canonical database stay on `opti`; CI never contains them.
+The runbook, including pausing auto-deploy and rolling back, is
 [`docs/operations/environment-and-deploy.md`](docs/operations/environment-and-deploy.md).
+The public site's hosting is described in [`site/coachos/README.md`](site/coachos/README.md).
 
 ## Operations and debugging
 
