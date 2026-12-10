@@ -537,6 +537,24 @@ struct SettingsContent: View {
 
     private var signOutGroup: some View {
         InsetGroup(title: nil) {
+            #if DEBUG || COACH_LAB
+            if DemoSession.isActive {
+                Button(role: .destructive, action: DemoSession.requestExit) {
+                    SettingsRow(title: "Leave demo", titleColor: Theme.Palette.danger)
+                }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityIdentifier("settings-leave-demo")
+            } else {
+                signOutButton
+            }
+            #else
+            signOutButton
+            #endif
+        }
+    }
+
+    private var signOutButton: some View {
+        Group {
             Button(role: .destructive, action: onSignOut) {
                 SettingsRow(title: "Sign out", titleColor: Theme.Palette.danger)
             }

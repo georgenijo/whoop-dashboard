@@ -60,7 +60,7 @@ struct RootView: View {
         #endif
         .environment(\.appNavigation, navigation)
         .fullScreenCover(isPresented: $showsDeviceOnboarding) {
-            DeviceOnboardingView {
+            DeviceOnboardingView(mode: onboardingMode) {
                 showsDeviceOnboarding = false
                 NotificationCenter.default.post(name: .coachDevicesDidChange, object: nil)
             }
@@ -91,6 +91,13 @@ struct RootView: View {
             navigation.composeRequest = CoachComposeRequest(draft: note.object as? String)
             tab = .coach
         }
+    }
+
+    private var onboardingMode: DeviceOnboardingMode {
+        #if DEBUG || COACH_LAB
+        if DemoSession.isActive { return .demo }
+        #endif
+        return .live
     }
 
     /// A 404 means Multiple devices is off, so nothing changes. Otherwise a

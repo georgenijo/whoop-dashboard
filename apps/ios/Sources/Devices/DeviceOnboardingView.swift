@@ -7,6 +7,10 @@ import SwiftUI
 enum DeviceOnboardingMode: Equatable {
     case live
     case preview
+    #if DEBUG || COACH_LAB
+    /// Coach Lab's demo: the same screens, answered from the demo's in-memory state.
+    case demo
+    #endif
 }
 
 /// What a choice did to the screen.
@@ -33,6 +37,9 @@ extension DeviceOnboardingMode {
         switch self {
         case .live: return LiveDeviceOnboardingActions(api: api)
         case .preview: return PreviewDeviceOnboardingActions()
+        #if DEBUG || COACH_LAB
+        case .demo: return DemoDeviceOnboardingActions()
+        #endif
         }
     }
 }

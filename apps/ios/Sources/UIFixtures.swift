@@ -1,11 +1,13 @@
-#if DEBUG
+#if DEBUG || COACH_LAB
 import Foundation
 import SwiftUI
 
 /// Offline, synthetic API for the UI tests. Launch with `-COACH_UI_FIXTURES 1`
 /// (together with `-COACH_DEBUG_TOKEN <anything>` to skip sign-in) and every
 /// `APIClient` request is answered in-process, so a test drives the real
-/// screens without a server, a network or anyone's data. DEBUG only.
+/// screens without a server, a network or anyone's data. DEBUG only, plus
+/// Coach Lab, where the demo (`DemoSession`) answers from the same payloads.
+/// The Coach release build compiles none of it.
 ///
 /// `-COACH_UI_FIXTURES scale` answers the same routes with a long-time user's
 /// volume of data (see `ScaleFixtures`): about 950 workouts, 35 conversations.
@@ -14,8 +16,12 @@ import SwiftUI
 /// made up, and there is no location.
 enum UIFixtures {
     private static var setting: String? {
+        #if DEBUG
         ProcessInfo.processInfo.environment["COACH_UI_FIXTURES"]
             ?? UserDefaults.standard.string(forKey: "COACH_UI_FIXTURES")
+        #else
+        nil  // Coach Lab's release build is switched on only by the demo.
+        #endif
     }
 
     static var isOn: Bool { setting == "1" || setting == "scale" }
@@ -23,7 +29,7 @@ enum UIFixtures {
 
     /// The session `APIClient` should use: stubbed when fixtures are on.
     static var session: URLSession {
-        guard isOn else { return .shared }
+        guard isOn || DemoSession.isActive else { return .shared }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FixtureProtocol.self]
         return URLSession(configuration: configuration)
@@ -31,8 +37,11 @@ enum UIFixtures {
 
     /// The JSON body for a request path, or nil for "no such route" (404).
     static func body(for path: String, query: [String: String] = [:], scale: Bool = isScale) -> String? {
+        if DemoSession.isActive, let demo = DemoFixtures.body(for: path) { return demo }
+        #if DEBUG
         if scale, let body = scaleBody(for: path, query: query) { return body }
         if let richer = DeviceCheckFixtures.body(for: path) { return richer }
+        #endif
         switch path {
         case "/api/ios/dashboard": return dashboard
         case "/api/ios/activity": return activity
@@ -63,10 +72,14 @@ enum UIFixtures {
             ?? UserDefaults.standard.string(forKey: "COACH_UI_DEVICES")
     }
 
+    static func deviceJSON(_ id: String, _ label: String, connected: Bool, canBeMain: Bool, main: Bool, last: String?) -> String {
+        let lastValue = last.map { "\"\($0)\"" } ?? "null"
+        return #"{"id":"\#(id)","label":"\#(label)","connected":\#(connected),"can_be_main":\#(canBeMain),"is_main":\#(main),"last_data_date":\#(lastValue)}"#
+    }
+
     private static var devices: String? {
         func device(_ id: String, _ label: String, connected: Bool, canBeMain: Bool, main: Bool, last: String?) -> String {
-            let lastValue = last.map { "\"\($0)\"" } ?? "null"
-            return #"{"id":"\#(id)","label":"\#(label)","connected":\#(connected),"can_be_main":\#(canBeMain),"is_main":\#(main),"last_data_date":\#(lastValue)}"#
+            deviceJSON(id, label, connected: connected, canBeMain: canBeMain, main: main, last: last)
         }
         guard let mode = devicesMode, ["whoop", "both", "none"].contains(mode) else { return nil }
         let whoopConnected = mode != "none"
@@ -80,6 +93,7 @@ enum UIFixtures {
         return #"{"main_device":\#(whoopConnected ? "\"whoop\"" : "null"),"devices":[\#(list)]}"#
     }
 
+    #if DEBUG
     /// The routes whose payloads grow with an account's history.
     private static func scaleBody(for path: String, query: [String: String]) -> String? {
         switch path {
@@ -98,10 +112,11 @@ enum UIFixtures {
             return nil
         }
     }
+    #endif
 
     // MARK: Payloads
 
-    private static let dashboard = """
+    static let dashboard = """
     {
       "data_date": "2026-12-07",
       "is_fallback": false,
@@ -258,6 +273,7 @@ enum UIFixtures {
     """
 }
 
+#if DEBUG
 /// Measures how long the main thread goes without answering, so a UI test can
 /// assert that a tab switch never holds it (a held main thread is what leaves
 /// the tab bar's selection bubble stuck mid-animation). A helper thread posts
@@ -315,7 +331,8 @@ struct MainThreadStallLabel: View {
     }
 }
 
-/// Answers `APIClient` requests from `UIFixtures`, instantly and in-process.
+#endif
+
 /// The fixture server's saved model and reasoning; requests arrive on
 /// URLSession's threads.
 final class FixtureModelChoice: @unchecked Sendable {
@@ -354,6 +371,15 @@ final class FixtureProtocol: URLProtocol {
         return data
     }
 
+    /// The device checks' simulated latency; only a DEBUG run has one.
+    private static var deviceCheckLatency: TimeInterval? {
+        #if DEBUG
+        DeviceCheckFixtures.isOn ? DeviceCheckFixtures.latency : nil
+        #else
+        nil
+        #endif
+    }
+
     override func startLoading() {
         let path = request.url?.path ?? ""
         let query = Dictionary(
@@ -367,12 +393,17 @@ final class FixtureProtocol: URLProtocol {
             let sent = Self.bodyData(of: request).map { String(decoding: $0.prefix(160), as: UTF8.self) } ?? ""
             NSLog("CoachFixture POST %@ saved_model=%@ body=%@", path, UIFixtures.savedModel, sent)
         }
-        let body = UIFixtures.body(for: path, query: query)
+        var body = UIFixtures.body(for: path, query: query)
+        var status = body == nil ? 404 : 200
+        if DemoSession.isActive, request.httpMethod == "PUT", path == "/api/me/devices" {
+            // Switching the main device in the demo.
+            (status, body) = DemoFixtures.putDevices(body: Self.bodyData(of: request))
+        }
         let url = request.url ?? URL(string: "https://fixture.invalid")!
         let answer = { [weak self] in
             guard let self else { return }
             let response = HTTPURLResponse(
-                url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
+                url: url, statusCode: status, httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": "application/json"])!
             self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             self.client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"not found"}"#).utf8))
@@ -393,8 +424,8 @@ final class FixtureProtocol: URLProtocol {
             // `-COACH_UI_SLOW_SETTINGS_SAVE <seconds>`: a model change that
             // takes a while to save, to see a message wait for it.
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
-        } else if DeviceCheckFixtures.isOn {
-            DispatchQueue.global().asyncAfter(deadline: .now() + DeviceCheckFixtures.latency, execute: answer)
+        } else if let latency = Self.deviceCheckLatency {
+            DispatchQueue.global().asyncAfter(deadline: .now() + latency, execute: answer)
         } else {
             answer()
         }

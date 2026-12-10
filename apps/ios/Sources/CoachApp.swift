@@ -79,17 +79,34 @@ struct CoachApp: App {
         return true
     }()
 
-    private let api: APIClient = {
-        #if DEBUG
-        // `-COACH_UI_FIXTURES 1` answers every request in-process (UI tests).
+    /// Production, or the in-process fixtures: `-COACH_UI_FIXTURES 1` (UI
+    /// tests, DEBUG) and Coach Lab's demo. Replaced when the demo starts or ends.
+    @State private var api: APIClient = CoachApp.makeAPI()
+    private let isDebugSession = DebugSession.isActive
+    #if DEBUG || COACH_LAB
+    /// Coach Lab's demo is running: fake data, no sign-in, nothing real.
+    @State private var isDemo = false
+    #endif
+    @State private var chatInFlight = ChatInFlightStore()
+    @State private var wasBackgrounded = false
+
+    private static func makeAPI() -> APIClient {
+        #if DEBUG || COACH_LAB
+        // Fixtures answer in-process when on; otherwise `session` is the shared one.
         return APIClient(session: UIFixtures.session)
         #else
         return APIClient()
         #endif
-    }()
-    private let isDebugSession = DebugSession.isActive
-    @State private var chatInFlight = ChatInFlightStore()
-    @State private var wasBackgrounded = false
+    }
+
+    /// Whether this run talks to the real device services (HealthKit, push):
+    /// not a Debug token session and not Coach Lab's demo.
+    private var usesDeviceServices: Bool {
+        #if DEBUG || COACH_LAB
+        if isDemo { return false }
+        #endif
+        return !isDebugSession
+    }
 
     init() {
         NSSetUncaughtExceptionHandler { exception in
@@ -117,12 +134,21 @@ struct CoachApp: App {
                     // Apple's secure permission sheets reliably. A Debug
                     // session uses production-backed data and deliberately
                     // skips device-only bootstrap prompts.
-                    if isSignedIn && !isDebugSession {
+                    if isSignedIn && usesDeviceServices {
                         PushService.shared.requestAuthorizationIfNeeded()
                         Task { await HealthKitService.shared.bootstrap() }
                     }
                     if isSignedIn { prefetchCoachModels() }
+                    #if COACH_LAB
+                    // `-COACH_DEMO 1` opens straight into the demo (screenshots, checks).
+                    if !isSignedIn, UserDefaults.standard.string(forKey: "COACH_DEMO") == "1" { startDemo() }
+                    #endif
                 }
+                #if DEBUG || COACH_LAB
+                .onReceive(NotificationCenter.default.publisher(for: .coachDemoExit)) { _ in
+                    signOut()
+                }
+                #endif
                 .onChange(of: isSignedIn) { _, signedIn in
                     if signedIn { prefetchCoachModels() }
                 }
@@ -135,7 +161,7 @@ struct CoachApp: App {
                             let store = chatInFlight
                             let client = api
                             Task { await Self.reconcileInFlight(store: store, api: client) }
-                            if isSignedIn && !isDebugSession {
+                            if isSignedIn && usesDeviceServices {
                                 Task { await HealthKitService.shared.sync() }
                             }
                             if isSignedIn { prefetchCoachModels() }
@@ -164,23 +190,54 @@ struct CoachApp: App {
         guard isSignedIn else { return }
         CoachModelStore.shared.reset()
         chatInFlight.inFlight.removeAll()
+        #if DEBUG || COACH_LAB
+        if isDemo {
+            // Leaving the demo forgets it: the fake account and its devices go,
+            // and the real API client comes back.
+            DemoSession.end()
+            isDemo = false
+            api = Self.makeAPI()
+        }
+        #endif
         isSignedIn = false
     }
+
+    #if COACH_LAB
+    /// "Try the demo": a brand-new fake account, answered in-process.
+    private func startDemo() {
+        guard DemoSession.start() else { return }
+        isDemo = true
+        api = Self.makeAPI()
+        isSignedIn = true
+    }
+    #endif
 
     @ViewBuilder
     private var content: some View {
         if isSignedIn {
             RootView(onSignOut: signOut)
+                #if DEBUG || COACH_LAB
+                .overlay(alignment: .top) { if isDemo { DemoBadge() } }
+                #endif
         } else {
-            AuthView(onSignedIn: {
-                isSignedIn = true
-                ClientLogger.shared.lifecycle("signin")
-                if !isDebugSession {
-                    PushService.shared.requestAuthorizationIfNeeded()
-                    Task { await HealthKitService.shared.bootstrap() }
-                }
-            })
+            authView
         }
+    }
+
+    private var authView: AuthView {
+        let signedIn = {
+            isSignedIn = true
+            ClientLogger.shared.lifecycle("signin")
+            if !isDebugSession {
+                PushService.shared.requestAuthorizationIfNeeded()
+                Task { await HealthKitService.shared.bootstrap() }
+            }
+        }
+        #if COACH_LAB
+        return AuthView(onSignedIn: signedIn, onDemo: startDemo)
+        #else
+        return AuthView(onSignedIn: signedIn)
+        #endif
     }
 
     /// On foreground, reconcile every thread left mid-turn by a backgrounded or
