@@ -8,7 +8,6 @@ struct DashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var phase: Phase = .loading
     @State private var lastFetched: Date?
     @State private var isLoading = false
@@ -90,9 +89,7 @@ struct DashboardView: View {
     private var content: some View {
         // Read the viewport and fold in the same layout pass. A cached width
         // can briefly retain the open display's columns after the view shrinks.
-        GeometryReader { viewport in
-            let fold = FoldGeometry.measure(viewport)
-            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        PaneReader { pane in
             Group {
                 switch phase {
                 case .loading:
@@ -114,9 +111,7 @@ struct DashboardView: View {
                     errorView(message, pane: pane)
                 }
             }
-            .environment(\.foldGeometry, fold)
         }
-        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private func screen(_ payload: DashboardPayload, pane: PaneGeometry, interactive: Bool) -> some View {
@@ -197,7 +192,7 @@ struct DashboardView: View {
         }
         .frame(width: pane.leftWidth, alignment: .leading)
         .padding(.leading, pane.leadingEdge)
-        .padding(.top, pane.titleTop + 64)
+        .padding(.top, pane.titleTop + pane.titleBlockHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 

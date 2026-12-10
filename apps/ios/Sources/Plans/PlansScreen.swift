@@ -33,6 +33,8 @@ struct PlansScreen: View {
     var onOpenGuide: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Where landscape's right page ends, measured: the capsule follows it in a dense pane.
+    @State private var rowsBottom: CGFloat = 0
 
     private var score: Double? { recovery?.today?.recoveryScore }
     private var band: RecoveryBand? {
@@ -122,11 +124,13 @@ struct PlansScreen: View {
     /// that ends above the capsule, which is pinned in Today's slot.
     private var landscape: some View {
         let right = pane.rightPage ?? pane.leftPage
+        let capsuleTop = pane.capsuleTop(underRowsEndingAt: rowsBottom)
+        let rowsWindow = capsuleTop < pane.capsuleTop ? capsuleTop - Theme.Spacing.xs : capsuleTop - 12
         return ZStack(alignment: .topLeading) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
-                    heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + 64) - 9)
+                    heroBlock.padding(.top, PlansLayout.landscapeSentenceGap(pane))
                 }
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.top, pane.titleTop)
@@ -137,17 +141,18 @@ struct PlansScreen: View {
             .frame(width: pane.leftPage.upperBound + PaneGeometry.pageGap, height: pane.size.height, alignment: .topLeading)
             ScrollView {
                 rightPage
-                    .padding(.top, PlansLayout.landscapeRightTop(hasPlans: !plans.isEmpty))
+                    .padding(.top, PlansLayout.landscapeRightTop(hasPlans: !plans.isEmpty, pane: pane))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsBottom = $0 }
                     .padding(.bottom, 24)
                     .frame(width: pane.rightWidth, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pane.rightWidth, height: pane.capsuleTop - 12, alignment: .topLeading)
+            .frame(width: pane.rightWidth, height: rowsWindow, alignment: .topLeading)
             .padding(.leading, right.lowerBound)
             actions
                 .frame(width: pane.rightWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
                 .padding(.leading, right.lowerBound)
-                .padding(.top, pane.capsuleTop)
+                .padding(.top, capsuleTop)
         }
     }
 
@@ -163,7 +168,7 @@ struct PlansScreen: View {
         let actionsTop = PlansLayout.portraitActionsTop(pane)
         let groundTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
         let trailingX = columns?.trailing.lowerBound ?? pane.leftPage.lowerBound
-        let split = PlansLayout.buildOnSplit(buildOnRows)
+        let split = PlansLayout.buildOnSplit(allBuildOnRows)
         return ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 0) {
                 titleBlock
@@ -200,44 +205,64 @@ struct PlansScreen: View {
         }
     }
 
-    /// One column in a window that ends just above the ridge, so what scrolls
-    /// up disappears behind the ground rather than over it.
+    /// One column in a window that ends above the ridge, so what scrolls up
+    /// disappears behind the ground rather than over it. With no saved plans
+    /// the first screen carries as many rows of evidence as leave the capsule
+    /// and its link whole above the ridge: the column is measured against the
+    /// window, never cut by it. What cannot fit even then (saved plans, larger
+    /// type) scrolls under a short fade.
     private var folded: some View {
-        let compact = pane.size.height < 700
-        let ridgeTop = pane.size.height - LandformShape.Layout.pane(pane, frame: pane.size).band
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                titleBlock
-                heroBlock.padding(.top, compact ? 8 : 14)
-                rightPage.padding(.top, compact ? 16 : 22)
-                actions.padding(.top, 20)
+        let window = PlansLayout.foldedWindow(pane, hasGround: landformSamples != nil)
+        let fitting = plans.isEmpty ? PlansLayout.foldedBuildOnCounts(available: allBuildOnRows.count) : []
+        return ViewThatFits(in: .vertical) {
+            ForEach(fitting, id: \.self) { count in
+                foldedColumn(rows: Array(allBuildOnRows.prefix(count)))
             }
-            .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, compact ? 20 : pane.titleTop)
-            .padding(.bottom, 24)
-            .frame(width: pane.size.width, alignment: .topLeading)
+            ScrollView {
+                foldedColumn(rows: Array(allBuildOnRows.prefix(fitting.last ?? 0)))
+                    .padding(.bottom, Theme.Spacing.xl)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Theme.Spacing.lg)
+                }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: pane.size.width, height: ridgeTop - 12, alignment: .topLeading)
+        .frame(width: pane.size.width, height: window, alignment: .topLeading)
     }
 
-    /// The accessibility-size fallback: one scroll, no ground.
-    private var flowing: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                titleBlock
-                heroBlock.padding(.top, 24)
-                rightPage.padding(.top, 24)
-                actions.padding(.top, 24)
-            }
-            .padding(.leading, pane.leftPage.lowerBound)
-            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, pane.titleTop)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
-            .frame(width: pane.size.width, alignment: .topLeading)
+    private func foldedColumn(rows: [TodayCopy.Row]) -> some View {
+        let compact = pane.size.height < 700
+        return VStack(alignment: .leading, spacing: 0) {
+            titleBlock
+            heroBlock.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.md)
+            rightPage(rows: rows).padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
+            // A row's minimum height already leaves air under its one line.
+            actions.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.lg)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .padding(.leading, pane.leftPage.lowerBound)
+        .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+        .padding(.top, compact ? 20 : pane.titleTop)
+        .frame(width: pane.size.width, alignment: .topLeading)
+    }
+
+    /// The accessibility-size fallback: nothing pinned, no ground. Landscape
+    /// keeps the guidance on the left page and the plans on the right.
+    private var flowing: some View {
+        FlowingPane(pane: pane) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+                titleBlock
+                heroBlock
+            }
+        } trailing: {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xl) {
+                rightPage
+                actions
+            }
+        }
     }
 
     // MARK: Pieces
@@ -251,8 +276,8 @@ struct PlansScreen: View {
 
     /// The sentence's size: 56 on 60 in landscape, 64 on 68 in portrait, where
     /// it has the whole upper page, and 48 on 52 folded.
-    private var sentenceSize: CGFloat { PlansLayout.sentence(pane.pose).size }
-    private var sentenceLine: CGFloat { PlansLayout.sentence(pane.pose).line }
+    private var sentenceSize: CGFloat { PlansLayout.sentence(pane.pose, density: pane.density).size }
+    private var sentenceLine: CGFloat { PlansLayout.sentence(pane.pose, density: pane.density).line }
 
     private var heroBlock: some View {
         let size = Theme.TypeRole.heroFigure(size: sentenceSize).scaledSize(dynamicTypeSize)
@@ -286,27 +311,27 @@ struct PlansScreen: View {
     /// The saved plans, or what a plan would build on.
     /// Nothing is reserved for a head that saved plans don't have: their first
     /// row starts where the page's content starts.
+    private var rightPage: some View { rightPage(rows: allBuildOnRows) }
+
     @ViewBuilder
-    private var rightPage: some View {
+    private func rightPage(rows: [TodayCopy.Row]) -> some View {
         if plans.isEmpty {
-            emptyRows(leading: buildOnRows, compact: false)
+            emptyRows(leading: rows, compact: false)
         } else {
             savedRows
         }
     }
 
-    /// The evidence a plan would build on. Folded, only the first rows, so the
-    /// whole capsule is on the first screen.
-    private var buildOnRows: [TodayCopy.Row] {
-        let all = buildOn.map { PlansBuildOn.rows($0, miles: miles, locale: context.locale, calendar: context.calendar) } ?? []
-        return pane.pose == .folded ? Array(all.prefix(PlansLayout.foldedBuildOnRows)) : all
+    /// The evidence a plan would build on.
+    private var allBuildOnRows: [TodayCopy.Row] {
+        buildOn.map { PlansBuildOn.rows($0, miles: miles, locale: context.locale, calendar: context.calendar) } ?? []
     }
 
     /// The head and rows of evidence. `compact` is portrait's left column, with
     /// a tighter figure column and head-to-rows gap; the rows it doesn't carry
     /// go in the right column (`buildOnList`).
     private func emptyRows(leading rows: [TodayCopy.Row], compact: Bool) -> some View {
-        let hasRows = !buildOnRows.isEmpty
+        let hasRows = !allBuildOnRows.isEmpty
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("No plans yet")

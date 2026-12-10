@@ -16,11 +16,14 @@ These are the tells that made earlier rounds read as "vibe coded". Don't reintro
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `canvas` | `#FFFFFF` | `#000000` | The page. Nothing sits on a tinted surface. |
-| `ink` | `#1C1B19` | `#F5F3F0` | Text and numerals. |
-| `ink2` | `#6D6A66` | `#A5A19C` | Secondary text (5.3:1 on white). |
-| `ink3` | `#1C1B19` at 30% | `#F5F3F0` at 36% | Non-text marks: dotted average lines, rulers. |
-| `ground` | `#EDECE8` | `#262523` | Neutral landform, and the plate under a route map. |
+| `canvas` | `#FFFFFF` | `#1A1918` | The page. Nothing sits on a tinted surface. Dark is a soft warm gray, not black (2026-12-10). |
+| `ink` | `#1C1B19` | `#F5F3F0` | Text and numerals (15.6:1 on the dark canvas). |
+| `ink2` | `#6D6A66` | `#AAA6A1` | Secondary text (5.3:1 on white, 6.8:1 on the dark canvas, 5.5:1 on dark `ground`). |
+| `ink3` | `#1C1B19` at 50% | `#F5F3F0` at 40% | Non-text marks: dotted average lines, rulers. At least 3:1 on the canvas, quieter than `ink2`. |
+| `separator` | `#1C1B19` at 14% | `#F5F3F0` at 14% | A hairline between two rows on one surface. |
+| `plate` | `#EDECE8` | `#201F1D` | What a route plate is made of under its map. |
+| `ground` | `#EDECE8` | `#2B2A28` | Neutral landform, and a grouped surface (a Settings group). |
+| `raised` | `#FFFFFF` | `#373533` | A surface lifted off `ground` or the canvas that is not glass. |
 | `stateHigh` | `#A4DC80` | same | Recovery 67 and up. Fill only; never text. |
 | `stateModerate` | `#FFD257` | same | Recovery 34 to 66. |
 | `stateLow` | `#FF9A7E` | same | Recovery 33 and under. |
@@ -28,6 +31,8 @@ These are the tells that made earlier rounds read as "vibe coded". Don't reintro
 | `run` | `#2653D6` | `#4468EC` | Running's identity: the run hill, run row labels (dark text `#8AA5FF`). |
 | `zone1`…`zone5` | `#3F9FD8` `#2653D6` `#0B9B72` `#F0850F` `#DE2F5D` | `#4AA6D8` `#4468EC` `#19A67E` `#E2831F` `#EE4A78` | Heart-rate zones, only on a workout's route, heart-rate line and zone rows. Each zone always carries a text label too. |
 | `button` / `buttonInk` | ink / white | `#F5F3F0` / `#141312` | The single primary capsule. |
+
+Dark surfaces climb one ladder, each a lighter gray: `canvas` < `plate` < sheet < `ground` < `raised`, then Liquid Glass for system chrome. A sheet's page is `SheetSurface.color` (the canvas one step forward, `#242322` dark; the canvas in Light Mode), which a sheet takes with `sheetSurface()`. Under Increase Contrast `ink2`, `ink3`, `separator` and `ground` strengthen in both appearances. `ThemeTests` holds the ladder and the WCAG AA contrast of `ink` and `ink2` on every step.
 
 Color rules:
 - **Recovery state colors** appear only as the fill of a recovery landform.
@@ -54,6 +59,10 @@ Color rules:
 
 Everything scales with Dynamic Type through `relativeTo:`; the hero figure is capped.
 
+**Density.** The table above is the phone's. A regular-width window under 700 pt tall (iPhone Duo's inner display, 669 pt) is *dense*: every role is set about one step smaller (×0.88, rounded to a whole point, never under 12): page title 30/36, labels and captions 15/19, notes 13/18, row figure 25/30, chart labels 12, and the landscape hero figure 120. Its rhythm tightens to match: first row at 136 with the hero's cap height level with it (hero top 124), rows 56 pt tall, on the 8 pt grid. The room the smaller type gives back goes to the ground, which stands taller (ridge 373…557 of 669 against 452…600), and the capsule follows short rows, 32 pt under them, stopping at its pinned slot once the rows reach it. `Theme.TypeScale` holds the window's density (`tracksTypeDensity()` at the root sets it), so a split-view column or a sheet matches the page beside it; `PaneGeometry` carries it for layout. Dynamic Type applies on top (2026-12-10).
+
+**Spacing.** Gaps come from `Theme.Spacing`: 4, 8, 12, 16, 20, 24, 32.
+
 ## Primitives
 
 Build each primitive once in `Shared/` and reuse it everywhere.
@@ -72,7 +81,8 @@ Build each primitive once in `Shared/` and reuse it everywhere.
      - the last four knots are pulled toward the latest reading (weights 1, 0.62, 0.32, 0.12), so the dot sits on the true value;
      - a Catmull-Rom curve runs through the knots;
      - the scale runs from 12% of the range below the lowest knot to 6% above the highest.
-   - A dotted average line (`ink3`) carries a small whole-number label ("Average 57"). The label is `ink2` over the canvas and the fill's label color over the fill; where the ridge runs through it, it moves to the nearest clear span, or is drawn twice, clipped along the ridge.
+   - A dotted average line (`ink3`) carries a small whole-number label ("Average 57"). The label is `ink2` over the canvas and the fill's label color over the fill; where the ridge runs through it, it moves to the nearest clear span, or is drawn twice, clipped along the ridge. Its top is its own height plus 4 pt above the rule (22 pt at the least), measured at the text size in use (`LandformShape.chartLabelSize`); page text, and a run's heart-rate label, are placed against that measured size, never an estimate.
+   - A neutral ground is only 1.2:1 against the dark canvas, so in Dark Mode its ridge carries a 1 pt `ink3` rim, which stops short of a label the ridge runs through. Coloured fills, and the neutral ground on a light page, need none.
    - An ink dot with a canvas ring marks "now" or the selected point.
    - Start and end labels sit along the bottom ("Nov 8", "Today").
    - The fill is a state color (recovery), `run` (weekly running distance) or `ground` (anything else).
@@ -97,7 +107,14 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 | Outer (folded) | 458 × 667 | 24…362, then the rail |
 
 - **Vertical rhythm:** title top at 28 (landscape and portrait) or 22 (folded). Hero top at 138 in landscape. The right page's first row starts at the hero figure's cap height.
+- **Top edge:** every page is laid out by `PaneReader`, which measures from under the status bar. Beside iPhone Duo's rail there is none, and the inline navigation bar is empty (its items are on the rail), so the pane starts at the display's top edge; before, a tab with toolbar items sat 23 pt lower than one without.
+- **Row figures:** a figure keeps 8 pt clear of the label column and shrinks to do so ("15,418" used to touch "Most steps").
 - **Bottom alignment:** the `InkCapsule` bottom-aligns 32 pt above the pane bottom, with its one link line (82 pt in all) reserved under it whether or not there is a link.
+- **Canvas everywhere:** a screen whose content is clear (a scroll view with its background hidden, sign-in) uses `canvasBackground()`, and the launch screen is the `LaunchCanvas` asset, so nothing falls back to the system's black.
+- **Under a bottom bar:** on an iPhone the tab bar floats over the pane's foot. `PaneGeometry.bottomBar` measures it and a folded ground rises with its axis labels (`groundLift`), so the labels rest 8 pt above the glass while the fill still bleeds under it. Beside iPhone Duo's rail there is no bar and nothing moves. A pinned capsule's slot ends 16 pt above the bar. In Dark Mode the glass's white glyphs need help over a ground's light fill, and the page gives it without a band of colour beneath its controls (`ChromeScrim` in `PaneReader`): behind a floating tab bar the page dims 60% toward the canvas inside the bar's own footprint only, soft at the outline, so it reads as the glass's tint and the ground keeps its colour beside and below the bar (white labels keep 4.5:1); beside iPhone Duo's folded rail, which carries glyphs only, the ground eases 35% toward the canvas over a 48 pt smoothstep (3:1). The tab bar's icon and title colors are left to the system. Every root tab carries the Settings button in its top bar, so the page title sits at the same height on each tab of a phone.
+- **Folded first screens are measured, not clipped:** Activity's window rests on the last whole row or week heading when that gives up no more than one row pitch, and otherwise keeps its height and ends in a 20 pt fade. Plans carries two rows of evidence, or one, whichever leaves the capsule and link whole 16 pt above the ridge.
+- **Large text:** at accessibility sizes nothing is pinned and the ground is left out; landscape keeps its two pages (`FlowingPane`), each scrolling on its own.
+- **Short pages:** on a phone and folded, the capsule keeps its pinned slot even under a short list (a three-session plan leaves the middle of the page empty): the primary action stays where the thumb expects it on every page. Only the dense landscape pane lets it follow the rows. A rest day in a plan takes a quiet dash where a session's number goes and the standard row pitch, so it reads as a day of its own. At accessibility text sizes the capsule's title keeps its size and wraps to a second line; the capsule grows from 50 pt.
 - **Pinning:** the capsule and its link are pinned outside the scroll view, rows scroll above them, and a `Landform` is fixed to the pane bottom; it never scrolls with the rows. Folded, the ground sinks away as the page scrolls and the rows are clipped above it, so no band of ground sits between two groups of rows.
 - **Line height:** each type role sets its line height (caption 23, label 22, note 20), half above and half below, so the pitch matches the spec.
 - **Pinning:** pin the sidebar or pane widths to the hinge (`hinge.upperBound`) instead of a flexible range.

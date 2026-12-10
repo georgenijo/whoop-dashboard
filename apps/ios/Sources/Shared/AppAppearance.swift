@@ -11,7 +11,7 @@ enum AppAppearance {
     private static func configureNavigationBar() {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
-        appearance.backgroundColor = UIColor.black.withAlphaComponent(0.0)
+        appearance.backgroundColor = .clear
         appearance.shadowColor = .clear
 
         let titleColor = UIColor(Theme.Palette.fg0)
@@ -41,27 +41,18 @@ enum AppAppearance {
         let appearance = UITabBarAppearance()
         appearance.configureWithDefaultBackground()
 
+        // Only the label font is set. The glass picks light or dark glyphs
+        // from what lies beneath it, so labels stay legible over a landform's
+        // fill; a fixed icon or title color would pin them white on green.
         let labelFont = UIFont.systemFont(ofSize: 10, weight: .semibold)
-        let inactiveColor = UIColor.secondaryLabel
-        let activeColor = UIColor(Theme.Palette.accent)
-
         for state in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
-            state.normal.iconColor = inactiveColor
-            state.normal.titleTextAttributes = [
-                .foregroundColor: inactiveColor,
-                .font: labelFont,
-            ]
-            state.selected.iconColor = activeColor
-            state.selected.titleTextAttributes = [
-                .foregroundColor: activeColor,
-                .font: labelFont,
-            ]
+            state.normal.titleTextAttributes = [.font: labelFont]
+            state.selected.titleTextAttributes = [.font: labelFont]
         }
 
         UITabBar.appearance().standardAppearance = appearance
         UITabBar.appearance().scrollEdgeAppearance = appearance
         UITabBar.appearance().tintColor = UIColor(Theme.Palette.accent)
-        UITabBar.appearance().unselectedItemTintColor = inactiveColor
     }
 
     private static func configureTable() {

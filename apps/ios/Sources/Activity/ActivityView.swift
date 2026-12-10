@@ -8,7 +8,6 @@ struct ActivityView: View {
     var onSignOut: () -> Void = {}
 
     @Environment(\.api) private var api
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var store = ActivityStore()
     @State private var lens: ActivityLens = .all
     @State private var path: [ActivityRoute] = []
@@ -55,9 +54,7 @@ struct ActivityView: View {
     }
 
     private var content: some View {
-        GeometryReader { viewport in
-            let fold = FoldGeometry.measure(viewport)
-            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        PaneReader { pane in
             Group {
                 switch store.phase {
                 case .loading:
@@ -76,9 +73,7 @@ struct ActivityView: View {
                     failure(message, pane: pane)
                 }
             }
-            .environment(\.foldGeometry, fold)
         }
-        .ignoresSafeArea(.container, edges: .bottom)
         .trackScreen("activity.log", tab: "activity")
     }
 

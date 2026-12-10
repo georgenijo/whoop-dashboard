@@ -50,7 +50,7 @@ struct MetricHistoryScreen: View {
                 HStack(alignment: .top, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         titleBlock
-                        heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
+                        heroBlock.padding(.top, pane.heroTop - (pane.titleTop + pane.lensBlockHeight))
                     }
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.top, pane.titleTop)
@@ -60,7 +60,7 @@ struct MetricHistoryScreen: View {
                         rows(model.rows)
                         vitalRows.padding(.top, 24)
                     }
-                    .padding(.top, PaneGeometry.landscapeRowsTop)
+                    .padding(.top, pane.rowsTop)
                     .padding(.bottom, 32)
                     .frame(width: pane.rightWidth, alignment: .topLeading)
                     .padding(.trailing, pane.size.width - (pane.rightPage?.upperBound ?? pane.size.width))
@@ -86,7 +86,7 @@ struct MetricHistoryScreen: View {
                     heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(width: pane.leftWidth, alignment: .leading)
-                .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
+                .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.lensBlockHeight))
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                     VStack(alignment: .leading, spacing: 0) { rows(model.rows) }
                         .frame(width: widthOne, alignment: .topLeading)
@@ -126,7 +126,7 @@ struct MetricHistoryScreen: View {
                 vitalRows
                     .padding(.leading, pane.leftPage.lowerBound)
                     .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                    .padding(.top, 30)
+                    .padding(.top, Theme.Spacing.xxl)
                     .padding(.bottom, PaneGeometry.capsuleBottomInset)
             }
             .frame(width: pane.size.width, alignment: .topLeading)
@@ -145,7 +145,7 @@ struct MetricHistoryScreen: View {
     }
 
     private var heroBlock: some View {
-        VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
+        VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
             heroFigure
             heroCaption.frame(maxWidth: 356, alignment: .leading)
         }
@@ -180,7 +180,6 @@ struct MetricHistoryView: View {
     let kind: MetricKind
 
     @Environment(\.api) private var api
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var window: MetricWindow = .d30
     @State private var phase: Phase = .loading
     @State private var generation = 0
@@ -193,9 +192,7 @@ struct MetricHistoryView: View {
     }
 
     var body: some View {
-        GeometryReader { viewport in
-            let fold = FoldGeometry.measure(viewport)
-            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        PaneReader { pane in
             Group {
                 switch phase {
                 case .loading:
@@ -208,10 +205,8 @@ struct MetricHistoryView: View {
                     message(text, pane: pane, retry: true)
                 }
             }
-            .environment(\.foldGeometry, fold)
         }
         .background(Theme.Palette.canvas)
-        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: window) { await load() }

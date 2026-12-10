@@ -246,6 +246,7 @@ struct ChatView: View {
             }
             .trackScreen("coach.chat", tab: "coach")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .canvasBackground()
             // On the transcript, whose frame ends where the composer's bar
             // begins. Drawn from the bar it would sit outside the bar's own
             // frame, where a bar takes no touches.
