@@ -32,7 +32,7 @@ These are the tells that made earlier rounds read as "vibe coded". Don't reintro
 | `zone1`…`zone5` | `#3F9FD8` `#2653D6` `#0B9B72` `#F0850F` `#DE2F5D` | `#4AA6D8` `#4468EC` `#19A67E` `#E2831F` `#EE4A78` | Heart-rate zones, only on a workout's route, heart-rate line and zone rows. Each zone always carries a text label too. |
 | `button` / `buttonInk` | ink / white | `#F5F3F0` / `#141312` | The single primary capsule. |
 
-Dark surfaces climb one ladder, each a lighter gray: `canvas` < `plate` < `elevated` < `ground` < `raised`, then Liquid Glass for system chrome. `elevated` (`#242321` dark, white light) is the page of a sheet or floating panel; a sheet takes it with `sheetBackground()`. Under Increase Contrast `ink2`, `ink3`, `separator` and `ground` strengthen in both appearances. `ThemeTests` holds the ladder and the WCAG AA contrast of `ink` and `ink2` on every step.
+Dark surfaces climb one ladder, each a lighter gray: `canvas` < `plate` < sheet < `ground` < `raised`, then Liquid Glass for system chrome. A sheet's page is `SheetSurface.color` (the canvas one step forward, `#242322` dark; the canvas in Light Mode), which a sheet takes with `sheetSurface()`. Under Increase Contrast `ink2`, `ink3`, `separator` and `ground` strengthen in both appearances. `ThemeTests` holds the ladder and the WCAG AA contrast of `ink` and `ink2` on every step.
 
 Color rules:
 - **Recovery state colors** appear only as the fill of a recovery landform.

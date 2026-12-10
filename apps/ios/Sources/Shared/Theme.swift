@@ -37,8 +37,8 @@ enum Theme {
         // MARK: Tokens
 
         // The surfaces, lowest first: `canvas` < `plate` < `ground` < `raised`,
-        // then Liquid Glass for system chrome. A sheet or a panel floating
-        // over the page is `elevated`, the canvas one step forward. Dark Mode is a soft, slightly
+        // then Liquid Glass for system chrome. A sheet's page is
+        // `SheetSurface.color`, the canvas one step forward. Dark Mode is a soft, slightly
         // warm gray rather than black, so each step up is a lighter gray and
         // glass has something to refract. Contrast on `canvas`, dark: `ink`
         // 15.9:1, `ink2` 7.3:1; `ink2` on `ground` 5.9:1 and on `raised`
@@ -65,10 +65,6 @@ enum Theme {
         /// dissolves into the page instead of ending on a gray slab; the
         /// elevation edge is still visible against it.
         static let plate = adaptive("#EDECE8", "#201F1D")
-        /// The page of a sheet or a panel that floats over the canvas. Dark, it
-        /// is a step lighter than the canvas, so the sheet comes forward by
-        /// more than the dimming behind it; light, depth is the dimming's.
-        static let elevated = adaptive("#FFFFFF", "#242321")
         /// A surface lifted off `ground` or the canvas: a control on a group,
         /// a floating panel that is not glass.
         static let raised = adaptive("#FFFFFF", "#373533")
@@ -610,12 +606,6 @@ extension View {
         } else {
             background(Theme.Palette.canvas.ignoresSafeArea())
         }
-    }
-
-    /// Put on a sheet's root view: the sheet's page is `elevated`, a step
-    /// forward of the canvas it covers.
-    func sheetBackground() -> some View {
-        presentationBackground(Theme.Palette.elevated)
     }
 
     /// Put on the app's root view: sets type one step smaller in a short

@@ -42,15 +42,15 @@ final class ThemeTests: XCTestCase {
     }
 
     func testDarkSurfacesClimbOneLadder() {
-        let ladder = [Theme.Palette.canvas, Theme.Palette.plate, Theme.Palette.elevated, Theme.Palette.ground, Theme.Palette.raised]
+        let ladder = [Theme.Palette.canvas, Theme.Palette.plate, SheetSurface.color, Theme.Palette.ground, Theme.Palette.raised]
         let levels = ladder.map { luminance($0, over: $0, .dark) }
-        XCTAssertEqual(levels, levels.sorted(), "canvas < plate < elevated < ground < raised")
+        XCTAssertEqual(levels, levels.sorted(), "canvas < plate < sheet < ground < raised")
         XCTAssertEqual(Set(levels).count, levels.count, "each step is its own gray")
     }
 
     func testBodyTextMeetsAAOnEverySurface() {
         for style in [UIUserInterfaceStyle.light, .dark] {
-            for surface in [Theme.Palette.canvas, Theme.Palette.plate, Theme.Palette.elevated, Theme.Palette.ground, Theme.Palette.raised] {
+            for surface in [Theme.Palette.canvas, Theme.Palette.plate, SheetSurface.color, Theme.Palette.ground, Theme.Palette.raised] {
                 XCTAssertGreaterThanOrEqual(contrast(Theme.Palette.ink, on: surface, style), 7, "ink, style \(style.rawValue)")
                 XCTAssertGreaterThanOrEqual(contrast(Theme.Palette.ink2, on: surface, style), 4.5, "ink2, style \(style.rawValue)")
             }
