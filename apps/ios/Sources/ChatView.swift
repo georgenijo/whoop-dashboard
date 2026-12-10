@@ -225,14 +225,6 @@ struct ChatView: View {
         ChatLayoutRules.columnStart(hinge: fold.hinge, minX: columnMinX, width: columnWidth)
     }
 
-    /// Both pages, when the open display is this conversation's alone:
-    /// questions on the left page, answers and the composer on the right.
-    private var spread: ChatLayoutRules.Spread? {
-        guard pane?.pose == .landscape else { return nil }
-        return ChatLayoutRules.spread(hinge: fold.hinge, minX: columnMinX, width: columnWidth,
-                                      trailing: insets.trailing)
-    }
-
     /// Something to say above the composer.
     private var hasNotice: Bool {
         recoveryStatus == .waiting || (loadError != nil && !rows.isEmpty) || sendError != nil
@@ -429,7 +421,9 @@ struct ChatView: View {
                 .typeRole(.rowNote)
                 .foregroundStyle(Theme.Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 20) { actions() }
+            // Actions that do not fit on one line go onto the next, so a
+            // title is never squeezed into breaking mid-word.
+            ChatNoticeActionsLayout { actions() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -548,12 +542,14 @@ struct ChatView: View {
         } else if rows.isEmpty && queue.isEmpty {
             // A new conversation is a blank page: Coach's mark and one line,
             // centered between the bar and the composer and inside the text
-            // edges, so it never sits on a fold.
-            // With both pages to itself the greeting takes the left one and
-            // the composer the right, so neither page is left blank.
+            // edges. It shares the composer's column, so the line always
+            // sits directly above the field it invites typing into.
             ChatGreetingView(band: greetingBand)
-                .padding(.leading, spread?.leading ?? insets.leading + columnStart)
-                .padding(.trailing, spread.map { columnWidth - $0.leading - $0.leftWidth } ?? insets.trailing)
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .frame(maxWidth: ChatLayoutRules.readingColumn)
+                .frame(maxWidth: .infinity)
+                .padding(.leading, columnStart)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { contentTopGlobal = $0 }
                 .contentShape(Rectangle())
                 .onTapGesture { isComposerFocused = false }
@@ -595,8 +591,6 @@ struct ChatView: View {
                             ChatTurnView(
                                 rows: turn.rows,
                                 portrait: pane?.pose == .portrait,
-                                spread: spread,
-                                pinTop: Self.transcriptTop,
                                 thinking: index == lastTurnIndex && showsThinkingCue,
                                 activeTools: activeTools,
                                 liveNotes: streamText.notes,
@@ -639,17 +633,15 @@ struct ChatView: View {
                             scrollState.update(bottomEdge: maxY)
                         }
                 }
-                .padding(.leading, spread?.leading ?? insets.leading)
+                .padding(.leading, insets.leading)
                 .padding(.trailing, insets.trailing)
                 .padding(.top, Self.transcriptTop)
                 .coordinateSpace(name: FoldClearanceSpace.contentSpace)
                 .environment(\.coachInsets, insets)
                 .environment(\.foldClearance, foldClearance)
-                // Across both pages the turns place themselves either side
-                // of the fold; otherwise one centered reading column.
-                .frame(maxWidth: spread == nil ? ChatLayoutRules.readingColumn : .infinity)
+                .frame(maxWidth: ChatLayoutRules.readingColumn)
                 .frame(maxWidth: .infinity)
-                .padding(.leading, spread == nil ? columnStart : 0)
+                .padding(.leading, columnStart)
             }
             .scrollContentBackground(.hidden)
             .coordinateSpace(name: Self.scrollSpace)
@@ -858,7 +850,8 @@ struct ChatView: View {
                         .lineLimit(ChatComposerRules.lineLimit(dynamicTypeSize))
                         .textFieldStyle(.plain)
                         .focused($isComposerFocused)
-                        .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount))
+                        .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount,
+                                                  textSize: dynamicTypeSize))
                         .padding(.leading, composerStacks ? ChatComposerRules.stackedFieldInset : 8)
                         .padding(.trailing, composerStacks ? ChatComposerRules.stackedFieldInset : 4)
                         .padding(.top, composerStacks ? ChatComposerRules.stackedFieldTop : ChatComposerRules.fieldPadding)
@@ -1912,6 +1905,8 @@ struct ChatView: View {
 private struct ComposerFieldIdentity: Hashable {
     let width: Int
     let resets: Int
+    /// A text field keeps the height it measured at the old text size.
+    let textSize: DynamicTypeSize
 }
 
 /// One turn: the question, what Coach read, and the answer, in three voices
@@ -1923,11 +1918,6 @@ private struct ComposerFieldIdentity: Hashable {
 private struct ChatTurnView: View {
     let rows: [ChatView.ChatRow]
     let portrait: Bool
-    /// Both pages of the open display, when the conversation has them.
-    var spread: ChatLayoutRules.Spread?
-    /// Where a pinned question rests, from the top of the transcript's
-    /// view: where the first question sits before any scrolling.
-    var pinTop: CGFloat = 0
     /// The question is still waiting on a reply that nothing else shows.
     var thinking = false
     let activeTools: [LiveToolActivity]
@@ -1943,12 +1933,8 @@ private struct ChatTurnView: View {
                       onAttachmentTap: onAttachmentTap)
     }
 
-    @State private var turnHeight: CGFloat = 0
-
     var body: some View {
-        if let spread {
-            pages(spread)
-        } else if portrait && ChatTurnLayout.splitsColumns(rows) {
+        if portrait && ChatTurnLayout.splitsColumns(rows) {
             twoColumns
         } else {
             oneColumn
@@ -1972,34 +1958,6 @@ private struct ChatTurnView: View {
             .foregroundStyle(Theme.Palette.ink2)
             .padding(.top, 6)
             .accessibilityLabel("Coach is thinking")
-    }
-
-    /// The open display with the list put away: the question and what Coach
-    /// read on the left page, the answer and its charts on the right, the
-    /// fold between them. The question stays in view on its page for as long
-    /// as its answer is being read, so the left page is never blank beside a
-    /// long answer.
-    private func pages(_ spread: ChatLayoutRules.Spread) -> some View {
-        HStack(alignment: .top, spacing: spread.gutter) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    bubble(row, .margin, first: index == 0)
-                }
-                if thinking { thinkingCue }
-            }
-            .frame(width: spread.leftWidth, alignment: .topLeading)
-            .visualEffect { [turnHeight, pinTop] content, proxy in
-                content.offset(y: ChatTurnLayout.pinnedOffset(
-                    top: proxy.frame(in: .scrollView).minY, height: proxy.size.height,
-                    turnHeight: turnHeight, pinTop: pinTop))
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(rows) { row in bubble(row, .answer) }
-                ForEach(rows) { row in bubble(row, .blocks) }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { turnHeight = $0 }
     }
 
     private var twoColumns: some View {
@@ -2624,18 +2582,6 @@ enum ChatTurnLayout {
     static let shortAnswerLines = 4
     /// Beside the fold the transcript's scroll indicator sits this far in from the rail.
     static let landscapeIndicatorInset: CGFloat = 12
-
-    /// How far down a question is drawn from where it was laid out, so it
-    /// stays on its page while its answer scrolls past.
-    /// - Parameters:
-    ///   - top: the question's laid-out top in the transcript's view.
-    ///   - height: the height of the question and what Coach read.
-    ///   - turnHeight: the height of the whole turn; the question never
-    ///     leaves it, so the next turn's question pushes it away.
-    ///   - pinTop: where it rests, from the top of the transcript's view.
-    static func pinnedOffset(top: CGFloat, height: CGFloat, turnHeight: CGFloat, pinTop: CGFloat) -> CGFloat {
-        min(max(0, pinTop - top), max(0, turnHeight - height))
-    }
 
     /// Two columns only for a finished, short answer; a long one, or one still
     /// arriving, is one column so the left column never sits empty beside it.

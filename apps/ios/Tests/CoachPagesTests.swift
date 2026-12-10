@@ -366,35 +366,16 @@ final class CoachPagesTests: XCTestCase {
         XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 480, width: 10), 10)
     }
 
-    func testBothPagesAreUsedWhenTheConversationHasThem() throws {
-        let page = try XCTUnwrap(landscape.rightPage)
-        let hinge: ClosedRange<CGFloat> = 455 ... 495
-        let edges = CoachInsets.chat(pane: landscape)
-        let spread = try XCTUnwrap(ChatLayoutRules.spread(hinge: hinge, width: 867, trailing: edges.trailing))
-        // The left page's text is the pane's left page; the answer starts on
-        // the right page; nothing is set within 24 pt of the fold.
-        XCTAssertEqual(spread.leading, landscape.leftPage.lowerBound)
-        XCTAssertEqual(spread.leading + spread.leftWidth, landscape.leftPage.upperBound)
-        XCTAssertEqual(spread.rightStart, page.lowerBound)
-        XCTAssertEqual(spread.rightStart,
-                       ChatLayoutRules.columnStart(hinge: hinge, width: 867) + edges.leading,
-                       "the answer and the composer share a left edge")
-        // Beside the list, folded, or with no fold there is one page.
-        XCTAssertNil(ChatLayoutRules.spread(hinge: hinge, minX: 495, width: 372, trailing: edges.trailing))
-        XCTAssertNil(ChatLayoutRules.spread(hinge: hinge, minX: 300, width: 567, trailing: edges.trailing),
-                     "a sliver of left page is not a page")
-        XCTAssertNil(ChatLayoutRules.spread(hinge: nil, width: 1024, trailing: 24))
-    }
-
-    func testQuestionStaysOnItsPageWhileItsAnswerIsRead() {
-        // Not scrolled past: drawn where it was laid out.
-        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: 120, height: 60, turnHeight: 900, pinTop: 28), 0)
-        // The answer has scrolled 300 pt past the top: the question follows.
-        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: -272, height: 60, turnHeight: 900, pinTop: 28), 300)
-        // It never leaves its own turn, so the next question pushes it away.
-        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: -2_000, height: 60, turnHeight: 900, pinTop: 28), 840)
-        // A turn no taller than its question has nowhere to go.
-        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: -50, height: 60, turnHeight: 60, pinTop: 28), 0)
+    func testNoticeActionsWrapInsteadOfSqueezing() {
+        // Two short actions share a line.
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [50, 60], available: 290, spacing: 20), [[0, 1]])
+        // Five actions fill a line, then start the next.
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [40, 110, 120, 150, 60], available: 290, spacing: 20),
+                       [[0, 1], [2, 3], [4]])
+        // At the largest text each title has a line to itself, even one wider than the notice.
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [260, 290, 150], available: 290, spacing: 20),
+                       [[0], [1], [2]])
+        XCTAssertEqual(ChatNoticeActionsLayout.lines(widths: [], available: 290, spacing: 20), [])
     }
 
     func testComposerGivesALongDraftTheWholeWidth() {

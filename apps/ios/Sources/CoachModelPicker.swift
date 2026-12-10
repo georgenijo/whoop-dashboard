@@ -43,16 +43,27 @@ struct CoachModelPicker: View {
                             .lineLimit(1)
                     }
                 }
+                // The badge sits in a notch cut out of the mark, so whatever
+                // surface the line is on shows between the two.
+                .mask {
+                    Rectangle()
+                        .overlay(alignment: .topTrailing) {
+                            if problem != nil {
+                                Circle()
+                                    .frame(width: Self.badgeSize + 2 * Self.badgeGap,
+                                           height: Self.badgeSize + 2 * Self.badgeGap)
+                                    .offset(x: Self.badgeOffset + Self.badgeGap, y: -Self.badgeOffset - Self.badgeGap)
+                                    .blendMode(.destinationOut)
+                            }
+                        }
+                        .compositingGroup()
+                }
                 .overlay(alignment: .topTrailing) {
                     if problem != nil {
                         Circle()
                             .fill(Theme.Palette.danger)
                             .frame(width: Self.badgeSize, height: Self.badgeSize)
-                            // A ring of the surface, so the badge reads as
-                            // sitting on the mark, not as part of it.
-                            .padding(1.5)
-                            .background(Theme.Palette.canvas, in: Circle())
-                            .offset(x: 4, y: -4)
+                            .offset(x: Self.badgeOffset, y: -Self.badgeOffset)
                             .accessibilityHidden(true)
                     }
                 }
@@ -104,6 +115,10 @@ struct CoachModelPicker: View {
     }
 
     private static let badgeSize: CGFloat = 8
+    /// How far the badge hangs past the mark's corner.
+    private static let badgeOffset: CGFloat = 2.5
+    /// Clear space between the badge and the mark.
+    private static let badgeGap: CGFloat = 1.5
 
     /// The line was disabled for a reply and is enabled again.
     static func turnEnded(wasSending: Bool, isSending: Bool) -> Bool { wasSending && !isSending }

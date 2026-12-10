@@ -48,37 +48,6 @@ enum ChatLayoutRules {
         return max(0, min(hinge.upperBound - minX, width))
     }
 
-    /// Both pages of an open display, when the conversation has them to
-    /// itself: questions and what Coach read on the left page, answers and
-    /// the composer on the right. All in the view's own coordinates.
-    struct Spread: Equatable {
-        /// Where the left page's text starts.
-        var leading: CGFloat
-        /// The left page's text width.
-        var leftWidth: CGFloat
-        /// From the end of the left page's text to the start of the right's:
-        /// the fold and its clearance each side.
-        var gutter: CGFloat
-
-        /// Where the right page's text starts.
-        var rightStart: CGFloat { leading + leftWidth + gutter }
-    }
-
-    /// The narrowest page worth setting text on.
-    static let minimumPage: CGFloat = 280
-
-    /// The spread for a view at `minX` in the window and `width` wide, or nil
-    /// when the fold does not leave a usable page each side of it (beside
-    /// the list, folded, no fold at all).
-    static func spread(hinge: ClosedRange<CGFloat>?, minX: CGFloat = 0, width: CGFloat, trailing: CGFloat) -> Spread? {
-        guard let hinge else { return nil }
-        let leading = PaneGeometry.landscapeLeading
-        let leftEnd = hinge.lowerBound - PaneGeometry.pageGap - minX
-        let rightStart = hinge.upperBound + PaneGeometry.pageGap - minX
-        guard leftEnd - leading >= minimumPage, width - trailing - rightStart >= minimumPage else { return nil }
-        return Spread(leading: leading, leftWidth: leftEnd - leading, gutter: rightStart - leftEnd)
-    }
-
     /// A horizontal inset wider than a landscape iPhone's sensor housing
     /// (about 60 pt) is the system side rail on iPhone Duo.
     static let sideRailMinimumInset: CGFloat = 80
@@ -363,5 +332,67 @@ struct ChatComposerLayout: Layout {
               x: stacked ? bounds.minX + pieces.attach.width : bounds.maxX - pieces.send.width - pieces.model.width)
         subviews[1].place(at: CGPoint(x: stacked ? bounds.minX : bounds.minX + pieces.attach.width, y: bounds.minY),
                           anchor: .topLeading, proposal: ProposedViewSize(pieces.field))
+    }
+}
+
+/// The text buttons under a notice: side by side while they fit, wrapping
+/// onto further lines when they do not (several actions, large text).
+struct ChatNoticeActionsLayout: Layout {
+    var spacing: CGFloat = 20
+
+    /// Which line each item of `widths` goes on, filling each line in order.
+    static func lines(widths: [CGFloat], available: CGFloat, spacing: CGFloat) -> [[Int]] {
+        var lines: [[Int]] = []
+        var used: CGFloat = 0
+        for (index, width) in widths.enumerated() {
+            if let last = lines.indices.last, used + spacing + width <= available {
+                lines[last].append(index)
+                used += spacing + width
+            } else {
+                lines.append([index])
+                used = width
+            }
+        }
+        return lines
+    }
+
+    private struct Placement {
+        var sizes: [CGSize]
+        var lines: [[Int]]
+        var size: CGSize
+    }
+
+    private func placement(_ subviews: Subviews, width: CGFloat?) -> Placement {
+        let available = width ?? .infinity
+        // A title wider than the notice wraps at its words on a line of its own.
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+        let lines = Self.lines(widths: sizes.map(\.width), available: available, spacing: spacing)
+        var total = CGSize.zero
+        for line in lines {
+            let lineWidth = line.reduce(0) { $0 + sizes[$1].width } + spacing * CGFloat(line.count - 1)
+            total.width = max(total.width, lineWidth)
+            total.height += line.map { sizes[$0].height }.max() ?? 0
+        }
+        return Placement(sizes: sizes, lines: lines, size: total)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        placement(subviews, width: proposal.width).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let placement = placement(subviews, width: bounds.width)
+        var y = bounds.minY
+        for line in placement.lines {
+            let height = line.map { placement.sizes[$0].height }.max() ?? 0
+            var x = bounds.minX
+            for index in line {
+                let size = placement.sizes[index]
+                subviews[index].place(at: CGPoint(x: x, y: y + (height - size.height) / 2), anchor: .topLeading,
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += height
+        }
     }
 }
