@@ -470,3 +470,37 @@ extension EnvironmentValues {
         set { self[APIClientKey.self] = newValue }
     }
 }
+
+/// A response's status and body, for routes whose error bodies the caller reads.
+struct APIRawResponse {
+    let status: Int
+    let data: Data
+}
+
+extension APIClient {
+    /// Sends a request and answers with the status and body of any response
+    /// but a 401 (which signs the app out, as everywhere else). `execute`
+    /// throws away a failure's body; Garmin Connect's errors carry the words
+    /// to show, so they come through here. Nothing is logged: the body of a
+    /// sign-in request holds a password.
+    func rawRequest<U: Encodable>(_ method: String, _ path: String, body: U?) async throws -> APIRawResponse {
+        var bodyData: Data?
+        if let body {
+            do { bodyData = try JSONEncoder().encode(body) } catch { throw APIError.decode(error) }
+        }
+        let request = makeRequest(path: path, query: nil, method: method, bodyData: bodyData)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw APIError.network(error)
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
+        if http.statusCode == 401 {
+            await handleUnauthorized(for: request)
+            throw APIError.unauthorized
+        }
+        return APIRawResponse(status: http.statusCode, data: data)
+    }
+}

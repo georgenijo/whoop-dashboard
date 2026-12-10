@@ -49,6 +49,8 @@ enum UIFixtures {
         case "/api/plans": return #"{"plans":[],"recovery":null}"#
         case "/api/me/devices": return devices
         case "/api/connectors/whoop": return whoopConnector
+        case "/api/connectors/garmin-connect": return #"{"provider":"garmin_connect","status":"disconnected","mfa_pending":false}"#
+        case "/api/scheduled-workouts": return #"{"from":"2026-12-07","to":"2027-01-04","rows":[]}"#
         case "/api/settings": return settings
         case "/api/me/anthropic-models": return #"{"status":"invalid_key","models":[],"recent_failure":null}"#
         case "/api/me/cursor-models": return cursorModels

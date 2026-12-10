@@ -305,6 +305,8 @@ struct SettingsSummary: Equatable {
     var providers: [ProviderSummary] = []
     /// This account's own ChatGPT plan connection, once known.
     var chatGPT: CoachProviderHealth?
+    /// The Garmin Connect sign-in (workouts to the watch), once known.
+    var garminConnect: GarminConnectStatus?
     var notifications = SettingsFormat.NotificationState.unknown
     var version = "—"
     /// Who is signed in, once the account has loaded.
@@ -443,6 +445,9 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await loadConnections() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .garminConnectDidChange)) { _ in
+            Task { await loadConnections() }
+        }
         // An alert, not a confirmation dialog: on iOS 26 a dialog attached to
         // the whole page opens as a popover anchored mid-page, over the very
         // row that asked for it and with no Cancel.
@@ -548,6 +553,8 @@ struct SettingsView: View {
     private func loadConnections() async {
         async let connector: WhoopConnector? = try? WhoopConnectorService(api: api).fetch()
         async let list: ConnectedDevices? = try? DevicesService(api: api).load()
+        async let garmin: GarminConnectState? = try? GarminConnectService(api: api).state()
+        if let garmin = await garmin { summary.garminConnect = garmin.status }
         if let whoop = await connector {
             summary.whoop = whoop.status
             summary.lastSync = whoop.lastSyncAt.flatMap(PlansPresentation.instant)
@@ -865,6 +872,8 @@ struct SettingsContent: View {
         VStack(alignment: .leading, spacing: 8) {
             InsetGroup(title: "Devices") {
                 devices
+                InsetGroupDivider()
+                garminConnectRow
                 if !alone, summary.canChooseMainDevice {
                     InsetGroupDivider()
                     mainDeviceRow
@@ -872,6 +881,18 @@ struct SettingsContent: View {
             }
             if !alone { devicesNote }
         }
+    }
+
+    /// Garmin Connect, beside the Garmin key's row: that one reads data, this
+    /// one sends workouts to the watch.
+    private var garminConnectRow: some View {
+        NavigationLink { GarminConnectPage() } label: {
+            SettingsRow(title: GarminConnectPresentation.rowTitle, detail: GarminConnectPresentation.rowDetail,
+                        value: GarminConnectPresentation.value(summary.garminConnect), chevron: true,
+                        valueColor: summary.garminConnect == .needsReconnect ? Theme.Palette.danger : Theme.Palette.ink2)
+        }
+        .buttonStyle(MarginRowButtonStyle())
+        .accessibilityIdentifier("settings-garmin-connect")
     }
 
     @ViewBuilder
