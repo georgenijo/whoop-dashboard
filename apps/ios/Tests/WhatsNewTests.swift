@@ -16,7 +16,8 @@ final class WhatsNewTests: XCTestCase {
         let shown = try XCTUnwrap(WhatsNew.onLaunch(notes, lastSeen: "sha7"))
         XCTAssertEqual(shown.kind, .sinceLastSeen)
         XCTAssertEqual(shown.changes.map(\.sha), ["sha10", "sha9", "sha8"])
-        XCTAssertEqual(shown.title, "What’s new in build 265")
+        XCTAssertEqual(WhatsNew.title, "What’s new")
+        XCTAssertEqual(shown.buildCaption, "Build 265")
         XCTAssertEqual(shown.subtitle, "3 changes since the last build you opened.")
     }
 
@@ -53,7 +54,7 @@ final class WhatsNewTests: XCTestCase {
 
     func testAMissingBuildNumberStillReadsWell() {
         let shown = WhatsNew.all(BuildNotes(build: "", commit: "c", changes: [change(1)]))
-        XCTAssertEqual(shown.title, "What’s new")
+        XCTAssertNil(shown.buildCaption)
     }
 
     func testDecodesTheGeneratorsFile() throws {
@@ -80,7 +81,7 @@ final class WhatsNewTests: XCTestCase {
     // MARK: Layout around the hinge
 
     func testASheetStraddlingTheHingeSplitsIntoAPageEachSide() throws {
-        let columns = try XCTUnwrap(WhatsNewLayout.columns(.init(width: 650, hinge: 310...340)))
+        let columns = try XCTUnwrap(SheetFold.columns(.init(width: 650, hinge: 310...340)))
         XCTAssertEqual(columns.leading, 24...286)
         XCTAssertEqual(columns.trailing, 364...626)
         XCTAssertLessThan(columns.leading.upperBound, 310)
@@ -88,12 +89,12 @@ final class WhatsNewTests: XCTestCase {
     }
 
     func testNoHingeOrATightPageKeepsOneColumn() {
-        XCTAssertNil(WhatsNewLayout.columns(.init(width: 466, hinge: nil)))
-        XCTAssertNil(WhatsNewLayout.columns(.init(width: 0, hinge: 310...340)))
+        XCTAssertNil(SheetFold.columns(.init(width: 466, hinge: nil)))
+        XCTAssertNil(SheetFold.columns(.init(width: 0, hinge: 310...340)))
         // The hinge near an edge: one side is too narrow to read (and must not trap).
-        XCTAssertNil(WhatsNewLayout.columns(.init(width: 650, hinge: 10...40)))
-        XCTAssertNil(WhatsNewLayout.columns(.init(width: 650, hinge: 600...640)))
-        XCTAssertNil(WhatsNewLayout.columns(.init(width: 650, hinge: 700...730)))
+        XCTAssertNil(SheetFold.columns(.init(width: 650, hinge: 10...40)))
+        XCTAssertNil(SheetFold.columns(.init(width: 650, hinge: 600...640)))
+        XCTAssertNil(SheetFold.columns(.init(width: 650, hinge: 700...730)))
     }
 
     func testChangesGroupUnderTheDayTheyLanded() {

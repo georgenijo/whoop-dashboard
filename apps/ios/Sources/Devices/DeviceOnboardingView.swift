@@ -166,66 +166,72 @@ struct DeviceOnboardingView: View {
     private var actions: DeviceOnboardingActions { mode.actions(api: api) }
 
     var body: some View {
-        ScrollView {
-            if enteringGarminKey {
-                garminKeyStep
-            } else {
-                choiceStep
-            }
+        // A stack inside the cover, so the Garmin step is a pushed page and
+        // leaving it is the system's Back (on iPhone Duo, on the side rail).
+        NavigationStack {
+            page(title: "What do you wear?", top: DevicePagesLayout.firstStepTop) { choiceStep }
+                // The first step has nothing to go back to, so its empty bar
+                // gives its room to the page.
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $enteringGarminKey) {
+                    page(title: "Garmin", top: DevicePagesLayout.pushedStepTop) { garminKeyStep }
+                }
         }
-        .background(Theme.Palette.canvas)
+        .tint(Theme.Palette.ink)
         .interactiveDismissDisabled()
         .accessibilityIdentifier("device-onboarding")
     }
 
-    private var garminKeyStep: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if mode == .preview {
-                Text("Preview — nothing is saved")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .padding(.top, 16)
+    /// One step: a scrolling page that measures the hinge and draws its own title.
+    private func page<Content: View>(title: String, top: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if mode == .preview {
+                    Text("Preview. Nothing is saved.")
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .padding(.bottom, 12)
+                        .devicePageEdge()
+                        .accessibilityIdentifier("device-onboarding-preview")
+                }
+                content()
             }
-            GarminKeyEntryView(
-                submit: { key in await actions.connectGarmin(key: key) },
-                backTitle: "Choose a different device",
-                onBack: { enteringGarminKey = false },
-                onFinish: { onFinish() })
-                .padding(.top, mode == .preview ? 8 : 40)
+            .padding(.top, top)
+            .padding(.bottom, 32)
         }
-        .frame(maxWidth: 560, alignment: .leading)
-        .padding(.horizontal, 24)
-        .padding(.bottom, 32)
-        .frame(maxWidth: .infinity, alignment: .center)
+        .scrollBounceBehavior(.basedOnSize)
+        .measuresFold()
+        .background(Theme.Palette.canvas)
+        .modifier(PageDrawnTitle(title: title))
+    }
+
+    private var garminKeyStep: some View {
+        GarminKeyEntryView(
+            submit: { key in await actions.connectGarmin(key: key) },
+            onFinish: { onFinish() },
+            paged: true)
     }
 
     private var choiceStep: some View {
-        Group {
+        DevicePages {
             VStack(alignment: .leading, spacing: 0) {
-                if mode == .preview {
-                    Text("Preview — nothing is saved")
-                        .typeRole(.rowNote)
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .padding(.top, 16)
-                        .accessibilityIdentifier("device-onboarding-preview")
-                }
                 Text("What do you wear?")
                     .typeRole(.pageTitle)
                     .foregroundStyle(Theme.Palette.ink)
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.top, mode == .preview ? 16 : 48)
-                Text("Pick the device that supplies your sleep, recovery, HRV, resting heart rate and strain. You can add more devices later in Settings. They add workouts.")
+                Text("Pick the device that supplies your sleep, recovery, HRV, resting heart rate and strain. You can add more devices later in Settings.")
                     .typeRole(.heroCaption)
                     .foregroundStyle(Theme.Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
-                    .padding(.bottom, 32)
-
+            }
+        } detail: {
+            VStack(alignment: .leading, spacing: 0) {
                 option(id: Self.whoop, title: "Whoop", detail: "Connect your Whoop account.") {
                     await run(Self.whoop) { await actions.connectWhoop() }
                 }
-                option(id: Self.appleHealth, title: "Apple Watch / Apple Health",
-                       detail: "Allow access to Health on this iPhone.") {
+                option(id: Self.appleHealth, title: "Apple Watch",
+                       detail: "Allow access to Apple Health on this iPhone.") {
                     await run(Self.appleHealth) { await actions.connectAppleHealth() }
                 }
                 // Garmin takes a pasted key, so choosing it opens the key step.
@@ -248,18 +254,14 @@ struct DeviceOnboardingView: View {
                     InkCapsule(title: "Continue") { onFinish() }
                         .padding(.top, 20)
                 }
-                InkLink(title: "I’ll do this later") {
+                InkLink(title: "I’ll do this later", chevron: false) {
                     actions.later()
                     onFinish()
                 }
-                .padding(.top, 24)
+                .padding(.top, 20)
                 .disabled(working != nil)
                 .accessibilityIdentifier("device-onboarding-later")
             }
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 32)
-            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
@@ -268,7 +270,7 @@ struct DeviceOnboardingView: View {
             guard working == nil else { return }
             Task { await action() }
         } label: {
-            SettingsRow(title: title, detail: detail, value: working == id ? "Connecting…" : nil, chevron: true)
+            DeviceChoiceRow(title: title, detail: detail, isConnecting: working == id)
         }
         .buttonStyle(MarginRowButtonStyle())
         .disabled(working != nil)
@@ -276,7 +278,8 @@ struct DeviceOnboardingView: View {
     }
 
     @MainActor
-    private func run(_ id: String, _ action: () async -> DeviceOnboardingOutcome) async {        working = id
+    private func run(_ id: String, _ action: () async -> DeviceOnboardingOutcome) async {
+        working = id
         message = nil
         appleHealthPending = false
         defer { working = nil }
@@ -287,5 +290,119 @@ struct DeviceOnboardingView: View {
             message = note
             appleHealthPending = pending
         }
+    }
+}
+
+/// One device to choose: its name, what choosing it does, and a chevron,
+/// because every choice goes on to a next step. The text starts on the page's
+/// text edge, level with the headline above it.
+private struct DeviceChoiceRow: View {
+    let title: String
+    let detail: String
+    let isConnecting: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .typeRole(.rowLabel)
+                    .foregroundStyle(Theme.Palette.ink)
+                Text(detail)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if isConnecting {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Connecting")
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.ink3)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: DevicePagesLayout.rowHeight)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The geometry of a device setup step.
+enum DevicePagesLayout {
+    /// Above the first step's title, where no bar is shown.
+    static let firstStepTop: CGFloat = 40
+    /// Above a pushed step's title, under the bar that holds Back.
+    static let pushedStepTop: CGFloat = 8
+    /// Between the head and the choices when they stack.
+    static let stackedGap: CGFloat = 24
+    /// A choice row, tall enough for its two lines and a 44 pt target.
+    static let rowHeight: CGFloat = 64
+    /// A readable measure where the page is wide and has no hinge.
+    static let readableWidth: CGFloat = 560
+
+    /// The leading text edge of a step in this pane.
+    static func leading(_ pane: PaneGeometry?) -> CGFloat {
+        pane?.leftPage.lowerBound ?? PaneGeometry.foldedInset
+    }
+
+    /// The two pages of a step, in the scroll view's coordinates: the head
+    /// before the hinge and the detail after it. Nil for one column.
+    static func pages(_ pane: PaneGeometry?) -> (head: ClosedRange<CGFloat>, detail: ClosedRange<CGFloat>)? {
+        guard let pane, pane.pose == .landscape, let right = pane.rightPage else { return nil }
+        return (pane.leftPage, right)
+    }
+}
+
+/// A setup step as two pages. On iPhone Duo's open inner display the head
+/// (what the step asks) sits on the page before the hinge and the detail (the
+/// choices, or the field) on the page after it, so nothing crosses the crease.
+/// On a compact width they stack on the pane's text edge.
+///
+/// Place it in a scroll view that carries `measuresFold()`.
+struct DevicePages<Head: View, Detail: View>: View {
+    @ViewBuilder var head: () -> Head
+    @ViewBuilder var detail: () -> Detail
+
+    @Environment(\.paneGeometry) private var pane
+
+    var body: some View {
+        if let pages = DevicePagesLayout.pages(pane) {
+            HStack(alignment: .top, spacing: 0) {
+                head()
+                    .frame(width: pages.head.upperBound - pages.head.lowerBound, alignment: .leading)
+                    .padding(.leading, pages.head.lowerBound)
+                detail()
+                    .frame(width: pages.detail.upperBound - pages.detail.lowerBound, alignment: .leading)
+                    .padding(.leading, pages.detail.lowerBound - pages.head.upperBound)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: DevicePagesLayout.stackedGap) {
+                head()
+                detail()
+            }
+            .frame(maxWidth: DevicePagesLayout.readableWidth, alignment: .leading)
+            .devicePageEdge()
+        }
+    }
+}
+
+private struct DevicePageEdge: ViewModifier {
+    @Environment(\.paneGeometry) private var pane
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, DevicePagesLayout.leading(pane))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension View {
+    /// Starts this view on the setup step's leading text edge.
+    func devicePageEdge() -> some View {
+        modifier(DevicePageEdge())
     }
 }

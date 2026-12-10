@@ -1118,7 +1118,7 @@ struct GarminKeySheet: View {
                     .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.Palette.canvas)
+            .sheetSurface()
             .modifier(PageDrawnTitle(title: "Garmin"))
         }
         .presentationDragIndicator(.visible)

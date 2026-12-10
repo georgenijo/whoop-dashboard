@@ -73,8 +73,13 @@ struct WhatsNew: Identifiable, Equatable {
         WhatsNew(build: notes.build, kind: .all, changes: notes.changes)
     }
 
-    var title: String {
-        build.isEmpty ? "What’s new" : "What’s new in build \(build)"
+    /// The sheet's title. The build number is not part of it: an internal
+    /// number is not the largest thing a person should read.
+    static let title = "What’s new"
+
+    /// "Build 265", set small under the title. Nil when the build is unknown.
+    var buildCaption: String? {
+        build.isEmpty ? nil : "Build \(build)"
     }
 
     var subtitle: String {

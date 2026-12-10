@@ -172,7 +172,7 @@ struct CoachModelSheet: View {
                 .padding(.bottom, 16)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { reasoningBar }
-            .background(Theme.Palette.canvas)
+            .sheetSurface()
             .modifier(SearchWhenLong(enabled: store.selection.options.count > Self.searchThreshold, text: $search))
             .navigationTitle("Model")
             .navigationBarTitleDisplayMode(.inline)
@@ -436,7 +436,7 @@ struct CoachModelSheet: View {
             .padding(.horizontal, Self.inset)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Palette.canvas)
+            .background(SheetSurface.color)
         }
     }
 

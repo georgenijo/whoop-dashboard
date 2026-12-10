@@ -25,16 +25,21 @@ struct InkCapsule: View {
 /// ("Previous analysis, Dec 3 ›"). Never a second capsule.
 struct InkLink: View {
     let title: String
+    /// The chevron says the link goes forward. A link that dismisses or goes
+    /// back ("I’ll do this later", "Cancel") has none.
+    var chevron = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(title).typeRole(.link)
-                Image(systemName: "chevron.right")
-                    .font(Theme.FontStyle.sans(11, weight: .semibold))
-                    .opacity(0.7)
-                    .accessibilityHidden(true)
+                if chevron {
+                    Image(systemName: "chevron.right")
+                        .font(Theme.FontStyle.sans(11, weight: .semibold))
+                        .opacity(0.7)
+                        .accessibilityHidden(true)
+                }
             }
             .foregroundStyle(Theme.Palette.ink2)
             // The line takes 18 pt of layout, as the design has it, but the
