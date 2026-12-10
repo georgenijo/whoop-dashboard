@@ -17,6 +17,12 @@ struct RunDetailView: View {
         case failed(LoadFailure)
     }
 
+    /// The bar's name for the page: the workout's own once it has loaded.
+    private var title: String {
+        if case .loaded(let model) = phase { return model.title }
+        return "Workout"
+    }
+
     var body: some View {
         PaneReader { pane in
             Group {
@@ -26,8 +32,10 @@ struct RunDetailView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityLabel("Loading workout")
                 case .loaded(let model):
-                    RunDetailScreen(model: model, pane: pane) {
-                        NotificationCenter.default.post(name: .coachComposeRequested, object: model.coachPrompt)
+                    TitledPane(pane: pane) { pane in
+                        RunDetailScreen(model: model, pane: pane) {
+                            NotificationCenter.default.post(name: .coachComposeRequested, object: model.coachPrompt)
+                        }
                     }
                 case .failed(let failure):
                     LoadFailurePage(title: "Workout", failure: failure, subject: "this workout",
@@ -38,8 +46,7 @@ struct RunDetailView: View {
             }
         }
         .background(Theme.Palette.canvas)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+        .pageTitle(title)
         .trackScreen("activity.run")
         .task { await load(force: false) }
     }

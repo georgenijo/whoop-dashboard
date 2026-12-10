@@ -140,6 +140,7 @@ struct Landform: View {
                     }
                     area.offsetBy(dx: 0, dy: rimmed ? 1 : 0).fill(fill.color)
                 }
+                    .groundEasedOut(width: shape.layout.size.width, ease: shape.layout.trailingEase)
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: drawn ? shape.layout.size.width + 80 : 0)
                     }

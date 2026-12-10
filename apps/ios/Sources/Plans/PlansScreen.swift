@@ -218,27 +218,49 @@ struct PlansScreen: View {
             ForEach(fitting, id: \.self) { count in
                 foldedColumn(rows: Array(allBuildOnRows.prefix(count)))
             }
-            ScrollView {
-                foldedColumn(rows: Array(allBuildOnRows.prefix(fitting.last ?? 0)))
-                    .padding(.bottom, Theme.Spacing.xl)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .mask {
-                VStack(spacing: 0) {
-                    Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Theme.Spacing.lg)
+            // What cannot fit: the guidance stays at the top and the capsule
+            // and its link whole above the ground; only the rows scroll
+            // between them, under a short fade.
+            VStack(alignment: .leading, spacing: 0) {
+                foldedHead
+                ScrollView {
+                    rightPage(rows: allBuildOnRows)
+                        .padding(.bottom, Theme.Spacing.lg)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .mask {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Theme.Spacing.lg)
+                    }
+                }
+                .padding(.top, compactFolded ? Theme.Spacing.md : Theme.Spacing.xl)
+                actions.padding(.top, Theme.Spacing.xxs)
             }
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+            .padding(.top, compactFolded ? 20 : pane.titleTop)
+            .frame(width: pane.size.width, alignment: .topLeading)
         }
         .frame(width: pane.size.width, height: window, alignment: .topLeading)
     }
 
-    private func foldedColumn(rows: [TodayCopy.Row]) -> some View {
-        let compact = pane.size.height < 700
-        return VStack(alignment: .leading, spacing: 0) {
+    private var compactFolded: Bool { pane.size.height < 700 }
+
+    /// The title and the guidance: the top of the folded column.
+    private var foldedHead: some View {
+        VStack(alignment: .leading, spacing: 0) {
             titleBlock
-            heroBlock.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.md)
+            heroBlock.padding(.top, compactFolded ? Theme.Spacing.xs : Theme.Spacing.md)
+        }
+    }
+
+    private func foldedColumn(rows: [TodayCopy.Row]) -> some View {
+        let compact = compactFolded
+        return VStack(alignment: .leading, spacing: 0) {
+            foldedHead
             rightPage(rows: rows).padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
             // A row's minimum height already leaves air under its one line.
             actions.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.lg)
@@ -353,9 +375,7 @@ struct PlansScreen: View {
     private func buildOnList(_ rows: [TodayCopy.Row], figureColumn: CGFloat? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
-                MarginRow(figure: row.figure, label: row.label, note: row.note,
-                          labelColor: row.id == "longest" ? Theme.Palette.runText : Theme.Palette.ink,
-                          figureColumn: figureColumn)
+                MarginRow(figure: row.figure, label: row.label, note: row.note, figureColumn: figureColumn)
             }
         }
         .accessibilityIdentifier("plans-build-on")

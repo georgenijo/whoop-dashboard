@@ -44,6 +44,11 @@ struct LandformShape: Equatable {
         /// How far the labels along the ground's foot are raised from their
         /// usual place, to clear a bar over the pane's bottom edge.
         var labelLift: CGFloat = 0
+        /// How wide the ground's trailing end eases out of sight, where the
+        /// frame stops short of the display's edge (the fold band on the
+        /// inner display). 0 where the ground runs off the display: there it
+        /// is whole to the edge.
+        var trailingEase: CGFloat = 0
 
         /// The spec's landform for a pane. It bleeds 24 pt off the leading
         /// edge and ends 7 pt inside the trailing text edge of the page it sits on
@@ -64,8 +69,19 @@ struct LandformShape: Equatable {
             let lift = geometry.pose == .folded ? geometry.groundLift : 0
             band += lift
             floor += lift
-            return Layout(size: frame, startX: -24, nowX: geometry.leftPage.upperBound - 7, band: band, floor: floor,
-                          labelLift: lift)
+            let nowX = geometry.leftPage.upperBound - 7
+            return Layout(size: frame, startX: -24, nowX: nowX, band: band, floor: floor,
+                          labelLift: lift, trailingEase: Self.trailingEase(geometry, frame: frame, from: nowX))
+        }
+
+        /// The room a ground has to ease out in: from its last reading to
+        /// where its frame stops, when that is the fold band of the inner
+        /// display held landscape. Anywhere else the ground runs to the
+        /// display's edge.
+        static func trailingEase(_ geometry: PaneGeometry, frame: CGSize, from nowX: CGFloat) -> CGFloat {
+            guard geometry.pose == .landscape, geometry.band != nil,
+                  frame.width <= geometry.bleedTrailing + 0.5 else { return 0 }
+            return max(0, frame.width - nowX)
         }
     }
 
@@ -255,7 +271,8 @@ struct LandformShape: Equatable {
     }
 
     /// The filled area: the ridge, flat to the trailing edge of the frame at
-    /// the newest reading, then down and back along the bottom.
+    /// the newest reading, then down and back along the bottom. Where the
+    /// frame stops at the fold band the fill is eased out (`trailingFadeStops`).
     func areaPath() -> Path {
         var path = Path()
         let bottom = layout.size.height
@@ -268,6 +285,20 @@ struct LandformShape: Equatable {
         path.addLine(to: CGPoint(x: tail, y: bottom))
         path.closeSubpath()
         return path
+    }
+
+    /// The mask that ends a ground at the fold band: opaque to where the ease
+    /// starts, then eased out to clear at the frame's trailing edge, so the
+    /// ground passes out of sight at the hinge instead of ending in a wall
+    /// beside it. Eased both ways (a smoothstep), so neither end of the fade
+    /// shows as an edge. With no ease the ground is opaque to its edge.
+    static func trailingFadeStops(width: CGFloat, ease: CGFloat) -> [Gradient.Stop] {
+        guard width > 0, ease > 0 else { return [.init(color: .black, location: 0), .init(color: .black, location: 1)] }
+        let start = max(0, 1 - ease / width)
+        return [.init(color: .black, location: 0)] + (0...8).map { step in
+            let t = Double(step) / 8
+            return .init(color: .black.opacity(1 - t * t * (3 - 2 * t)), location: start + (1 - start) * t)
+        }
     }
 
     // MARK: Reading the ridge
@@ -379,5 +410,22 @@ extension LandformShape {
         let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
         return CGSize(width: ceil((text as NSString).size(withAttributes: [.font: font]).width),
                       height: ceil(font.lineHeight))
+    }
+}
+
+extension View {
+    /// Ends a ground drawn `width` wide at the fold band: its last `ease`
+    /// points ease out of sight (`LandformShape.trailingFadeStops`).
+    @ViewBuilder
+    func groundEasedOut(width: CGFloat, ease: CGFloat) -> some View {
+        if ease > 0 {
+            mask(alignment: .leading) {
+                LinearGradient(stops: LandformShape.trailingFadeStops(width: width, ease: ease),
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width)
+            }
+        } else {
+            self
+        }
     }
 }

@@ -25,13 +25,14 @@ enum StepsLogBuilder {
         let anySteps = weeks.contains { !$0.steps.isEmpty } || stepsByWeek.contains { ($0.avgSteps ?? 0) > 0 }
 
         var rows = rowsFor(hero?.steps ?? [], context: context)
-        if rows.isEmpty {
-            rows = [.init(id: "steps-empty",
-                          label: anySteps ? "No steps yet this week" : "No step data yet. Connect Apple Health in Settings.",
+        var heroModel = heroText(hero, today: today, context: context)
+        if rows.isEmpty, !anySteps {
+            // Nothing to count at all: the one line that says what to do.
+            rows = [.init(id: "steps-empty", label: "No step data yet. Connect Apple Health in Settings.",
                           note: nil, kind: .quiet, hard: false, openId: nil)]
-        } else if heroIndex == 1 {
-            rows.insert(.init(id: "steps-nothing-yet", label: "No steps yet this week",
-                              note: nil, kind: .quiet, hard: false, openId: nil), at: 0)
+        } else if rows.isEmpty || heroIndex == 1 {
+            // Said under the figure, not as a row between a heading and its days.
+            heroModel.rest = "No steps yet this week."
         }
 
         let history: [ActivityLogModel.Week] = weeks.enumerated()
@@ -42,7 +43,7 @@ enum StepsLogBuilder {
             }
 
         return ActivityLogModel(
-            hero: heroText(hero, today: today, context: context),
+            hero: heroModel,
             heroRows: rows,
             history: history,
             landform: landform(series: stepsByWeek, heroIsCurrent: hero?.start == currentStart,
@@ -69,7 +70,7 @@ enum StepsLogBuilder {
     static func heroText(_ week: ActivityPayload.Week?, today: CalendarDay,
                          context: ActivityLogBuilder.Context) -> ActivityLogModel.Hero {
         guard let week, !week.steps.isEmpty else {
-            return .init(figure: "0", unit: nil, lead: "Steps a day, this week", badge: nil, quiet: nil)
+            return .init(figure: "0", unit: nil, lead: "Steps a day, this week", quiet: nil)
         }
         let lead = ActivityLogBuilder.heroLead(weekStart: week.start, today: today, locale: context.locale)
         let t = totals(week.steps)
@@ -80,7 +81,7 @@ enum StepsLogBuilder {
         // No unit beside the figure: "8,412 steps" is too wide for a phone's
         // hero, so the caption names it.
         return .init(figure: count(t.average, locale: context.locale), unit: nil,
-                     lead: "Steps a day, \(lead.lowercased())", badge: nil, quiet: quiet.joined(separator: " · "))
+                     lead: "Steps a day, \(lead.lowercased())", quiet: quiet.joined(separator: " · "))
     }
 
     /// "November 23 to 29" and "avg 8,412 · 27.4 mi"; tapping opens Steps history.

@@ -23,8 +23,6 @@ struct RoutePlateLayout: Equatable {
     var textTrailing: CGFloat
     /// Height of the heart-rate chart.
     var heartRateHeight: CGFloat = 95
-    /// The "Average 141 bpm" label sits above the dotted line instead of below.
-    var averageLabelAbove = false
     /// Show the plain ground instead of MapKit (snapshots and tests).
     var usesMap = true
     /// The title sits on the plate: the map fades out under this rectangle
@@ -341,6 +339,8 @@ struct HeartRateChart: View {
     let top: CGFloat
     let bottom: CGFloat
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         let samples = model.profile.heartRate
         ZStack(alignment: .topLeading) {
@@ -383,12 +383,20 @@ struct HeartRateChart: View {
                     }
                 }
                 if let label = model.averageHrLabel, let avg = model.averageHr {
+                    // Beside the dotted rule, in whichever span the line
+                    // stays out of, as the ground of a session with no route
+                    // places it: never drawn through the line.
+                    let spot = HeartRateGround.labelSpot(
+                        size: LandformShape.chartLabelSize(label, dynamicTypeSize), line: samples.map(point),
+                        ruleY: y(avg), textLeading: layout.textLeading, textTrailing: layout.textTrailing,
+                        limits: top - 24 ... bottom + 24)
                     Text(label)
                         .typeRole(.chartLabel)
                         .foregroundStyle(Theme.Palette.ink2)
                         .lineLimit(1)
-                        .frame(width: plotWidth, alignment: layout.averageLabelAbove ? .leading : .trailing)
-                        .offset(x: layout.textLeading, y: y(avg) + (layout.averageLabelAbove ? -26 : 8))
+                        .fixedSize()
+                        .frame(width: spot.width, alignment: spot.trailing ? .trailing : .leading)
+                        .offset(x: spot.trailing ? layout.textTrailing - spot.width : layout.textLeading, y: spot.y)
                 }
             }
         }
@@ -508,6 +516,9 @@ struct HeartRateGround: View {
     static let floor: CGFloat = 58
     /// This ground's own floor: taller where a bottom bar covers its foot.
     var floor: CGFloat = HeartRateGround.floor
+    /// How wide the trailing end eases out of sight, where the frame stops
+    /// at the fold band (`LandformShape.trailingFadeStops`).
+    var trailingEase: CGFloat = 0
 
     /// The extent of y the line covers between two x, with the line's
     /// segments followed across the ends of the span, not only its samples:
@@ -590,6 +601,7 @@ struct HeartRateGround: View {
                     p.closeSubpath()
                 }
                 area.fill(Theme.Palette.ground)
+                    .groundEasedOut(width: size.width, ease: trailingEase)
                 Canvas { context, _ in
                     var run: [CGPoint] = []
                     var zone = HeartRateZones.zone(bpm: samples[0].value, maxHr: maxHr)
@@ -648,8 +660,9 @@ struct WeekGroundView: View {
     let textTrailing: CGFloat
 
     var body: some View {
-        let layout = LandformShape.Layout(size: size, startX: -24, nowX: textTrailing - 7, band: size.height - 20,
-                                          floor: 56)
+        let layout = LandformShape.Layout(
+            size: size, startX: -24, nowX: textTrailing - 7, band: size.height - 20, floor: 56,
+            trailingEase: LandformShape.Layout.trailingEase(pane, frame: size, from: textTrailing - 7))
         let shape = LandformShape.make(samples: ground.samples, days: ground.days, average: nil, layout: layout,
                                        sigma: LandformShape.Sigma.weekly, partialLast: ground.partialLast)
         Landform(shape: shape, fill: ground.isRun ? .run : .ground, averageLabel: nil,

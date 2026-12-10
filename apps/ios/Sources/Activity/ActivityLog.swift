@@ -121,18 +121,25 @@ enum ActivitySport: Equatable {
 /// hero week, the week headings of history and the landform's data. Built by
 /// `ActivityLogBuilder`; the view only lays it out.
 struct ActivityLogModel: Equatable {
-    /// The week's figure and two short lines under it: "Last week" (with a
-    /// `BEST WK` badge on the biggest running week of the year), then a quiet
-    /// "5 sessions · 6h 35m". No sentences: the figure carries the page.
+    /// The week's figure and the short lines under it: "Last week", then a
+    /// quiet "5 sessions · 6h 35m". What the page has to add is said here, in
+    /// words, never as a tag or a row of its own: that this week has nothing
+    /// yet, or that the week is the biggest of the year.
     struct Hero: Equatable {
         var figure: String
         var unit: String?
         /// "Last week", "This week", "Week of Nov 23".
         var lead: String
-        /// A micro badge after the lead ("BEST WK"); nil for none.
-        var badge: String?
+        /// Plain words after the lead, on its line: "Nothing yet this week."
+        var rest: String?
         /// "5 sessions · 6h 35m", in `ink2`.
         var quiet: String?
+        /// A last quiet line: "Your biggest running week this year."
+        var note: String?
+
+        /// The caption's first line as it reads: the lead closes with a
+        /// period only when words follow it.
+        var firstLine: String { rest.map { "\(lead). \($0)" } ?? lead }
     }
 
     struct Row: Equatable, Identifiable {
@@ -144,9 +151,8 @@ struct ActivityLogModel: Equatable {
         var weekday: String?
         /// "Run, 5.20 mi", or "6.80 mi" in the Runs lens: every run row reads the same.
         var label: String
-        /// A micro badge beside the label ("LONGEST"); nil for none.
-        var badge: String?
-        /// The second line in `ink2`: "1h 28m", or "2 runs · 50m" in the Runs lens.
+        /// The second line in `ink2`: "1h 28m", "2 runs · 50m" in the Runs
+        /// lens, or "1h 11m · your longest run yet".
         var note: String?
         /// Quiet, right-aligned at the trailing edge: "strain 18.3".
         var strain: String?
@@ -208,10 +214,10 @@ enum ActivityLogBuilder {
     /// Hard sessions: strain 10 and up.
     static let hardStrain = 10.0
 
-    /// The hero's badge on the year's biggest running week.
-    static let bestWeekBadge = "BEST WK"
-    /// A run row's badge on the longest run yet.
-    static let longestBadge = "LONGEST"
+    /// The hero's last line on the year's biggest running week.
+    static let bestWeekNote = "Your biggest running week this year."
+    /// What a run row's note adds on the longest run yet.
+    static let longestNote = "your longest run yet"
 
     // MARK: Build
 
@@ -237,18 +243,16 @@ enum ActivityLogBuilder {
         let heroIsCurrent = hero?.start == todayDay.weekStart.key
 
         let sessions = (hero?.sessions ?? []).filter { lens.includes(ActivitySport($0.sport)) }
-        let heroModel = heroText(week: hero, sessions: sessions, lens: lens, records: records, today: todayDay,
+        var heroModel = heroText(week: hero, sessions: sessions, lens: lens, records: records, today: todayDay,
                                  context: context)
-
-        var rows = rowsFor(sessions: sessions, records: records, lens: lens, context: context)
-        if heroIndex == 1, lens == .all {
-            rows.insert(.init(id: "nothing-yet", label: "Nothing yet this week",
-                              note: nil, kind: .quiet, hard: false, openId: nil), at: 0)
-        } else if hero != nil, sessions.isEmpty {
-            rows.append(.init(id: "empty",
-                              label: heroIsCurrent ? "Nothing yet this week" : "Nothing this week", note: nil,
-                              kind: .quiet, hard: false, openId: nil))
+        // An empty week is said under the figure, where it reads as the
+        // week's own state: as a row it sat between last week's heading and
+        // last week's sessions and read as a caption for them.
+        if hero != nil {
+            heroModel.rest = emptyWords(lens: lens, heroIsPastWeek: heroIndex == 1, heroIsCurrent: heroIsCurrent,
+                                        isEmpty: sessions.isEmpty)
         }
+        let rows = rowsFor(sessions: sessions, records: records, lens: lens, context: context)
 
         let past = weeks.enumerated().filter { $0.offset > heroIndex }.map(\.element)
         let history: [ActivityLogModel.Week] = past.compactMap { week in
@@ -282,6 +286,20 @@ enum ActivityLogBuilder {
         return "the week of \(start.monthDayLong(locale))"
     }
 
+    /// What the hero says about a week with nothing in it. The hero shows last
+    /// week while this one is empty ("Nothing yet this week."); a lens with
+    /// nothing in the hero's own week says so ("No runs yet.").
+    static func emptyWords(lens: ActivityLens, heroIsPastWeek: Bool, heroIsCurrent: Bool, isEmpty: Bool) -> String? {
+        if heroIsPastWeek, !isEmpty || lens == .all { return "Nothing yet this week." }
+        guard isEmpty else { return nil }
+        let yet = heroIsCurrent ? " yet" : ""
+        switch lens {
+        case .runs: return "No runs\(yet)."
+        case .other: return "No other sessions\(yet)."
+        case .all, .steps: return "Nothing\(yet)."
+        }
+    }
+
     /// The hero's first line: "This week", "Last week", or "Week of Nov 23".
     static func heroLead(weekStart: String?, today: CalendarDay, locale: Locale) -> String {
         guard let weekStart, let start = CalendarDay(key: weekStart) else { return "This week" }
@@ -291,14 +309,14 @@ enum ActivityLogBuilder {
     }
 
     /// The hero: the week's running distance when there is running (or the
-    /// Runs lens), its training time otherwise; a short lead with an optional
-    /// `BEST WK` badge; and one quiet line of counts.
+    /// Runs lens), its training time otherwise; a short lead; one quiet line
+    /// of counts; and, on the year's biggest running week, a line saying so.
     static func heroText(week: ActivityPayload.Week?, sessions: [ActivityPayload.Session], lens: ActivityLens,
                          records: ActivityPayload.Records, today: CalendarDay,
                          context: Context) -> ActivityLogModel.Hero {
         let units = context.units
         guard let week else {
-            return .init(figure: "0", unit: "min", lead: "Nothing logged yet", badge: nil, quiet: nil)
+            return .init(figure: "0", unit: "min", lead: "Nothing logged yet", quiet: nil)
         }
         let lead = heroLead(weekStart: week.start, today: today, locale: context.locale)
         let runs = sessions.filter { ActivitySport($0.sport) == .run }
@@ -318,11 +336,11 @@ enum ActivityLogBuilder {
         if showsRun {
             let quiet = count > 0 ? "\(counted) · \(ActivityWords.compactDuration(seconds: duration))" : nil
             return .init(figure: units.distanceText(meters: runMeters, fractionDigits: 1), unit: units.distanceLabel,
-                         lead: lead, badge: isRecord ? bestWeekBadge : nil, quiet: quiet)
+                         lead: lead, quiet: quiet, note: isRecord ? bestWeekNote : nil)
         }
         // The figure is the training time, so the quiet line is only the count.
         let (figure, unit) = durationFigure(duration)
-        return .init(figure: figure, unit: unit, lead: lead, badge: nil, quiet: count > 0 ? counted : nil)
+        return .init(figure: figure, unit: unit, lead: lead, quiet: count > 0 ? counted : nil)
     }
 
     /// A duration as a hero figure: "6.6 h", or "38 min" under an hour.
@@ -442,8 +460,9 @@ enum ActivityLogBuilder {
                 label += ", \(distance)"
             }
         }
+        if sport == .run, isLongest { note += " · \(longestNote)" }
         return .init(id: opens.id + (group.count > 1 ? "+\(group.count)" : ""), dayNumber: nil, weekday: nil,
-                     label: label, badge: sport == .run && isLongest ? longestBadge : nil, note: note, strain: strain,
+                     label: label, note: note, strain: strain,
                      kind: sport == .run ? .run : .other, hard: hard, openId: opens.id, accentsLabel: accents)
     }
 

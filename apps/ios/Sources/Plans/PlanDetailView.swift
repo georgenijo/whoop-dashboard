@@ -18,12 +18,13 @@ struct PlanDetailView: View {
 
     var body: some View {
         PaneReader { pane in
-            PlanDetailScreen(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles, pane: pane,
-                             onOpenGuide: { showsGuide = true })
+            TitledPane(pane: pane) { pane in
+                PlanDetailScreen(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles, pane: pane,
+                                 onOpenGuide: { showsGuide = true })
+            }
         }
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
         .background(Theme.Palette.canvas)
+        .pageTitle(plan.title)
         .sheet(isPresented: $showsGuide) { RecoveryGuideSheet() }
     }
 }
@@ -74,6 +75,7 @@ struct PlanDetailScreen: View {
     var onOpenGuide: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
     @State private var selected: Int?
 
     init(plan: WorkoutPlan, recovery: PlanRecovery? = nil, buildOn: PlanBuildContext? = nil, miles: Bool = true,
@@ -141,6 +143,9 @@ struct PlanDetailScreen: View {
         return nil
     }
 
+    /// The ground's caption starts this far above the ridge under it.
+    static let groundCaptionRise: CGFloat = 41
+
     @ViewBuilder
     private func landform(size: CGSize) -> some View {
         if let ground {
@@ -164,7 +169,7 @@ struct PlanDetailScreen: View {
                     .foregroundStyle(Theme.Palette.ink2)
                     .lineLimit(1)
                     .fixedSize()
-                    .offset(x: pane.leftPage.lowerBound, y: ridge - 41)
+                    .offset(x: pane.leftPage.lowerBound, y: ridge - Self.groundCaptionRise)
             }
             .frame(width: frame.width, height: frame.height, alignment: .topLeading)
         }
@@ -184,6 +189,10 @@ struct PlanDetailScreen: View {
     private var landscape: some View {
         let right = pane.rightPage ?? pane.leftPage
         let pageWidth = pane.leftPage.upperBound + PaneGeometry.pageGap
+        // A plan of many sessions scrolls in a window that ends above the
+        // ground's caption, never over the ground and its figures.
+        let leftWindow = ground == nil ? pane.size.height
+            : pane.size.height - PlansLayout.groundBand - Self.groundCaptionRise - Theme.Spacing.xs
         return ZStack(alignment: .topLeading) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -191,13 +200,20 @@ struct PlanDetailScreen: View {
                     sessionRows.padding(.top, PlansLayout.detailLandscapeSessionGap)
                 }
                 .padding(.top, pane.titleTop)
-                .padding(.bottom, 24)
+                .padding(.bottom, ground == nil ? 24 : Theme.Spacing.xl)
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
                 .frame(width: pageWidth, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pageWidth, height: pane.size.height, alignment: .topLeading)
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, ground == nil ? .black : .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Theme.Spacing.lg)
+                }
+            }
+            .frame(width: pageWidth, height: leftWindow, alignment: .topLeading)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     exerciseHead
@@ -282,11 +298,20 @@ struct PlanDetailScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.titleTop)
+                .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
                 .padding(.bottom, 24)
                 .frame(width: pane.size.width, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // A row that does not fit fades out above the capsule instead of
+            // being cut through its figure.
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle().padding(.top, -WholeRowWindow<EmptyView>.titleBleed)
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Theme.Spacing.lg)
+                }
+            }
             .frame(width: pane.size.width, height: pane.capsuleTop - 12, alignment: .topLeading)
             actions
                 .frame(width: pane.leftWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
@@ -309,8 +334,8 @@ struct PlanDetailScreen: View {
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, pane.titleTop)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
+            .padding(.top, pane.pose == .folded ? pane.foldedContentTop(drawsTitle: drawsPageTitle) : pane.titleTop)
+            .padding(.bottom, pane.scrollEndInset)
             .frame(width: pane.size.width, alignment: .topLeading)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -322,11 +347,8 @@ struct PlanDetailScreen: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(plan.title)
-                .typeRole(.pageTitle)
-                .foregroundStyle(Theme.Palette.ink)
+            PageTitleText(plan.title)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
             Text(PlansPresentation.savedNote(plan))
                 .typeRole(.date)
                 .foregroundStyle(Theme.Palette.ink2)
@@ -492,6 +514,8 @@ struct PlanExerciseRows: View {
                 MarginRow(figure: row.figure, label: row.label, note: row.note)
             }
         }
+        // "3 × 40 s" is wider than the pane's column: the session's rows share one that holds it.
+        .marginFigures(exercises.map { PlanScheme.row($0).figure })
         .accessibilityIdentifier(identifier)
     }
 }
@@ -502,44 +526,70 @@ struct PlanSessionPage: View {
     let index: Int
     let number: Int?
 
-    @Environment(\.paneGeometry) private var pane
-
     var body: some View {
         let day = plan.plan.days[index]
-        let inset = pane?.leftPage.lowerBound ?? PaneGeometry.foldedInset
-        // The capsule is pinned 32 pt above the bottom, below a window the
-        // exercises scroll in, instead of floating after the last row.
-        VStack(alignment: .leading, spacing: 0) {
+        PaneReader { pane in
+            TitledPane(pane: pane) { pane in
+                PlanSessionScreen(plan: plan, day: day, number: number, pane: pane)
+            }
+        }
+        .background(Theme.Palette.canvas)
+        .pageTitle(day.name)
+    }
+}
+
+/// One session's exercises in a window above the capsule, which is pinned in
+/// the same slot as every other page's (clear of an iPhone's tab bar) instead
+/// of floating after the last row.
+struct PlanSessionScreen: View {
+    let plan: WorkoutPlan
+    let day: WorkoutPlan.Day
+    let number: Int?
+    let pane: PaneGeometry
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
+
+    private var contentTop: CGFloat {
+        pane.pose == .folded ? pane.foldedContentTop(drawsTitle: drawsPageTitle) : pane.titleTop
+    }
+
+    var body: some View {
+        // At accessibility text sizes nothing is pinned: the capsule follows the last row.
+        let pins = !dynamicTypeSize.isAccessibilitySize
+        ZStack(alignment: .topLeading) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(day.name)
-                        .typeRole(.pageTitle)
-                        .foregroundStyle(Theme.Palette.ink)
+                    PageTitleText(day.name)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
                     PlanSessionHead(day: day, number: number, sessions: PlansPresentation.sessionCount(plan),
                                     showsName: false)
                         .padding(.top, 1)
                     PlanExerciseRows(day: day).padding(.top, 20)
+                    if !pins { capsule.padding(.top, Theme.Spacing.xl) }
                 }
-                .padding(.horizontal, inset)
-                .padding(.top, Theme.Spacing.xl)
-                .padding(.bottom, Theme.Spacing.md)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.top, contentTop)
+                .padding(.bottom, pins ? Theme.Spacing.md : pane.scrollEndInset)
+                .frame(width: pane.leftWidth, alignment: .topLeading)
+                .frame(width: pane.size.width, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            InkCapsule(title: "Adjust with Coach") {
-                CoachCompose.request(PlansPresentation.adjustDraft(planTitle: plan.title))
+            .frame(width: pane.size.width, height: pins ? pane.capsuleTop - 12 : pane.size.height, alignment: .topLeading)
+            if pins {
+                capsule
+                    .frame(width: pane.leftWidth, alignment: .topLeading)
+                    .padding(.leading, pane.leftPage.lowerBound)
+                    .padding(.top, pane.capsuleTop)
             }
-            .accessibilityHint("Opens Coach with a draft message. Nothing is sent until you send it.")
-            .padding(.horizontal, inset)
-            .padding(.top, 12)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .background(Theme.Palette.canvas)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var capsule: some View {
+        InkCapsule(title: "Adjust with Coach") {
+            CoachCompose.request(PlansPresentation.adjustDraft(planTitle: plan.title))
+        }
+        .accessibilityHint("Opens Coach with a draft message. Nothing is sent until you send it.")
     }
 }

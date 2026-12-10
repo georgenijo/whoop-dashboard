@@ -63,8 +63,10 @@ enum PlansGuidance {
     static func hero(score: Double?, band: RecoveryBand?, facts: TodayFacts?,
                      context: TodayCopyContext = .current) -> Hero {
         guard let score, let band else {
-            return Hero(sentence: "Plans follow your recovery.", lead: "No reading yet.",
-                        rest: "Today’s reading hasn’t arrived.")
+            // The page is already titled "Plans": the sentence says what is
+            // missing instead of starting with the title's word again.
+            return Hero(sentence: "No reading yet today.", lead: "Guidance follows your recovery.",
+                        rest: "It appears here once today’s reading arrives.")
         }
         let load = load(facts)
         let lead = "\(band.ruleLabel) recovery."
@@ -178,6 +180,10 @@ enum PlansBuildOn {
         let copy = TodayCopyContext(locale: locale, calendar: calendar)
         func distance(_ meters: Double) -> Double { miles ? meters / 1609.344 : meters / 1000 }
         func text(_ meters: Double) -> String { copy.number(distance(meters), fractionDigits: 0...1) }
+        // A week's total reads to one decimal and a single run to two, as on
+        // Activity and Year, so the same run is the same figure on every page.
+        func weekText(_ meters: Double) -> String { copy.number(distance(meters), fractionDigits: 1...1) }
+        func runText(_ meters: Double) -> String { copy.number(distance(meters), fractionDigits: 2...2) }
         let unit = miles ? "mi" : "km"
         let finished = context.weeks.filter { !$0.isCurrent }
 
@@ -186,7 +192,7 @@ enum PlansBuildOn {
                 $0.start == last.start && $0.distanceM == last.totals.runDistanceM
             } ?? false
             rows.append(TodayCopy.Row(
-                id: "last-week", figure: .value(text(last.totals.runDistanceM), unit: unit),
+                id: "last-week", figure: .value(weekText(last.totals.runDistanceM), unit: unit),
                 label: "Running last week", note: isBest ? "Biggest running week this year" : nil))
         }
         if let longest = context.records.longestRun, longest.distanceM > 0 {
@@ -194,7 +200,7 @@ enum PlansBuildOn {
             let short = halfMarathonM - longest.distanceM
             if short > 0 { note.append("\(text(short)) \(unit) short of a half") }
             rows.append(TodayCopy.Row(
-                id: "longest", figure: .value(text(longest.distanceM), unit: unit),
+                id: "longest", figure: .value(runText(longest.distanceM), unit: unit),
                 label: "Longest run yet", note: note.isEmpty ? nil : note.joined(separator: ", ")))
         }
         let build = buildWeeks(context)
@@ -203,9 +209,19 @@ enum PlansBuildOn {
             rows.append(TodayCopy.Row(
                 id: "build", figure: .value("\(build.count)", unit: "weeks"),
                 label: rising ? "Building" : "Weekly running",
-                note: build.map { text($0) }.joined(separator: ", ") + " \(unit)"))
+                note: buildNote(build, rising: rising, unit: unit, text: text)))
         }
         return rows
+    }
+
+    /// The weekly build as a sentence rather than a list of figures: "From 10
+    /// up to 25 mi a week" when every week grew, else the range the weeks kept
+    /// to, "Between 4.1 and 41.3 mi a week".
+    static func buildNote(_ build: [Double], rising: Bool, unit: String, text: (Double) -> String) -> String? {
+        guard let first = build.first, let last = build.last, let low = build.min(), let high = build.max() else { return nil }
+        if text(low) == text(high) { return "\(text(high)) \(unit) every week" }
+        if rising { return "From \(text(first)) up to \(text(last)) \(unit) a week" }
+        return "Between \(text(low)) and \(text(high)) \(unit) a week"
     }
 
     /// The last five finished weeks of running, oldest first, from the first

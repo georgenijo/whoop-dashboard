@@ -34,25 +34,16 @@ struct HeroFigureView: View {
 }
 
 /// The hero caption: a semibold first clause, then plain words, then a quiet
-/// `ink2` second line. An optional `MicroBadge` ("BEST WK") sits after the
-/// first line.
+/// `ink2` second line. What used to be a tag beside it ("BEST WK") is said in
+/// the quiet line, in words.
 struct HeroCaptionView: View {
     let lead: String
     var rest: String?
     var quiet: String?
-    var badge: String? = nil
-    var badgeColor: Color = Theme.Palette.run
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let badge {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    firstLine
-                    MicroBadge(text: badge, color: badgeColor)
-                }
-            } else {
-                firstLine
-            }
+            firstLine
             if let quiet {
                 Text(quiet).foregroundStyle(Theme.Palette.ink2)
             }
@@ -83,40 +74,9 @@ struct HeroCaptionView: View {
     }
 }
 
-/// A tiny tag beside a label or caption ("PB", "LONGEST", "BEST WK"): bold
-/// 9.5 pt tracked capitals in `color`, on a capsule of `color` at 16% with a
-/// 0.75 pt hairline at 45%. Replaces a long prefix in the words.
-struct MicroBadge: View {
-    let text: String
-    var color: Color = Theme.Palette.run
-
-    static let fontSize: CGFloat = 9.5
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: size, weight: .bold))
-            .tracking(0.6)
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(color.opacity(0.16)))
-            .overlay(Capsule().strokeBorder(color.opacity(0.45), lineWidth: 0.75))
-    }
-
-    /// 9.5 pt at the default text size, scaled on the caption curve.
-    private var size: CGFloat {
-        UIFontMetrics(forTextStyle: .caption2).scaledValue(
-            for: Self.fontSize,
-            compatibleWith: UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory))
-    }
-}
-
 /// A page title with an optional line under it and an optional `Lens`: the
-/// same top of every Activity page. The lens words sit right under the title;
+/// same top of every Activity page. On a pushed page whose title the system
+/// bar draws, only the line and the lens are drawn. The lens words sit right under the title;
 /// their 44 pt tap target reaches up into the title's line box
 /// (`PaneGeometry.lensBlockHeight` is the height of the two together).
 struct PageTitleView<Accessory: View>: View {
@@ -124,12 +84,18 @@ struct PageTitleView<Accessory: View>: View {
     var subtitle: String?
     @ViewBuilder var accessory: () -> Accessory
 
+    /// False on a pushed page whose title the system bar draws (`pageTitle(_:)`).
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .typeRole(.pageTitle)
-                .foregroundStyle(Theme.Palette.ink)
-                .accessibilityAddTraits(.isHeader)
+            if drawsPageTitle {
+                Text(title)
+                    .typeRole(.pageTitle)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
             if let subtitle {
                 Text(subtitle)
                     .typeRole(.date)

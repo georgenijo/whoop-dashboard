@@ -123,8 +123,9 @@ final class CoachPagesTests: XCTestCase {
 
     func testGuidanceSaysWhenThereIsNoReading() {
         let hero = PlansGuidance.hero(score: nil, band: nil, facts: nil, context: context)
-        XCTAssertEqual(hero.sentence, "Plans follow your recovery.")
-        XCTAssertEqual(hero.lead, "No reading yet.")
+        XCTAssertEqual(hero.sentence, "No reading yet today.")
+        XCTAssertFalse(hero.sentence.hasPrefix("Plans"), "The page is titled Plans; the sentence does not start with it again")
+        XCTAssertEqual(hero.lead, "Guidance follows your recovery.")
     }
 
     func testSleepWithoutANeedUsesSixHours() {
@@ -162,12 +163,21 @@ final class CoachPagesTests: XCTestCase {
     func testBuildOnRowsInMiles() throws {
         let rows = PlansBuildOn.rows(try buildContext(), miles: true, locale: us, calendar: calendar)
         XCTAssertEqual(rows.map(\.label), ["Running last week", "Longest run yet", "Building"])
-        XCTAssertEqual(rows[0].figure, .value("25", unit: "mi"))
+        XCTAssertEqual(rows[0].figure, .value("25.0", unit: "mi"), "A week reads to one decimal, as on Activity")
         XCTAssertEqual(rows[0].note, "Biggest running week this year")
-        XCTAssertEqual(rows[1].figure, .value("10", unit: "mi"))
+        XCTAssertEqual(rows[1].figure, .value("10.00", unit: "mi"), "A single run reads to two, as on Year and its own page")
         XCTAssertEqual(rows[1].note, "Nov 30, 3.1 mi short of a half")
         XCTAssertEqual(rows[2].figure, .value("4", unit: "weeks"))
-        XCTAssertEqual(rows[2].note, "10, 15, 20, 25 mi")
+        XCTAssertEqual(rows[2].note, "From 10 up to 25 mi a week", "A sentence, not a list of figures")
+    }
+
+    func testTheWeeklyBuildReadsAsASentence() {
+        let text: (Double) -> String = { self.context.number($0, fractionDigits: 0...1) }
+        XCTAssertEqual(PlansBuildOn.buildNote([8.3, 29, 41.3, 19.6, 4.1], rising: false, unit: "mi", text: text),
+                       "Between 4.1 and 41.3 mi a week")
+        XCTAssertEqual(PlansBuildOn.buildNote([10, 15, 20], rising: true, unit: "km", text: text), "From 10 up to 20 km a week")
+        XCTAssertEqual(PlansBuildOn.buildNote([12, 12], rising: true, unit: "mi", text: text), "12 mi every week")
+        XCTAssertNil(PlansBuildOn.buildNote([], rising: true, unit: "mi", text: text))
     }
 
     func testBuildOnRowsInKilometers() throws {

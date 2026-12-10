@@ -67,7 +67,7 @@ Everything scales with Dynamic Type through `relativeTo:`; the hero figure is ca
 
 Build each primitive once in `Shared/` and reuse it everywhere.
 
-1. **`MarginRow`.** A figure in a fixed left column (about 96 pt; 92 pt in portrait), with label and note beside it, aligned on the first baseline and at least 58 pt tall.
+1. **`MarginRow`.** A figure in a fixed left column (about 96 pt; 92 pt in portrait), with label and note beside it, aligned on the first baseline and at least 58 pt tall. A group whose widest figure needs more ("15,418 steps", "10.85 mi") shares one wider column, measured from its figures (`marginFigures`), so no figure runs into its label and every label in the group starts on one edge.
    - It has no separators, background or icon.
    - Tapping pushes detail. Show a trailing chevron only where the row is a navigation row in a Settings-style list.
    - Variants:
@@ -75,7 +75,7 @@ Build each primitive once in `Shared/` and reuse it everywhere.
      - several sessions of one sport on one day collapse into one row ("Two runs, 7.21 mi");
      - a bold label marks a hard session (strain ≥ 10).
 2. **`Landform`.** A smoothed, flat-filled area chart: the one distinctive shape on a screen.
-   - It bleeds off the leading, trailing and bottom edges of its pane and stops at the fold band.
+   - It bleeds off the leading, trailing and bottom edges of its pane and stops at the fold band. Where it stops at the band it eases out of sight over its last points (`groundEasedOut`); it never ends in a wall beside the hinge.
    - It plots a trend, never the raw readings:
      - a Gaussian (reflected at both ends) with sigma 1.9 days for a 30-day window, 2 days for 90 days and 1.3 weeks for a weekly series, with knots at least 9 pt apart;
      - the last four knots are pulled toward the latest reading (weights 1, 0.62, 0.32, 0.12), so the dot sits on the true value;
@@ -138,7 +138,9 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 - **Folded first screens are measured, not clipped:** Activity's window rests on the last whole row or week heading when that gives up no more than one row pitch, and otherwise keeps its height and ends in a 20 pt fade. Plans carries two rows of evidence, or one, whichever leaves the capsule and link whole 16 pt above the ridge.
 - **Large text:** at accessibility sizes nothing is pinned and the ground is left out; landscape keeps its two pages (`FlowingPane`), each scrolling on its own.
 - **Short pages:** on a phone and folded, the capsule keeps its pinned slot even under a short list (a three-session plan leaves the middle of the page empty): the primary action stays where the thumb expects it on every page. Only the dense landscape pane lets it follow the rows. A rest day in a plan takes a quiet dash where a session's number goes and the standard row pitch, so it reads as a day of its own. At accessibility text sizes the capsule's title keeps its size and wraps to a second line; the capsule grows from 50 pt.
-- **Pinning:** the capsule and its link are pinned outside the scroll view, rows scroll above them, and a `Landform` is fixed to the pane bottom; it never scrolls with the rows. Folded, the ground sinks away as the page scrolls and the rows are clipped above it, so no band of ground sits between two groups of rows.
+- **Pinning:** the capsule and its link are pinned outside the scroll view, rows scroll above them, and a `Landform` is fixed to the pane bottom; it never scrolls with the rows. Folded, the ground sinks away as the page scrolls and the rows are clipped above it, so no band of ground sits between two groups of rows. The scroll view spans the ground (`GroundedScroll`), so a drag that starts on the chart scrolls the page; holding still on the chart scrubs it. Scroll content keeps the height of a floating tab bar clear at its end (`PaneGeometry.scrollEndInset`).
+- **Page titles:** a tab's root draws its own title. A pushed page names itself with `pageTitle(_:)`: where the bars are along the top the system draws a large title that collapses into the bar, and a one-column page takes that title's 16 pt edges (`TitledPane`); on iPhone Duo's side rail the page draws the title itself.
+- **Records are said in words:** a best week or a longest run is a quiet line in the hero or the row's note, never a pill beside the label.
 - **Line height:** each type role sets its line height (caption 23, label 22, note 20), half above and half below, so the pitch matches the spec.
 - **Pinning:** pin the sidebar or pane widths to the hinge (`hinge.upperBound`) instead of a flexible range.
 - **Insets:** use the same horizontal inset for chat content, composer and lists. No 12/16/20 mixing.

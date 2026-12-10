@@ -510,6 +510,112 @@ enum ScaleFixtures {
         return json(detail)
     }
 
+    // MARK: Plans
+
+    /// `GET /api/plans`: the week of recovery the page stands on and a long
+    /// account's saved plans, one Coach made and one the user wrote, with
+    /// the long names, long notes and rest days that stretch a plan's page.
+    /// `-COACH_UI_PLANS empty` keeps the recovery and leaves the list empty.
+    static var plans: String {
+        // The last seven days with a reading, from the series the recovery history draws.
+        let week = dailySeries("recovery", days: 30, low: 28, high: 94, decimals: 0)
+            .filter { !($0["raw"] is NSNull) }.suffix(7)
+            .map { ["date": $0["date"] as Any, "recovery_score": $0["raw"] as Any] }
+        let latest = week.last
+        let score = (latest?["recovery_score"] as? Double) ?? 60
+        let recovery: [String: Any] = [
+            "today": ["date": latest?["date"] ?? NSNull(), "recovery_score": score,
+                      "band": score >= 67 ? "high" : (score >= 34 ? "mid" : "low")] as [String: Any],
+            "week": Array(week),
+        ]
+        let empty = UserDefaults.standard.string(forKey: "COACH_UI_PLANS") == "empty"
+        return json(["plans": empty ? [] : savedPlans, "recovery": recovery])
+    }
+
+    private static func exercise(_ name: String, _ scheme: String, _ note: String? = nil) -> [String: Any] {
+        ["name": name, "scheme": scheme, "note": note.map { $0 as Any } ?? NSNull()]
+    }
+
+    private static func planDay(_ name: String, focus: String?, intensity: String,
+                                _ exercises: [[String: Any]]) -> [String: Any] {
+        ["name": name, "focus": focus.map { $0 as Any } ?? NSNull(), "intensity": intensity, "exercises": exercises]
+    }
+
+    private static var savedPlans: [[String: Any]] {
+        func stamp(_ back: Int) -> String { "\(key(shift(date(today), days: -back)))T08:00:00.000Z" }
+        let coach: [String: Any] = [
+            "id": 21, "title": "Half marathon build", "tag": "running",
+            "description": "Six days a week toward a first half marathon.",
+            "created_by": "coach", "is_active": true,
+            "plan": [
+                "days": [
+                    planDay("Easy run", focus: "aerobic base", intensity: "moderate", [
+                        exercise("Run", "45 min easy", "Talking pace, heart rate under 145"),
+                        exercise("Strides", "6 x 20 s", "Walk back between each"),
+                    ]),
+                    planDay("Intervals on the track", focus: "speed", intensity: "hard", [
+                        exercise("Warm up", "15 min", "Easy, then four strides"),
+                        exercise("800 m repeats", "6 x 800 m", "At 5K pace, 90 seconds easy between"),
+                        exercise("Cool down", "10 min"),
+                    ]),
+                    planDay("Strength for runners", focus: "legs, core", intensity: "moderate", [
+                        exercise("Split squat", "3x10/leg", "Slow on the way down"),
+                        exercise("Single-leg Romanian deadlift", "3x8/leg"),
+                        exercise("Calf raise", "4x15", "Full range, pause at the top"),
+                        exercise("Side plank", "3 x 40 s"),
+                        exercise("Dead bug", "3x12"),
+                    ]),
+                    planDay("Rest", focus: nil, intensity: "rest", []),
+                    planDay("Tempo run", focus: "threshold", intensity: "hard", [
+                        exercise("Warm up", "10 min"),
+                        exercise("Tempo", "3 x 10 min", "Comfortably hard, 2 minutes easy between"),
+                        exercise("Cool down", "10 min"),
+                    ]),
+                    planDay("Long run", focus: "endurance", intensity: "moderate", [
+                        exercise("Run", "11 mi", "Start slower than feels right and finish the last two at goal pace"),
+                    ]),
+                    planDay("Active recovery", focus: "mobility", intensity: "reduced", [
+                        exercise("Walk", "30 min"),
+                        exercise("Hip and ankle mobility", "Until the hips feel loose"),
+                    ]),
+                ],
+                "why": "Your weekly running has held for a month and the longest run is past ten miles, so the long run grows by a mile a week while the two hard days stay apart.",
+            ] as [String: Any],
+            "recovery_context": ["recovery_score": score(for: 21), "hrv_trend_pct": 9.0,
+                                 "note": "Recovery has held in the green most of this week."] as [String: Any],
+            "created_at": stamp(34), "updated_at": stamp(3),
+        ]
+        let user: [String: Any] = [
+            "id": 22, "title": "Garage strength", "tag": "strength",
+            "description": "Three lifting days I can do at home.",
+            "created_by": "user", "is_active": false,
+            "plan": [
+                "days": [
+                    planDay("Squat day", focus: "legs", intensity: "hard", [
+                        exercise("Back squat", "5x5 @ 80%", "Reset between reps"),
+                        exercise("Walking lunge", "3x12/leg"),
+                        exercise("Hanging knee raise", "3x15"),
+                    ]),
+                    planDay("Press day", focus: "chest, shoulders", intensity: "moderate", [
+                        exercise("Bench press", "4x6"),
+                        exercise("Overhead press", "4x8"),
+                        exercise("Push-up", "3 x 20"),
+                    ]),
+                    planDay("Pull day", focus: "back", intensity: "moderate", [
+                        exercise("Deadlift", "3x5 @ 85%"),
+                        exercise("Pull-up", "4x8"),
+                        exercise("Barbell row", "4x10"),
+                    ]),
+                ],
+            ] as [String: Any],
+            "recovery_context": NSNull(),
+            "created_at": stamp(120), "updated_at": stamp(120),
+        ]
+        return [coach, user]
+    }
+
+    private static func score(for id: Int) -> Double { Double(60 + stable("plan-\(id)") % 30) }
+
     // MARK: Encoding
 
     private static func json(_ object: Any) -> String {

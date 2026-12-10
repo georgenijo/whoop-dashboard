@@ -14,8 +14,8 @@ enum ActivityRoute: Hashable {
 ///   number, 20.5 pt rounded semibold, its cap height level with the title's,
 ///   and the weekday in 11.5 pt `ink2` under it), then a 12 pt gutter. A day's
 ///   later rows leave the column empty, so every title sits on one rail;
-/// - the title (with an optional micro badge such as `LONGEST`) and the
-///   duration under it in `ink2`;
+/// - the title and, under it in `ink2`, the duration and anything worth
+///   saying about the session ("1h 11m · your longest run yet");
 /// - the strain, quiet and right-aligned on the title's baseline, flush with
 ///   the trailing edge.
 ///
@@ -125,49 +125,14 @@ struct ActivityRowView: View {
     }
 
     private var titleBlock: some View {
-        let badgeOnNote = pane?.pose == .portrait && row.badge != nil && row.note != nil
-        return VStack(alignment: .leading, spacing: 1) {
-            if badgeOnNote {
-                labelText
-            } else {
-                titleLine
-            }
-            if let note = row.note {
-                if badgeOnNote, let badge = row.badge {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(note)
-                            .typeRole(.rowNote)
-                            .foregroundStyle(Theme.Palette.ink2)
-                            .lineLimit(1)
-                        ActivityMicroBadge(text: badge)
-                    }
-                } else {
-                    Text(note)
-                        .typeRole(.rowNote)
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .lineLimit(1)
-                }
-            }
-        }
-    }
-
-    /// The title and its badge on one line, or the badge under the title
-    /// where the column is too narrow for both (portrait's half columns).
-    @ViewBuilder
-    private var titleLine: some View {
-        if let badge = row.badge {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    labelText.fixedSize()
-                    ActivityMicroBadge(text: badge)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    labelText
-                    ActivityMicroBadge(text: badge)
-                }
-            }
-        } else {
+        VStack(alignment: .leading, spacing: 1) {
             labelText
+            if let note = row.note {
+                Text(note)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            }
         }
     }
 
@@ -227,50 +192,30 @@ struct ActivityRowView: View {
     }
 }
 
-/// A tiny quiet pill beside a title ("LONGEST", "BEST WK"), wrapping the shared
-/// `MicroBadge` primitive with VoiceOver labels for Activity's abbreviations.
-struct ActivityMicroBadge: View {
-    let text: String
-
-    var body: some View {
-        MicroBadge(text: text, color: Theme.Palette.run)
-            .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] + 2 }
-            .accessibilityLabel(Self.spoken(text))
-    }
-
-    /// What VoiceOver reads for a badge's abbreviation.
-    static func spoken(_ text: String) -> String {
-        switch text {
-        case ActivityLogBuilder.bestWeekBadge: return "Biggest running week this year"
-        case ActivityLogBuilder.longestBadge: return "Longest run yet"
-        default: return text.capitalized
-        }
-    }
-}
-
-/// The hero's two short lines: "Last week" with an optional badge, then a
-/// quiet "5 sessions · 6h 35m".
+/// The hero's short lines: "Last week" (and, after it, what the week has to
+/// add: "Nothing yet this week."), a quiet "5 sessions · 6h 35m", and on the
+/// year's biggest running week a last quiet line saying so.
 struct ActivityHeroCaption: View {
     let hero: ActivityLogModel.Hero
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(hero.lead)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Theme.Palette.ink)
-                if let badge = hero.badge {
-                    ActivityMicroBadge(text: badge)
-                }
-            }
+            firstLine.foregroundStyle(Theme.Palette.ink)
             if let quiet = hero.quiet {
                 Text(quiet).foregroundStyle(Theme.Palette.ink2)
             }
+            if let note = hero.note {
+                Text(note).foregroundStyle(Theme.Palette.ink2)
+            }
         }
         .typeRole(.heroCaption)
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
+    }
+
+    private var firstLine: Text {
+        guard let rest = hero.rest else { return Text(hero.lead).fontWeight(.semibold) }
+        return Text("\(Text(hero.lead + ".").fontWeight(.semibold)) \(rest)")
     }
 }
 
@@ -340,6 +285,9 @@ struct ActivityHeadingView: View {
 /// - folded: one column, hero, sessions, the landform, then past weeks.
 struct ActivityScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The folded page's title and lens, measured: the lens wraps onto a
+    /// second line at larger text, and the log starts under whatever it takes.
+    @State private var foldedTitleHeight: CGFloat = 0
     let model: ActivityLogModel
     @Binding var lens: ActivityLens
     let pane: PaneGeometry
@@ -499,67 +447,68 @@ struct ActivityScreen: View {
 
     /// One page per lens, swiped sideways and kept in step with the lens words
     /// at the top (which stay put). A page is one screen: a window that
-    /// scrolls the hero and then the rows, ending above the ridge, and the
-    /// ground fixed to the pane bottom. The hero scrolls away with the rows, so
-    /// the window runs from under the lens words to the ridge instead of
-    /// starting below a 136 pt figure. Earlier weeks continue inside the
-    /// window, under their headings.
+    /// scrolls the hero and then the rows, and the ground fixed to the pane
+    /// bottom. At rest the window ends above the ridge; as the log scrolls the
+    /// ground sinks away, as Today's does, and the window takes the whole
+    /// page, so history is read on a full screen rather than through a slot
+    /// above the chart. The window's scroll view spans the page from the
+    /// start, so a drag that begins on the ground scrolls the log (a hold
+    /// still scrubs it).
     ///
     /// The pages move sideways only (`HorizontalPager`): a finger's vertical
     /// travel never reaches them. A paging `ScrollView` let a slow held drag
     /// carry the whole page, ground and all, up, down and diagonally.
+    ///
+    /// At accessibility text sizes nothing is pinned and the ground is left
+    /// out: the title, the lens, the hero and the log are one scroll.
+    @ViewBuilder
     private var folded: some View {
-        let compact = pane.size.height < 700
-        return ZStack(alignment: .topLeading) {
-            GeometryReader { proxy in
-                HorizontalPager(pages: ActivityLens.allCases, selection: $lens, size: proxy.size,
-                                isEnabled: interactive) { page in
-                    foldedPage(page)
+        if dynamicTypeSize.isAccessibilitySize {
+            foldedFlowing
+        } else {
+            ZStack(alignment: .topLeading) {
+                GeometryReader { proxy in
+                    HorizontalPager(pages: ActivityLens.allCases, selection: $lens, size: proxy.size,
+                                    isEnabled: interactive) { page in
+                        foldedPage(page)
+                    }
                 }
+                // The ground runs under the rail to the display's edges.
+                .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+                titleBlock
+                    .frame(width: pane.leftWidth, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedTitleHeight = $0 }
+                    .padding(.leading, pane.leftPage.lowerBound)
+                    .padding(.top, pane.foldedContentTop())
             }
-            // The ground runs under the rail to the display's edges.
-            .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-            titleBlock
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.top, pane.titleTop(compact: compact))
+            .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
         }
-        .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
     }
 
     /// Where the folded window starts: just under the lens words.
     private var foldedWindowTop: CGFloat {
-        let compact = pane.size.height < 700
-        return (pane.titleTop(compact: compact)) + pane.lensBlockHeight + 2
+        pane.foldedContentTop() + max(pane.lensBlockHeight, foldedTitleHeight) + 2
     }
 
     private func foldedPage(_ page: ActivityLens) -> some View {
         let compact = pane.size.height < 700
         let pageModel = page == lens ? model : (modelFor?(page) ?? model)
-        let hasGround = pageModel.landform != nil
-        // The window ends above the ridge and its average label (or near the
-        // foot when there is no ground).
-        let bottom = hasGround
-            ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil,
-                                             gap: WholeRows.groundGap(dynamicTypeSize), dynamicTypeSize: dynamicTypeSize)
-            : pane.size.height - 16
+        // At rest the window ends above the ridge and its average label; a
+        // page with no ground runs to the foot of the display.
+        let floor: CGFloat? = pageModel.landform == nil ? nil : LandformShape.Layout.textFloor(
+            pane, averageLabel: pageModel.landform?.averageLabel != nil,
+            gap: WholeRows.groundGap(dynamicTypeSize), dynamicTypeSize: dynamicTypeSize)
         let windowTop = foldedWindowTop
-        let heroInset = (pane.titleTop(compact: compact)) + pane.lensBlockHeight + (compact ? 8 : 20) - windowTop
         // The window spans the page and insets what it scrolls, so a hero
         // figure's optical overhang left of the text edge is not clipped.
-        return WholeRowWindow(height: max(0, bottom - windowTop), rowPitch: pane.rowMinHeight) {
-            foldedLog(pageModel, heroInset: max(0, heroInset), compact: compact)
+        return GroundedScroll(pane: pane, top: windowTop, floor: floor) { size in
+            landform(size: size, of: pageModel)
+        } content: {
+            foldedLog(pageModel, heroInset: compact ? 6 : 18, compact: compact)
                 .frame(width: pane.leftWidth, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-            .padding(.top, windowTop)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(alignment: .topLeading) {
-                if hasGround {
-                    GeometryReader { proxy in landform(size: proxy.size, of: pageModel) }
-                        .allowsHitTesting(false)
-                }
-            }
     }
 
     /// What the window scrolls: the hero, this week's rows, then earlier weeks.
@@ -568,13 +517,40 @@ struct ActivityScreen: View {
             heroBlock(for: page)
                 .padding(.top, heroInset)
                 .padding(.bottom, compact ? 8 : 12)
+                .reportsRestingBottom(true)
             rows(page.heroRows)
             ForEach(Array(page.history.enumerated()), id: \.element.id) { i, week in
-                weekPage(week, index: i, of: page.history.count).padding(.top, Theme.Spacing.xxl)
+                // A week with rows above it starts after a break; the first
+                // thing under the hero starts close under it.
+                weekPage(week, index: i, of: page.history.count)
+                    .padding(.top, i == 0 && page.heroRows.isEmpty ? Theme.Spacing.md : Theme.Spacing.xxl)
             }
             loadMoreFooter
         }
         .padding(.bottom, 24)
+    }
+
+    /// The accessibility-size page: one scroll, nothing pinned, no ground.
+    private var foldedFlowing: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                titleBlock
+                heroBlock
+                    .padding(.top, Theme.Spacing.md)
+                    .padding(.bottom, Theme.Spacing.lg)
+                rows(model.heroRows)
+                ForEach(Array(model.history.enumerated()), id: \.element.id) { i, week in
+                    weekPage(week, index: i).padding(.top, Theme.Spacing.xxl)
+                }
+                loadMoreFooter
+            }
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+            .padding(.top, pane.foldedContentTop())
+            .padding(.bottom, pane.scrollEndInset)
+            .frame(width: pane.size.width, alignment: .topLeading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: Pieces
@@ -594,7 +570,7 @@ struct ActivityScreen: View {
             HeroFigureView(figure: source.hero.figure, unit: source.hero.unit,
                            size: pane.activityHeroSize(for: source.hero.figure))
             ActivityHeroCaption(hero: source.hero)
-                .frame(maxWidth: 356, alignment: .leading)
+                .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 356, alignment: .leading)
         }
     }
 
@@ -948,31 +924,106 @@ enum WholeRows {
         height >= available && !rowBottoms.contains { abs($0 - available) < 0.5 }
             && rowBottoms.contains { $0 > available }
     }
+
+    /// The ground sinks this many points for each point the page scrolls, as
+    /// Today's does: it is out of the way within a row or two of history.
+    static let sinkRate: CGFloat = 3
+
+    /// How far the ground has sunk once the page has scrolled `scrolled`:
+    /// from nothing at rest to all of the room it holds under the window
+    /// (`full - rest`), when it is off the page.
+    static func sunk(scrolled: CGFloat, rest: CGFloat, full: CGFloat) -> CGFloat {
+        min(max(scrolled, 0) * sinkRate, max(0, full - rest))
+    }
+
+    /// The window's height once the ground has sunk by `sunk`: it grows by
+    /// what the ground gave up, to all of `full`.
+    static func visibleHeight(rest: CGFloat, sunk: CGFloat, full: CGFloat) -> CGFloat {
+        min(full, rest + sunk)
+    }
+}
+
+/// A folded page's scroll window over a ground fixed to the foot of the pane.
+///
+/// At rest the window ends at `floor`, above the ridge and its label, on a
+/// whole row (`WholeRowWindow`). Its scroll view spans the page all the same,
+/// so a drag that starts on the ground scrolls the page instead of doing
+/// nothing. As the page scrolls the ground sinks away, three times as fast as
+/// the page moves, and the window follows it down to the foot of the display:
+/// what is below the first screen is read on the whole page, and no band of
+/// ground ever sits between two groups of rows.
+struct GroundedScroll<Ground: View, Content: View>: View {
+    let pane: PaneGeometry
+    /// Where the window starts, under whatever the page keeps fixed above it.
+    var top: CGFloat = 0
+    /// The lowest the text may reach at rest; nil when the page has no ground.
+    let floor: CGFloat?
+    /// The ground, drawn across the page's own size.
+    @ViewBuilder var ground: (CGSize) -> Ground
+    @ViewBuilder var content: Content
+
+    @State private var scrolled: CGFloat = 0
+
+    var body: some View {
+        let full = max(0, pane.size.height - top)
+        let rest = floor.map { min(full, max(0, $0 - top)) } ?? full
+        let sunk = WholeRows.sunk(scrolled: scrolled, rest: rest, full: full)
+        WholeRowWindow(height: rest, fullHeight: full, sunk: sunk, rowPitch: pane.rowMinHeight,
+                       endInset: pane.bottomBar, scrolled: $scrolled) { content }
+            .padding(.top, top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(alignment: .topLeading) {
+                if floor != nil {
+                    GeometryReader { proxy in ground(proxy.size) }
+                        .offset(y: sunk)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
 }
 
 /// The folded log's scroll window above the ground. Unscrolled, it shows rows
 /// down to the last one that fits whole, so the first screen never shows a row
 /// sliced through its letters just above the ground's label. When no row ends
 /// near enough, or once the page moves, rows pass under a short fade rather
-/// than a hard cut. Only the mask rests on that row: the scroll view keeps all
-/// of `height`, so a drag that starts below the last whole row still scrolls.
+/// than a hard cut.
+///
+/// Only the mask rests on that row. The scroll view itself is `fullHeight`
+/// tall, down to the foot of the pane, so a drag that starts below the window
+/// (on the ground) still scrolls; what it holds below the mask cannot be seen,
+/// and a shield over that part takes its taps so an unseen row never opens.
 struct WholeRowWindow<Content: View>: View {
-    /// The most the window may take: down to the ground's text floor.
+    /// The most the window shows at rest: down to the ground's text floor.
     let height: CGFloat
+    /// The scroll view's own height: down to the foot of the pane.
+    let fullHeight: CGFloat
+    /// How far the ground under the window has sunk; the window grows by it.
+    var sunk: CGFloat = 0
     /// The most the window gives up to rest on a whole row.
     let rowPitch: CGFloat
+    /// Room the end of the content keeps clear of the foot of the pane (a tab bar).
+    var endInset: CGFloat = 0
+    /// How far the window is scrolled, for whoever moves the ground.
+    @Binding var scrolled: CGFloat
     @ViewBuilder var content: Content
 
     @State private var rowBottoms: [CGFloat] = []
     @State private var restHeight: CGFloat?
-    @State private var scrolled: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
+
+    /// How far above its frame the window stays open under a system title:
+    /// more than a large title and its bar are tall.
+    static var titleBleed: CGFloat { 240 }
 
     var body: some View {
         let longest = WholeRows.fade(dynamicTypeSize)
         let fade = min(longest, max(0, scrolled))
-        let visible = restHeight ?? height
-        let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: visible, available: height)
+        let rest = min(restHeight ?? height, height)
+        let visible = WholeRows.visibleHeight(rest: rest, sunk: sunk, full: fullHeight)
+        let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: rest, available: height)
+        // The window reaches the foot of the pane only once the ground is gone.
+        let atFoot = visible >= fullHeight
         ScrollView {
             content
                 .coordinateSpace(name: WholeRows.contentSpace)
@@ -980,23 +1031,45 @@ struct WholeRowWindow<Content: View>: View {
                     rowBottoms = bottoms
                     settle()
                 }
+                .overlay(alignment: .top) {
+                    // What lies under the ground cannot be seen, so it cannot be tapped.
+                    if !atFoot {
+                        Color.clear
+                            .frame(height: fullHeight)
+                            .contentShape(Rectangle())
+                            .onTapGesture {}
+                            .offset(y: max(0, scrolled) + visible)
+                            .accessibilityHidden(true)
+                    }
+                }
         }
-        // The log's end scrolls up to the mask's foot, not the frame's.
-        .contentMargins(.bottom, height - visible, for: .scrollContent)
+        // The log's end scrolls up to the foot of the resting window: a log a
+        // little longer than the first screen can still be scrolled to its end.
+        .contentMargins(.bottom, max(fullHeight - rest, endInset), for: .scrollContent)
         .tracksScroll($scrolled)
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
         .mask {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
+                if drawsPageTitle {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
+                } else {
+                    // Under a title the system bar draws, the window is open
+                    // upward: the large title lives in the scroll view, above
+                    // its frame, and rows pass under the bar's own edge effect.
+                    Rectangle().frame(height: fade / 2)
+                        .overlay(alignment: .bottom) { Rectangle().frame(height: fade / 2 + Self.titleBleed) }
+                }
                 Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: cut ? longest : fade)
+                if !atFoot {
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: cut ? longest : fade)
+                }
             }
             .frame(height: visible)
             .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(height: height, alignment: .top)
+        .frame(height: fullHeight, alignment: .top)
         .onChange(of: scrolled <= 0) { _, _ in settle() }
         .onChange(of: height) { _, _ in settle() }
     }

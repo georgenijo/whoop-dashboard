@@ -12,6 +12,9 @@ struct MetricHistoryScreen: View {
     /// Holds the ground's scrub on this day of the window with no finger (renders).
     var scrubUnit: Int?
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.drawsPageTitle) private var drawsPageTitle
+
     var body: some View {
         Group {
             switch pane.pose {
@@ -21,6 +24,12 @@ struct MetricHistoryScreen: View {
             }
         }
         .environment(\.paneGeometry, pane)
+        // One figure column for the whole page, as wide as its widest figure
+        // ("15,418"), so no figure runs into its label.
+        .marginFigures((model.rows + model.vitals).map { .value($0.figure, unit: $0.unit) },
+                       rowWidth: pane.rightWidth ?? pane.columns.map { $0.leading.upperBound - $0.leading.lowerBound }
+                           ?? pane.leftWidth,
+                       base: pane.figureColumn)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -109,37 +118,56 @@ struct MetricHistoryScreen: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
+    /// One column: the title, the lens, the average and every row, in a
+    /// window over the ground, which is fixed to the foot of the pane. At rest
+    /// the window ends on a whole row above the ridge; scrolling sinks the
+    /// ground away, so the rows below are read on the whole page. The ground
+    /// used to scroll with the first three rows and left a band of chart
+    /// between them and the rest. At accessibility text sizes nothing is
+    /// pinned and the ground is left out.
+    @ViewBuilder
     private var folded: some View {
         let compact = pane.size.height < 700
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    titleBlock
-                    heroBlock.padding(.top, compact ? 8 : 20)
-                    rows(model.rows).padding(.top, compact ? 16 : 24)
-                }
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.titleTop(compact: compact))
-                .frame(width: pane.size.width, height: max(pane.size.height, 1), alignment: .topLeading)
-                .background(alignment: .topLeading) { landformLayer }
-                vitalRows
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                    .padding(.top, Theme.Spacing.xxl)
-                    .padding(.bottom, PaneGeometry.capsuleBottomInset)
+        let column = VStack(alignment: .leading, spacing: 0) {
+            titleBlock
+            heroBlock
+                .padding(.top, compact ? 8 : 20)
+                .reportsRestingBottom(true)
+            rows(model.rows, resting: true).padding(.top, compact ? 16 : 24)
+            if !model.vitals.isEmpty {
+                rows(model.vitals, resting: true).padding(.top, Theme.Spacing.xl)
             }
-            .frame(width: pane.size.width, alignment: .topLeading)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .padding(.leading, pane.leftPage.lowerBound)
+        .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+        .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
+        .frame(width: pane.size.width, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        if dynamicTypeSize.isAccessibilitySize {
+            ScrollView {
+                column.padding(.bottom, pane.scrollEndInset)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        } else {
+            GroundedScroll(pane: pane, floor: LandformShape.Layout.textFloor(
+                pane, averageLabel: model.averageLabel != nil, gap: 8, dynamicTypeSize: dynamicTypeSize)) { size in
+                landform(size: size)
+            } content: {
+                column.padding(.bottom, PaneGeometry.capsuleBottomInset)
+            }
+            // The ground runs under the rail to the display's edge.
+            .ignoresSafeArea(.container, edges: .horizontal)
+        }
     }
 
     // MARK: Pieces
 
     private var titleBlock: some View {
         PageTitleView(title: kind.title) {
+            // The lens's tap target reaches up into the title's line; under a
+            // title the system bar draws there is none above it.
             Lens(options: MetricWindow.allCases, selection: $window, title: \.title)
-                .padding(.top, -10)
+                .padding(.top, drawsPageTitle ? -10 : 0)
                 .allowsHitTesting(interactive)
         }
     }
@@ -147,7 +175,7 @@ struct MetricHistoryScreen: View {
     private var heroBlock: some View {
         VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
             heroFigure
-            heroCaption.frame(maxWidth: 356, alignment: .leading)
+            heroCaption.frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 356, alignment: .leading)
         }
     }
 
@@ -159,10 +187,12 @@ struct MetricHistoryScreen: View {
         HeroCaptionView(lead: model.hero.lead, rest: model.hero.rest)
     }
 
-    private func rows(_ rows: [MetricHistoryModel.Row]) -> some View {
+    /// `resting` marks each row's foot as a place the folded window may rest.
+    private func rows(_ rows: [MetricHistoryModel.Row], resting: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 MarginRow(figure: .value(row.figure, unit: row.unit), label: row.label, note: row.note)
+                    .reportsRestingBottom(resting)
             }
         }
     }
@@ -198,7 +228,7 @@ struct MetricHistoryView: View {
                 case .loading:
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .loaded(let model):
-                    MetricHistoryScreen(kind: kind, model: model, window: $window, pane: pane)
+                    TitledPane(pane: pane) { MetricHistoryScreen(kind: kind, model: model, window: $window, pane: $0) }
                 case .empty:
                     message("No \(kind.title.lowercased()) readings in this window yet.", pane: pane)
                 case .failed(let failure):
@@ -211,14 +241,13 @@ struct MetricHistoryView: View {
             }
         }
         .background(Theme.Palette.canvas)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+        .pageTitle(kind.title)
         .task(id: window) { await load() }
     }
 
     private func message(_ text: String, pane: PaneGeometry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(kind.title).typeRole(.pageTitle).foregroundStyle(Theme.Palette.ink)
+            PageTitleText(kind.title)
             Lens(options: MetricWindow.allCases, selection: $window, title: \.title).padding(.top, -10)
             Text(text).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2).padding(.top, 16)
         }
