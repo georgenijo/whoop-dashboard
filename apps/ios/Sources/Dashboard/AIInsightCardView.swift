@@ -159,18 +159,6 @@ struct AIInsightCardView: View {
     }
 }
 
-private struct StaleBadge: View {
-    var body: some View {
-        Text("STALE")
-            .font(Theme.FontStyle.sans(11, weight: .semibold))
-            .foregroundStyle(Theme.Palette.warning)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Theme.Palette.warning.opacity(0.12), in: Capsule())
-            .accessibilityLabel("Stale: newer data has arrived since this was written")
-    }
-}
-
 enum InsightDate {
     private static let fractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -201,57 +189,81 @@ enum InsightDate {
     }
 }
 
+/// What the analysis sheet says about the analysis itself.
+enum InsightWording {
+    static func title(isCurrent: Bool) -> String {
+        isCurrent ? "Today’s analysis" : "Last analysis"
+    }
+
+    /// "Written today at 2:35 AM." for today's analysis, or "Written Mon,
+    /// Dec 7. Newer data has arrived since." for one the readings have moved
+    /// past. Nil when there is nothing to say (current, with no date).
+    static func written(_ createdAt: String?, isCurrent: Bool, now: Date = .now,
+                        calendar: Calendar = .current, locale: Locale = .current) -> String? {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let when = InsightDate.parse(createdAt).map { date in
+            calendar.isDate(date, inSameDayAs: now)
+                ? "Written today at \(date.formatted(style.hour().minute()))."
+                : "Written \(date.formatted(style.weekday(.abbreviated).month(.abbreviated).day()))."
+        }
+        if isCurrent { return when }
+        guard let when else { return "Newer data has arrived since this was written." }
+        return "\(when) Newer data has arrived since."
+    }
+}
+
+/// The written analysis, opened from the quiet link under Today's capsule.
+/// It is usually a few sentences, so it opens at half height.
 struct InsightFullSheet: View {
     let insight: DashboardPayload.AIInsight
     var historical = false
     @Environment(\.dismiss) private var dismiss
 
+    private var isCurrent: Bool { insight.isCurrent && !historical }
+    private var title: String { InsightWording.title(isCurrent: isCurrent) }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                    meta
-                    MarkdownView(content: insight.text ?? "")
-                        .font(Theme.FontStyle.sans(15))
-                        .foregroundStyle(Theme.Palette.fg1)
-                        .lineSpacing(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .padding(.horizontal, Theme.Spacing.lg)
-                .padding(.bottom, Theme.Spacing.xxl)
+            // The title and when it was written on the leading page, the
+            // analysis on the trailing one; stacked on a compact width.
+            SheetPages(spacing: 16, firstLines: (.pageTitle, .heroCaption)) {
+                head
+            } trailing: {
+                MarkdownView(content: insight.text ?? "")
+                    .typeRole(.heroCaption)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
             }
-            .background(Theme.Palette.bg1)
-            .navigationTitle("Coach insight")
-            .navigationBarTitleDisplayMode(.inline)
+            .modifier(PageDrawnTitle(title: title))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .accessibilityIdentifier("insight-done")
                 }
             }
         }
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sheetSurface()
+        .tint(Theme.Palette.ink)
+        .accessibilityIdentifier("insight-sheet")
     }
 
-    @ViewBuilder
-    private var meta: some View {
-        let written = InsightDate.parse(insight.createdAt)
-        if written != nil || !insight.isCurrent || historical {
-            HStack(spacing: 8) {
-                if let written {
-                    Text("Written \(written.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))")
-                        .font(Theme.FontStyle.mono(11))
-                        .foregroundStyle(Theme.Palette.fg3)
-                }
-                if !insight.isCurrent || historical {
-                    StaleBadge()
-                }
-            }
-            if !insight.isCurrent || historical {
-                Text("This is a previous analysis. Its measurements and suggestions may no longer describe today.")
-                    .font(Theme.FontStyle.sans(13))
-                    .foregroundStyle(Theme.Palette.fg2)
+    private var head: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .typeRole(.pageTitle)
+                .foregroundStyle(Theme.Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let written = InsightWording.written(insight.createdAt, isCurrent: isCurrent) {
+                Text(written)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("insight-written")
             }
         }
     }

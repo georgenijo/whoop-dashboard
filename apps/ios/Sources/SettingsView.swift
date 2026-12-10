@@ -1113,12 +1113,13 @@ struct GarminKeySheet: View {
                 GarminKeyEntryView(submit: submit, backTitle: "Cancel", onBack: onClose, onFinish: onClose,
                                    actionsInBar: true)
                     .padding(.horizontal, 24)
+                    .padding(.top, 8)
                     .padding(.bottom, 32)
                     .frame(maxWidth: 560, alignment: .leading)
                     .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.Palette.canvas)
+            .sheetSurface()
             .modifier(PageDrawnTitle(title: "Garmin"))
         }
         .presentationDragIndicator(.visible)

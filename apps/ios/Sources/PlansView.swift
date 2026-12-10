@@ -157,8 +157,9 @@ struct RecoveryGuideSheet: View {
         .padding(.top, 32)
         .padding(.bottom, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.Palette.canvas)
+        .sheetSurface()
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 
