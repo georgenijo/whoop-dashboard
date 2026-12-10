@@ -219,6 +219,20 @@ enum UIFixtures {
         return raw.flatMap(TimeInterval.init)
     }
 
+    /// `-COACH_UI_SIGN_IN_FAILURE apple|connection|server|rejected|storage`:
+    /// the sign-in page opens on that failure. Apple's sheet cannot finish in
+    /// a simulator, so this is the only way a test or a capture reaches it.
+    static var signInFailure: AuthFailure? {
+        #if DEBUG
+        guard isOn else { return nil }
+        let raw = ProcessInfo.processInfo.environment["COACH_UI_SIGN_IN_FAILURE"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_SIGN_IN_FAILURE")
+        return raw.flatMap(AuthFailure.init(rawValue:))
+        #else
+        return nil
+        #endif
+    }
+
     /// `-COACH_UI_CHAT_REFUSE <seconds>`: every chat request is refused as
     /// the server refuses one naming a model it hasn't saved (409
     /// `model_changed`), that many seconds after it is sent.

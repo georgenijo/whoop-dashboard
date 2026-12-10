@@ -63,8 +63,9 @@ enum SheetFold {
 
     /// Space between the hinge and the text on either side of it.
     static let hingeGap: CGFloat = 24
-    /// Text inset from the edges of a sheet wide enough to hold two pages.
-    static let pageMargin: CGFloat = 24
+    /// Text inset from the edges of a sheet wide enough to hold two pages:
+    /// the sheet margin, so the text edge is the same in every layout.
+    static let pageMargin = SheetSurface.margin
     /// Narrower than this, a page is too tight to read; keep one column.
     static let minimumColumn: CGFloat = 220
     /// A readable measure when a sheet is wide and has no hinge.
@@ -98,6 +99,9 @@ enum SheetFold {
 ///
 /// Place it in the sheet's scroll view; it takes the full width and measures
 /// the hinge itself.
+///
+/// VoiceOver reads the leading page to its end before the trailing one, as
+/// the stacked layout does; side by side it would otherwise read across both.
 struct SheetPages<Leading: View, Trailing: View>: View {
     /// Space between the two when they stack.
     var spacing: CGFloat = 0
@@ -114,9 +118,11 @@ struct SheetPages<Leading: View, Trailing: View>: View {
             if let columns = SheetFold.columns(fold) {
                 HStack(alignment: .top, spacing: 0) {
                     leading()
+                        .readAsOnePage(first: true)
                         .frame(width: columns.leading.upperBound - columns.leading.lowerBound, alignment: .leading)
                         .padding(.leading, columns.leading.lowerBound)
                     trailing()
+                        .readAsOnePage(first: false)
                         .frame(width: columns.trailing.upperBound - columns.trailing.lowerBound, alignment: .leading)
                         .padding(.leading, columns.trailing.lowerBound - columns.leading.upperBound)
                         .padding(.top, -trailingRise)
@@ -134,5 +140,14 @@ struct SheetPages<Leading: View, Trailing: View>: View {
         .onGeometryChange(for: SheetFold.Measure.self) { proxy in
             SheetFold.measure(proxy)
         } action: { fold = $0 }
+    }
+}
+
+extension View {
+    /// Makes one of two side-by-side pages a group VoiceOver reads whole, the
+    /// first page before the second.
+    func readAsOnePage(first: Bool) -> some View {
+        accessibilityElement(children: .contain)
+            .accessibilitySortPriority(first ? 1 : 0)
     }
 }

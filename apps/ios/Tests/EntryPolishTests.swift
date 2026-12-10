@@ -42,7 +42,71 @@ final class EntryPolishTests: XCTestCase {
         XCTAssertFalse(AuthFailure.rejected.canRetry)
     }
 
+    func testTheTaglineSaysCoachIsSoftware() {
+        XCTAssertTrue(AuthLayout.tagline.contains("AI"))
+        XCTAssertFalse(AuthLayout.tagline.localizedCaseInsensitiveContains("by a coach"))
+    }
+
+    func testAFixtureNamesEverySignInFailure() {
+        for failure in [AuthFailure.apple, .connection, .server, .rejected, .storage] {
+            XCTAssertEqual(AuthFailure(rawValue: failure.rawValue), failure)
+        }
+        XCTAssertNil(AuthFailure(rawValue: "nonsense"))
+    }
+
+    // MARK: Sign-in page layout
+
+    /// Duo folded at the default text size: 630 pt of page, a 190 pt name
+    /// block and the 84 pt button block.
+    func testAFailureMovesNothingWhereThereIsRoom() {
+        let quiet = AuthLayout.column(viewport: 630, identity: 190, notice: 0, action: 84)
+        let failed = AuthLayout.column(viewport: 630, identity: 190, notice: 64, action: 84)
+        XCTAssertEqual(quiet.height, 630)
+        XCTAssertEqual(failed.height, 630)
+        XCTAssertEqual(quiet.actionY, 546)
+        XCTAssertEqual(failed.actionY, quiet.actionY)
+        XCTAssertEqual(failed.identityY, quiet.identityY)
+        // A third of the way down the room above the button.
+        XCTAssertEqual(quiet.identityY, (630 - 84 - 190) / 3, accuracy: 0.001)
+        // The sentence sits directly above the button.
+        XCTAssertEqual(failed.noticeY + 64 + AuthLayout.noticeGap, failed.actionY)
+    }
+
+    func testTheNameGivesWayBeforeAFailureTouchesIt() {
+        // A taller name block (larger text): at rest it would end 6 pt above
+        // the sentence, so it moves up to keep the minimum gap.
+        let column = AuthLayout.column(viewport: 630, identity: 330, notice: 110, action: 84)
+        XCTAssertEqual(column.height, 630)
+        XCTAssertGreaterThanOrEqual(column.identityY, AuthLayout.minimumGap)
+        XCTAssertEqual(column.identityY + 330 + AuthLayout.minimumGap, column.noticeY, accuracy: 0.001)
+    }
+
+    /// The largest accessibility sizes on Duo folded: nothing fits, so the
+    /// page grows and scrolls. No part may ever overlap another.
+    func testAtTheLargestTextThePageScrollsInsteadOfOverlapping() {
+        for (identity, notice) in [(CGFloat(420), CGFloat(0)), (420, 150), (520, 260), (700, 400)] {
+            let column = AuthLayout.column(viewport: 630, identity: identity, notice: notice, action: 120)
+            XCTAssertGreaterThanOrEqual(column.identityY, AuthLayout.minimumGap)
+            XCTAssertLessThanOrEqual(column.identityY + identity + AuthLayout.minimumGap, column.noticeY + 0.001)
+            XCTAssertLessThanOrEqual(column.noticeY + notice, column.actionY)
+            XCTAssertEqual(column.actionY + 120, column.height, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(column.height, 630)
+        }
+        XCTAssertGreaterThan(AuthLayout.column(viewport: 630, identity: 520, notice: 260, action: 120).height, 630)
+    }
+
+    func testTheNameIsNoLargerUnfoldedThanFolded() {
+        XCTAssertEqual(AuthLayout.nameSize, 96)
+    }
+
     // MARK: Sheet surface
+
+    func testASheetsTwoPagesStartOnTheSheetMargin() throws {
+        XCTAssertEqual(SheetFold.pageMargin, SheetSurface.margin)
+        let columns = try XCTUnwrap(SheetFold.columns(.init(width: 704, hinge: 332...372)))
+        XCTAssertEqual(columns.leading.lowerBound, SheetSurface.margin)
+        XCTAssertEqual(columns.trailing.upperBound, 704 - SheetSurface.margin)
+    }
 
     func testADarkSheetSitsOneStepForwardOfItsCanvas() {
         // On pure black a single step is invisible, so the sheet starts at the floor.

@@ -11,11 +11,21 @@ struct AuthView: View {
     @Environment(\.api) private var api
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var failure: AuthFailure?
+    @State private var failure: AuthFailure? = AuthView.fixtureFailure
     @State private var isExchanging = false
     /// Apple's token from the last attempt, kept so "Try again" can finish
     /// the sign-in without sending the person through Apple's sheet again.
-    @State private var pendingToken: String?
+    @State private var pendingToken: String? = AuthView.fixtureFailure?.canRetry == true ? "fixture" : nil
+
+    /// With UI fixtures on, the page can open on a failure, which Apple's
+    /// sheet never produces in a simulator.
+    private static var fixtureFailure: AuthFailure? {
+        #if DEBUG
+        UIFixtures.signInFailure
+        #else
+        nil
+        #endif
+    }
 
     var body: some View {
         AuthPage {
@@ -30,6 +40,11 @@ struct AuthView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .measuresFold()
         .background(Theme.Palette.canvas.ignoresSafeArea())
+        // The sentence appears away from where VoiceOver is, so it is spoken.
+        .onChange(of: failure) { _, failure in
+            guard let failure else { return }
+            AccessibilityNotification.Announcement(failure.message).post()
+        }
     }
 
     private var action: some View {
@@ -45,12 +60,14 @@ struct AuthView: View {
             .id(colorScheme)
             .frame(height: AuthLayout.buttonHeight)
             .clipShape(Capsule())
+            .alignmentGuide(.authActionLine) { $0[VerticalAlignment.center] }
             .opacity(isExchanging ? 0.5 : 1)
             .disabled(isExchanging)
 
             // One line is always reserved, so nothing moves when it fills.
-            AuthProgressNote(isVisible: isExchanging)
-                .frame(height: AuthLayout.progressHeight, alignment: .leading)
+            Color.clear
+                .frame(height: AuthLayout.progressHeight)
+                .overlay(alignment: .leading) { AuthProgressNote(isVisible: isExchanging) }
                 .padding(.top, AuthLayout.progressGap)
 
             #if COACH_LAB
@@ -134,7 +151,7 @@ struct AuthView: View {
 
 /// Why a sign-in didn't finish, as the person should hear it: one plain
 /// sentence, and whether trying again can work without Apple's sheet.
-enum AuthFailure: Equatable {
+enum AuthFailure: String, Equatable {
     /// Apple's own sheet failed, or returned nothing to sign in with.
     case apple
     /// The request never reached Coach.
@@ -205,18 +222,93 @@ enum AuthLayout {
     /// Between a failure's sentence and the button under it.
     static let noticeGap: CGFloat = 16
 
-    /// How much of the page's foot the button and its reserved line take on
-    /// a compact width, above the capsule's bottom inset.
-    static var actionHeight: CGFloat { buttonHeight + progressGap + progressHeight }
+    /// The name's size, the same folded and open: the inner display gives the
+    /// name more room, not more size.
+    static let nameSize: CGFloat = 96
+    /// Who does the reading: Coach is software, and the page says so.
+    static let tagline = "Explained every morning by your AI coach."
+    /// How far a rounded capital's curve sits inside its own left edge, as a
+    /// share of the type size. The name is pulled back by this much so its
+    /// "C" starts on the text edge the lines under it start on.
+    static let nameSideBearing: CGFloat = 0.042
+    /// A capital's height as a share of the type size.
+    static let nameCapHeight: CGFloat = 0.71
+    /// The least room above the name, and between it and what follows.
+    static let minimumGap: CGFloat = 24
+
+    /// Where the compact page's three parts sit, from the top of the page.
+    struct Column: Equatable {
+        var identityY: CGFloat
+        var noticeY: CGFloat
+        var actionY: CGFloat
+        /// The page's height: the viewport, or more when the parts need it,
+        /// and then the page scrolls.
+        var height: CGFloat
+    }
+
+    /// The compact page. The button sits at the foot and a failure's sentence
+    /// directly above it. The name sits a third of the way down the room above
+    /// the button, and gives way only when the sentence needs its place. When
+    /// everything cannot fit (large text on a short page) the parts stack with
+    /// `minimumGap` between them and the page grows past the viewport, so
+    /// nothing is ever drawn over anything else.
+    static func column(viewport: CGFloat, identity: CGFloat, notice: CGFloat, action: CGFloat) -> Column {
+        let noticeBlock = notice > 0 ? notice + noticeGap : 0
+        let height = max(viewport, minimumGap + identity + minimumGap + noticeBlock + action)
+        let actionY = height - action
+        let noticeY = actionY - noticeBlock
+        let resting = (viewport - action - identity) / 3
+        let identityY = max(minimumGap, min(resting, noticeY - minimumGap - identity))
+        return Column(identityY: identityY, noticeY: noticeY, actionY: actionY, height: height)
+    }
+}
+
+extension VerticalAlignment {
+    private enum AuthActionLine: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    /// On the open inner display, the line the two pages share: the middle of
+    /// the name's capitals, and the middle of the button.
+    static let authActionLine = VerticalAlignment(AuthActionLine.self)
+}
+
+/// The compact page's column, placed by `AuthLayout.column`. Its subviews are
+/// the identity, the notice (an empty view when there is none) and the action.
+private struct AuthColumn: Layout {
+    /// The visible height the column fills when its parts fit.
+    var viewport: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        return CGSize(width: width, height: column(subviews, width: width).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let column = column(subviews, width: bounds.width)
+        let part = ProposedViewSize(width: min(bounds.width, AuthLayout.actionWidth), height: nil)
+        for (subview, y) in zip(subviews, [column.identityY, column.noticeY, column.actionY]) {
+            subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY + y), anchor: .topLeading, proposal: part)
+        }
+    }
+
+    private func column(_ subviews: Subviews, width: CGFloat) -> AuthLayout.Column {
+        guard subviews.count == 3 else { return .init(identityY: 0, noticeY: 0, actionY: 0, height: viewport) }
+        let part = ProposedViewSize(width: min(width, AuthLayout.actionWidth), height: nil)
+        let heights = subviews.map { $0.sizeThatFits(part).height }
+        return AuthLayout.column(viewport: viewport, identity: heights[0], notice: heights[1], action: heights[2])
+    }
 }
 
 /// Where the sign-in page puts its parts. One column on a compact width, with
 /// the button pinned where every page's capsule sits. On iPhone Duo's open
 /// inner display, the name on the page before the hinge and the button on the
-/// page after it, so nothing is centred across the crease.
+/// page after it, level with the name, so nothing is centred across the crease.
 ///
-/// A failure's sentence appears above the button and moves nothing: the name
-/// and the button stay where they were.
+/// A failure's sentence appears above the button. Where there is room it moves
+/// nothing; where there is not (large text), the page scrolls instead of
+/// drawing one part over another.
 struct AuthPage<Identity: View, Notice: View, Action: View>: View {
     @ViewBuilder var identity: () -> Identity
     @ViewBuilder var notice: () -> Notice
@@ -226,14 +318,17 @@ struct AuthPage<Identity: View, Notice: View, Action: View>: View {
 
     var body: some View {
         if let pane, pane.pose == .landscape, let right = pane.rightPage {
-            HStack(alignment: .center, spacing: 0) {
+            HStack(alignment: .authActionLine, spacing: 0) {
                 identity()
+                    .accessibilitySortPriority(3)
                     .frame(width: pane.leftWidth, alignment: .leading)
                     .padding(.leading, pane.leftPage.lowerBound)
                 action()
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(1)
                     .frame(maxWidth: AuthLayout.actionWidth, alignment: .leading)
                     .overlay(alignment: .topLeading) {
-                        notice()
+                        noticeBlock
                             .alignmentGuide(.top) { $0[.bottom] + AuthLayout.noticeGap }
                     }
                     .frame(width: right.upperBound - right.lowerBound, alignment: .leading)
@@ -242,56 +337,62 @@ struct AuthPage<Identity: View, Notice: View, Action: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         } else {
             let inset = pane?.leftPage.lowerBound ?? PaneGeometry.foldedInset
-            ZStack(alignment: .bottomLeading) {
-                // The name sits a third of the way down the room above the button.
-                VStack(alignment: .leading, spacing: 0) {
-                    Spacer(minLength: 24)
-                    identity()
-                    Spacer(minLength: 24)
-                    Spacer(minLength: 0)
+            GeometryReader { proxy in
+                ScrollView {
+                    AuthColumn(viewport: max(0, proxy.size.height - PaneGeometry.capsuleBottomInset)) {
+                        identity()
+                            .accessibilitySortPriority(3)
+                        noticeBlock
+                        action()
+                            .accessibilityElement(children: .contain)
+                            .accessibilitySortPriority(1)
+                    }
+                    .padding(.horizontal, inset)
+                    .padding(.bottom, PaneGeometry.capsuleBottomInset)
                 }
-                .padding(.bottom, AuthLayout.actionHeight)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: AuthLayout.noticeGap) {
-                    notice()
-                    action()
-                }
-                .frame(maxWidth: AuthLayout.actionWidth, alignment: .leading)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, inset)
-            .padding(.bottom, PaneGeometry.capsuleBottomInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
+    }
+
+    /// Always one view, empty when nothing failed, and read before the button.
+    private var noticeBlock: some View {
+        VStack(alignment: .leading, spacing: 0) { notice() }
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(2)
     }
 }
 
 /// The app's mark, its name and what it is, set the way Today sets a reading:
 /// one large rounded figure, then a sentence whose first clause carries it.
 private struct AuthIdentity: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.paneGeometry) private var pane
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private static let markSize: CGFloat = 48
 
-    /// The name's size: the hero figure's, a step down where the page is narrow.
-    private var nameSize: CGFloat { pane?.pose == .landscape ? 112 : 96 }
+    private var nameRole: Theme.TypeRole { .heroFigure(size: AuthLayout.nameSize) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             mark
             Text("Coach")
-                .typeRole(.heroFigure(size: nameSize))
+                .typeRole(nameRole)
                 .foregroundStyle(Theme.Palette.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .accessibilityAddTraits(.isHeader)
+                .alignmentGuide(.authActionLine) { dimensions in
+                    dimensions[.firstTextBaseline]
+                        - nameRole.scaledSize(dynamicTypeSize) * AuthLayout.nameCapHeight / 2
+                }
+                .padding(.leading, -AuthLayout.nameSize * AuthLayout.nameSideBearing)
                 .padding(.top, 12)
             Text("Your recovery, sleep and training.")
                 .typeRole(.heroCaption)
                 .fontWeight(.semibold)
                 .foregroundStyle(Theme.Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Read by a coach every morning.")
+            Text(AuthLayout.tagline)
                 .typeRole(.heroCaption)
                 .foregroundStyle(Theme.Palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -300,14 +401,16 @@ private struct AuthIdentity: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The app icon's "C" on its tile. Light, it is the icon itself; dark, the
-    /// tile lifts off the page instead of vanishing into it.
+    /// The app icon's "C" on its tile, in the ink every capsule is made of:
+    /// the icon itself on a light page, and its inverse on a dark one, where a
+    /// dark tile would sink into the page.
     private var mark: some View {
         Text("C")
-            .font(.system(size: Self.markSize * 0.6, weight: .regular))
-            .foregroundStyle(colorScheme == .dark ? Theme.Palette.ink : Theme.Palette.buttonInk)
+            // Artwork, not text: the name's face at one size, whatever the text size.
+            .font(Theme.TypeRole.heroFigure(size: Self.markSize * 0.6).font(.large))
+            .foregroundStyle(Theme.Palette.buttonInk)
             .frame(width: Self.markSize, height: Self.markSize)
-            .background(colorScheme == .dark ? Theme.Palette.ground : Theme.Palette.button,
+            .background(Theme.Palette.button,
                         in: RoundedRectangle(cornerRadius: Self.markSize * 0.225, style: .continuous))
             .accessibilityHidden(true)
     }
@@ -339,16 +442,18 @@ private struct AuthProgressNote: View {
     let isVisible: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Signing you in…")
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
+        // Its line is reserved by the caller; the spinner exists only while it
+        // shows, so nothing animates on an idle page.
+        if isVisible {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Signing you in…")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Signing you in")
         }
-        .opacity(isVisible ? 1 : 0)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Signing you in")
-        .accessibilityHidden(!isVisible)
     }
 }
 

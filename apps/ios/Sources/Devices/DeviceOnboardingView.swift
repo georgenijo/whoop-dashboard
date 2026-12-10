@@ -359,7 +359,8 @@ enum DevicePagesLayout {
 /// A setup step as two pages. On iPhone Duo's open inner display the head
 /// (what the step asks) sits on the page before the hinge and the detail (the
 /// choices, or the field) on the page after it, so nothing crosses the crease.
-/// On a compact width they stack on the pane's text edge.
+/// On a compact width they stack on the pane's text edge. VoiceOver reads the
+/// head to its end before the detail in both.
 ///
 /// Place it in a scroll view that carries `measuresFold()`.
 struct DevicePages<Head: View, Detail: View>: View {
@@ -370,11 +371,15 @@ struct DevicePages<Head: View, Detail: View>: View {
 
     var body: some View {
         if let pages = DevicePagesLayout.pages(pane) {
-            HStack(alignment: .top, spacing: 0) {
+            // The two pages share their first line: the first choice (or the
+            // field) sits on the title's baseline.
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
                 head()
+                    .readAsOnePage(first: true)
                     .frame(width: pages.head.upperBound - pages.head.lowerBound, alignment: .leading)
                     .padding(.leading, pages.head.lowerBound)
                 detail()
+                    .readAsOnePage(first: false)
                     .frame(width: pages.detail.upperBound - pages.detail.lowerBound, alignment: .leading)
                     .padding(.leading, pages.detail.lowerBound - pages.head.upperBound)
             }

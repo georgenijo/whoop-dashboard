@@ -82,8 +82,8 @@ final class WhatsNewTests: XCTestCase {
 
     func testASheetStraddlingTheHingeSplitsIntoAPageEachSide() throws {
         let columns = try XCTUnwrap(SheetFold.columns(.init(width: 650, hinge: 310...340)))
-        XCTAssertEqual(columns.leading, 24...286)
-        XCTAssertEqual(columns.trailing, 364...626)
+        XCTAssertEqual(columns.leading, 16...286)
+        XCTAssertEqual(columns.trailing, 364...634)
         XCTAssertLessThan(columns.leading.upperBound, 310)
         XCTAssertGreaterThan(columns.trailing.lowerBound, 340)
     }
