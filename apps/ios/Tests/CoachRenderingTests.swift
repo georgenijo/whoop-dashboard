@@ -148,6 +148,33 @@ final class CoachRenderingTests: XCTestCase {
         XCTAssertEqual(rows, [["Walk\\\\", "30 min"]])
     }
 
+    func testQuotedLinesBecomeOneQuoteWithoutTheMarker() {
+        let source = """
+        Keep it easy.
+        > The goal is not a perfect week.
+        > It is a week you can repeat.
+
+        Then rest.
+        """
+        XCTAssertEqual(MarkdownBlock.parse(source), [
+            .paragraph("Keep it easy."),
+            .quote("The goal is not a perfect week.\nIt is a week you can repeat."),
+            .paragraph("Then rest."),
+        ])
+    }
+
+    func testThematicBreakIsARuleAndNeverABulletOrATableSeparator() {
+        XCTAssertEqual(MarkdownBlock.parse("Before\n\n---\n\nAfter"),
+                       [.paragraph("Before"), .rule, .paragraph("After")])
+        XCTAssertEqual(MarkdownBlock.parse("***"), [.rule])
+        XCTAssertEqual(MarkdownBlock.parse("- - -"), [.rule])
+        XCTAssertEqual(MarkdownBlock.parse("- one\n- two"), [.bulletList(["one", "two"])])
+        XCTAssertEqual(MarkdownBlock.parse("--"), [.paragraph("--")])
+        guard case .table = MarkdownBlock.parse("| A | B |\n|---|---|\n| 1 | 2 |").first else {
+            return XCTFail("a table's separator row is still a table")
+        }
+    }
+
     func testTableRowWithMoreCellsThanHeaderMergesOverflow() throws {
         let source = """
         | Metric | Value |

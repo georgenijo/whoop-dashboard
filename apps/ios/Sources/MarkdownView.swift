@@ -11,6 +11,8 @@ struct MarkdownView: View {
     let content: String
     var style: Style = .inherit
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         let blocks = MarkdownBlock.parse(content)
         VStack(alignment: .leading, spacing: style == .chat ? 10 : 8) {
@@ -90,6 +92,25 @@ struct MarkdownView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.Palette.ground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
+        case .quote(let text):
+            // A quoted line: `ink2` words beside a hairline on the text edge.
+            Text(Self.inline(text, emphasis: Theme.Palette.ink))
+                .typeRole(.heroCaption)
+                .foregroundStyle(Theme.Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Theme.Palette.ink3).frame(width: 2)
+                }
+                .accessibilityLabel("Quote: \(Self.plain(text))")
+
+        case .rule:
+            Rectangle()
+                .fill(Theme.Palette.ink3)
+                .frame(height: 1 / displayScale)
+                .padding(.vertical, 6)
+                .accessibilityHidden(true)
+
         case .chart(let chart):
             CoachInlineChartView(chart: chart)
                 .padding(.vertical, 4)
@@ -146,6 +167,14 @@ struct MarkdownView: View {
                 .padding(8)
                 .background(Color.black.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+
+        case .quote(let text):
+            Text(Self.inline(text))
+                .italic()
+                .fixedSize(horizontal: false, vertical: true)
+
+        case .rule:
+            Divider()
 
         case .chart(let chart):
             CoachInlineChartView(chart: chart)
@@ -323,6 +352,10 @@ enum MarkdownBlock: Hashable {
     case orderedList([String])
     case table(header: [String], rows: [[String]])
     case codeBlock(language: String?, code: String)
+    /// Lines that began with `>`, joined.
+    case quote(String)
+    /// A line of three or more `-`, `*` or `_`.
+    case rule
     case chart(CoachChartSpec)
 
     var isHeading: Bool {
@@ -337,6 +370,7 @@ enum MarkdownBlock: Hashable {
         var bullets: [String] = []
         var numbered: [String] = []
         var tableLines: [String] = []
+        var quoted: [String] = []
         var inFence = false
         var fenceLang: String?
         var fenceLines: [String] = []
@@ -368,11 +402,18 @@ enum MarkdownBlock: Hashable {
             }
             tableLines = []
         }
+        func flushQuote() {
+            if !quoted.isEmpty {
+                blocks.append(.quote(quoted.joined(separator: "\n")))
+                quoted = []
+            }
+        }
         func flushAllInline() {
             flushParagraph()
             flushBullets()
             flushNumbered()
             flushTable()
+            flushQuote()
         }
 
         for raw in lines {
@@ -413,10 +454,26 @@ enum MarkdownBlock: Hashable {
                 flushParagraph()
                 flushBullets()
                 flushNumbered()
+                flushQuote()
                 tableLines.append(trimmed)
                 continue
             }
             flushTable()
+
+            if let line = parseQuote(trimmed) {
+                flushParagraph()
+                flushBullets()
+                flushNumbered()
+                quoted.append(line)
+                continue
+            }
+            flushQuote()
+
+            if isRule(trimmed) {
+                flushAllInline()
+                blocks.append(.rule)
+                continue
+            }
 
             if let (level, text) = parseHeading(trimmed) {
                 flushAllInline()
@@ -526,6 +583,19 @@ enum MarkdownBlock: Hashable {
         guard level >= 1, level <= 3, idx < trimmed.endIndex, trimmed[idx] == " " else { return nil }
         let text = String(trimmed[trimmed.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
         return (level, text)
+    }
+
+    /// `> words` or a bare `>`; the marker and one space are dropped.
+    private static func parseQuote(_ trimmed: String) -> String? {
+        guard trimmed.hasPrefix(">") else { return nil }
+        return trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Three or more of one of `-`, `*`, `_`, with nothing else but spaces.
+    private static func isRule(_ trimmed: String) -> Bool {
+        let marks = trimmed.filter { !$0.isWhitespace }
+        guard marks.count >= 3, let first = marks.first, "-*_".contains(first) else { return false }
+        return marks.allSatisfy { $0 == first }
     }
 
     private static func parseBullet(_ trimmed: String) -> String? {
