@@ -7,6 +7,13 @@ import {
   SCHEDULE_GARMIN_WORKOUTS_SCHEMA,
 } from "./garmin-workout-schemas";
 import {
+  ESTIMATE_FOOD_DESCRIPTION,
+  ESTIMATE_FOOD_SCHEMA,
+  LOG_FOOD_DESCRIPTION,
+  LOG_FOOD_SCHEMA,
+  QUERY_FOOD_DESCRIPTION,
+} from "./fuel-tool-schemas";
+import {
   DATE_RANGE_SCHEMA,
   EMPTY_INPUT_SCHEMA,
   SAVE_WORKOUT_PLAN_SCHEMA,
@@ -25,7 +32,7 @@ import {
 // Adding or removing a Coach tool is one entry here plus its handler in
 // tools.ts `runTool`; tool-registry.test.ts fails if either side is missing.
 
-export type CoachToolKit = "health_data" | "plans" | "garmin_workouts" | "sync";
+export type CoachToolKit = "health_data" | "plans" | "garmin_workouts" | "sync" | "fuel";
 
 /** A connection a user must have for the tool to be offered at all. */
 export type CoachToolRequirement = "garmin_connect";
@@ -205,6 +212,32 @@ export const COACH_TOOL_REGISTRY = [
     input_schema: EMPTY_INPUT_SCHEMA,
     kit: "sync",
     access: "write",
+    anthropicStrict: true,
+  }),
+  defineTool({
+    name: "estimate_food",
+    description: ESTIMATE_FOOD_DESCRIPTION,
+    input_schema: ESTIMATE_FOOD_SCHEMA,
+    kit: "fuel",
+    // It logs nothing, but it spends the person's own inference and keeps the
+    // estimate that log_food later logs, so it runs as a write.
+    access: "write",
+    anthropicStrict: true,
+  }),
+  defineTool({
+    name: "log_food",
+    description: LOG_FOOD_DESCRIPTION,
+    input_schema: LOG_FOOD_SCHEMA,
+    kit: "fuel",
+    access: "write",
+    anthropicStrict: true,
+  }),
+  defineTool({
+    name: "query_food",
+    description: QUERY_FOOD_DESCRIPTION,
+    input_schema: DATE_RANGE_SCHEMA,
+    kit: "fuel",
+    access: "read",
     anthropicStrict: true,
   }),
 ] as const;

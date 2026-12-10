@@ -105,10 +105,11 @@ describe("Anthropic strict budget of the full registry", () => {
     expect(budget.union, message).toBeLessThanOrEqual(ANTHROPIC_STRICT_LIMITS.union);
   });
 
-  it("spends 12 strict tools, 6 optional parameters and 3 union parameters today", () => {
+  it("spends 15 strict tools, 6 optional parameters and 3 union parameters today", () => {
     // Optional: save_workout_plan's six (tag, description, why, make_active, ...).
     // Union: query_workouts' sport and group_by, query_steps' source.
-    expect(anthropicStrictBudget(strictRegistryTools())).toEqual({ tools: 12, optional: 6, union: 3 });
+    // The three Fuel tools add strict tools only: every field they take is required.
+    expect(anthropicStrictBudget(strictRegistryTools())).toEqual({ tools: 15, optional: 6, union: 3 });
   });
 
   it("keeps the many-optional-field Garmin tools out of the strict set", () => {

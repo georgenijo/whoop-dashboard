@@ -59,6 +59,7 @@ import { INTENSITY_VALUES } from "./tool-schemas";
 import { coachToolEntry } from "./tool-registry";
 import { isCoachToolAvailable, selectCoachTools } from "./tool-selection";
 import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./local-time";
+import { FuelToolInputError, handleEstimateFood, handleLogFood, handleQueryFood } from "./fuel-tools";
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
  *  merged with a Garmin activity. */
@@ -782,12 +783,14 @@ function handleSaveWorkoutPlan(
   return { success: true, plan: saved };
 }
 
-/** Garmin tool validation errors surface as the Coach's usual ToolInputError. */
+/** Garmin and Fuel tool validation errors surface as the Coach's usual ToolInputError. */
 async function asToolInputError<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof GarminToolInputError) throw new ToolInputError(err.message, err.details);
+    if (err instanceof GarminToolInputError || err instanceof FuelToolInputError) {
+      throw new ToolInputError(err.message, err.details);
+    }
     throw err;
   }
 }
@@ -868,6 +871,14 @@ async function runTool(
   if (name === "remove_scheduled_workout") {
     return asToolInputError(() => handleRemoveScheduledWorkout(options.userId, input));
   }
+  if (name === "estimate_food") {
+    return asToolInputError(() =>
+      handleEstimateFood(options.userId, options.turnState, input, options.signal),
+    );
+  }
+  if (name === "log_food") {
+    return asToolInputError(async () => handleLogFood(options.userId, options.turnState, input));
+  }
 
   const { start_date: startDate, end_date: endDate } = parseDateRangeInput(input);
 
@@ -891,6 +902,8 @@ async function runTool(
       return handleListScheduledWorkouts(options.userId, startDate, endDate);
     case "query_naps":
       return getNaps(options.userId, startDate, endDate);
+    case "query_food":
+      return asToolInputError(async () => handleQueryFood(options.userId, startDate, endDate));
     case "query_steps": {
       const source = isRecord(input) ? input.source : undefined;
       if (source != null && source !== "whoop" && source !== "apple_health") {

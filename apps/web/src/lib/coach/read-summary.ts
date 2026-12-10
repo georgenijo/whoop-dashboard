@@ -42,6 +42,7 @@ const TOPICS: Record<string, Topic> = {
   query_daily_snapshot: { one: "daily snapshot", many: "daily snapshots", of: null, title: "Daily snapshot" },
   query_workout_plans: { one: "workout plan", many: "workout plans", of: null, title: "Workout plans" },
   list_scheduled_workouts: { one: "scheduled workout", many: "scheduled workouts", of: null, title: "Scheduled workouts" },
+  query_food: { one: "day", many: "days", of: "food", title: "Food" },
 };
 
 /** Tools that change something rather than read it. */
@@ -58,6 +59,8 @@ const ACTIONS: Record<string, { done: string; doing: string; title: string }> = 
     title: "Removing scheduled workout",
   },
   trigger_whoop_sync: { done: "Synced Whoop", doing: "Syncing Whoop", title: "Syncing Whoop" },
+  estimate_food: { done: "Estimated the food", doing: "Estimating the food", title: "Estimating food" },
+  log_food: { done: "Logged food to Fuel", doing: "Logging food", title: "Logging food" },
 };
 
 export function isRead(name: string): boolean {

@@ -39,6 +39,7 @@ import {
   type ToolDetail,
   type ToolProgressHandlers,
 } from "./tools";
+import { photosForTurn } from "./tool-turn-state";
 
 const CACHE_EPHEMERAL = { type: "ephemeral", ttl: "1h" } as const;
 
@@ -385,6 +386,7 @@ export async function runAnthropicSdk(
   // Per-turn state shared across all `executeToolResult` calls in this turn.
   // Currently used to hard-cap `trigger_whoop_sync` at one attempt per turn.
   const turnState = newToolTurnState();
+  turnState.photos = photosForTurn(history, turn);
 
   const client = new Anthropic({
     apiKey,

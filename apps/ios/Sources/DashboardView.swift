@@ -24,6 +24,9 @@ struct DashboardView: View {
     /// this stays nil, so Today is exactly as before).
     @State private var devices: ConnectedDevices?
     @State private var showsDeviceOnboarding = false
+    /// Today's Fuel row (Coach Lab only); nil until it loads, and in Coach.
+    @State private var fuel: FuelDay?
+    @State private var showsFuel = false
 
     private static let staleInterval: TimeInterval = 300
 
@@ -56,6 +59,9 @@ struct DashboardView: View {
             .navigationDestination(item: $detail) { href in
                 MetricHistoryView(kind: href)
             }
+            .navigationDestination(isPresented: $showsFuel) {
+                FuelView()
+            }
         }
         .task { await loadIfNeeded() }
         .task(id: pollKey) { await pollWhileWriting() }
@@ -64,6 +70,9 @@ struct DashboardView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachDevicesDidChange)) { _ in
             Task { await load(showSpinner: false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .coachFuelDidChange)) { _ in
+            Task { await loadFuel() }
         }
         .fullScreenCover(isPresented: $showsDeviceOnboarding) {
             DeviceOnboardingView {
@@ -141,7 +150,9 @@ struct DashboardView: View {
             analysisTitle: Self.analysisTitle(payload.aiInsight),
             refreshFailure: interactive ? refreshError : nil,
             now: now, pane: pane, interactive: interactive,
+            fuel: fuel,
             onOpen: { detail = $0 },
+            onOpenFuel: { showsFuel = true },
             // The button says Review, so the question is asked on the tap.
             onReview: {
                 NotificationCenter.default.post(name: .coachComposeRequested, object: brief.prompt,
@@ -233,6 +244,7 @@ struct DashboardView: View {
             refreshError = nil
             lastFetched = Date()
             Task { await probeDevices(generation: generation) }
+            Task { await loadFuel() }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
@@ -279,6 +291,16 @@ struct DashboardView: View {
             await load(showSpinner: false, polling: true)
             if Task.isCancelled || !briefIsWriting { return }
         }
+    }
+
+    /// Today's Fuel summary, in Coach Lab only. A failure keeps the row as it
+    /// was (or leaves it out): Today never waits on it or says it failed.
+    @MainActor
+    private func loadFuel() async {
+        guard BuildVariant.isLab else { return }
+        do {
+            fuel = try await FuelService(api: api).day(summary: true)
+        } catch {}
     }
 
     /// A 404 (Multiple devices off) clears the setup prompt and the vitals

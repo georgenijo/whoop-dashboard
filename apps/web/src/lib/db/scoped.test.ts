@@ -167,6 +167,9 @@ const DOMAIN_TABLES = [
   "garmin_activity_streams",
   "garmin_vo2max",
   "scheduled_workouts",
+  "food_entries",
+  "fuel_estimates",
+  "fuel_profiles",
 ];
 
 const STATEMENT_RE = new RegExp(
@@ -215,6 +218,9 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   // Scheduled Garmin workouts: reads go through forUser(); every write binds
   // user_id on the write connection.
   "src/lib/db/scheduled-workouts.ts",
+  // Fuel: reads go through forUser() / forDaily(); every write binds user_id
+  // on the write connection.
+  "src/lib/db/fuel.ts",
   // Domain read modules — all SQL flows through forUser(...).
   "src/lib/db/recovery.ts",
   "src/lib/db/steps.ts",

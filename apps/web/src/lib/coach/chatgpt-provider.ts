@@ -12,6 +12,7 @@ import type { CoachProviderTurnInput, CoachProviderTurnResult } from "./provider
 import { COACH_TOOL_REGISTRY, COACH_WRITE_TOOL_NAMES, hasGarminWorkoutTools, type CoachToolEntry } from "./tool-registry";
 import { selectCoachTools } from "./tool-selection";
 import { executeToolResult, newToolTurnState } from "./tools";
+import { photosForTurn } from "./tool-turn-state";
 
 
 const toolNamespace = "whoop";
@@ -151,6 +152,7 @@ export async function runChatGptProviderTurn(input: CoachProviderTurnInput): Pro
   options.signal?.throwIfAborted();
   const startedAt = Date.now();
   const turnState = newToolTurnState();
+  turnState.photos = photosForTurn(input.conversation, turn);
   const settings = getUserSettings(userId);
   const selected = selectCoachTools(userId);
   const responsesTools = buildResponsesTools(selected);

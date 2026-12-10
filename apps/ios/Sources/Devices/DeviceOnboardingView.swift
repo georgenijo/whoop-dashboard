@@ -292,10 +292,10 @@ struct DeviceOnboardingView: View {
     }
 }
 
-/// One device to choose: its name, what choosing it does, and a chevron,
-/// because every choice goes on to a next step. The text starts on the page's
-/// text edge, level with the headline above it.
-private struct DeviceChoiceRow: View {
+/// One choice on a setup step (a device, Fuel's goal): its name, what choosing
+/// it does, and a chevron, because every choice goes on to a next step. The
+/// text starts on the page's text edge, level with the headline above it.
+struct DeviceChoiceRow: View {
     let title: String
     let detail: String
     let isConnecting: Bool
