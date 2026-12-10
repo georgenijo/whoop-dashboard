@@ -292,6 +292,66 @@ enum ScaleFixtures {
         return json(body)
     }
 
+    // MARK: Metric history
+
+    /// One made-up daily series: a slow walk between `low` and `high`, the
+    /// same every run. Every eleventh day has no reading, as a real account does.
+    private static func dailySeries(_ name: String, days: Int, low: Double, high: Double,
+                                    decimals: Double = 1) -> [[String: Any]] {
+        var rng = Rng(seed: UInt64(truncatingIfNeeded: stable(name)))
+        let end = date(today)
+        var level = (low + high) / 2
+        let step = (high - low) / 5
+        return (0..<days).reversed().map { back in
+            level = min(high, max(low, level + rng.range(-step, step)))
+            let day = key(shift(end, days: -back))
+            let missing = back != 0 && stable(day + name) % 11 == 0
+            let scale = pow(10, decimals)
+            return ["date": day, "raw": missing ? NSNull() : (level * scale).rounded() / scale as Any,
+                    "ma7": NSNull(), "ma30": NSNull()]
+        }
+    }
+
+    private static func days(_ range: String?) -> Int { range == "90d" ? 90 : 30 }
+
+    /// `GET /api/ios/recovery?range=30d|90d`: score, HRV, resting heart rate and blood oxygen.
+    static func recovery(range: String?) -> String {
+        let count = days(range)
+        let spo2 = dailySeries("spo2", days: count, low: 94.5, high: 98.5).map { ["date": $0["date"] as Any, "value": $0["raw"] as Any] }
+        return json([
+            "range_label": "\(count) days", "kpi": [] as [Any],
+            "recovery_trend": dailySeries("recovery", days: count, low: 28, high: 94, decimals: 0),
+            "hrv_trend": ["points": dailySeries("hrv", days: count, low: 48, high: 78), "anomalies": [] as [Any]] as [String: Any],
+            "rhr_trend": dailySeries("rhr", days: count, low: 49, high: 58, decimals: 0),
+            "spo2_trend": ["points": spo2, "avg": 96.4, "lowest": 94.6, "best": 98.4, "y_min": 92, "y_max": 100] as [String: Any],
+        ])
+    }
+
+    /// `GET /api/ios/sleep?range=30d|90d`: hours a night and sleep performance.
+    static func sleep(range: String?) -> String {
+        let count = days(range)
+        let hours = dailySeries("sleep", days: count, low: 5.4, high: 8.6).map {
+            ["date": $0["date"] as Any, "raw_hours": $0["raw"] as Any, "ma7": NSNull()]
+        }
+        return json([
+            "range_label": "\(count) days", "kpi": [] as [Any], "latest_sleep": NSNull(),
+            "duration_trend": hours,
+            "performance_trend": dailySeries("sleep-performance", days: count, low: 62, high: 97, decimals: 0),
+        ])
+    }
+
+    /// `GET /api/ios/strain?range=30d|90d`: day strain and average heart rate.
+    static func strain(range: String?) -> String {
+        let count = days(range)
+        return json([
+            "range_label": "\(count) days", "kpi": [] as [Any],
+            "today": ["date": today, "total_kilojoule": NSNull(), "total_kcal": NSNull(), "avg_hr": NSNull(),
+                      "max_hr": NSNull(), "workout_count": 0, "workouts": [] as [Any]] as [String: Any],
+            "strain_trend": dailySeries("strain", days: count, low: 4, high: 18.5),
+            "avg_hr_trend": dailySeries("avg-hr", days: count, low: 58, high: 74, decimals: 0),
+        ])
+    }
+
     // MARK: Coach
 
     private static let titleTopics = [
