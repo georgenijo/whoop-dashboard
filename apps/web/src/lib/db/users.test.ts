@@ -173,6 +173,33 @@ describe("upsertUserByAppleSub branch coverage (issue #262)", () => {
     expect(bob.email).toBe("bob@example.com");
   });
 
+  it("does not hand a leftover unbound id=1 to a newcomer once anyone has signed in", async () => {
+    // Prod on 2026-12-09: the operator's account was a separate row, id=1 was
+    // an unbound leftover, and the first tester to sign in adopted it.
+    const db = new Database(dbFile);
+    try {
+      db.prepare("INSERT INTO users (apple_sub, email) VALUES (?, ?)").run(
+        "apple-sub-operator",
+        "operator@example.com",
+      );
+    } finally {
+      db.close();
+    }
+    const tester = auth.upsertUserByAppleSub("apple-sub-tester", "tester@example.com");
+    expect(tester.id).not.toBe(1);
+    expect(tester.apple_sub).toBe("apple-sub-tester");
+
+    const check = new Database(dbFile);
+    try {
+      const leftover = check
+        .prepare("SELECT apple_sub, email FROM users WHERE id = 1")
+        .get() as { apple_sub: string | null; email: string | null };
+      expect(leftover).toEqual({ apple_sub: null, email: null });
+    } finally {
+      check.close();
+    }
+  });
+
   it("branch 2 — does not clobber bootstrap email/tz when those are already populated", async () => {
     // Pre-populate bootstrap with email + tz (legacy single-user state pre-SIWA).
     const db = new Database(dbFile);
