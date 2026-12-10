@@ -783,7 +783,7 @@ struct ChatView: View {
         content
             .padding(.leading, insets.leading)
             .padding(.trailing, insets.trailing)
-            .padding(.top, Self.transcriptTop)
+            .padding(.top, namesItsOwnPage ? Self.transcriptTopBesideRail : Self.transcriptTop)
             .coordinateSpace(name: FoldClearanceSpace.contentSpace)
             .environment(\.coachInsets, insets)
             .environment(\.foldClearance, foldClearance)
@@ -940,6 +940,9 @@ struct ChatView: View {
 
     /// Top padding of the transcript's first turn.
     static let transcriptTop: CGFloat = 28
+    /// The same beside the side rail, where nothing is above the
+    /// transcript: the first question sits at the top, as in Claude's app.
+    static let transcriptTopBesideRail: CGFloat = 12
     /// Space between one turn's answer and the next question.
     static let turnGap: CGFloat = 30
     /// Space under the last line at rest, on top of the composer's own
