@@ -498,6 +498,7 @@ struct PaceRuler: View {
 /// The curve runs between the text edges and bleeds flat to both sides of
 /// the frame.
 struct HeartRateGround: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: RunDetailModel
     let textLeading: CGFloat
     let textTrailing: CGFloat
@@ -505,22 +506,64 @@ struct HeartRateGround: View {
 
     /// The ground is at least this thick at the lowest heart rate.
     static let floor: CGFloat = 58
+    /// This ground's own floor: taller where a bottom bar covers its foot.
+    var floor: CGFloat = HeartRateGround.floor
 
-    /// Where the average's label goes: above or below the dotted line, at the
-    /// left or right text edge, whichever corner the heart-rate line stays out of.
-    static func labelSpot(label: String, line: [CGPoint], ruleY: CGFloat, textLeading: CGFloat,
-                          textTrailing: CGFloat) -> (width: CGFloat, trailing: Bool, y: CGFloat) {
-        let width = CGFloat(label.count) * 7.6 + 8
-        let height: CGFloat = 20
-        let candidates: [(trailing: Bool, y: CGFloat)] = [
-            (false, ruleY - 22), (true, ruleY - 22), (false, ruleY + 4), (true, ruleY + 4),
-        ]
-        for candidate in candidates {
-            let x0 = candidate.trailing ? textTrailing - width : textLeading
-            let rect = CGRect(x: x0 - 6, y: candidate.y - 4, width: width + 12, height: height + 8)
-            if !line.contains(where: { rect.contains($0) }) { return (width, candidate.trailing, candidate.y) }
+    /// The extent of y the line covers between two x, with the line's
+    /// segments followed across the ends of the span, not only its samples:
+    /// a line can cross a label between two readings. Nil when the line does
+    /// not reach the span.
+    static func lineExtent(_ line: [CGPoint], from x0: CGFloat, to x1: CGFloat) -> ClosedRange<CGFloat>? {
+        var low = CGFloat.infinity, high = -CGFloat.infinity
+        func take(_ y: CGFloat) { low = min(low, y); high = max(high, y) }
+        for point in line where point.x >= x0 && point.x <= x1 { take(point.y) }
+        for (a, b) in zip(line, line.dropFirst()) where b.x > a.x {
+            for edge in [x0, x1] where edge > a.x && edge < b.x {
+                take(a.y + (b.y - a.y) * (edge - a.x) / (b.x - a.x))
+            }
         }
-        return (width, false, candidates[0].y)
+        return low <= high ? low ... high : nil
+    }
+
+    /// Where the average's label goes. First the four places beside the
+    /// dotted line (above or below it, at the left or right text edge),
+    /// whichever the heart-rate line stays out of. When the line runs through
+    /// all four, the label moves off the rule to the nearest band the line
+    /// leaves free at either edge: above its highest point there, or below its
+    /// lowest, inside `limits` (the ground's frame).
+    /// `size` is the label as drawn (`LandformShape.chartLabelSize`), so the
+    /// corners it is tried in grow with the text size.
+    static func labelSpot(size: CGSize, line: [CGPoint], ruleY: CGFloat, textLeading: CGFloat,
+                          textTrailing: CGFloat, limits: ClosedRange<CGFloat>? = nil)
+        -> (width: CGFloat, trailing: Bool, y: CGFloat) {
+        let width = min(size.width, textTrailing - textLeading), height = size.height
+        let above = ruleY - height - Theme.Spacing.xxs, below = ruleY + Theme.Spacing.xxs
+        func extent(trailing: Bool) -> ClosedRange<CGFloat>? {
+            let x0 = trailing ? textTrailing - width : textLeading
+            return lineExtent(line, from: x0 - 6, to: x0 + width + 6)
+        }
+        func isClear(_ y: CGFloat, _ extent: ClosedRange<CGFloat>?) -> Bool {
+            guard let extent else { return true }
+            return extent.upperBound < y - 4 || extent.lowerBound > y + height + 4
+        }
+        let extents = [false: extent(trailing: false), true: extent(trailing: true)]
+        for (trailing, y) in [(false, above), (true, above), (false, below), (true, below)]
+        where isClear(y, extents[trailing] ?? nil) {
+            return (width, trailing, y)
+        }
+        // Off the rule: clear of the line by 6 pt, and never back onto the rule.
+        var best: (trailing: Bool, y: CGFloat, distance: CGFloat)?
+        for trailing in [false, true] {
+            guard let extent = extents[trailing] ?? nil else { continue }
+            let options = [(min(above, extent.lowerBound - height - 6), above),
+                           (max(below, extent.upperBound + 6), below)]
+            for (y, home) in options where limits.map({ y >= $0.lowerBound && y + height <= $0.upperBound }) ?? true {
+                let distance = abs(y - home)
+                if best.map({ distance < $0.distance }) ?? true { best = (trailing, y, distance) }
+            }
+        }
+        if let best { return (width, best.trailing, best.y) }
+        return (width, false, above)
     }
 
     var body: some View {
@@ -533,7 +576,7 @@ struct HeartRateGround: View {
                 let high = rawHigh + (rawHigh - rawLow) * LandformShape.scalePaddingAbove
                 let band = size.height - 10
                 let y: (Double) -> CGFloat = {
-                    size.height - (Self.floor + CGFloat(($0 - low) / (high - low)) * (band - Self.floor))
+                    size.height - (floor + CGFloat(($0 - low) / (high - low)) * (band - floor))
                 }
                 let plotWidth = textTrailing - textLeading
                 let point: (RunProfile.Sample) -> CGPoint = { CGPoint(x: textLeading + CGFloat($0.x) * plotWidth, y: y($0.value)) }
@@ -573,8 +616,10 @@ struct HeartRateGround: View {
                     }
                 }
                 if let label = model.averageHrLabel, let avg = model.averageHr {
-                    let spot = Self.labelSpot(label: label, line: line, ruleY: y(avg),
-                                              textLeading: textLeading, textTrailing: textTrailing)
+                    let spot = Self.labelSpot(size: LandformShape.chartLabelSize(label, dynamicTypeSize),
+                                              line: line, ruleY: y(avg),
+                                              textLeading: textLeading, textTrailing: textTrailing,
+                                              limits: 0 ... size.height - 8)
                     Text(label)
                         .typeRole(.chartLabel)
                         .foregroundStyle(Theme.Palette.ink2)

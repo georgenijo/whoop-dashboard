@@ -104,7 +104,8 @@ struct MicroBadge: View {
 
 /// A page title with an optional line under it and an optional `Lens`: the
 /// same top of every Activity page. The lens words sit right under the title;
-/// their 44 pt tap target reaches up into the title's line box.
+/// their 44 pt tap target reaches up into the title's line box
+/// (`PaneGeometry.lensBlockHeight` is the height of the two together).
 struct PageTitleView<Accessory: View>: View {
     let title: String
     var subtitle: String?
@@ -124,9 +125,6 @@ struct PageTitleView<Accessory: View>: View {
             accessory()
         }
     }
-
-    /// Height of title plus the lens row, for spacing the hero under it.
-    static var lensBlockHeight: CGFloat { 41 + 1 + 44 - 10 }
 }
 
 extension PageTitleView where Accessory == EmptyView {

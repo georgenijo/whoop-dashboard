@@ -14,18 +14,13 @@ struct PlanDetailView: View {
     var buildOn: PlanBuildContext? = nil
     var miles = true
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showsGuide = false
 
     var body: some View {
-        GeometryReader { viewport in
-            let fold = FoldGeometry.measure(viewport)
-            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        PaneReader { pane in
             PlanDetailScreen(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles, pane: pane,
                              onOpenGuide: { showsGuide = true })
-                .environment(\.foldGeometry, fold)
         }
-        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .background(Theme.Palette.canvas)
@@ -361,8 +356,10 @@ struct PlanDetailScreen: View {
             ForEach(Array(days.enumerated()), id: \.offset) { index, day in
                 let number = numbers[index]
                 if !PlansPresentation.hasDetails(day) {
-                    // A day with nothing to do: no figure, "Rest" regular in ink2.
-                    MarginRow(figure: .value(""), label: day.name.isEmpty ? "Rest" : day.name,
+                    // A day with nothing to do: a quiet dash where a session's
+                    // number goes, so it reads as a day of its own rather than
+                    // one more line of the session above, and "Rest" regular in ink2.
+                    MarginRow(figure: .value("—"), label: day.name.isEmpty ? "Rest" : day.name,
                               labelColor: Theme.Palette.ink2, labelWeight: .regular)
                 } else {
                     let row = MarginRow(
@@ -526,8 +523,8 @@ struct PlanSessionPage: View {
                     PlanExerciseRows(day: day).padding(.top, 20)
                 }
                 .padding(.horizontal, inset)
-                .padding(.top, 22)
-                .padding(.bottom, 16)
+                .padding(.top, Theme.Spacing.xl)
+                .padding(.bottom, Theme.Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)

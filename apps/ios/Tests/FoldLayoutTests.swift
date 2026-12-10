@@ -36,7 +36,7 @@ final class FoldLayoutTests: XCTestCase {
     }
 
     func testReadableTypeScaleFloorsAndPreservesHierarchy() {
-        let readable = Theme.FontStyle.readable
+        let readable: (CGFloat) -> CGFloat = { Theme.FontStyle.readable($0, density: .standard) }
         XCTAssertEqual(readable(8), Theme.FontStyle.minimumSize)
         XCTAssertEqual(readable(9.5), 12)
         XCTAssertEqual(readable(11), 13)

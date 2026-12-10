@@ -54,7 +54,7 @@ struct InsetGroupDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(Theme.Palette.ink3.opacity(0.6))
+            .fill(Theme.Palette.separator)
             .frame(height: 1 / max(displayScale, 1))
             .padding(.leading, InsetGroupMetrics.rowInset)
             .accessibilityHidden(true)

@@ -124,6 +124,8 @@ struct CoachApp: App {
     var body: some Scene {
         WindowGroup {
             content
+                .canvasBackground()
+                .tracksTypeDensity()
                 .environment(\.api, api)
                 .environment(\.chatInFlight, chatInFlight)
                 .onReceive(NotificationCenter.default.publisher(for: .apiUnauthorized)) { _ in

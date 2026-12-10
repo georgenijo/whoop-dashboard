@@ -103,6 +103,9 @@ enum UIFixtures {
             return ScaleFixtures.activity(weeks: Int(query["weeks"] ?? "") ?? 6, before: query["before"])
         case "/api/threads": return ScaleFixtures.threads
         case "/api/ios/steps": return ScaleFixtures.steps(range: query["range"])
+        case "/api/ios/recovery": return ScaleFixtures.recovery(range: query["range"])
+        case "/api/ios/sleep": return ScaleFixtures.sleep(range: query["range"])
+        case "/api/ios/strain": return ScaleFixtures.strain(range: query["range"])
         default:
             if path.hasPrefix("/api/threads/"), let id = Int(path.dropFirst("/api/threads/".count)) {
                 return ScaleFixtures.threadDetail(id: id)

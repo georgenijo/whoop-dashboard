@@ -8,38 +8,66 @@ import UIKit
 /// layer are the recovery state fills, running blue and the heart-rate zones.
 enum Theme {
     enum Palette {
-        /// Semantic colors resolve with the system appearance.
-        private static func adaptive(_ light: String, _ dark: String) -> Color {
+        /// Semantic colors resolve with the system appearance. `highContrast`
+        /// replaces the dark value under Increase Contrast, and
+        /// `lightHighContrast` the light one.
+        private static func adaptive(_ light: String, _ dark: String,
+                                     lightHighContrast: String? = nil, highContrast: String? = nil) -> Color {
             Color(uiColor: UIColor { traits in
-                UIColor(Color(hex: traits.userInterfaceStyle == .dark ? dark : light))
+                let high = traits.accessibilityContrast == .high
+                let hex = traits.userInterfaceStyle == .dark
+                    ? (high ? highContrast : nil) ?? dark
+                    : (high ? lightHighContrast : nil) ?? light
+                return UIColor(Color(hex: hex))
             })
         }
 
-        /// Like `adaptive`, with an alpha per appearance.
-        private static func adaptive(_ light: String, _ lightAlpha: Double, _ dark: String, _ darkAlpha: Double) -> Color {
+        /// Like `adaptive`, with an alpha per appearance. `highContrastAlpha`
+        /// replaces both under Increase Contrast.
+        private static func adaptive(_ light: String, _ lightAlpha: Double, _ dark: String, _ darkAlpha: Double,
+                                     highContrastAlpha: Double? = nil) -> Color {
             Color(uiColor: UIColor { traits in
                 let isDark = traits.userInterfaceStyle == .dark
-                return UIColor(Color(hex: isDark ? dark : light)).withAlphaComponent(isDark ? darkAlpha : lightAlpha)
+                let alpha = (traits.accessibilityContrast == .high ? highContrastAlpha : nil)
+                    ?? (isDark ? darkAlpha : lightAlpha)
+                return UIColor(Color(hex: isDark ? dark : light)).withAlphaComponent(alpha)
             })
         }
 
         // MARK: Tokens
 
+        // The surfaces, lowest first: `canvas` < `plate` < `ground` < `raised`,
+        // then Liquid Glass for system chrome. A sheet's page is
+        // `SheetSurface.color`, the canvas one step forward. Dark Mode is a soft, slightly
+        // warm gray rather than black, so each step up is a lighter gray and
+        // glass has something to refract. Contrast on `canvas`, dark: `ink`
+        // 15.9:1, `ink2` 7.3:1; `ink2` on `ground` 5.9:1 and on `raised`
+        // 5.1:1, all past WCAG AA for body text (`ThemeTests` asserts them).
+
         /// The page. Nothing sits on a tinted surface.
-        static let canvas = adaptive("#FFFFFF", "#000000")
+        static let canvas = adaptive("#FFFFFF", "#1A1918")
         /// Text and numerals.
         static let ink = adaptive("#1C1B19", "#F5F3F0")
-        /// Secondary text (5.3:1 on white).
-        static let ink2 = adaptive("#6D6A66", "#A5A19C")
-        /// Non-text marks: dotted average lines, rulers.
-        static let ink3 = adaptive("#1C1B19", 0.30, "#F5F3F0", 0.36)
-        /// Neutral landform, and the plate under a route map.
-        static let ground = adaptive("#EDECE8", "#262523")
+        /// Secondary text (5.4:1 on white, 7.3:1 on the dark canvas).
+        static let ink2 = adaptive("#6D6A66", "#AAA6A1", lightHighContrast: "#3A3835", highContrast: "#DEDAD5")
+        /// Non-text marks: dotted average lines, rulers. A mark that carries
+        /// data needs 3:1 (3.3:1 on white, 3.6:1 on the dark canvas) and
+        /// stays quieter than `ink2`.
+        static let ink3 = adaptive("#1C1B19", 0.50, "#F5F3F0", 0.40, highContrastAlpha: 0.62)
+        /// A hairline between two rows on one surface. Quieter than `ink3`,
+        /// which marks data.
+        static let separator = adaptive("#1C1B19", 0.14, "#F5F3F0", 0.14, highContrastAlpha: 0.32)
+        /// Neutral landform, the plate under a route map, and a grouped
+        /// surface (a Settings group).
+        static let ground = adaptive("#EDECE8", "#2B2A28", lightHighContrast: "#D9D7D1", highContrast: "#3F3D3A")
         /// What a route plate is made of under its map and charts. Light, it is
         /// `ground`. Dark, it sits a breath above the canvas, so the map
         /// dissolves into the page instead of ending on a gray slab; the
         /// elevation edge is still visible against it.
-        static let plate = adaptive("#EDECE8", "#121110")
+        static let plate = adaptive("#EDECE8", "#201F1D")
+        /// A surface lifted off `ground` or the canvas: a control on a group,
+        /// a floating panel that is not glass.
+        static let raised = adaptive("#FFFFFF", "#373533")
 
         /// Recovery 67 and up. Fill only; never text.
         static let stateHigh = Color(hex: "#A4DC80")
@@ -79,15 +107,15 @@ enum Theme {
         static let bg0 = canvas
         static let bg1 = canvas
         static let bg2 = ground
-        static let bg3 = ground
-        static let bg4 = ground
+        static let bg3 = raised
+        static let bg4 = raised
         static let fg0 = ink
         static let fg1 = ink
         static let fg2 = ink2
         static let fg3 = ink2
         static let fg4 = ink2
-        static let borderSubtle = ink3
-        static let borderDefault = ink3
+        static let borderSubtle = separator
+        static let borderDefault = separator
         static let borderStrong = ink2
         static let accent = ink
         static let composerSurface = ground
@@ -123,6 +151,54 @@ enum Theme {
         static let danger = rhr
         static let info = respiration
         static let ai = hrv
+    }
+
+    // MARK: Density
+
+    /// How large type is set for the window it is in.
+    ///
+    /// The type table was drawn for a phone held in one hand. iPhone Duo's
+    /// inner display is a regular width but only about 670 pt tall, and at
+    /// phone sizes a page there held a handful of oversized lines. `dense`
+    /// sets the same table about one step smaller (17 → 15, 15 → 13,
+    /// 28 → 25, 34 → 30). Dynamic Type still scales every size on top of it.
+    enum Density: Equatable, Sendable {
+        /// Compact widths, and regular windows tall enough for phone-size type.
+        case standard
+        /// A regular-width window under `denseMaxHeight` tall.
+        case dense
+
+        /// Regular-width windows shorter than this are dense. iPhone Duo's
+        /// inner display is 669 pt tall; the smallest iPad is 744.
+        static let denseMaxHeight: CGFloat = 700
+        /// What dense type is multiplied by before rounding to a whole point.
+        static let denseFactor: CGFloat = 0.88
+
+        static func resolve(isRegularWidth: Bool, windowSize: CGSize) -> Density {
+            isRegularWidth && windowSize.height > 0 && windowSize.height < denseMaxHeight ? .dense : .standard
+        }
+
+        /// A design size at this density. Dense sizes are whole points and
+        /// never drop under `FontStyle.minimumSize`, unless the design size
+        /// was already smaller (a badge, a weekday), which is kept.
+        func size(_ design: CGFloat) -> CGFloat {
+            guard self == .dense else { return design }
+            return max(min(design, FontStyle.minimumSize), (design * Self.denseFactor).rounded())
+        }
+    }
+
+    /// The density every font in the app is set at. One value for the whole
+    /// window, because a `NavigationSplitView` column or a sheet reports its
+    /// own size class and must still match the page beside it.
+    /// `tracksTypeDensity()` at the root keeps it current; fonts read it while
+    /// a view's body runs, so the views that used it are redrawn when it changes.
+    @Observable
+    final class TypeScale {
+        static let shared = TypeScale()
+        var density: Density = .standard
+
+        /// A design size at the current density.
+        static func size(_ design: CGFloat) -> CGFloat { shared.density.size(design) }
     }
 
     // MARK: Type
@@ -221,11 +297,20 @@ enum Theme {
 
         /// Point size at `dynamicTypeSize`. The hero figure is capped so a
         /// large text size can't push it off the page.
-        func scaledSize(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        func scaledSize(_ dynamicTypeSize: DynamicTypeSize, density: Density = TypeScale.shared.density) -> CGFloat {
             let effective: DynamicTypeSize
             if case .heroFigure = self { effective = min(dynamicTypeSize, .xLarge) } else { effective = dynamicTypeSize }
             return UIFontMetrics(forTextStyle: textStyle)
-                .scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: effective.uiCategory))
+                .scaledValue(for: designSize(density),
+                             compatibleWith: UITraitCollection(preferredContentSizeCategory: effective.uiCategory))
+        }
+
+        /// The role's size before Dynamic Type. A hero figure's size is given
+        /// by the page's geometry (`PaneGeometry.heroFigureSize`), which is
+        /// already density-aware, so it is not scaled twice.
+        func designSize(_ density: Density = TypeScale.shared.density) -> CGFloat {
+            if case .heroFigure = self { return size }
+            return density.size(size)
         }
 
         func font(_ dynamicTypeSize: DynamicTypeSize = .large) -> Font {
@@ -246,7 +331,9 @@ enum Theme {
     /// never drops below 12 pt and sits 2 pt above the original small sizes
     /// (11 → 13, 13 → 15, 15 → 17), which keeps the relative hierarchy while
     /// clearing the HIG minimums. Display sizes (above 24 pt) are left as
-    /// designed. Words are SF Pro; `mono` is SF Pro Rounded with tabular
+    /// designed. In a dense window (`Density`) the 2 pt lift is not added and
+    /// display sizes come down a step, so these styles track the type roles.
+    /// Words are SF Pro; `mono` is SF Pro Rounded with tabular
     /// figures, so digits line up in columns. Use `code` for real code.
     ///
     /// New screens use `TypeRole` instead, which also follows the Dynamic Type
@@ -269,8 +356,11 @@ enum Theme {
 
         static let minimumSize: CGFloat = 12
 
-        static func readable(_ size: CGFloat) -> CGFloat {
-            size > 24 ? size : max(minimumSize, size + 2)
+        static func readable(_ size: CGFloat, density: Density = TypeScale.shared.density) -> CGFloat {
+            switch density {
+            case .standard: return size > 24 ? size : max(minimumSize, size + 2)
+            case .dense: return size > 24 ? density.size(size) : max(minimumSize, size)
+            }
         }
 
         /// Dynamic Type curve to follow: big numbers grow like titles, small
@@ -330,6 +420,13 @@ enum Theme {
         static let monoSemibold = "GeistMono-SemiBold"
     }
 
+    /// The one spacing scale. Gaps, insets and gutters come from here; the
+    /// few values off it are optical (a baseline offset, a hairline) and say so.
+    ///
+    /// How the pages use it: `xxs` between a folded hero figure and its
+    /// caption, `xs` between them on the inner display, `md` between a
+    /// compact first screen's blocks, `xl` between two groups of rows, and
+    /// `xxl` between a title block and what follows it or between two weeks.
     enum Spacing {
         static let xxs: CGFloat = 4
         static let xs: CGFloat = 8
@@ -439,7 +536,8 @@ extension Theme.TypeRole {
     func extraLeading(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         guard let lineHeight else { return 0 }
         let pointSize = scaledSize(dynamicTypeSize)
-        let target = lineHeight * pointSize / size
+        // The line keeps its proportion to the type at every text size and density.
+        let target = (lineHeight * pointSize / size).rounded()
         return max(0, target - uiFont(pointSize: pointSize).lineHeight)
     }
 }
@@ -458,5 +556,61 @@ extension View {
     }
     func monoFont(_ size: CGFloat, weight: Theme.FontStyle.Weight = .regular) -> some View {
         font(Theme.FontStyle.mono(size, weight: weight))
+    }
+}
+
+/// Keeps `Theme.TypeScale` on the density of the window this view fills.
+private struct TracksTypeDensity: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var windowSize: CGSize = .zero
+
+    #if DEBUG
+    /// Unit tests host the app on whatever simulator runs them; they render
+    /// at the standard density whatever its pose.
+    private static let isUnderTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    #endif
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGSize.self) { proxy in
+                // The whole window: the view's own size leaves out the safe area.
+                let insets = proxy.safeAreaInsets
+                return CGSize(width: proxy.size.width + insets.leading + insets.trailing,
+                              height: proxy.size.height + insets.top + insets.bottom)
+            } action: { size in
+                windowSize = size
+                apply(size: size, sizeClass: sizeClass)
+            }
+            .onChange(of: sizeClass) { _, new in apply(size: windowSize, sizeClass: new) }
+    }
+
+    private func apply(size: CGSize, sizeClass: UserInterfaceSizeClass?) {
+        #if DEBUG
+        guard !Self.isUnderTest else { return }
+        #endif
+        let density = Theme.Density.resolve(isRegularWidth: sizeClass == .regular, windowSize: size)
+        if Theme.TypeScale.shared.density != density { Theme.TypeScale.shared.density = density }
+    }
+}
+
+extension View {
+    /// Paints the page's canvas behind this view, out to the display's edges,
+    /// and behind the navigation container it is in. A screen whose content
+    /// is clear (a scroll view with its background hidden, a sign-in page)
+    /// otherwise shows the system background, which is black in Dark Mode.
+    @ViewBuilder
+    func canvasBackground() -> some View {
+        if #available(iOS 18, *) {
+            background(Theme.Palette.canvas.ignoresSafeArea())
+                .containerBackground(Theme.Palette.canvas, for: .navigation)
+        } else {
+            background(Theme.Palette.canvas.ignoresSafeArea())
+        }
+    }
+
+    /// Put on the app's root view: sets type one step smaller in a short
+    /// regular-width window (iPhone Duo's inner display). See `Theme.Density`.
+    func tracksTypeDensity() -> some View {
+        modifier(TracksTypeDensity())
     }
 }

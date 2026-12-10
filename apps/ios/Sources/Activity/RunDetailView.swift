@@ -9,7 +9,6 @@ struct RunDetailView: View {
     var store: ActivityStore?
 
     @Environment(\.api) private var api
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var phase: Phase = .loading
 
     enum Phase {
@@ -19,9 +18,7 @@ struct RunDetailView: View {
     }
 
     var body: some View {
-        GeometryReader { viewport in
-            let fold = FoldGeometry.measure(viewport)
-            let pane = PaneGeometry.resolve(fold: fold, isRegular: sizeClass == .regular)
+        PaneReader { pane in
             Group {
                 switch phase {
                 case .loading:
@@ -42,10 +39,8 @@ struct RunDetailView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
-            .environment(\.foldGeometry, fold)
         }
         .background(Theme.Palette.canvas)
-        .ignoresSafeArea(.container, edges: .bottom)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .trackScreen("activity.run")

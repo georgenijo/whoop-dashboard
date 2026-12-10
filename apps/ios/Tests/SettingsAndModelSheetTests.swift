@@ -400,6 +400,21 @@ final class SettingsAndModelSheetTests: XCTestCase {
         XCTAssertEqual(LandformShape.Layout.textFloor(pane, averageLabel: true, gap: 8),
                        ridge - LandformShape.Layout.averageLabelRise - 8)
         XCTAssertLessThan(LandformShape.Layout.textFloor(pane, averageLabel: true, gap: 8), ridge)
+        // At a large text size the label is taller and rises with its own
+        // height, and the floor rises with it: text never ends on the label.
+        let large = DynamicTypeSize.accessibility3
+        let label = LandformShape.chartLabelSize("Best week 41.3 mi", large).height
+        XCTAssertGreaterThan(label, LandformShape.Layout.averageLabelRise)
+        XCTAssertEqual(LandformShape.Layout.averageLabelRise(large), label + Theme.Spacing.xxs)
+        XCTAssertEqual(LandformShape.Layout.textFloor(pane, averageLabel: true, gap: 8, dynamicTypeSize: large),
+                       ridge - label - Theme.Spacing.xxs - 8)
+        XCTAssertEqual(LandformShape.Layout.averageLabelRise(.large), LandformShape.Layout.averageLabelRise)
+        // The window's fade is never shorter than the line it fades, and the
+        // gap to the ground's label opens up so the label is not one more line.
+        XCTAssertEqual(WholeRows.fade(.large), 20)
+        XCTAssertGreaterThan(WholeRows.fade(large), 30)
+        XCTAssertEqual(WholeRows.groundGap(.large), 8)
+        XCTAssertEqual(WholeRows.groundGap(large), 24)
     }
 
     // MARK: Conversation scroll

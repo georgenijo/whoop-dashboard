@@ -81,11 +81,27 @@ struct ActivityRowView: View {
         .frame(maxWidth: .infinity, minHeight: pane?.rowMinHeight ?? 58, alignment: .topLeading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .reportsRestingBottom(pane?.pose == .folded)
     }
 
     @ViewBuilder
     private func dateBlock(_ metrics: Metrics) -> some View {
-        if let day = row.dayNumber {
+        if let day = row.dayNumber, dynamicTypeSize.isAccessibilitySize {
+            // One line, as wide as it needs: "7 Mon" is never cut to "M…".
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.xs) {
+                Text(day)
+                    .font(.system(size: metrics.daySize, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(isQuiet ? Theme.Palette.ink2 : Theme.Palette.ink)
+                if let weekday = row.weekday {
+                    Text(weekday)
+                        .font(.system(size: metrics.weekdaySize, weight: .medium))
+                        .foregroundStyle(Theme.Palette.ink2)
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
+        } else if let day = row.dayNumber {
             VStack(spacing: 1) {
                 Text(day)
                     .font(.system(size: metrics.daySize, weight: .semibold, design: .rounded))
@@ -187,7 +203,7 @@ struct ActivityRowView: View {
         init(dynamicTypeSize: DynamicTypeSize) {
             let traits = UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory)
             func scaled(_ size: CGFloat, _ style: UIFont.TextStyle) -> CGFloat {
-                UIFontMetrics(forTextStyle: style).scaledValue(for: size, compatibleWith: traits)
+                UIFontMetrics(forTextStyle: style).scaledValue(for: Theme.TypeScale.size(size), compatibleWith: traits)
             }
             daySize = scaled(ActivityRowView.dayNumberSize, .title3)
             weekdaySize = scaled(ActivityRowView.weekdaySize, .caption1)
@@ -264,10 +280,13 @@ struct ActivityWeekView: View {
     var interactive = true
     var onAppear: () -> Void = {}
 
+    @Environment(\.paneGeometry) private var pane
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ActivityHeadingView(heading: week.heading, interactive: interactive)
-                .padding(.bottom, 12)
+                .reportsRestingBottom(pane?.pose == .folded)
+                .padding(.bottom, Theme.Spacing.sm)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(week.rows) { ActivityRowView(row: $0, interactive: interactive) }
             }
@@ -320,6 +339,7 @@ struct ActivityHeadingView: View {
 ///   the landform along the bottom; past weeks follow in two columns;
 /// - folded: one column, hero, sessions, the landform, then past weeks.
 struct ActivityScreen: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: ActivityLogModel
     @Binding var lens: ActivityLens
     let pane: PaneGeometry
@@ -387,7 +407,7 @@ struct ActivityScreen: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 titleBlock
-                heroBlock.padding(.top, PaneGeometry.landscapeHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
+                heroBlock.padding(.top, pane.heroTop - (pane.titleTop + pane.lensBlockHeight))
             }
             .frame(width: pane.leftWidth, alignment: .topLeading)
             .padding(.top, pane.titleTop)
@@ -402,7 +422,7 @@ struct ActivityScreen: View {
                     }
                     loadMoreFooter
                 }
-                .padding(.top, PaneGeometry.landscapeRowsTop)
+                .padding(.top, pane.rowsTop)
                 .padding(.leading, contentLeading)
                 .padding(.trailing, PaneGeometry.landscapeTrailing)
                 .padding(.bottom, 24)
@@ -436,7 +456,7 @@ struct ActivityScreen: View {
                         heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(width: pane.leftWidth, alignment: .leading)
-                    .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + PageTitleView<EmptyView>.lensBlockHeight))
+                    .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.lensBlockHeight))
                     HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                         VStack(alignment: .leading, spacing: 0) { rows(split.0) }
                             .frame(width: widthOne, alignment: .topLeading)
@@ -466,7 +486,7 @@ struct ActivityScreen: View {
                         .frame(width: widthOne, alignment: .topLeading)
                     }
                     .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.top, 36)
+                    .padding(.top, Theme.Spacing.xxl)
                 }
                 loadMoreFooter
             }
@@ -509,7 +529,7 @@ struct ActivityScreen: View {
     /// Where the folded window starts: just under the lens words.
     private var foldedWindowTop: CGFloat {
         let compact = pane.size.height < 700
-        return (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + 2
+        return (compact ? 20 : pane.titleTop) + pane.lensBlockHeight + 2
     }
 
     private func foldedPage(_ page: ActivityLens) -> some View {
@@ -519,14 +539,20 @@ struct ActivityScreen: View {
         // The window ends above the ridge and its average label (or near the
         // foot when there is no ground).
         let bottom = hasGround
-            ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil, gap: 8)
+            ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil,
+                                             gap: WholeRows.groundGap(dynamicTypeSize), dynamicTypeSize: dynamicTypeSize)
             : pane.size.height - 16
         let windowTop = foldedWindowTop
-        let heroInset = (compact ? 20 : pane.titleTop) + PageTitleView<EmptyView>.lensBlockHeight + (compact ? 8 : 20) - windowTop
-        return foldedWindow(pageModel, heroInset: max(0, heroInset), compact: compact)
-            .frame(width: pane.leftWidth, height: max(0, bottom - windowTop), alignment: .topLeading)
+        let heroInset = (compact ? 20 : pane.titleTop) + pane.lensBlockHeight + (compact ? 8 : 20) - windowTop
+        // The window spans the page and insets what it scrolls, so a hero
+        // figure's optical overhang left of the text edge is not clipped.
+        return WholeRowWindow(height: max(0, bottom - windowTop), rowPitch: pane.rowMinHeight) {
+            foldedLog(pageModel, heroInset: max(0, heroInset), compact: compact)
+                .frame(width: pane.leftWidth, alignment: .topLeading)
+                .padding(.leading, pane.leftPage.lowerBound)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
             .padding(.top, windowTop)
-            .padding(.leading, pane.leftPage.lowerBound)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(alignment: .topLeading) {
                 if hasGround {
@@ -536,31 +562,19 @@ struct ActivityScreen: View {
             }
     }
 
-    /// The window: the hero, this week's rows, then earlier weeks, scrolling
-    /// together and cut by a short fade at each end rather than mid-letter.
-    private func foldedWindow(_ page: ActivityLogModel, heroInset: CGFloat, compact: Bool) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                heroBlock(for: page)
-                    .padding(.top, heroInset)
-                    .padding(.bottom, compact ? 8 : 12)
-                rows(page.heroRows)
-                ForEach(Array(page.history.enumerated()), id: \.element.id) { i, week in
-                    weekPage(week, index: i, of: page.history.count).padding(.top, 36)
-                }
-                loadMoreFooter
+    /// What the window scrolls: the hero, this week's rows, then earlier weeks.
+    private func foldedLog(_ page: ActivityLogModel, heroInset: CGFloat, compact: Bool) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            heroBlock(for: page)
+                .padding(.top, heroInset)
+                .padding(.bottom, compact ? 8 : 12)
+            rows(page.heroRows)
+            ForEach(Array(page.history.enumerated()), id: \.element.id) { i, week in
+                weekPage(week, index: i, of: page.history.count).padding(.top, Theme.Spacing.xxl)
             }
-            .padding(.bottom, 24)
+            loadMoreFooter
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(.hidden)
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
-                Rectangle()
-            }
-        }
-        .fadesBottomEdge()
+        .padding(.bottom, 24)
     }
 
     // MARK: Pieces
@@ -576,7 +590,7 @@ struct ActivityScreen: View {
     private var heroBlock: some View { heroBlock(for: model) }
 
     private func heroBlock(for source: ActivityLogModel) -> some View {
-        VStack(alignment: .leading, spacing: pane.pose == .folded ? 4 : 10) {
+        VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
             HeroFigureView(figure: source.hero.figure, unit: source.hero.unit,
                            size: pane.activityHeroSize(for: source.hero.figure))
             ActivityHeroCaption(hero: source.hero)
@@ -653,6 +667,13 @@ extension PaneGeometry {
     /// so the caption beside it never runs under the digits. Measured with
     /// the hero's own font, tracking and unit spacing (`HeroFigureView`).
     func portraitHeroColumn(figure: String, unit: String?, size: CGFloat, minimum: CGFloat) -> CGFloat {
+        // A little air before the caption's column.
+        max(minimum, ceil(Self.heroWidth(figure: figure, unit: unit, size: size)) + 8)
+    }
+
+    /// How wide a hero figure and its unit are drawn at `size`, measured with
+    /// the hero's own font, tracking and unit spacing (`HeroFigureView`).
+    static func heroWidth(figure: String, unit: String?, size: CGFloat) -> CGFloat {
         func width(_ text: String, _ pointSize: CGFloat) -> CGFloat {
             let role = Theme.TypeRole.heroFigure(size: pointSize)
             let base = UIFont.monospacedDigitSystemFont(ofSize: pointSize, weight: .regular)
@@ -662,8 +683,17 @@ extension PaneGeometry {
         }
         var total = width(figure, size) - size * 0.05
         if let unit { total += size * 0.04 + width(unit, size * 0.42) }
-        // A little air before the caption's column.
-        return max(minimum, ceil(total) + 8)
+        return total
+    }
+
+    /// The hero size for a figure that must stay inside `width` with its unit:
+    /// `size` when it fits, else the largest whole size that does ("16.15 mi"
+    /// ran off a phone's trailing edge at 136). Never under 60% of `size`.
+    static func fittedHeroSize(figure: String, unit: String?, size: CGFloat, width: CGFloat) -> CGFloat {
+        let natural = heroWidth(figure: figure, unit: unit, size: size)
+        guard natural > width, natural > 0 else { return size }
+        // Every part of the width is proportional to the size.
+        return max((size * 0.6).rounded(), (size * width / natural).rounded(.down))
     }
 }
 
@@ -852,5 +882,145 @@ final class HorizontalPanRules: NSObject, UIGestureRecognizerDelegate {
         // is cancelled once the page turns, so a swipe never opens what it ends on;
         // a scrub never runs with a page turn.
         other is UIPanGestureRecognizer && !(other is LandformScrubRecognizer)
+    }
+}
+
+// MARK: - The folded window
+
+/// The bottoms of the rows and week headings on screen, in the scrolled
+/// content's coordinates.
+private struct RowBottomsKey: PreferenceKey {
+    static let defaultValue: [CGFloat] = []
+    static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) { value.append(contentsOf: nextValue()) }
+}
+
+extension View {
+    /// Marks this view's bottom edge as a place the folded log's window may
+    /// rest (`WholeRowWindow`).
+    @ViewBuilder
+    func reportsRestingBottom(_ active: Bool) -> some View {
+        if active {
+            background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: RowBottomsKey.self,
+                                           value: [proxy.frame(in: .named(WholeRows.contentSpace)).maxY])
+                }
+            }
+        } else {
+            self
+        }
+    }
+}
+
+/// The rule the folded log's window rests by.
+enum WholeRows {
+    static let contentSpace = "activityFoldedLog"
+    /// The longest fade at either end of the window: 20 pt, or a row label's
+    /// line at larger text, so a row leaving the window is never left as
+    /// half a line of letters.
+    static func fade(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let role = Theme.TypeRole.rowLabel
+        return max(20, role.uiFont(pointSize: role.scaledSize(dynamicTypeSize)).lineHeight.rounded())
+    }
+
+    /// Between the window's foot and the ground's label. At accessibility
+    /// sizes a line's own leading is as large as the default gap, so the
+    /// label would read as one more line of the week above it.
+    static func groundGap(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xl : Theme.Spacing.xs
+    }
+
+    /// The window's height at rest: down to the lowest row or heading bottom
+    /// that fits in `available`. With none that fits (or none measured), all
+    /// of it. Resting there may give up at most one `rowPitch`: when the next
+    /// resting place is further up than that (a tall row, a week's gap), the
+    /// window keeps all of `available` and ends in its fade instead, rather
+    /// than leave an empty band above the ground.
+    static func restHeight(rowBottoms: [CGFloat], available: CGFloat, rowPitch: CGFloat) -> CGFloat {
+        guard let rest = rowBottoms.filter({ $0 > 0 && $0 <= available }).max(),
+              available - rest <= rowPitch else { return available }
+        return rest
+    }
+
+    /// Whether a window resting at `height` cuts through what it scrolls: it
+    /// took all of `available` and that is not a resting place.
+    static func cutsContent(rowBottoms: [CGFloat], height: CGFloat, available: CGFloat) -> Bool {
+        height >= available && !rowBottoms.contains { abs($0 - available) < 0.5 }
+            && rowBottoms.contains { $0 > available }
+    }
+}
+
+/// The folded log's scroll window above the ground. Unscrolled, it shows rows
+/// down to the last one that fits whole, so the first screen never shows a row
+/// sliced through its letters just above the ground's label. When no row ends
+/// near enough, or once the page moves, rows pass under a short fade rather
+/// than a hard cut. Only the mask rests on that row: the scroll view keeps all
+/// of `height`, so a drag that starts below the last whole row still scrolls.
+struct WholeRowWindow<Content: View>: View {
+    /// The most the window may take: down to the ground's text floor.
+    let height: CGFloat
+    /// The most the window gives up to rest on a whole row.
+    let rowPitch: CGFloat
+    @ViewBuilder var content: Content
+
+    @State private var rowBottoms: [CGFloat] = []
+    @State private var restHeight: CGFloat?
+    @State private var scrolled: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let longest = WholeRows.fade(dynamicTypeSize)
+        let fade = min(longest, max(0, scrolled))
+        let visible = restHeight ?? height
+        let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: visible, available: height)
+        ScrollView {
+            content
+                .coordinateSpace(name: WholeRows.contentSpace)
+                .onPreferenceChange(RowBottomsKey.self) { bottoms in
+                    rowBottoms = bottoms
+                    settle()
+                }
+        }
+        // The log's end scrolls up to the mask's foot, not the frame's.
+        .contentMargins(.bottom, height - visible, for: .scrollContent)
+        .tracksScroll($scrolled)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: cut ? longest : fade)
+            }
+            .frame(height: visible)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .frame(height: height, alignment: .top)
+        .onChange(of: scrolled <= 0) { _, _ in settle() }
+        .onChange(of: height) { _, _ in settle() }
+    }
+
+    /// The rows are measured where they lie unscrolled; once the page has
+    /// moved, the rows on screen are other rows, and the window keeps its height.
+    private func settle() {
+        guard scrolled <= 0 else { return }
+        let rest = WholeRows.restHeight(rowBottoms: rowBottoms, available: height, rowPitch: rowPitch)
+        if restHeight != rest { restHeight = rest }
+    }
+}
+
+private extension View {
+    /// Keeps `offset` at how far this scroll view is scrolled. Before iOS 18
+    /// it stays 0, and the window keeps its resting look.
+    @ViewBuilder
+    func tracksScroll(_ offset: Binding<CGFloat>) -> some View {
+        if #available(iOS 18, *) {
+            onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in
+                offset.wrappedValue = new
+            }
+        } else {
+            self
+        }
     }
 }
