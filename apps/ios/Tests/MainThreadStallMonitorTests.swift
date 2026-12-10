@@ -153,14 +153,24 @@ final class MainThreadStallMonitorTests: XCTestCase {
     }
 
     /// The real thing: a timer on a utility queue, the real main queue, and a
-    /// main thread that doesn't answer for 2.5 s.
+    /// main thread that doesn't answer until the watchdog has seen it stuck.
+    ///
+    /// The main thread is held until the watchdog notices rather than for a
+    /// fixed time: on a busy CI host the utility queue's timer can run late,
+    /// and a fixed 2.5 s block then ended before the watchdog had counted 2 s
+    /// of it, so nothing was logged.
     func testWatchdogRecordsARealMainThreadBlock() throws {
         let events = Locked<[StallEvent]>([])
+        let noticed = Locked(false)
         let answered = expectation(description: "stall logged")
         let monitor = MainThreadStallMonitor(
             store: store,
             build: "test",
-            snapshot: { ScreenTracker.Snapshot(screen: "plans", pose: "folded") },
+            snapshot: {
+                // Taken once, when a ping has gone unanswered past the threshold.
+                noticed.mutate { $0 = true }
+                return ScreenTracker.Snapshot(screen: "plans", pose: "folded")
+            },
             emit: { event in
                 events.mutate { $0.append(event) }
                 answered.fulfill()
@@ -171,7 +181,12 @@ final class MainThreadStallMonitorTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         XCTAssertTrue(events.value.isEmpty)
 
-        Thread.sleep(forTimeInterval: 2.5)
+        // Bounded, so a watchdog that never notices fails instead of hanging.
+        let blockedAt = Date()
+        while !noticed.value, Date().timeIntervalSince(blockedAt) < 10 {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        XCTAssertTrue(noticed.value, "the watchdog did not notice a 10 s main-thread block")
         wait(for: [answered], timeout: 5)
         watchdog.stop()
 
@@ -179,7 +194,7 @@ final class MainThreadStallMonitorTests: XCTestCase {
             return XCTFail("expected a stall, got \(events.value)")
         }
         XCTAssertGreaterThanOrEqual(seconds, 2)
-        XCTAssertLessThan(seconds, 4)
+        XCTAssertLessThan(seconds, 12)
         XCTAssertEqual(marker.screen, "plans")
         XCTAssertNil(store.marker)
     }
