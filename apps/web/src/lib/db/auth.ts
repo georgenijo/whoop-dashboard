@@ -147,6 +147,9 @@ export const USER_FK_CONFLICT_TABLES = [
   "garmin_activity_streams",
   // Daily VO2 max estimates, PK (user_id, calendar_date, sport); survivor wins.
   "garmin_vo2max",
+  // Workouts the Coach scheduled to Garmin Connect, UNIQUE (user_id, date, name);
+  // survivor wins.
+  "scheduled_workouts",
 ] as const;
 
 /**

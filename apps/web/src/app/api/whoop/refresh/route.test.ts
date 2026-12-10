@@ -59,6 +59,11 @@ vi.mock("@/lib/garmin/sync", () => ({
   runGarminSync: (opts: { userId: number }) => runGarminSyncMock(opts),
 }));
 
+const runDeviceSendTopUpMock = vi.fn();
+vi.mock("@/lib/garmin/workout-delivery", () => ({
+  runDeviceSendTopUp: () => runDeviceSendTopUpMock(),
+}));
+
 const SECRET = "test-refresh-secret-value";
 
 type RouteModule = typeof import("./route");
@@ -373,9 +378,21 @@ describe("POST /api/whoop/refresh — Garmin pull on the keepalive tick", () => 
     expect(listIntegrationUserIdsMock).toHaveBeenCalledWith("garmin", { activeOnly: true });
     // Deferred: nothing ran inside the request.
     expect(runGarminSyncMock).not.toHaveBeenCalled();
-    expect(afterCallbacks).toHaveLength(1);
+    // The Garmin pull and the Garmin Connect device-send top-up, both deferred.
+    expect(afterCallbacks).toHaveLength(2);
     await afterCallbacks[0]();
     expect(runGarminSyncMock.mock.calls).toEqual([[{ userId: 1 }], [{ userId: 7 }]]);
+  });
+
+  it("runs the Garmin Connect device-send top-up after the response, never inside it", async () => {
+    process.env.WHOOP_REFRESH_SECRET = SECRET;
+    listIntegrationUserIdsMock.mockImplementation(() => [1]);
+    getValidAccessTokenMock.mockResolvedValue("tok");
+    const res = await route.POST(makeRequest(`Bearer ${SECRET}`));
+    expect(res.status).toBe(200);
+    expect(runDeviceSendTopUpMock).not.toHaveBeenCalled();
+    for (const cb of afterCallbacks) await cb();
+    expect(runDeviceSendTopUpMock).toHaveBeenCalledTimes(1);
   });
 
   it("a failing Garmin sync never changes the Whoop refresh status", async () => {

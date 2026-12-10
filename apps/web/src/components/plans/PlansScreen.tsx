@@ -17,6 +17,7 @@ const rowNote = savedNote;
  */
 export default function PlansScreen({ data, nudge }: { data: PlansPageData; nudge?: ReactNode }) {
   const { hero, plans, buildContext, distanceUnit, week, score } = data;
+  const scheduled = data.scheduledWorkouts ?? [];
   const buildOn = buildContext ? buildOnRows(buildContext, distanceUnit) : [];
 
   return (
@@ -71,6 +72,16 @@ export default function PlansScreen({ data, nudge }: { data: PlansPageData; nudg
               ) : null}
             </>
           )}
+          {scheduled.length > 0 ? (
+            <div className={styles.scheduled} data-testid="plans-scheduled">
+              <p className={styles.emptyLead}>On your watch</p>
+              <div className={styles.rows}>
+                {scheduled.map((w) => (
+                  <MarginRow key={w.id} figure={{ date: w.dateLabel }} label={w.name} note={w.note} quiet={w.tone === "pending"} />
+                ))}
+              </div>
+            </div>
+          ) : null}
         </section>
       </div>
 

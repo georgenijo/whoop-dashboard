@@ -166,6 +166,7 @@ const DOMAIN_TABLES = [
   "garmin_activity_files",
   "garmin_activity_streams",
   "garmin_vo2max",
+  "scheduled_workouts",
 ];
 
 const STATEMENT_RE = new RegExp(
@@ -211,6 +212,9 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   "src/lib/garmin/sync.ts",
   "src/lib/garmin/streams-store.ts",
   "src/lib/db/garmin.ts",
+  // Scheduled Garmin workouts: reads go through forUser(); every write binds
+  // user_id on the write connection.
+  "src/lib/db/scheduled-workouts.ts",
   // Domain read modules — all SQL flows through forUser(...).
   "src/lib/db/recovery.ts",
   "src/lib/db/steps.ts",

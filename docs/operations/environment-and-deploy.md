@@ -78,6 +78,7 @@ kept out of this repository.
 | `JWT_SIGNING_KEY` | Authenticated web or iOS sessions are used | Session JWTs |
 | `ANTHROPIC_API_KEY` | Shared Anthropic fallback is wanted | Coach (only for accounts `COACH_SHARED_KEYS` allows) |
 | `CURSOR_API_KEY` | Shared Cursor fallback is wanted | Coach (only for accounts `COACH_SHARED_KEYS` allows) |
+| `GARMIN_CONNECT_CONSUMER_KEY` / `GARMIN_CONNECT_CONSUMER_SECRET` | Pin Garmin Connect's public app identity instead of fetching it | Optional, set both or neither. Used by "Garmin Connect (workouts to your watch)" sign-in; unset, the server fetches the identity once per process from garth's published `oauth_consumer.json`. Needs `VAULT_KEY` (tokens are stored encrypted). No other config: the daily device-send top-up rides the existing 30-minute keepalive timer on `/api/whoop/refresh` |
 | `COACH_SHARED_KEYS` | Someone other than the operator should use the shared keys | Unset/`admin` = only the `ADMIN_APPLE_SUB` account (fails closed when that is unset); `all` = every signed-in account (single-user installs, local dev); anything else = nobody. Everyone else brings their own Anthropic/Cursor key or connects their own ChatGPT plan |
 | `COACH_CHATGPT_CREDENTIALS_FILE` | The operator's server-file ChatGPT grant is used | Absolute path to the operator's protected credential file. Not needed for in-app ChatGPT connections |
 | `COACH_CURSOR_AGENT_BIN` | Cursor models are enabled | Absolute Cursor Agent launcher path |

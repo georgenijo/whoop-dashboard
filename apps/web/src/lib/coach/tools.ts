@@ -49,6 +49,17 @@ import {
 import { feelLabel, paceFromSpeed, type GarminLap, type GarminSessionEffort } from "@/lib/garmin/streams";
 import { runGarminSync } from "@/lib/garmin/sync";
 import { defaultStepsSource, querySteps } from "./steps";
+import {
+  GarminToolInputError,
+  handleListScheduledWorkouts,
+  handleRemoveScheduledWorkout,
+  handleScheduleGarminWorkouts,
+  LIST_SCHEDULED_WORKOUTS_DESCRIPTION,
+  REMOVE_SCHEDULED_WORKOUT_DESCRIPTION,
+  REMOVE_SCHEDULED_WORKOUT_SCHEMA,
+  SCHEDULE_GARMIN_WORKOUTS_DESCRIPTION,
+  SCHEDULE_GARMIN_WORKOUTS_SCHEMA,
+} from "./garmin-workout-tools";
 import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./local-time";
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
@@ -147,6 +158,9 @@ export type CoachToolName =
   | "query_daily_snapshot"
   | "query_workout_plans"
   | "save_workout_plan"
+  | "schedule_garmin_workouts"
+  | "list_scheduled_workouts"
+  | "remove_scheduled_workout"
   | "trigger_whoop_sync";
 
 type DateRangeInput = {
@@ -425,6 +439,24 @@ export const TOOLS: ToolSchema[] = [
       "(deactivates any other active plan). Returns the saved plan. Re-submitting " +
       "an identical plan in the same turn is a no-op (returns the already-saved id).",
     input_schema: SAVE_WORKOUT_PLAN_SCHEMA,
+    strict: true,
+  },
+  {
+    name: "schedule_garmin_workouts",
+    description: SCHEDULE_GARMIN_WORKOUTS_DESCRIPTION,
+    input_schema: SCHEDULE_GARMIN_WORKOUTS_SCHEMA,
+    strict: true,
+  },
+  {
+    name: "list_scheduled_workouts",
+    description: LIST_SCHEDULED_WORKOUTS_DESCRIPTION,
+    input_schema: DATE_RANGE_SCHEMA,
+    strict: true,
+  },
+  {
+    name: "remove_scheduled_workout",
+    description: REMOVE_SCHEDULED_WORKOUT_DESCRIPTION,
+    input_schema: REMOVE_SCHEDULED_WORKOUT_SCHEMA,
     strict: true,
   },
   {
@@ -1073,6 +1105,16 @@ function handleSaveWorkoutPlan(
   return { success: true, plan: saved };
 }
 
+/** Garmin tool validation errors surface as the Coach's usual ToolInputError. */
+async function asToolInputError<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof GarminToolInputError) throw new ToolInputError(err.message, err.details);
+    throw err;
+  }
+}
+
 export type ExecuteToolOptions = {
   /**
    * Owner of the Whoop integration to act against. Threaded explicitly
@@ -1128,6 +1170,12 @@ async function runTool(
   if (name === "save_workout_plan") {
     return handleSaveWorkoutPlan(options.userId, options.turnState, input);
   }
+  if (name === "schedule_garmin_workouts") {
+    return asToolInputError(() => handleScheduleGarminWorkouts(options.userId, input));
+  }
+  if (name === "remove_scheduled_workout") {
+    return asToolInputError(() => handleRemoveScheduledWorkout(options.userId, input));
+  }
 
   const { start_date: startDate, end_date: endDate } = parseDateRangeInput(input);
 
@@ -1144,6 +1192,11 @@ async function runTool(
         ? buildWorkoutTrendPayload(options.userId, startDate, endDate, groupBy, sport)
         : buildWorkoutsPayload(options.userId, startDate, endDate, sport);
     }
+    case "list_scheduled_workouts":
+      if ((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 >= 366) {
+        throw new ToolInputError("Query at most 366 days of scheduled workouts at a time.", { code: "range_too_large" });
+      }
+      return handleListScheduledWorkouts(options.userId, startDate, endDate);
     case "query_naps":
       return getNaps(options.userId, startDate, endDate);
     case "query_steps": {

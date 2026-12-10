@@ -5,7 +5,9 @@ import type { Sample } from "@/lib/coach-ds/landform-shape";
 import type { TodayFacts } from "@/lib/coach-ds/today-copy";
 import { getWorkoutPlans, getWorkoutRowsRange, getWorkoutSourceMarkers, type WorkoutPlan } from "@/lib/db";
 import { buildActivity, dateInTz } from "@/lib/ios/activity";
+import { getScheduledWorkouts } from "@/lib/db/scheduled-workouts";
 import { getPlansRecoveryWindow } from "@/lib/plans/recovery";
+import { scheduledWorkoutRows, type ScheduledWorkoutRow } from "@/lib/plans/scheduled-rows";
 import { shiftDate } from "@/lib/range";
 import { loadTodayPage } from "@/lib/today-page";
 import { plansHero, type PlanBuildContext, type PlansHero } from "./guidance";
@@ -22,6 +24,8 @@ export type PlansPageData = {
   /** Latest scored reading in the window, used to color the week plot. */
   score: number | null;
   plans: WorkoutPlan[];
+  /** Garmin workouts the Coach scheduled from today on (next 28 days), with delivery state. */
+  scheduledWorkouts?: ScheduledWorkoutRow[];
   distanceUnit: DistanceUnit;
   /** What a plan would build on; null when the activity log could not be read. */
   buildContext: PlanBuildContext | null;
@@ -80,6 +84,14 @@ export function loadPlanBuildContext(userId: number, tz: string, now: Date = new
   }
 }
 
+function loadScheduledWorkoutRows(userId: number, today: string): ScheduledWorkoutRow[] {
+  try {
+    return scheduledWorkoutRows(getScheduledWorkouts(userId, today, shiftDate(today, 28)));
+  } catch {
+    return [];
+  }
+}
+
 export function loadPlansPage(
   userId: number,
   settings: { tz?: string | null; timezone?: string | null; distance_unit?: unknown },
@@ -121,6 +133,7 @@ export function loadPlansPage(
     hero: plansHero(score, facts, staleDate),
     score,
     plans: getWorkoutPlans(userId),
+    scheduledWorkouts: loadScheduledWorkoutRows(userId, today),
     distanceUnit,
     buildContext: loadPlanBuildContext(userId, tz, now),
     week,
