@@ -273,7 +273,6 @@ struct ChatView: View {
                     }
                     composer
                 }
-                .padding(.leading, columnStart)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: hasNotice)
                 .overlay(alignment: .top) {
                     JumpToLatestButton(scroll: scrollState, hidden: rows.isEmpty && queue.isEmpty) {
@@ -281,6 +280,8 @@ struct ChatView: View {
                     }
                     .alignmentGuide(.top) { $0[.bottom] + JumpToLatestButton.gap }
                 }
+                // After the overlay, so the arrow is centered on the column.
+                .padding(.leading, columnStart)
             })
             // Measured outside the bar and from the width offered, never from
             // the bar's own: the bar is given this width, so measuring it
@@ -2384,8 +2385,10 @@ private struct ComposerBar<Bar: View>: ViewModifier {
 
 /// The top of the transcript. On iOS 26 lines pass under the bar's glass
 /// buttons through the system's soft scroll edge, as they do under the
-/// composer. Earlier systems keep a canvas bar, except beside the side rail,
-/// where the bar holds nothing and would only be a blank band.
+/// composer. Beside the side rail the bar holds nothing over the
+/// conversation (Back and New chat are on the rail), so there is no edge to
+/// soften and the lines run clean to the top. Earlier systems keep a canvas
+/// bar, except beside the rail, where it would only be a blank band.
 private struct TranscriptUnderBar: ViewModifier {
     let hasSideRail: Bool
 
@@ -2394,6 +2397,7 @@ private struct TranscriptUnderBar: ViewModifier {
             content
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectHidden(hasSideRail, for: .top)
         } else {
             content
                 .toolbarBackground(Theme.Palette.canvas, for: .navigationBar)
