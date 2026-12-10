@@ -33,6 +33,8 @@ import {
   validateDailyMetrics,
 } from "@/lib/healthkit/daily-ingest";
 import { buildCursorSystemPrompt, buildSystemPrompt, mainDeviceDirective } from "@/lib/coach/prompts";
+import { executeTool } from "@/lib/coach/tools";
+import { newToolTurnState } from "@/lib/coach/tool-turn-state";
 
 const APPLE_A = 1; // apple main, also has Whoop rows (must never be served)
 const APPLE_B = 2; // apple main, different data
@@ -480,5 +482,55 @@ describe("Coach prompt", () => {
     expect(withApple.at(-1)).toEqual(withWhoop.at(-1));
     expect(buildCursorSystemPrompt(new Date(), null, null, "km", "UTC", "apple_health")).toContain("SDNN");
     expect(buildCursorSystemPrompt(new Date(), null, null, "km", "UTC")).not.toContain("SDNN");
+  });
+});
+
+describe("Coach steps follow the device the user actually has", () => {
+  const STEPS_ONLY = 5; // no main device, only Apple Health steps
+
+  type StepsResult = { rows: { date: string; steps: number; source: string }[]; _meta: { source: string } };
+  const ask = async (userId: number, tool: "query_steps" | "query_daily_snapshot", source?: string | null) => {
+    const input = { start_date: "2026-03-01", end_date: "2026-03-02", ...(source === undefined ? {} : { source }) };
+    const result = (await executeTool(tool, input, { userId, turnState: newToolTurnState() })) as
+      StepsResult | { steps: StepsResult };
+    return "steps" in result ? result.steps : result;
+  };
+
+  beforeAll(() => {
+    run("INSERT OR IGNORE INTO users (id) VALUES (?)", STEPS_ONLY);
+    for (const [user, steps] of [[APPLE_A, 8400], [WHOOP_USER, 1111], [STEPS_ONLY, 5000]]) {
+      run("INSERT INTO daily_steps (user_id, date, steps, source) VALUES (?, '2026-03-02', ?, 'apple_health')", user, steps);
+    }
+    // APPLE_A also has old Whoop steps; the main device still wins.
+    for (const [user, steps] of [[APPLE_A, 999], [WHOOP_USER, 7200]]) {
+      run(
+        "INSERT INTO whoop_cycle_steps (user_id, cycle_id, date, cycle_start, cycle_end, step_count) VALUES (?, ?, '2026-03-02', '2026-03-02T06:00:00Z', '2026-03-03T06:00:00Z', ?)",
+        user, 100 + user, steps,
+      );
+    }
+  });
+
+  it("reads Apple Health for an Apple Watch user, in both tools", async () => {
+    for (const tool of ["query_steps", "query_daily_snapshot"] as const) {
+      const steps = await ask(APPLE_A, tool);
+      expect(steps._meta.source).toBe("apple_health");
+      expect(steps.rows.map((r) => r.steps)).toEqual([8400]);
+    }
+    expect((await ask(APPLE_A, "query_steps", null))._meta.source).toBe("apple_health");
+  });
+
+  it("keeps WHOOP for a Whoop user, who can still ask for Apple Health by name", async () => {
+    for (const tool of ["query_steps", "query_daily_snapshot"] as const) {
+      const steps = await ask(WHOOP_USER, tool);
+      expect(steps._meta.source).toBe("whoop");
+      expect(steps.rows.map((r) => r.steps)).toEqual([7200]);
+    }
+    expect((await ask(WHOOP_USER, "query_steps", "apple_health")).rows.map((r) => r.steps)).toEqual([1111]);
+  });
+
+  it("uses whatever source holds the steps when there is no main device", async () => {
+    const steps = await ask(STEPS_ONLY, "query_steps");
+    expect(steps._meta.source).toBe("apple_health");
+    expect(steps.rows.map((r) => r.steps)).toEqual([5000]);
   });
 });

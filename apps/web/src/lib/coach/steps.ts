@@ -1,5 +1,6 @@
 import "server-only";
-import { getStepsRange, type StepsRow } from "@/lib/db/steps";
+import { getPrimaryDevice } from "@/lib/db/daily-source";
+import { getStepsRange, resolveStepsSource, type StepsRow } from "@/lib/db/steps";
 import { getUserSettings } from "@/lib/db/user_settings";
 import { whoopGet, WhoopAuthError } from "@/lib/whoop/client";
 import { upsertCyclesAndRecompute, type WhoopCycleRecord } from "@/lib/whoop/upsert";
@@ -131,6 +132,19 @@ async function fetchWhoopStepRecords(
  * successful recovery webhook says nothing about today's running step total.
  * Historical and recently fetched ranges are served from SQLite so a Coach
  * tool call never blocks on the WHOOP API unnecessarily. */
+/**
+ * The steps source the Coach reads when the model names none: the user's main
+ * device when it records steps (a Whoop user keeps WHOOP-native steps and
+ * their live refresh; an Apple Watch user gets Apple Health), otherwise
+ * whichever source holds their steps. A user is never pointed at a Whoop
+ * account they do not have.
+ */
+export function defaultStepsSource(userId: number): "whoop" | "apple_health" {
+  const main = getPrimaryDevice(userId);
+  if (main === "whoop" || main === "apple_health") return main;
+  return resolveStepsSource(userId, "auto");
+}
+
 export async function querySteps(
   userId: number,
   startDate: string,

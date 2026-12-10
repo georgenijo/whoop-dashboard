@@ -23,7 +23,10 @@ vi.mock("@/lib/db", () => ({
   saveWorkoutPlan: vi.fn(),
 }));
 
-vi.mock("./steps", () => ({ querySteps: vi.fn(async () => ({ rows: [], _meta: { source: "whoop", refresh: "updated" } })) }));
+vi.mock("./steps", () => ({
+  querySteps: vi.fn(async () => ({ rows: [], _meta: { source: "whoop", refresh: "updated" } })),
+  defaultStepsSource: vi.fn(() => "whoop"),
+}));
 
 vi.mock("@/lib/sync", () => ({
   runWhoopSync: vi.fn(),
@@ -911,15 +914,30 @@ describe("query_steps source routing", () => {
     TOOLS.forEach((tool) => checkEnums(tool.input_schema));
   });
 
-  it("defaults to native Whoop and honors explicit Apple Health", async () => {
-    const { querySteps } = await import("./steps");
+  it("defaults to the user's main device and honors an explicit source", async () => {
+    const { querySteps, defaultStepsSource } = await import("./steps");
     const opts = { userId: 2, turnState: newToolTurnState() };
     await executeTool("query_steps", { start_date: "2026-09-24", end_date: "2026-09-26" }, opts);
+    expect(defaultStepsSource).toHaveBeenLastCalledWith(2);
     expect(querySteps).toHaveBeenLastCalledWith(2, "2026-09-24", "2026-09-26", "whoop", undefined);
     await executeTool("query_steps", { start_date: "2026-09-24", end_date: "2026-09-26", source: null }, opts);
     expect(querySteps).toHaveBeenLastCalledWith(2, "2026-09-24", "2026-09-26", "whoop", undefined);
     await executeTool("query_steps", { start_date: "2026-09-24", end_date: "2026-09-26", source: "apple_health" }, opts);
     expect(querySteps).toHaveBeenLastCalledWith(2, "2026-09-24", "2026-09-26", "apple_health", undefined);
+    // An Apple Watch user's default is Apple Health, never a Whoop account they lack;
+    // a source the model names still wins.
+    vi.mocked(defaultStepsSource).mockReturnValue("apple_health");
+    getWorkoutsRangeMock.mockReturnValue({ rows: [], total_count: 0, truncated: false });
+    try {
+      await executeTool("query_steps", { start_date: "2026-09-24", end_date: "2026-09-26", source: null }, opts);
+      expect(querySteps).toHaveBeenLastCalledWith(2, "2026-09-24", "2026-09-26", "apple_health", undefined);
+      await executeTool("query_daily_snapshot", { start_date: "2026-09-26", end_date: "2026-09-26" }, opts);
+      expect(querySteps).toHaveBeenLastCalledWith(2, "2026-09-26", "2026-09-26", "apple_health", undefined);
+      await executeTool("query_steps", { start_date: "2026-09-24", end_date: "2026-09-26", source: "whoop" }, opts);
+      expect(querySteps).toHaveBeenLastCalledWith(2, "2026-09-24", "2026-09-26", "whoop", undefined);
+    } finally {
+      vi.mocked(defaultStepsSource).mockReturnValue("whoop");
+    }
   });
   it("rejects unknown sources and oversized upstream requests", async () => {
     const opts = { userId: 2, turnState: newToolTurnState() };
