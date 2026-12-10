@@ -12,12 +12,6 @@ private let isoPlain: ISO8601DateFormatter = {
     return f
 }()
 
-private let relativeFormatter: RelativeDateTimeFormatter = {
-    let f = RelativeDateTimeFormatter()
-    f.unitsStyle = .short
-    return f
-}()
-
 /// The Whoop sign-in as groups for a `SettingsPage`: its state and last sync,
 /// then the one action that state allows.
 struct WhoopConnectorCard: View {
@@ -81,8 +75,8 @@ struct WhoopConnectorCard: View {
         if let operationMessage { return operationMessage }
         if let err = loadError { return err }
         guard let connector else { return "Loading…" }
-        if let last = connector.lastSyncAt, let formatted = relative(from: last) {
-            return "Last sync \(formatted)"
+        if let last = connector.lastSyncAt, let date = isoWithFractional.date(from: last) ?? isoPlain.date(from: last) {
+            return "Last sync \(SettingsFormat.syncTime(date))"
         }
         return "No sync yet"
     }
@@ -178,11 +172,5 @@ struct WhoopConnectorCard: View {
         } catch {
             loadError = "Couldn't load connector status."
         }
-    }
-
-    private func relative(from iso: String) -> String? {
-        let date = isoWithFractional.date(from: iso) ?? isoPlain.date(from: iso)
-        guard let date else { return nil }
-        return relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }

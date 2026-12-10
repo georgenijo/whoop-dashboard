@@ -204,8 +204,9 @@ enum UIFixtures {
 
     private static var settings: String {
         let (model, effort) = savedChoice.value
+        let prompt = (try? JSONEncoder().encode(savedChoice.instructions)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
         return """
-        {"system_prompt":"","distance_unit":"\(savedChoice.distanceUnit)","distance_unit_set":true,
+        {"system_prompt":\(prompt),"distance_unit":"\(savedChoice.distanceUnit)","distance_unit_set":true,
          "model_pref":"\(model)","coach_effort":"\(effort)","cursor_model_params":{},"cursor_available":true}
         """
     }
@@ -227,12 +228,13 @@ enum UIFixtures {
         return raw.flatMap(TimeInterval.init)
     }
 
-    /// POST /api/settings: remember a new model, reasoning or distance unit for this run, so
+    /// POST /api/settings: remember new instructions, model, reasoning or distance unit for this run, so
     /// a choice made in one screen is what the server answers everywhere.
     static func save(settings body: Data?) {
         guard let body, let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
         savedChoice.update(model: sent["model_pref"] as? String, effort: sent["coach_effort"] as? String)
         if let unit = sent["distance_unit"] as? String { savedChoice.distanceUnit = unit }
+        if let prompt = sent["system_prompt"] as? String { savedChoice.instructions = prompt }
     }
 
     private static let cursorModels = """
@@ -374,6 +376,13 @@ final class FixtureModelChoice: @unchecked Sendable {
     var distanceUnit: String {
         get { lock.withLock { unit } }
         set { lock.withLock { unit = newValue } }
+    }
+
+    private var prompt = ""
+    /// The instructions a fixture session saved; starts empty.
+    var instructions: String {
+        get { lock.withLock { prompt } }
+        set { lock.withLock { prompt = newValue } }
     }
 
     func update(model: String?, effort: String?) {

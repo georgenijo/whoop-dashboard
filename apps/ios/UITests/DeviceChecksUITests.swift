@@ -524,9 +524,9 @@ final class DeviceChecksUITests: XCTestCase {
         }
     }
 
-    /// Settings opened while Coach is in front (⌘, here; Coach's own list
-    /// row elsewhere) is pushed onto Coach's stack: the tab doesn't change and
-    /// Back returns to the conversation.
+    /// Settings opened while Coach is in front (⌘,) is pushed onto Coach's
+    /// stack: the tab doesn't change and Back returns to what was showing,
+    /// the list on a compact width and the conversation beside it otherwise.
     func testSettingsOpenedFromCoachStaysOnCoachAndBackReturnsToIt() throws {
         try eachPose([.folded, .portrait, .landscape]) { app, pose in
             open("Coach", in: app)
@@ -545,7 +545,13 @@ final class DeviceChecksUITests: XCTestCase {
             back.tap()
             XCTAssertTrue(waitGone(title), "Settings is still showing after Back")
             XCTAssertTrue(coach.isSelected, "Back from Settings left the Coach tab")
-            XCTAssertTrue(element("coach-new-chat", in: app).waitForExistence(timeout: 5), "Back did not return to the conversation")
+            if pose == .folded {
+                let search = element("thread-search", in: app)
+                XCTAssertTrue(search.waitForExistence(timeout: 5), "Back did not return to the conversation list")
+                XCTAssertTrue(search.isHittable, "the conversation list is not in front after Back")
+            } else {
+                XCTAssertTrue(element("coach-new-chat", in: app).waitForExistence(timeout: 5), "Back did not return to the conversation")
+            }
             shot(app, "settings-from-coach-back", pose)
         }
     }

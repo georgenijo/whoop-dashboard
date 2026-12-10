@@ -22,7 +22,7 @@ struct CoachAccountSettings: View {
         SettingsPage(title: "Instructions") {
             SettingsNotedGroup(
                 title: "Personal instructions",
-                note: "Tell Coach about your goals, preferences, or constraints. These instructions apply to future conversations alongside its coaching guidance. Up to 10,000 characters."
+                note: "These apply to future conversations alongside Coach’s own guidance. Up to 10,000 characters."
             ) {
                 TextEditor(text: $instructions)
                     .typeRole(.value)
@@ -30,24 +30,32 @@ struct CoachAccountSettings: View {
                     .scrollContentBackground(.hidden)
                     .disabled(!loaded || saving)
                     .frame(minHeight: 180)
-                    // The editor insets its own text by 5 pt.
+                    // The editor insets its own text by 5 pt, and by 8 pt above.
                     .padding(.horizontal, InsetGroupMetrics.rowInset - 5)
                     .padding(.vertical, 6)
+                    .background(alignment: .topLeading) {
+                        if loaded, instructions.isEmpty {
+                            Text("Tell Coach about your goals and constraints. For example: I play soccer on Thursdays. Keep answers short.")
+                                .typeRole(.value)
+                                .foregroundStyle(Theme.Palette.ink3)
+                                .padding(.horizontal, InsetGroupMetrics.rowInset)
+                                .padding(.vertical, 14)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityLabel("Coach instructions")
+                    .accessibilityIdentifier("instructions-editor")
             }
             if let message {
                 SettingsNote(message, color: Theme.Palette.ink)
             }
-            if loaded {
-                SettingsPrimaryAction(title: saving ? "Saving…" : "Save instructions", enabled: canSave) {
-                    Task { await save() }
-                }
-            } else {
+            if !loaded {
                 SettingsPrimaryAction(title: loading ? "Loading…" : "Try again", enabled: !loading) {
                     Task { await load() }
                 }
             }
         }
+        .modifier(SettingsSaveToolbar(enabled: canSave, busy: saving) { Task { await save() } })
         .task { if !loaded { await load() } }
     }
 
@@ -79,6 +87,7 @@ struct CoachAccountSettings: View {
             instructions = saved.systemPrompt
             originalInstructions = saved.systemPrompt
             message = "Instructions saved."
+            NotificationCenter.default.post(name: .coachSettingsDidChange, object: nil)
         } catch {
             message = "Couldn’t save. Your draft is still here; please try again."
         }
@@ -223,9 +232,10 @@ struct ProviderKeySettings: View {
                     SettingsRow(title: "Checking…")
                 }
             }
+        } aside: {
             SettingsNotedGroup(
                 title: state?.present == true ? "Replace key" : "Add key",
-                note: "Your key is validated before it is saved to your account. Only a masked value is returned. Removing a personal key uses the shared key if one is configured; it does not switch providers."
+                note: "Your key is validated before it is saved to your account. Only a masked value is returned."
             ) {
                 SecureField("API key", text: $key)
                     .typeRole(.value)
@@ -233,6 +243,8 @@ struct ProviderKeySettings: View {
                     .textContentType(.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { if canSave { Task { await save() } } }
                     .disabled(busy)
                     .padding(.horizontal, InsetGroupMetrics.rowInset)
                     .frame(minHeight: 48)
@@ -240,14 +252,22 @@ struct ProviderKeySettings: View {
             }
             if let message {
                 SettingsNote(message, color: Theme.Palette.ink)
-            }
-            SettingsPrimaryAction(title: busy ? "Working…" : "Validate and save key", enabled: canSave) {
-                Task { await save() }
+                    .accessibilityIdentifier("provider-key-message")
             }
             if state?.present == true {
-                SettingsDestructiveGroup(title: "Remove personal key", enabled: !busy) { confirmingRemoval = true }
+                SettingsNotedGroup(
+                    title: nil,
+                    note: "Removing your key uses the shared key if one is configured. It does not switch providers."
+                ) {
+                    Button(role: .destructive) { confirmingRemoval = true } label: {
+                        SettingsRow(title: "Remove personal key", titleColor: Theme.Palette.danger)
+                    }
+                    .buttonStyle(MarginRowButtonStyle())
+                    .disabled(busy)
+                }
             }
         }
+        .modifier(SettingsSaveToolbar(enabled: canSave, busy: busy) { Task { await save() } })
         .task { await load() }
         .onDisappear { key = "" }
         .alert("Remove your \(provider.rawValue) key?", isPresented: $confirmingRemoval) {

@@ -61,7 +61,7 @@ enum SettingsFormat {
             case .enabled: return "On"
             case .disabled: return "Off"
             case .notAsked: return "Turn on"
-            case .unknown: return "Unknown"
+            case .unknown: return ""
             }
         }
 
@@ -86,14 +86,45 @@ enum SettingsFormat {
     }
 
     /// The Devices rows: one per device the server lists, each with what it
-    /// is to this account. The main device says "Main"; a Whoop whose sign-in
-    /// lapsed says so, since the device list still counts it as connected.
+    /// is to this account and the one thing tapping it does. The main device
+    /// says "Main"; a device that isn't connected says "Connect"; a Whoop
+    /// whose sign-in lapsed says so, since the device list still counts it as
+    /// connected.
     static func deviceRows(_ devices: ConnectedDevices, whoop: WhoopConnectorStatus?) -> [SettingsDeviceRow] {
         DevicesPresentation.shown(devices).map { device in
             let lapsed = device.id == ConnectedDevice.whoopID && whoop == .needsReconnect
-            let value = lapsed ? connectionLabel(whoop) : device.isMain ? "Main" : DevicesPresentation.status(device)
-            return SettingsDeviceRow(id: device.id, label: device.label, detail: DevicesPresentation.detail(device),
-                                     value: value, needsAttention: lapsed)
+            let value = lapsed ? connectionLabel(whoop)
+                : !device.connected ? "Connect"
+                : device.isMain ? "Main" : "Connected"
+            let action: SettingsDeviceRow.Action
+            var detail = DevicesPresentation.detail(device)
+            switch device.id {
+            case ConnectedDevice.whoopID:
+                action = .whoop
+            case ConnectedDevice.garminID:
+                action = .garminKey
+                if device.connected { detail += " Tap to replace the key." }
+            case ConnectedDevice.appleHealthID where !device.connected:
+                action = .appleHealth
+            default:
+                action = .none
+            }
+            return SettingsDeviceRow(id: device.id, label: device.label, detail: detail, value: value,
+                                     action: action, needsAttention: lapsed)
+        }
+    }
+
+    /// A few words for the Model row when the chosen model's provider can't
+    /// answer. The full sentence, and the fix, are on the provider's own row.
+    static func modelProblem(_ health: CoachProviderHealth, provider: CoachModelProvider) -> String? {
+        let name = provider.rawValue
+        switch health {
+        case .ready: return nil
+        case .outOfUsage: return "\(name) is out of usage"
+        case .keyRejected: return "\(name) rejected the key"
+        case .reauthorizationRequired: return "\(name) needs reconnecting"
+        case .notConfigured: return "\(name) isn’t set up"
+        case .unavailable: return "Can’t reach \(name)"
         }
     }
 }
@@ -103,9 +134,22 @@ struct SettingsDeviceRow: Equatable, Identifiable {
     let id: String
     let label: String
     let detail: String
-    /// "Main", "Connected", "Not connected" or "Reconnect needed".
+    /// "Main", "Connected", "Connect" or "Reconnect needed".
     let value: String
+    var action = Action.none
     var needsAttention = false
+
+    /// What tapping the row does.
+    enum Action: Equatable {
+        /// Opens the Whoop sign-in page.
+        case whoop
+        /// Opens the sheet that takes a Garmin key.
+        case garminKey
+        /// Asks for Health access.
+        case appleHealth
+        /// Nothing: a connected Apple Health is managed in iOS Settings.
+        case none
+    }
 }
 
 /// A choice that is saved one request at a time. The newest pick is shown at
@@ -173,6 +217,8 @@ struct SettingsSummary: Equatable {
     /// One row per device. Nil until the devices have loaded, or on an older
     /// server that has no device list.
     var devices: [SettingsDeviceRow]?
+    /// The main device's name, or nil when none is chosen yet.
+    var mainDevice: String?
     var lastSync = "No sync yet"
     var instructions: String?
     /// The chosen model's name ("Gemini 4 Neon").
@@ -237,6 +283,13 @@ struct SettingsView: View {
     @State private var showingModels = false
     @State private var whatsNew: WhatsNew?
     @State private var keys: [CoachModelProvider: ProviderKeyState] = [:]
+    @State private var connectedDevices: ConnectedDevices?
+    @State private var showsGarminKey = false
+    @State private var connectingAppleHealth = false
+    @State private var devicesMessage: String?
+    /// The Whoop page is open because a "reconnect Whoop" push asked for it.
+    @State private var showsWhoop = false
+    @Environment(\.appNavigation) private var navigation
 
     enum SyncStatus: Equatable {
         case ok(records: Int, at: Date)
@@ -248,8 +301,11 @@ struct SettingsView: View {
         SettingsPane { pane, bottomInset in
             SettingsContent(
                 summary: displayedSummary, syncDetail: syncDetail, isSyncing: isSyncing, unitMessage: unitMessage,
+                devicesMessage: devicesMessage, connectingAppleHealth: connectingAppleHealth,
                 pane: pane, bottomInset: bottomInset,
                 unit: Binding(get: { unit.shown }, set: { next in Task { await saveUnit(next) } }),
+                onConnectGarmin: { showsGarminKey = true },
+                onConnectAppleHealth: { Task { await connectAppleHealth() } },
                 onSync: triggerSync,
                 onOpenNotifications: openNotifications,
                 onOpenModel: { showingModels = true },
@@ -259,8 +315,17 @@ struct SettingsView: View {
         .modifier(PageDrawnTitle(title: "Settings"))
         .sheet(isPresented: $showingModels) { CoachModelSheet(store: modelStore) }
         .sheet(item: $whatsNew) { WhatsNewSheet(whatsNew: $0) }
+        .sheet(isPresented: $showsGarminKey) {
+            GarminKeySheet(submit: connectGarmin) { showsGarminKey = false }
+        }
+        .navigationDestination(isPresented: $showsWhoop) { WhoopConnectionPage() }
         .trackScreen("settings", tab: tab)
         .task { await loadSummaries() }
+        .onChange(of: navigation.settingsRequest, initial: true) { _, request in
+            guard request == .whoop else { return }
+            navigation.settingsRequest = nil
+            showsWhoop = true
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refreshNotifications() } }
         }
@@ -300,7 +365,7 @@ struct SettingsView: View {
         result.model = selection.selectedOption.label
         result.modelDetail = CoachModelWording.detail(selection)
         let health = selection.health(selection.selectedOption.provider)
-        result.modelProblem = health.isWorking ? nil : health.detail(selection.selectedOption.provider)
+        result.modelProblem = SettingsFormat.modelProblem(health, provider: selection.selectedOption.provider)
         result.providers = [CoachModelProvider.anthropic, .cursor].map {
             ProviderSummary(provider: $0, health: selection.health($0), key: keys[$0])
         }
@@ -311,6 +376,7 @@ struct SettingsView: View {
     /// iOS lists an app under Notifications only once it has asked, so the
     /// first tap asks here; after that the row opens iOS Settings.
     private func openNotifications() {
+        guard summary.notifications != .unknown else { return }
         guard summary.notifications == .notAsked else {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             return
@@ -380,10 +446,62 @@ struct SettingsView: View {
         async let list: ConnectedDevices? = try? DevicesService(api: api).load()
         if let whoop = await connector {
             summary.whoop = whoop.status
-            summary.lastSync = whoop.lastSyncAt.flatMap(PlansPresentation.instant).map { SettingsFormat.syncTime($0) } ?? "No sync yet"
+            summary.lastSync = whoop.lastSyncAt.flatMap(PlansPresentation.instant)
+                .map { "Last sync \(SettingsFormat.syncTime($0))" } ?? "No sync yet"
         }
-        if let list = await list {
-            summary.devices = SettingsFormat.deviceRows(list, whoop: summary.whoop)
+        if let list = await list { show(list) }
+    }
+
+    @MainActor
+    private func show(_ list: ConnectedDevices) {
+        connectedDevices = list
+        summary.devices = SettingsFormat.deviceRows(list, whoop: summary.whoop)
+        summary.mainDevice = DevicesPresentation.mainLabel(list)
+    }
+
+    // MARK: Devices
+
+    /// A pasted Garmin key: connect, and make Garmin the main device only
+    /// when the person has none yet. Someone with a main device already
+    /// switches on the Main device page.
+    @MainActor
+    private func connectGarmin(key: String) async -> DeviceOnboardingOutcome {
+        let service = DevicesService(api: api)
+        do {
+            try await service.connectGarmin(key: key)
+        } catch {
+            if APIError.isCancellation(error) { return .unchanged }
+            return .stay(message: DevicesPresentation.garminMessage(for: error), appleHealthPending: false)
+        }
+        devicesMessage = nil
+        NotificationCenter.default.post(name: .coachDataDidSync, object: nil)
+        do {
+            if connectedDevices?.mainDevice == nil { _ = try await service.setMain(ConnectedDevice.garminID) }
+            await loadConnections()
+        } catch {
+            await loadConnections()
+            return .stay(message: DevicesPresentation.garminNotMainMessage, appleHealthPending: true)
+        }
+        return .finished
+    }
+
+    @MainActor
+    private func connectAppleHealth() async {
+        guard !connectingAppleHealth else { return }
+        connectingAppleHealth = true
+        devicesMessage = nil
+        defer { connectingAppleHealth = false }
+        do {
+            let latest = try await DevicesService(api: api).connectAppleHealth()
+            if let latest { show(latest) }
+            if latest?.device(ConnectedDevice.appleHealthID)?.connected == true {
+                NotificationCenter.default.post(name: .coachDevicesDidChange, object: nil)
+            } else {
+                devicesMessage = "Health access is set, but no Apple Health data has reached Coach yet. Wear your watch, then check back."
+            }
+        } catch {
+            if APIError.isCancellation(error) { return }
+            devicesMessage = "Couldn’t check Apple Health. Try again."
         }
     }
 
@@ -499,12 +617,17 @@ struct SettingsContent: View {
     var syncDetail: String
     var isSyncing = false
     var unitMessage: String?
+    /// What the last device action came to, under the Devices group.
+    var devicesMessage: String?
+    var connectingAppleHealth = false
     let pane: PaneGeometry
     /// The system chrome under the page (a bottom tab bar, the home
     /// indicator). The page scrolls under it, so the last group ends this far
     /// above the bottom and Sign out is never left beneath the bar.
     var bottomInset: CGFloat = 0
     @Binding var unit: CoachDistanceUnit
+    var onConnectGarmin: () -> Void = {}
+    var onConnectAppleHealth: () -> Void = {}
     var onSync: () -> Void = {}
     var onOpenNotifications: () -> Void = {}
     var onOpenModel: () -> Void = {}
@@ -526,8 +649,10 @@ struct SettingsContent: View {
                             .accessibilityIdentifier("settings-whats-new")
                     }
                 }
-                .frame(width: pane.leftWidth, alignment: .leading)
-                .padding(.leading, pane.leftPage.lowerBound)
+                // The title's line spans both pages in landscape, so the link
+                // ends on the right page's trailing edge, over its chevrons.
+                .frame(width: pane.trailingEdge - pane.leadingEdge, alignment: .leading)
+                .padding(.leading, pane.leadingEdge)
                 groups.padding(.top, groupsTop)
             }
             .padding(.top, pane.titleTop)
@@ -595,7 +720,15 @@ struct SettingsContent: View {
         }
     }
 
-    private var devicesGroup: some View { InsetGroup(title: "Devices") { devices } }
+    private var devicesGroup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            InsetGroup(title: "Devices") { devices }
+            if let devicesMessage {
+                SettingsNote(devicesMessage, color: Theme.Palette.ink)
+                    .accessibilityIdentifier("devices-message")
+            }
+        }
+    }
     private var coachGroup: some View { InsetGroup(title: "Coach") { coach } }
     private var preferencesGroup: some View { InsetGroup(title: "Preferences") { preferences } }
     private var dataGroup: some View { InsetGroup(title: "Data") { data } }
@@ -637,21 +770,24 @@ struct SettingsContent: View {
         .accessibilityIdentifier("settings-sign-out")
     }
 
-    /// One row per device, each opening the Devices page, which owns the
-    /// connections and the choice of main device. Before the list has loaded
-    /// (or on a server without one) the Whoop sign-in stands alone.
+    /// One row per device, and the row is the device's one action: Whoop
+    /// opens its sign-in, Garmin its key, and an Apple Health that isn't
+    /// connected asks for Health access. Under them, which device is the main
+    /// one. Before the list has loaded (or on a server without one) the Whoop
+    /// sign-in stands alone.
     @ViewBuilder
     private var devices: some View {
         if let rows = summary.devices, !rows.isEmpty {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                if index > 0 { InsetGroupDivider() }
-                NavigationLink { DevicesView() } label: {
-                    SettingsRow(title: row.label, detail: row.detail, value: row.value, chevron: true,
-                                valueColor: row.needsAttention ? Theme.Palette.danger : Theme.Palette.ink2)
-                }
-                .buttonStyle(MarginRowButtonStyle())
-                .accessibilityIdentifier("settings-device-\(row.id)")
+            ForEach(rows) { row in
+                deviceRow(row).accessibilityIdentifier("settings-device-\(row.id)")
+                InsetGroupDivider()
             }
+            NavigationLink { DevicesView() } label: {
+                SettingsRow(title: "Main device", detail: "Supplies sleep, recovery, HRV and strain",
+                            value: summary.mainDevice ?? "Choose", chevron: true)
+            }
+            .buttonStyle(MarginRowButtonStyle())
+            .accessibilityIdentifier("settings-main-device")
         } else {
             NavigationLink { WhoopConnectionPage() } label: {
                 SettingsRow(title: "Whoop", detail: "Recovery, sleep, strain and workouts",
@@ -659,6 +795,34 @@ struct SettingsContent: View {
             }
             .buttonStyle(MarginRowButtonStyle())
             .accessibilityIdentifier("settings-device-whoop")
+        }
+    }
+
+    @ViewBuilder
+    private func deviceRow(_ row: SettingsDeviceRow) -> some View {
+        let valueColor = row.needsAttention ? Theme.Palette.danger
+            : row.value == "Connect" ? Theme.Palette.ink : Theme.Palette.ink2
+        switch row.action {
+        case .whoop:
+            NavigationLink { WhoopConnectionPage() } label: {
+                SettingsRow(title: row.label, detail: row.detail, value: row.value, chevron: true, valueColor: valueColor)
+            }
+            .buttonStyle(MarginRowButtonStyle())
+        case .garminKey:
+            Button(action: onConnectGarmin) {
+                SettingsRow(title: row.label, detail: row.detail, value: row.value, chevron: true, valueColor: valueColor)
+            }
+            .buttonStyle(MarginRowButtonStyle())
+        case .appleHealth:
+            Button(action: onConnectAppleHealth) {
+                SettingsRow(title: row.label, detail: row.detail,
+                            value: connectingAppleHealth ? "Connecting…" : row.value, valueColor: valueColor,
+                            accessory: connectingAppleHealth ? .busy : .chevron)
+            }
+            .buttonStyle(MarginRowButtonStyle())
+            .disabled(connectingAppleHealth)
+        case .none:
+            SettingsRow(title: row.label, detail: row.detail, value: row.value)
         }
     }
 
@@ -691,7 +855,7 @@ struct SettingsContent: View {
         .accessibilityHint("Opens model and reasoning choices")
     }
 
-    private var unitDetail: String { unitMessage ?? "Used everywhere, including by Coach" }
+    private var unitDetail: String { unitMessage ?? "Used by Coach and in Plans" }
     private var unitDetailColor: Color { unitMessage == nil ? Theme.Palette.ink2 : Theme.Palette.danger }
 
     @ViewBuilder
@@ -721,12 +885,22 @@ struct SettingsContent: View {
         InsetGroupDivider()
         Button(action: onOpenNotifications) {
             SettingsRow(title: "Notifications", detail: summary.notifications.detail,
-                        value: summary.notifications.label,
-                        accessory: summary.notifications == .notAsked ? .chevron : .external)
+                        value: summary.notifications.label, accessory: notificationsAccessory)
         }
         .buttonStyle(MarginRowButtonStyle())
+        .disabled(summary.notifications == .unknown)
         .accessibilityIdentifier("settings-notifications")
         .accessibilityHint(summary.notifications == .notAsked ? "Asks for permission to notify you" : "Opens iOS Settings")
+    }
+
+    /// Busy while the permission is being read; then a chevron when the row
+    /// asks here, or the arrow when it leaves for iOS Settings.
+    private var notificationsAccessory: SettingsRowLayout.Accessory {
+        switch summary.notifications {
+        case .unknown: return .busy
+        case .notAsked: return .chevron
+        case .enabled, .disabled: return .external
+        }
     }
 
     /// Provider keys, with each provider's state on its row: a rejected key
@@ -795,23 +969,23 @@ struct SettingsPageHeader<Trailing: View>: View {
 }
 
 /// A page opened from Settings: the same drawn title, text edges, surfaces
-/// and bottom clearance as Settings itself, with its groups in one column.
-/// On the inner display the column is the left page in landscape and the
-/// text width in portrait.
-struct SettingsPage<Content: View>: View {
+/// and bottom clearance as Settings itself. Its groups are one column, except
+/// in landscape on the inner display, where `aside` (the page's second part)
+/// is the right page, so the page uses both sides of the fold as Settings does.
+struct SettingsPage<Content: View, Aside: View>: View {
     let title: String
     @ViewBuilder var content: () -> Content
+    @ViewBuilder var aside: () -> Aside
 
     var body: some View {
         SettingsPane { pane, bottomInset in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsPageHeader(title: title) { EmptyView() }
-                    VStack(alignment: .leading, spacing: InsetGroupMetrics.groupGap) { content() }
-                        .padding(.top, 24)
+                        .frame(width: pane.leftWidth, alignment: .leading)
+                        .padding(.leading, pane.leadingEdge)
+                    groups(pane).padding(.top, 24)
                 }
-                .frame(width: pane.leftWidth, alignment: .topLeading)
-                .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.titleTop)
                 .padding(.bottom, SettingsRowLayout.bottomPadding(inset: bottomInset))
                 .frame(width: pane.size.width, alignment: .topLeading)
@@ -821,6 +995,48 @@ struct SettingsPage<Content: View>: View {
             .environment(\.paneGeometry, pane)
         }
         .modifier(PageDrawnTitle(title: title))
+    }
+
+    @ViewBuilder
+    private func groups(_ pane: PaneGeometry) -> some View {
+        let gap = InsetGroupMetrics.groupGap
+        if Aside.self != EmptyView.self, pane.pose == .landscape, let right = pane.rightPage {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: gap) { content() }
+                    .frame(width: pane.leftWidth, alignment: .topLeading)
+                    .padding(.leading, pane.leadingEdge)
+                VStack(alignment: .leading, spacing: gap) { aside() }
+                    .frame(width: right.upperBound - right.lowerBound, alignment: .topLeading)
+                    .padding(.leading, right.lowerBound - pane.leftPage.upperBound)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: gap) { content(); aside() }
+                .frame(width: pane.leftWidth, alignment: .topLeading)
+                .padding(.leading, pane.leadingEdge)
+        }
+    }
+}
+
+extension SettingsPage where Aside == EmptyView {
+    init(title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, content: content, aside: { EmptyView() })
+    }
+}
+
+/// The sheet that takes a Garmin personal API key.
+struct GarminKeySheet: View {
+    let submit: (String) async -> DeviceOnboardingOutcome
+    let onClose: () -> Void
+
+    var body: some View {
+        ScrollView {
+            GarminKeyEntryView(submit: submit, backTitle: "Cancel", onBack: onClose, onFinish: onClose)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 32)
+                .frame(maxWidth: 560, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .background(Theme.Palette.canvas)
     }
 }
 
@@ -858,18 +1074,50 @@ struct SettingsNotedGroup<Content: View>: View {
     }
 }
 
-/// A page's one primary action: the app's capsule, on the group's text edge,
-/// dimmed while it can't be used.
+/// A page's one primary action: the app's capsule, starting on the groups'
+/// leading edge. While it can't be used it is a quiet ground capsule with a
+/// faint label, which still reads as a button.
 struct SettingsPrimaryAction: View {
     let title: String
     var enabled = true
     let action: () -> Void
 
     var body: some View {
-        InkCapsule(title: title, action: action)
-            .disabled(!enabled)
-            .opacity(enabled ? 1 : 0.4)
-            .padding(.leading, InsetGroupMetrics.rowInset)
+        if enabled {
+            InkCapsule(title: title, action: action)
+        } else {
+            Text(title)
+                .typeRole(.capsule)
+                .foregroundStyle(Theme.Palette.ink2)
+                .padding(.horizontal, 24)
+                .frame(height: 50)
+                .background(Theme.Palette.ground, in: Capsule())
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Not available yet")
+        }
+    }
+}
+
+/// A page's Save in the system bar (on iPhone Duo, the side rail), where the
+/// keyboard never covers it.
+struct SettingsSaveToolbar: ViewModifier {
+    var title = "Save"
+    let enabled: Bool
+    let busy: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if busy {
+                    ProgressView()
+                } else {
+                    Button(title, action: action)
+                        .disabled(!enabled)
+                        .accessibilityIdentifier("settings-save")
+                }
+            }
+        }
     }
 }
 
@@ -937,6 +1185,11 @@ enum SettingsRowLayout {
     /// chrome covers the bottom of the scroll view.
     static func bottomPadding(inset: CGFloat) -> CGFloat {
         PaneGeometry.capsuleBottomInset + max(0, inset)
+    }
+
+    /// A name with nowhere to wrap.
+    static func isOneWord(_ title: String) -> Bool {
+        !title.contains(where: \.isWhitespace)
     }
 
     /// Distance from the row's trailing text edge to where its value ends.
@@ -1086,6 +1339,10 @@ struct SettingsRow: View {
                 Text(title)
                     .typeRole(.rowLabel)
                     .foregroundStyle(titleColor)
+                    // One word can't wrap, so at the largest sizes it is drawn
+                    // a little smaller instead of being broken mid-word.
+                    .lineLimit(SettingsRowLayout.isOneWord(title) ? 1 : nil)
+                    .minimumScaleFactor(SettingsRowLayout.isOneWord(title) ? 0.6 : 1)
                     .settingsLinePart(.title)
                 if let value, !value.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {

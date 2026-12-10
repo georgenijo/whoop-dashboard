@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Coach
 
@@ -102,7 +103,7 @@ final class SettingsAndModelSheetTests: XCTestCase {
         XCTAssertTrue(SettingsRowLayout.fitsInline(title: 400, value: nil, accessory: 14, spacing: 8, width: 300))
     }
 
-    func testDeviceRowsSayMainConnectedOrNotAndFlagALapsedWhoop() throws {
+    func testDeviceRowsCarryTheirOneActionAndFlagALapsedWhoop() throws {
         let devices = try JSONDecoder().decode(ConnectedDevices.self, from: Data("""
         {"main_device":"whoop","devices":[
           {"id":"whoop","label":"Whoop","connected":true,"can_be_main":true,"is_main":true,"last_data_date":null},
@@ -111,15 +112,62 @@ final class SettingsAndModelSheetTests: XCTestCase {
         """.utf8))
         let rows = SettingsFormat.deviceRows(devices, whoop: .connected)
         XCTAssertEqual(rows.map(\.label), ["Whoop", "Apple Health", "Garmin"])
-        XCTAssertEqual(rows.map(\.value), ["Main", "Not connected", "Connected"])
-        // The row and the Devices page it opens use the same sentence.
+        XCTAssertEqual(rows.map(\.value), ["Main", "Connect", "Connected"])
+        // Each row does the one thing its device allows, with no page between.
+        XCTAssertEqual(rows.map(\.action), [.whoop, .appleHealth, .garminKey])
         XCTAssertEqual(rows[1].detail, DevicesPresentation.detail(devices.devices[1]))
+        XCTAssertTrue(rows[2].detail.hasSuffix("Tap to replace the key."))
         XCTAssertFalse(rows.contains(where: \.needsAttention))
 
         let lapsed = SettingsFormat.deviceRows(devices, whoop: .needsReconnect)
         XCTAssertEqual(lapsed[0].value, "Reconnect needed")
         XCTAssertTrue(lapsed[0].needsAttention)
         XCTAssertFalse(lapsed[2].needsAttention)
+    }
+
+    func testAConnectedAppleHealthRowDoesNothingAndAnUnconnectedGarminAsksForItsKey() throws {
+        let devices = try JSONDecoder().decode(ConnectedDevices.self, from: Data("""
+        {"main_device":"apple_health","devices":[
+          {"id":"apple_health","label":"Apple Health","connected":true,"can_be_main":true,"is_main":true,"last_data_date":null},
+          {"id":"garmin","label":"Garmin","connected":false,"can_be_main":true,"is_main":false,"last_data_date":null}]}
+        """.utf8))
+        let rows = SettingsFormat.deviceRows(devices, whoop: nil)
+        XCTAssertEqual(rows.map(\.action), [.none, .garminKey])
+        XCTAssertEqual(rows.map(\.value), ["Main", "Connect"])
+        XCTAssertFalse(rows[1].detail.contains("replace"))
+    }
+
+    func testTheModelRowPointsAtTheProviderInAFewWords() {
+        XCTAssertNil(SettingsFormat.modelProblem(.ready, provider: .cursor))
+        XCTAssertEqual(SettingsFormat.modelProblem(.outOfUsage, provider: .cursor), "Cursor is out of usage")
+        XCTAssertEqual(SettingsFormat.modelProblem(.keyRejected, provider: .anthropic), "Anthropic rejected the key")
+        // Never the provider row's own sentence, which sits right under it.
+        for health in [CoachProviderHealth.outOfUsage, .keyRejected, .reauthorizationRequired, .notConfigured, .unavailable] {
+            XCTAssertNotEqual(SettingsFormat.modelProblem(health, provider: .cursor), health.detail(.cursor))
+        }
+    }
+
+    func testTheMainDeviceNoteMentionsSwitchingOnlyWhenThereIsSomethingToSwitchTo() {
+        XCTAssertTrue(DevicesPresentation.mainDeviceNote(canSwitch: true).hasSuffix("Switching keeps your history."))
+        XCTAssertFalse(DevicesPresentation.mainDeviceNote(canSwitch: false).contains("Switching"))
+    }
+
+    func testOnlyAOneWordRowNameIsKeptOnOneLine() {
+        XCTAssertTrue(SettingsRowLayout.isOneWord("Notifications"))
+        XCTAssertFalse(SettingsRowLayout.isOneWord("Main device"))
+    }
+
+    @MainActor
+    func testAOneWordRowNameStaysOnOneLineAtTheLargestTextSize() {
+        func height(_ title: String) -> CGFloat {
+            let row = SettingsRow(title: title, chevron: true)
+                .environment(\.dynamicTypeSize, .accessibility5)
+            let host = UIHostingController(rootView: row)
+            // A row on the folded pane: 466 pt less the page insets.
+            return host.sizeThatFits(in: CGSize(width: 418, height: CGFloat.infinity)).height
+        }
+        XCTAssertEqual(height("Notifications"), height("Sync"), accuracy: 0.5)
+        XCTAssertGreaterThan(height("Remove personal key and sign out"), height("Sync"))
     }
 
     func testAProviderPageOpensWithTheProblemItsSettingsRowShows() {

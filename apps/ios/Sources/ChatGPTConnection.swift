@@ -219,7 +219,7 @@ struct ChatGPTConnectionSettings: View {
         SettingsPage(title: "ChatGPT") {
             SettingsNotedGroup(
                 title: "Connection",
-                note: "Sign in with your own ChatGPT account. Coach uses your plan’s models and limits for your replies only. Your sign-in is encrypted on the server, and you can disconnect at any time."
+                note: "Coach uses your plan’s models and limits for your replies only. Your sign-in is encrypted on the server, and you can disconnect at any time."
             ) {
                 if let state {
                     SettingsRow(title: statusTitle(state), detail: statusText(state))

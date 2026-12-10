@@ -65,8 +65,11 @@ enum DevicesPresentation {
         mainLabel(devices).map { "Main: \($0)" } ?? "Choose your main device"
     }
 
-    static func status(_ device: ConnectedDevice) -> String {
-        device.connected ? "Connected" : "Not connected"
+    /// What a main device is, and, when there is another to switch to, that
+    /// switching is safe.
+    static func mainDeviceNote(canSwitch: Bool) -> String {
+        let what = "Your main device supplies your sleep, recovery, HRV, resting heart rate and strain. Every other device you connect adds workouts."
+        return canSwitch ? what + " Switching keeps your history." : what
     }
 
     /// The row's sentence under its name.

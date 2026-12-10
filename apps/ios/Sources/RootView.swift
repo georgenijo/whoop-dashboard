@@ -172,7 +172,8 @@ struct RootView: View {
     private func applyPendingPushRoute() {
         switch PushRouter.shared.consume() {
         case .whoopReconnect:
-            // Settings → Devices → Whoop has the Reconnect button.
+            // The Whoop page has the Reconnect button; Settings opens it.
+            navigation.settingsRequest = .whoop
             showsSettings = true
         case nil:
             break
