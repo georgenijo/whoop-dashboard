@@ -86,12 +86,13 @@ struct InkTextButton: View {
 }
 
 /// A glass surface for the composer field and the "latest reply" button.
-/// Liquid Glass where the system has it; a material elsewhere.
+/// Liquid Glass where the system has it; a material elsewhere. `interactive`
+/// glass answers a touch, for a surface that is itself the button.
 extension View {
     @ViewBuilder
-    func coachGlass<S: Shape>(in shape: S) -> some View {
+    func coachGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: shape)
+            self.glassEffect(.regular.interactive(interactive), in: shape)
         } else {
             self.background(.regularMaterial, in: shape)
                 .shadow(color: .black.opacity(0.06), radius: 12, y: 3)

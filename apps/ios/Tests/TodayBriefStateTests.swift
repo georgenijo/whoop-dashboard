@@ -93,13 +93,6 @@ final class TodayBriefStateTests: XCTestCase {
         XCTAssertNil(BriefRefreshSchedule.delay(afterAttempt: -1))
     }
 
-    func testStartersShowOnlyForAnEmptyComposer() {
-        XCTAssertTrue(ChatComposerRules.showsStarters(text: "", imageCount: 0))
-        XCTAssertTrue(ChatComposerRules.showsStarters(text: " \n ", imageCount: 0))
-        XCTAssertFalse(ChatComposerRules.showsStarters(text: "Why is my HRV low?", imageCount: 0))
-        XCTAssertFalse(ChatComposerRules.showsStarters(text: "", imageCount: 1))
-    }
-
     // MARK: - Polling arbitration
 
     func testPollIsBlockedWhileAnExplicitLoadIsInFlight() {

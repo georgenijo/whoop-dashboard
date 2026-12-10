@@ -25,10 +25,27 @@ struct ChatSubmission: Equatable {
 }
 
 enum ChatLayoutRules {
-    /// Widest the conversation and its composer grow. On a wide pane (iPad,
-    /// a large Stage Manager window) they share one centered reading column
-    /// instead of the text hugging the leading edge under a full-width field.
-    static let readingColumn: CGFloat = 760
+    /// The widest a line of an answer runs: about 75 characters at the
+    /// default text size, the system's readable width.
+    static let readingMeasure: CGFloat = 640
+
+    /// Widest the conversation and its composer grow: the reading measure
+    /// and the folded text inset each side. On a wide pane (iPad, a large
+    /// Stage Manager window) text, charts and the composer share this one
+    /// centered column, so every edge lines up.
+    static let readingColumn: CGFloat = readingMeasure + 2 * PaneGeometry.foldedInset
+
+    /// Where the conversation's column starts inside the `width` it was given.
+    ///
+    /// Beside the list the column already starts after the fold. With the
+    /// list hidden it is given the whole pane and would run across a real
+    /// hinge, so it starts where the hinge ends: the same place it has beside
+    /// the list, with the same text edges, and nothing on the crease. A
+    /// display with no hinge (iPad) has nothing to avoid.
+    static func columnStart(hinge: ClosedRange<CGFloat>?, width: CGFloat) -> CGFloat {
+        guard let hinge, width > hinge.upperBound else { return 0 }
+        return hinge.upperBound
+    }
 
     /// A horizontal inset wider than a landscape iPhone's sensor housing
     /// (about 60 pt) is the system side rail on iPhone Duo.
@@ -97,9 +114,16 @@ enum ChatComposerRules {
         return isBusy ? .queue : .send
     }
 
-    /// Starter prompts are for an empty composer; once there is a draft they only crowd it.
-    static func showsStarters(text: String, imageCount: Int) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && imageCount == 0
+    /// Clear space above and below a single line of the draft.
+    static let fieldPadding: CGFloat = 8
+    /// Attach, the model and Send are 44 pt targets.
+    static let controlHeight: CGFloat = 44
+
+    /// Height of the composer's one-line row. The controls take this height
+    /// and stay beside the last line as a draft grows, so their centers are
+    /// on the first line's center at every text size.
+    static func rowHeight(lineHeight: CGFloat) -> CGFloat {
+        max(controlHeight, lineHeight.rounded(.up) + 2 * fieldPadding)
     }
 
     static func restoring(_ sent: ChatDraft, over current: ChatDraft) -> ChatDraft {

@@ -221,9 +221,7 @@ struct LiveCoachWorkView: View {
                 .foregroundStyle(Theme.Palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .topLeading) {
-                    Circle()
-                        .fill(Theme.Palette.ink)
-                        .frame(width: 8, height: 8)
+                    WorkingDot()
                         .offset(x: -18, y: 7)
                         .accessibilityHidden(true)
                 }
@@ -243,6 +241,25 @@ struct LiveCoachWorkView: View {
     private var runningText: String {
         if let running { return CoachReadSummary.runningText(running.name) }
         return tools.isEmpty ? "Thinking…" : "Writing the answer…"
+    }
+}
+
+/// The running step's dot. It breathes while Coach works, so a long wait
+/// never looks stalled; with Reduce Motion it is a steady dot.
+private struct WorkingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    var body: some View {
+        Circle()
+            .fill(Theme.Palette.ink)
+            .frame(width: 8, height: 8)
+            .opacity(dim ? 0.3 : 1)
+            .scaleEffect(dim ? 0.8 : 1)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+            }
     }
 }
 

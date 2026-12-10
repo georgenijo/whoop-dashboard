@@ -1,20 +1,26 @@
 import SwiftUI
 
-/// The model button inside the chat's message box: the model's mark and a
-/// chevron (its name when the model has no known mark). Opens the model sheet.
+/// The model button inside the chat's message box: the model's mark (its
+/// name when the model has no known mark) and one small status glyph after
+/// it. The glyph is a chevron, or a warning when the model's provider can't
+/// answer, so the button is never more than two pieces. Opens the model sheet.
 struct CoachModelPicker: View {
     @Environment(\.api) private var api
 
     let disabled: Bool
-    /// While a message is typed, a name with no mark shrinks to its first
-    /// word ("Muse") so the text keeps the width.
+    /// While a message is typed the chevron goes and a name with no mark
+    /// shrinks to its first word ("Muse"), so the text keeps the width.
     let compact: Bool
+    /// Height of the row the button sits in, so its center is the row's.
+    let height: CGFloat
     /// The app's one model store, shared with Settings and every chat.
     let store: CoachModelStore
 
-    init(disabled: Bool, compact: Bool = false, store: CoachModelStore? = nil, presenting: Binding<Bool>? = nil) {
+    init(disabled: Bool, compact: Bool = false, height: CGFloat = 44, store: CoachModelStore? = nil,
+         presenting: Binding<Bool>? = nil) {
         self.disabled = disabled
         self.compact = compact
+        self.height = height
         self.store = store ?? .shared
         self.presenting = presenting
     }
@@ -27,13 +33,7 @@ struct CoachModelPicker: View {
         Button {
             (presenting ?? $isPresented).wrappedValue = true
         } label: {
-            HStack(spacing: 4) {
-                if let problem {
-                    Image(systemName: problem.symbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.Palette.danger)
-                        .accessibilityHidden(true)
-                }
+            HStack(spacing: 5) {
                 if !store.showsPlaceholder, let logo = ModelLogo(store.selection.selectedOption) {
                     logo.image(size: 20)
                 } else {
@@ -41,17 +41,26 @@ struct CoachModelPicker: View {
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                 }
-                // Disabled while a reply runs: the chevron goes, the mark stays.
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .opacity(disabled ? 0 : 0.7)
-                    .accessibilityHidden(true)
+                switch CoachModelPickerStatus.resolve(hasProblem: problem != nil, disabled: disabled, compact: compact) {
+                case .warning:
+                    Image(systemName: problem?.symbol ?? "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.danger)
+                        .accessibilityHidden(true)
+                case .chevron:
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.ink3)
+                        .accessibilityHidden(true)
+                case .none:
+                    EmptyView()
+                }
             }
             .foregroundStyle(Theme.Palette.ink2)
             .redacted(reason: store.showsPlaceholder ? .placeholder : [])
             .fixedSize()
-            .padding(.horizontal, 6)
-            .frame(minHeight: 44)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 44, minHeight: height)
             .contentShape(Rectangle())
         }
         // Not `.plain`: a disabled plain button is drawn at about half
@@ -111,6 +120,19 @@ struct CoachModelPicker: View {
         case .outOfUsage, .keyRejected, .notConfigured, .reauthorizationRequired: return health
         default: return nil
         }
+    }
+}
+
+/// The one status glyph after the model's mark.
+enum CoachModelPickerStatus: Equatable {
+    case warning, chevron, none
+
+    /// A provider problem always shows. Otherwise the chevron says the mark
+    /// opens something, except while a reply runs (the button is disabled)
+    /// or a draft needs the width.
+    static func resolve(hasProblem: Bool, disabled: Bool, compact: Bool) -> CoachModelPickerStatus {
+        if hasProblem { return .warning }
+        return disabled || compact ? .none : .chevron
     }
 }
 

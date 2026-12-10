@@ -189,6 +189,7 @@ struct CoachApp: App {
     private func signOut() {
         guard isSignedIn else { return }
         CoachModelStore.shared.reset()
+        CoachProfile.firstName = nil
         chatInFlight.inFlight.removeAll()
         #if DEBUG || COACH_LAB
         if isDemo {
