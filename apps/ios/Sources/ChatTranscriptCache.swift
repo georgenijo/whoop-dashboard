@@ -117,12 +117,13 @@ final class ChatTranscriptCache: @unchecked Sendable {
 }
 
 private struct ChatTranscriptCacheKey: EnvironmentKey {
-    static let defaultValue = ChatTranscriptCache()
+    static let defaultValue: ChatTranscriptCache? = nil
 }
 
 extension EnvironmentValues {
-    /// The transcripts cached for the signed-in Coach tab.
-    var chatTranscripts: ChatTranscriptCache {
+    /// The transcripts cached for the signed-in Coach tab; nil anywhere else,
+    /// where nothing is kept.
+    var chatTranscripts: ChatTranscriptCache? {
         get { self[ChatTranscriptCacheKey.self] }
         set { self[ChatTranscriptCacheKey.self] = newValue }
     }

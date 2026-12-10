@@ -19,6 +19,7 @@ struct ChatView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.paneGeometry) private var pane
     @Environment(\.coachPaneTop) private var paneTop
+    @Environment(\.coachSidebarEdge) private var sidebarEdge
     private let conversation: UUID?
     private let onComposerInteraction: (() -> Void)?
     @State private var threadId: Int?
@@ -648,6 +649,11 @@ struct ChatView: View {
                     guard scrollState.holdBottomIfPinned() else { return }
                     settleAtEnd(proxy)
                 }
+                // So does the sidebar beside it showing, hiding or resizing.
+                .onChange(of: sidebarEdge) { _, _ in
+                    guard scrollState.holdBottomIfPinned() else { return }
+                    settleAtEnd(proxy)
+                }
             }
         }
     }
@@ -1151,7 +1157,7 @@ struct ChatView: View {
             ThreadSwitchTrace.mark("history requested", thread: threadId)
             let detail = try await ChatService(api: api).threadDetail(id: threadId)
             ThreadSwitchTrace.mark("history decoded", thread: threadId)
-            transcripts.store(detail, for: threadId)
+            transcripts?.store(detail, for: threadId)
             // A refresh that matches what is shown (a cached transcript) must
             // not redraw it.
             let fresh = Self.historyRows(detail.messages, placeholders: stopState.placeholders(in: detail.messages))

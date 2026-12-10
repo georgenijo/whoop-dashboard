@@ -12,11 +12,12 @@ enum CoachSelection: Hashable {
 /// Where the thread list sits and how wide it is.
 ///
 /// On a regular width the list is a sidebar that stays beside the
-/// conversation. The person drags its edge to resize it; the width is clamped
-/// so neither side starves, and on a display with a fold the edge never rests
-/// inside the fold band: near the fold it snaps to the fold's far side, which
-/// is also the default, so the list fills the left page and the conversation
-/// starts after the crease (#626).
+/// conversation. On a display with a fold it is the left page, no wider and no
+/// narrower: its edge sits on the fold's far side, so the list ends before the
+/// crease and the conversation starts after it (#626). Any other width would
+/// lay the conversation across the crease, so there the sidebar is either on
+/// the fold or hidden. Without a fold the person drags the edge to resize it,
+/// clamped so neither side starves.
 ///
 /// On a compact width the list is a drawer under the conversation, which
 /// slides aside to show it.
@@ -30,8 +31,6 @@ enum CoachSidebarLayout {
     static let minimumChat: CGFloat = 336
     /// The widest sidebar on a display without a fold.
     static let maximumWidth: CGFloat = 480
-    /// How close to the fold band a dragged edge may come before it snaps.
-    static let snapDistance: CGFloat = 16
     /// How much of the conversation stays in view beside an open drawer.
     static let drawerPeek: CGFloat = 56
     static let maximumDrawer: CGFloat = 360
@@ -48,6 +47,10 @@ enum CoachSidebarLayout {
         var hinge: ClosedRange<CGFloat>?
         var defaultWidth: CGFloat
 
+        /// Whether the edge can be dragged to another width. Not beside a
+        /// fold, where the one width is the left page.
+        var isResizable: Bool { range.lowerBound < range.upperBound }
+
         /// Nil when the container cannot hold a sidebar and a conversation
         /// side by side; the list is a drawer there.
         init?(container: CGFloat, hinge: ClosedRange<CGFloat>?) {
@@ -55,7 +58,7 @@ enum CoachSidebarLayout {
             if let hinge,
                hinge.upperBound >= CoachSidebarLayout.minimumWidth,
                container - hinge.upperBound >= CoachSidebarLayout.minimumChat {
-                range = CoachSidebarLayout.minimumWidth ... hinge.upperBound
+                range = hinge.upperBound ... hinge.upperBound
                 self.hinge = hinge
                 defaultWidth = hinge.upperBound
                 return
@@ -68,20 +71,13 @@ enum CoachSidebarLayout {
 
         /// Where a sidebar edge dragged to `proposed` comes to rest.
         func resting(_ proposed: CGFloat) -> CGFloat {
-            let clamped = min(max(proposed, range.lowerBound), range.upperBound)
-            if let hinge, clamped >= hinge.lowerBound - CoachSidebarLayout.snapDistance { return hinge.upperBound }
-            return clamped
+            min(max(proposed, range.lowerBound), range.upperBound)
         }
 
         /// The width to show for what was saved; nothing saved is the default.
         func width(stored: CGFloat?) -> CGFloat {
             guard let stored, stored > 0 else { return defaultWidth }
             return resting(stored)
-        }
-
-        /// Whether `width` is the snapped position on the fold.
-        func isOnFold(_ width: CGFloat) -> Bool {
-            hinge.map { abs($0.upperBound - width) < 0.5 } ?? false
         }
     }
 
@@ -182,6 +178,7 @@ final class CoachDrawerModel {
 }
 
 struct CoachView: View {
+    var onSignOut: () -> Void = {}
     @Environment(\.appNavigation) private var navigation
     @Environment(\.api) private var api
     @State private var selection: CoachSelection?
@@ -198,6 +195,9 @@ struct CoachView: View {
     /// Transcripts opened in this session, so going back to one shows it at
     /// once. It lives and dies with the signed-in tab.
     @State private var transcripts = ChatTranscriptCache()
+    /// Settings is a page pushed onto the conversation's stack, so opening it
+    /// from the thread list never leaves the Coach tab.
+    @State private var showsSettings = false
 
     /// One container at every width. On a regular width the list is a sidebar
     /// beside the conversation; on a compact one it is a drawer under it.
@@ -211,7 +211,13 @@ struct CoachView: View {
             highlightedThreadId: highlightedThreadId,
             chat: { chat(for: selection ?? .new(id: blankChat, draft: nil)) },
             newChat: startNewChat,
-            openSettings: { navigation.settingsRequested = true }
+            showsSettings: $showsSettings,
+            settings: {
+                SettingsView(onSignOut: {
+                    showsSettings = false
+                    onSignOut()
+                })
+            }
         )
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { paneTop = $0 }
         .environment(\.coachPaneTop, paneTop)
@@ -242,6 +248,7 @@ struct CoachView: View {
     private func consumeComposeRequest() {
         guard let request = navigation.composeRequest else { return }
         selection = .new(id: request.id, draft: request.draft)
+        showsSettings = false
         drawer.close()
         navigation.composeRequest = nil
     }
@@ -292,13 +299,14 @@ struct CoachView: View {
 
 /// The list and the conversation, placed for the width. Separate from
 /// CoachView so the fold measured around it reaches it through the environment.
-private struct CoachPanes<Chat: View>: View {
+private struct CoachPanes<Chat: View, Settings: View>: View {
     let drawer: CoachDrawerModel
     let selection: Binding<CoachSelection?>
     let highlightedThreadId: Int?
     let chat: () -> Chat
     let newChat: () -> Void
-    let openSettings: () -> Void
+    let showsSettings: Binding<Bool>
+    let settings: () -> Settings
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.foldGeometry) private var fold
@@ -307,6 +315,8 @@ private struct CoachPanes<Chat: View>: View {
     @AppStorage(CoachSidebarLayout.collapsedKey) private var collapsed = false
     /// The system bars are on iPhone Duo's side rail, not along the top.
     @State private var hasSideRail = false
+    /// How wide the side rail's strip of the window is.
+    @State private var railInset: CGFloat = 0
 
     /// The sidebar's widths, or nil where the list is a drawer.
     private var metrics: CoachSidebarLayout.Metrics? {
@@ -318,16 +328,25 @@ private struct CoachPanes<Chat: View>: View {
         let metrics = metrics
         let width = metrics?.width(stored: CGFloat(storedWidth))
             ?? CoachSidebarLayout.drawerWidth(container: fold.width)
-        let placement = CoachPanePlacement(isSplit: metrics != nil, width: width, collapsed: collapsed)
+        // Settings takes the whole window, as it does on Today.
+        let hidden = collapsed || showsSettings.wrappedValue
+        let placement = CoachPanePlacement(isSplit: metrics != nil, width: width, collapsed: hidden)
         ZStack(alignment: .topLeading) {
             NavigationStack {
                 chat()
-                    .modifier(DrawerEdgeSwipe(drawer: drawer, width: width, isEnabled: metrics == nil))
+                    .modifier(EdgeSwipe(pan: leadingEdgePan(placement)))
                     .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: hasSideRail))
+                    .modifier(DrawerPage(drawer: drawer, placement: placement, hidesTabBar: !hasSideRail))
                     .toolbar { toolbar(placement) }
+                    .navigationDestination(isPresented: showsSettings, destination: settings)
             }
             .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: !hasSideRail))
             .modifier(ConversationPlacement(drawer: drawer, placement: placement))
+            .environment(\.coachSidebarEdge, placement.isSplit && !hidden ? width : 0)
+
+            if !placement.isSplit {
+                DrawerScrim(drawer: drawer, width: width, railInset: hasSideRail ? railInset : 0)
+            }
 
             // Over the conversation and cut off at its edge, so it shows
             // exactly where the page has slid away.
@@ -341,23 +360,64 @@ private struct CoachPanes<Chat: View>: View {
             )
             .modifier(SidebarPlacement(drawer: drawer, placement: placement))
 
-            if let metrics, !collapsed {
-                SidebarEdgeHandle(drawer: drawer, metrics: metrics, width: width, storedWidth: $storedWidth)
+            if let metrics, !hidden {
+                SidebarEdge(drawer: drawer, metrics: metrics, width: width, storedWidth: $storedWidth)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.Palette.canvas)
+        .modifier(EdgeSwipe(pan: sidebarEdgePan(metrics: metrics, width: width, hidden: hidden)))
+        .background { toggleShortcut(placement) }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: hidden)
         // A regular width is laid out once the fold has been measured, so the
         // sidebar never opens at a guessed width and jumps.
         .opacity(sizeClass == .regular && fold.width == 0 ? 0 : 1)
         .onChange(of: metrics != nil) { _, _ in drawer.reset() }
-        .onGeometryChange(for: Bool.self) { proxy in
-            ChatLayoutRules.hasSideRail(
-                insets: proxy.safeAreaInsets,
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
+            hasSideRail = ChatLayoutRules.hasSideRail(
+                insets: insets,
                 regularWidth: sizeClass == .regular,
                 isPad: UIDevice.current.userInterfaceIdiom == .pad
             )
-        } action: { hasSideRail = $0 }
+            railInset = insets.trailing
+        }
+    }
+
+    private func openSettings() {
+        drawer.close()
+        showsSettings.wrappedValue = true
+    }
+
+    /// A drag in from the screen's leading edge: it opens the drawer and
+    /// follows the finger, or brings back a hidden sidebar.
+    private func leadingEdgePan(_ placement: CoachPanePlacement) -> EdgePan? {
+        let strip = 0 ... DrawerEdgeRules.strip
+        if !placement.isSplit {
+            let width = placement.width
+            return EdgePan(strip: strip, direction: .trailing,
+                           onChange: { [drawer] in drawer.drag(translation: $0, width: width) },
+                           onEnd: { [drawer] in drawer.endDrag(velocity: $0, width: width) })
+        }
+        guard collapsed else { return nil }
+        return EdgePan(strip: strip, direction: .trailing, onBegin: { collapsed = false })
+    }
+
+    /// A drag on the sidebar's edge: it resizes the sidebar, or beside a fold,
+    /// where there is one width, a drag towards the leading edge hides it.
+    private func sidebarEdgePan(metrics: CoachSidebarLayout.Metrics?, width: CGFloat, hidden: Bool) -> EdgePan? {
+        guard let metrics, !hidden else { return nil }
+        let strip = DrawerEdgeRules.sidebarStrip(edge: width)
+        guard metrics.isResizable else {
+            return EdgePan(strip: strip, direction: .leading, onBegin: { collapsed = true })
+        }
+        return EdgePan(
+            strip: strip, direction: .either,
+            onChange: { [drawer] in drawer.liveSidebarWidth = metrics.resting(width + $0) },
+            onEnd: { [drawer] _ in
+                storedWidth = Double(drawer.liveSidebarWidth ?? width)
+                drawer.liveSidebarWidth = nil
+            }
+        )
     }
 
     @ToolbarContentBuilder
@@ -384,6 +444,16 @@ private struct CoachPanes<Chat: View>: View {
         }
     }
 
+    /// ⌃⌘S, the system's shortcut for a sidebar, listed in the ⌘ overlay.
+    private func toggleShortcut(_ placement: CoachPanePlacement) -> some View {
+        Button(threadsLabel(placement)) { toggleThreads(placement) }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+            .disabled(showsSettings.wrappedValue)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
+    }
+
     private func threadsLabel(_ placement: CoachPanePlacement) -> String {
         guard placement.isSplit else { return "Conversations" }
         return collapsed ? "Show conversations" : "Hide conversations"
@@ -391,7 +461,7 @@ private struct CoachPanes<Chat: View>: View {
 
     private func toggleThreads(_ placement: CoachPanePlacement) {
         if placement.isSplit {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { collapsed.toggle() }
+            collapsed.toggle()
         } else {
             drawer.toggle(width: placement.width)
         }
@@ -445,8 +515,11 @@ private struct SidebarPlacement: ViewModifier {
             }
             .opacity(isShown ? 1 : 0)
             .allowsHitTesting(placement.isSplit ? !placement.collapsed : drawer.isOpen)
-            .accessibilityHidden(placement.isSplit ? placement.collapsed : !drawer.isOpen)
+            // An open drawer is all there is to read; Escape puts it away.
+            .accessibilityAddTraits(!placement.isSplit && drawer.isOpen ? .isModal : [])
+            .accessibilityAction(.escape) { drawer.close() }
             .environment(\.coachSidebarShown, placement.isSplit ? !placement.collapsed : drawer.isOpen)
+            .environment(\.coachSidebarMounted, isShown)
             .sensoryFeedback(.impact(weight: .light), trigger: drawer.isOpen) { _, open in open }
     }
 
@@ -471,8 +544,7 @@ private struct ConversationPlacement: ViewModifier {
     }
 }
 
-/// Slides the conversation off the drawer. While the drawer shows, the page
-/// is dimmed and a tap or a drag on it puts it back.
+/// Slides the conversation off the drawer.
 ///
 /// It is applied twice and active once. On an ordinary iPhone the whole
 /// navigation stack slides, bar and all. Beside iPhone Duo's side rail the
@@ -482,85 +554,149 @@ private struct DrawerSlide: ViewModifier {
     let drawer: CoachDrawerModel
     let placement: CoachPanePlacement
     let isActive: Bool
-    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        let slides = isActive && !placement.isSplit
         content
             .background(Theme.Palette.canvas)
-            .overlay {
-                if slides, drawer.isRevealed { scrim }
-            }
-            .offset(x: slides ? drawer.offset : 0)
-    }
-
-    private var scrim: some View {
-        let progress = drawer.progress(width: placement.width)
-        return Color.black
-            .opacity((colorScheme == .dark ? 0.45 : 0.22) * progress)
-            .overlay(alignment: .leading) {
-                // The page's edge, so it reads as a sheet over the list.
-                Rectangle()
-                    .fill(Theme.Palette.ink3)
-                    .frame(width: 1 / UIScreen.main.scale)
-                    .opacity(progress)
-            }
-            .ignoresSafeArea()
-            .contentShape(Rectangle())
-            .onTapGesture { drawer.close() }
-            .gesture(
-                DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                    .onChanged { drawer.drag(translation: $0.translation.width, width: placement.width) }
-                    .onEnded { drawer.endDrag(velocity: $0.velocity.width, width: placement.width) }
-            )
-            .accessibilityElement()
-            .accessibilityLabel("Close conversations")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { drawer.close() }
+            .offset(x: isActive && !placement.isSplit ? drawer.offset : 0)
     }
 }
 
-/// A drag that starts at the screen's leading edge opens the drawer and
-/// follows the finger. Only a touch that lands in the edge strip is ever
-/// considered, and only once it moves sideways, so a chart, a table or a code
-/// block that scrolls sideways keeps every drag that starts on it, text
-/// selection is untouched, and a vertical scroll that starts at the edge still
-/// scrolls. It sits on the conversation's root page, so a page pushed over it
-/// keeps the system's back swipe.
-private struct DrawerEdgeSwipe: ViewModifier {
+/// The conversation's page while the drawer is open: out of VoiceOver's
+/// reach, and on an ordinary iPhone without the tab bar, which would
+/// otherwise float half over the drawer and half over the page.
+private struct DrawerPage: ViewModifier {
+    let drawer: CoachDrawerModel
+    let placement: CoachPanePlacement
+    let hidesTabBar: Bool
+
+    func body(content: Content) -> some View {
+        let open = !placement.isSplit && drawer.isOpen
+        content
+            .accessibilityHidden(open)
+            .toolbar(open && hidesTabBar ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
+/// Dims the page the drawer has slid aside; a tap or a drag on it puts the
+/// page back. It is drawn over the navigation stack, so nothing the stack
+/// draws (a bar's edge effect) is left undimmed. Beside iPhone Duo's side
+/// rail the page stops at the rail: the strip under the rail is plain canvas,
+/// so the rail's glass and the clock never sit on slid text.
+private struct DrawerScrim: View {
     let drawer: CoachDrawerModel
     let width: CGFloat
-    /// Off beside a sidebar, where there is no drawer to open.
-    let isEnabled: Bool
+    let railInset: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if drawer.isRevealed {
+            let progress = drawer.progress(width: width)
+            ZStack(alignment: .trailing) {
+                Color.black
+                    .opacity((colorScheme == .dark ? 0.45 : 0.22) * progress)
+                    .overlay(alignment: .leading) {
+                        // The page's edge, so it reads as a sheet over the list.
+                        Rectangle()
+                            .fill(Theme.Palette.ink3)
+                            .frame(width: 1 / UIScreen.main.scale)
+                            .opacity(progress)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { drawer.close() }
+                    .gesture(
+                        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                            .onChanged { drawer.drag(translation: $0.translation.width, width: width) }
+                            .onEnded { drawer.endDrag(velocity: $0.velocity.width, width: width) }
+                    )
+                    .accessibilityElement()
+                    .accessibilityLabel("Close conversations")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { drawer.close() }
+                    .offset(x: drawer.offset)
+                if railInset > 0 {
+                    Theme.Palette.canvas
+                        .frame(width: railInset)
+                        .allowsHitTesting(false)
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+}
+
+/// When a touch may move the drawer or the sidebar.
+enum DrawerEdgeRules {
+    /// How far in from the leading edge a drag may start.
+    static let strip: CGFloat = 24
+    /// How far either side of the sidebar's edge a drag may start.
+    static let sidebarReach: CGFloat = 12
+
+    /// Which way a drag has to head.
+    enum Direction {
+        case leading, trailing, either
+    }
+
+    static func startsInStrip(x: CGFloat) -> Bool { x <= strip }
+
+    /// The strip around a sidebar edge at `edge`.
+    static func sidebarStrip(edge: CGFloat) -> ClosedRange<CGFloat> {
+        edge - sidebarReach ... edge + sidebarReach
+    }
+
+    /// A drag opens the drawer when it heads right more than it heads up or down.
+    static func opens(velocity: CGVector) -> Bool {
+        begins(velocity: velocity, direction: .trailing)
+    }
+
+    /// A drag counts when it heads sideways more than up or down, and the
+    /// right way; a scroll that starts on the strip is left to scroll.
+    static func begins(velocity: CGVector, direction: Direction, rightToLeft: Bool = false) -> Bool {
+        guard abs(velocity.dx) > abs(velocity.dy) else { return false }
+        let towardsTrailing = rightToLeft ? velocity.dx < 0 : velocity.dx > 0
+        switch direction {
+        case .either: return true
+        case .trailing: return towardsTrailing
+        case .leading: return !towardsTrailing
+        }
+    }
+}
+
+/// A sideways drag that starts in a strip of the window. Only a touch that
+/// lands in the strip is ever considered, and only once it moves sideways, so
+/// a chart, a table or a code block that scrolls sideways keeps every drag
+/// that starts on it, text selection and taps are untouched, and a vertical
+/// scroll that starts on the strip still scrolls.
+struct EdgePan {
+    /// Where, across the window, the touch has to land.
+    var strip: ClosedRange<CGFloat>
+    var direction: DrawerEdgeRules.Direction
+    /// The drag was recognized.
+    var onBegin: () -> Void = {}
+    /// How far the finger has moved sideways since it began.
+    var onChange: (CGFloat) -> Void = { _ in }
+    /// The finger lifted, moving sideways at this many points a second.
+    var onEnd: (CGFloat) -> Void = { _ in }
+}
+
+/// Attaches an `EdgePan`, or none. The drawer's sits on the conversation's
+/// root page, so a page pushed over it keeps the system's back swipe.
+private struct EdgeSwipe: ViewModifier {
+    let pan: EdgePan?
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.gesture(DrawerEdgePan(drawer: drawer, width: width, isEnabled: isEnabled))
+            content.gesture(EdgePanRecognizer(pan: pan))
         } else {
-            // Earlier systems open the drawer with the threads button.
+            // Earlier systems use the threads button.
             content
         }
     }
 }
 
-/// When a touch may open the drawer.
-enum DrawerEdgeRules {
-    /// How far in from the leading edge a drag may start.
-    static let strip: CGFloat = 24
-
-    static func startsInStrip(x: CGFloat) -> Bool { x <= strip }
-
-    /// A drag opens the drawer when it heads right more than it heads up or down.
-    static func opens(velocity: CGVector) -> Bool {
-        velocity.dx > 0 && velocity.dx > abs(velocity.dy)
-    }
-}
-
 @available(iOS 18.0, *)
-private struct DrawerEdgePan: UIGestureRecognizerRepresentable {
-    let drawer: CoachDrawerModel
-    let width: CGFloat
-    let isEnabled: Bool
+private struct EdgePanRecognizer: UIGestureRecognizerRepresentable {
+    let pan: EdgePan?
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
@@ -568,41 +704,51 @@ private struct DrawerEdgePan: UIGestureRecognizerRepresentable {
         let recognizer = UIPanGestureRecognizer()
         recognizer.maximumNumberOfTouches = 1
         recognizer.delegate = context.coordinator
-        recognizer.isEnabled = isEnabled
+        context.coordinator.pan = pan
+        recognizer.isEnabled = pan != nil
         return recognizer
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        recognizer.isEnabled = isEnabled
+        context.coordinator.pan = pan
+        recognizer.isEnabled = pan != nil
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        guard let pan else { return }
         let space = recognizer.view?.window
         switch recognizer.state {
-        case .began, .changed:
-            drawer.drag(translation: recognizer.translation(in: space).x, width: width)
+        case .began:
+            pan.onBegin()
+            pan.onChange(recognizer.translation(in: space).x)
+        case .changed:
+            pan.onChange(recognizer.translation(in: space).x)
         case .ended:
-            drawer.endDrag(velocity: recognizer.velocity(in: space).x, width: width)
+            pan.onEnd(recognizer.velocity(in: space).x)
         case .cancelled, .failed:
-            drawer.endDrag(velocity: 0, width: width)
+            pan.onEnd(0)
         default:
             break
         }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var pan: EdgePan?
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            DrawerEdgeRules.startsInStrip(x: touch.location(in: touch.window).x)
+            pan?.strip.contains(touch.location(in: touch.window).x) ?? false
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: pan.view?.window)
-            return DrawerEdgeRules.opens(velocity: CGVector(dx: velocity.x, dy: velocity.y))
+            guard let pan, let recognizer = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = recognizer.velocity(in: recognizer.view?.window)
+            return DrawerEdgeRules.begins(
+                velocity: CGVector(dx: velocity.x, dy: velocity.y), direction: pan.direction,
+                rightToLeft: recognizer.view?.effectiveUserInterfaceLayoutDirection == .rightToLeft)
         }
 
-        /// A scroll view under the edge strip waits to see whether this is the
-        /// drawer's drag; it scrolls as soon as this one declines.
+        /// A scroll view under the strip waits to see whether this is the
+        /// edge's drag; it scrolls as soon as this one declines.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             other is UIPanGestureRecognizer
@@ -610,70 +756,69 @@ private struct DrawerEdgePan: UIGestureRecognizerRepresentable {
     }
 }
 
-/// The sidebar's trailing edge: drag it to resize the list. It snaps onto the
-/// fold with a tick, double-tap returns it to the default, and VoiceOver
-/// adjusts it in steps.
-private struct SidebarEdgeHandle: View {
+/// The sidebar's trailing edge: a hairline between the list and the
+/// conversation. Where the sidebar resizes, a grip shows on it while it is
+/// dragged, and VoiceOver adjusts the width in steps.
+private struct SidebarEdge: View {
     let drawer: CoachDrawerModel
     let metrics: CoachSidebarLayout.Metrics
     let width: CGFloat
     @Binding var storedWidth: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dragStart: CGFloat?
-    @State private var snaps = 0
 
-    private static let hitWidth: CGFloat = 24
     private static let step: CGFloat = 40
 
     var body: some View {
+        let dragging = drawer.liveSidebarWidth != nil
         let shown = drawer.liveSidebarWidth ?? width
-        Color.clear
-            .frame(width: Self.hitWidth)
+        Rectangle()
+            .fill(Theme.Palette.ink3)
+            .opacity(0.5)
+            .frame(width: 1 / UIScreen.main.scale)
             .frame(maxHeight: .infinity)
+            .ignoresSafeArea(edges: .vertical)
             .overlay {
                 Capsule()
-                    .fill(dragStart == nil ? Theme.Palette.ink3 : Theme.Palette.ink2)
-                    .frame(width: dragStart == nil ? 4 : 5, height: dragStart == nil ? 36 : 48)
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: dragStart == nil)
+                    .fill(Theme.Palette.ink2)
+                    .frame(width: 5, height: 48)
+                    .opacity(dragging ? 1 : 0)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: dragging)
             }
-            .contentShape(Rectangle())
-            .offset(x: shown - Self.hitWidth / 2)
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        let start = dragStart ?? width
-                        dragStart = start
-                        move(to: metrics.resting(start + value.translation.width), from: shown)
-                    }
-                    .onEnded { _ in
-                        storedWidth = Double(drawer.liveSidebarWidth ?? width)
-                        drawer.liveSidebarWidth = nil
-                        dragStart = nil
-                    }
-            )
-            .onTapGesture(count: 2) {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { storedWidth = 0 }
-            }
-            .sensoryFeedback(.alignment, trigger: snaps)
-            .accessibilityElement()
-            .accessibilityLabel("Conversations width")
-            .accessibilityValue("\(Int(shown.rounded())) points")
-            .accessibilityAdjustableAction { direction in
-                let next = metrics.resting(shown + (direction == .increment ? Self.step : -Self.step))
-                storedWidth = Double(next)
-            }
-            .accessibilityIdentifier("coach-sidebar-edge")
+            .offset(x: shown)
+            .allowsHitTesting(false)
+            .modifier(SidebarWidthAdjustment(metrics: metrics, shown: shown, step: Self.step, storedWidth: $storedWidth))
     }
+}
 
-    /// Follows the finger; a jump onto or off the fold is eased and ticks.
-    private func move(to next: CGFloat, from current: CGFloat) {
-        guard next != current else { return }
-        let jumps = metrics.isOnFold(next) != metrics.isOnFold(current)
-        if jumps { snaps += 1 }
-        withAnimation(jumps && !reduceMotion ? .snappy(duration: 0.22) : nil) {
-            drawer.liveSidebarWidth = next
+/// VoiceOver's handle on a sidebar that resizes; nothing where it does not.
+private struct SidebarWidthAdjustment: ViewModifier {
+    let metrics: CoachSidebarLayout.Metrics
+    let shown: CGFloat
+    let step: CGFloat
+    @Binding var storedWidth: Double
+
+    func body(content: Content) -> some View {
+        if metrics.isResizable {
+            content
+                .accessibilityElement()
+                .accessibilityLabel("Conversations width")
+                .accessibilityValue("\(Int(shown.rounded())) points")
+                .accessibilityAdjustableAction { direction in
+                    storedWidth = Double(metrics.resting(shown + (direction == .increment ? step : -step)))
+                }
+                .accessibilityIdentifier("coach-sidebar-edge")
+        } else {
+            content.accessibilityHidden(true)
         }
     }
+}
+
+private struct CoachSidebarMountedKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+private struct CoachSidebarEdgeKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
 }
 
 private struct CoachPaneTopKey: EnvironmentKey {
@@ -691,6 +836,20 @@ extension EnvironmentValues {
     var coachPaneTop: CGFloat {
         get { self[CoachPaneTopKey.self] }
         set { self[CoachPaneTopKey.self] = newValue }
+    }
+
+    /// Whether any of the thread list can be seen, a drawer part way open
+    /// included. The list builds its rows only while it can.
+    var coachSidebarMounted: Bool {
+        get { self[CoachSidebarMountedKey.self] }
+        set { self[CoachSidebarMountedKey.self] = newValue }
+    }
+
+    /// Where the sidebar beside the conversation ends, or zero with none. The
+    /// conversation rewraps when it changes, and holds its place.
+    var coachSidebarEdge: CGFloat {
+        get { self[CoachSidebarEdgeKey.self] }
+        set { self[CoachSidebarEdgeKey.self] = newValue }
     }
 
     /// Whether the thread list is in view: beside the conversation, or the

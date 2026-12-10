@@ -8,42 +8,32 @@ final class CoachShellTests: XCTestCase {
 
     // MARK: Sidebar width
 
-    func testSidebarOnAFoldDefaultsToTheFoldAndNeverGoesPastIt() throws {
+    func testSidebarOnAFoldIsTheLeftPageAndNothingElse() throws {
         let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: duoHinge))
-        XCTAssertEqual(metrics.range, 280 ... 495)
+        XCTAssertEqual(metrics.range, 495 ... 495)
+        XCTAssertFalse(metrics.isResizable, "any other width lays the conversation across the crease")
         XCTAssertEqual(metrics.defaultWidth, 495)
         XCTAssertEqual(metrics.width(stored: nil), 495)
         XCTAssertEqual(metrics.width(stored: 0), 495, "nothing saved is the default")
-        XCTAssertEqual(metrics.resting(700), 495, "clamped: a wider list would cross the crease")
-    }
-
-    func testSidebarEdgeNeverRestsInsideTheFoldBand() throws {
-        let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: duoHinge))
-        for proposed in stride(from: CGFloat(200), through: 600, by: 1) {
-            let width = metrics.resting(proposed)
-            XCTAssertFalse(width > 455 - CoachSidebarLayout.snapDistance && width < 495,
-                           "\(proposed) rests at \(width), inside or against the band")
+        XCTAssertEqual(metrics.width(stored: 360), 495, "a width saved on a display without a fold")
+        for proposed in stride(from: CGFloat(0), through: 900, by: 5) {
+            XCTAssertEqual(metrics.resting(proposed), 495, "\(proposed)")
         }
-        XCTAssertEqual(metrics.resting(470), 495, "inside the band snaps to its far side")
-        XCTAssertEqual(metrics.resting(439), 495, "just short of the band snaps too")
-        XCTAssertEqual(metrics.resting(438), 438, "clear of the band, the edge stays under the finger")
-        XCTAssertTrue(metrics.isOnFold(metrics.resting(470)))
-        XCTAssertFalse(metrics.isOnFold(438))
     }
 
     func testSidebarWidthIsClampedToItsRange() throws {
-        let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: duoHinge))
+        let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 1_024, hinge: nil))
+        XCTAssertTrue(metrics.isResizable)
         XCTAssertEqual(metrics.resting(120), 280, "never narrower than a title and a preview need")
-        XCTAssertEqual(metrics.width(stored: 360), 360, "a saved width inside the range is kept")
-        XCTAssertEqual(metrics.width(stored: 9_000), 495, "a width saved on a wider display is brought back in")
+        XCTAssertEqual(metrics.width(stored: 400), 400, "a saved width inside the range is kept")
+        XCTAssertEqual(metrics.width(stored: 9_000), 480, "a width saved on a wider display is brought back in")
     }
 
     func testSidebarWithoutAFoldIsBoundedByTheConversation() throws {
         let pad = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 1_024, hinge: nil))
         XCTAssertEqual(pad.range, 280 ... 480)
         XCTAssertEqual(pad.defaultWidth, 360)
-        XCTAssertEqual(pad.resting(470), 470, "no fold, no snap")
-        XCTAssertFalse(pad.isOnFold(470))
+        XCTAssertEqual(pad.resting(470), 470, "the edge stays under the finger")
 
         // The inner display held upright: 662 pt across, a horizontal fold.
         let upright = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 662, hinge: nil))
@@ -98,6 +88,22 @@ final class CoachShellTests: XCTestCase {
         XCTAssertFalse(DrawerEdgeRules.opens(velocity: CGVector(dx: 80, dy: 300)), "a scroll that starts at the edge")
         XCTAssertFalse(DrawerEdgeRules.opens(velocity: CGVector(dx: -300, dy: 0)), "leftwards opens nothing")
         XCTAssertFalse(DrawerEdgeRules.opens(velocity: .zero))
+    }
+
+    func testASidebarEdgeDragStartsOnTheEdgeAndHeadsTheRightWay() {
+        let strip = DrawerEdgeRules.sidebarStrip(edge: 495)
+        XCTAssertEqual(strip, 483 ... 507)
+        XCTAssertFalse(strip.contains(470), "the list's rows keep their swipes")
+        XCTAssertFalse(strip.contains(519), "the conversation's text starts clear of it")
+        let left = CGVector(dx: -300, dy: 40), right = CGVector(dx: 300, dy: 40)
+        XCTAssertTrue(DrawerEdgeRules.begins(velocity: left, direction: .leading), "hides a sidebar on the fold")
+        XCTAssertFalse(DrawerEdgeRules.begins(velocity: right, direction: .leading))
+        XCTAssertTrue(DrawerEdgeRules.begins(velocity: left, direction: .either), "resizes either way")
+        XCTAssertTrue(DrawerEdgeRules.begins(velocity: right, direction: .either))
+        XCTAssertFalse(DrawerEdgeRules.begins(velocity: CGVector(dx: 40, dy: -300), direction: .either),
+                       "a scroll that starts on the edge still scrolls")
+        XCTAssertTrue(DrawerEdgeRules.begins(velocity: left, direction: .trailing, rightToLeft: true))
+        XCTAssertFalse(DrawerEdgeRules.begins(velocity: right, direction: .trailing, rightToLeft: true))
     }
 
     @MainActor

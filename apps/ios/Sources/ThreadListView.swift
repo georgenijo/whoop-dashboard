@@ -27,6 +27,7 @@ struct ThreadListView: View {
     @Environment(\.chatInFlight) private var inFlight
     @Environment(\.chatTranscripts) private var transcripts
     @Environment(\.coachSidebarShown) private var isShown
+    @Environment(\.coachSidebarMounted) private var isMounted
     @Environment(\.foldGeometry) private var fold
     @Environment(\.paneGeometry) private var pane
     @State private var deletingThread: ChatThread?
@@ -52,6 +53,11 @@ struct ThreadListView: View {
 
     /// How long a loaded list is trusted before coming back into view reloads it.
     private static let freshFor: TimeInterval = 60
+    /// Rows fade out over this much above the foot: more than a line of
+    /// preview, so no line is cut through its letters.
+    private static let footFade: CGFloat = 32
+    /// The column the New chat and Settings symbols sit in.
+    @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 24
 
     private var edges: ThreadListEdges {
         ThreadListEdges.resolve(pose: isPane ? pane?.pose : nil, width: width, hinge: isPane ? fold.hinge : nil)
@@ -59,12 +65,17 @@ struct ThreadListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showsSearch { searchField }
-            content
+            // Put away (a closed drawer, a hidden sidebar) the list is not
+            // built at all, so nothing of it is left for VoiceOver to find.
+            if isMounted {
+                if showsSearch { searchField }
+                content
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let onOpenSettings { settingsRow(onOpenSettings) }
+            // Not while searching: the keyboard would lift it over the results.
+            if let onOpenSettings, isMounted, !searchFocused { settingsRow(onOpenSettings) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .trackScreen("coach.list", tab: "coach")
@@ -172,7 +183,8 @@ struct ThreadListView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .medium))
+                .typeRole(.rowNote)
+                .fontWeight(.medium)
                 .foregroundStyle(Theme.Palette.ink2)
                 .accessibilityHidden(true)
             TextField("Search", text: $query, prompt: Text("Search").foregroundColor(Theme.Palette.ink2))
@@ -190,9 +202,9 @@ struct ThreadListView: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
+                        .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
-                        .frame(width: 32, height: 44)
+                        .frame(minWidth: 32, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -201,6 +213,7 @@ struct ThreadListView: View {
         }
         .padding(.leading, ThreadListEdges.rowBleed)
         .padding(.trailing, query.isEmpty ? ThreadListEdges.rowBleed : 4)
+        .padding(.vertical, query.isEmpty ? 10 : 0)
         .frame(minHeight: 44)
         .background(Theme.Palette.ground, in: Capsule())
         .contentShape(Capsule())
@@ -268,7 +281,7 @@ struct ThreadListView: View {
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .environment(\.defaultMinListRowHeight, 0)
-            .contentMargins(.bottom, 12, for: .scrollContent)
+            .contentMargins(.bottom, Self.footFade - 8, for: .scrollContent)
         }
     }
 
@@ -280,8 +293,9 @@ struct ThreadListView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: "square.and.pencil")
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 24)
+                    .typeRole(.value)
+                    .fontWeight(.medium)
+                    .frame(width: symbolColumn)
                     .accessibilityHidden(true)
                 Text("New chat")
                     .typeRole(.value)
@@ -299,8 +313,9 @@ struct ThreadListView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 24)
+                    .typeRole(.value)
+                    .fontWeight(.medium)
+                    .frame(width: symbolColumn)
                     .accessibilityHidden(true)
                 Text("Settings")
                     .typeRole(.value)
@@ -321,8 +336,8 @@ struct ThreadListView: View {
             // Rows scroll out under the foot through a short fade, not a rule.
             LinearGradient(colors: [Theme.Palette.canvas.opacity(0), Theme.Palette.canvas],
                            startPoint: .top, endPoint: .bottom)
-                .frame(height: 16)
-                .offset(y: -16)
+                .frame(height: Self.footFade)
+                .offset(y: -Self.footFade)
                 .allowsHitTesting(false)
         }
     }
@@ -380,7 +395,7 @@ struct ThreadListView: View {
         defer { isDeleting = false; deletingThread = nil }
         do {
             let _: APIEmptyResponse = try await api.delete("/api/threads/\(thread.id)")
-            transcripts.remove(thread.id)
+            transcripts?.remove(thread.id)
             show(threads.filter { $0.id != thread.id })
             if case .thread(let id, _) = selection, id == thread.id {
                 selection = nil
@@ -407,7 +422,7 @@ struct ThreadListView: View {
             lastLoaded = Date()
             prefetchTask?.cancel()
             prefetchTask = Task(priority: .utility) { [transcripts, api] in
-                await transcripts.prefetch(loaded, api: api)
+                await transcripts?.prefetch(loaded, api: api)
             }
         } catch is CancellationError {
             return
