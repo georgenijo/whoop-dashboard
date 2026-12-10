@@ -112,6 +112,11 @@ export default function TodayScreen({
                 {hero.rest ? ` ${hero.rest}` : null}
               </p>
               {hero.quiet ? <p className={styles.quiet}>{hero.quiet}</p> : null}
+              {hero.note ? (
+                <p className={styles.quiet} data-testid="hero-note">
+                  {hero.note}
+                </p>
+              ) : null}
             </div>
           </div>
         </section>

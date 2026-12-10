@@ -116,6 +116,28 @@ describe("loadTodayPage (real DB)", () => {
     expect(two.landform.samples).toEqual([{ day: 29, value: 20 }]);
   });
 
+  it("an Apple Watch user sees Coach's calculated score with its note; a Whoop score has none", () => {
+    vi.stubEnv("MULTI_DEVICE", "1");
+    try {
+      const db = new Database(dbFile);
+      try {
+        db.prepare("INSERT OR IGNORE INTO users (id) VALUES (4)").run();
+        db.prepare(
+          "INSERT INTO user_settings (user_id, primary_device, updated_at) VALUES (4, 'apple_health', datetime('now'))",
+        ).run();
+        db.prepare("INSERT INTO apple_recovery (user_id, date, recovery_score, hrv, rhr) VALUES (4, ?, 62, 48, 55)").run(TODAY);
+      } finally {
+        db.close();
+      }
+      const apple = loader.loadTodayPage(4, "UTC", "km", NOON).facts;
+      expect(apple.score).toBe(62);
+      expect(apple.scoreNote).toBe("Calculated by Coach from Apple Health.");
+      expect(loader.loadTodayPage(1, "UTC", "km", NOON).facts.scoreNote).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("the user's timezone decides what today is", () => {
     // 12:00 UTC on the 9th is already the 10th in Auckland: no reading, no workouts for that day.
     const d = loader.loadTodayPage(1, "Pacific/Auckland", "mi", NOON);

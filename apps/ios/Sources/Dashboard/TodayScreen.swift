@@ -367,6 +367,11 @@ struct TodayScreen: View {
                         .typeRole(.heroCaption)
                         .foregroundStyle(Theme.Palette.ink2)
                 }
+                if let note = hero.note {
+                    Text(note)
+                        .typeRole(.heroCaption)
+                        .foregroundStyle(Theme.Palette.ink2)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)

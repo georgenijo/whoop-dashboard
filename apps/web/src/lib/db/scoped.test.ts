@@ -195,6 +195,9 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   // HealthKit daily metrics (Apple Watch main device): writes bind user_id on
   // the write connection; reads of the apple_* tables go through forDaily().
   "src/lib/healthkit/daily-ingest.ts",
+  // Coach-calculated Apple Health scores; reads workouts on the ingest write
+  // handle, always bound to user_id.
+  "src/lib/healthkit/apple-scores.ts",
   // Garmin Personal API activities: the write helper binds user_id on the
   // caller's write connection; the read module routes through forUser().
   "src/lib/garmin/store.ts",
