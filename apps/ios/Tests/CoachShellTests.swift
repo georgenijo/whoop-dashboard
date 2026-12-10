@@ -201,4 +201,16 @@ final class CoachShellTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         XCTAssertFalse(cache.contains(1))
     }
+
+    func testTheConversationListIsRememberedBetweenTheSidebarAndTheDrawer() {
+        let cache = ChatTranscriptCache()
+        XCTAssertNil(cache.threadList, "nothing loaded yet")
+        let loadedAt = Date(timeIntervalSince1970: 1_000)
+        let threads = [ChatThread(id: 7, title: "Easy week", updatedAt: loadedAt, messageCount: 2, lastPreview: nil)]
+        cache.remember(threads, loadedAt: loadedAt)
+        XCTAssertEqual(cache.threadList?.threads.map(\.id), [7])
+        XCTAssertEqual(cache.threadList?.loadedAt, loadedAt, "its age carries over, so a stale list still reloads")
+        cache.removeAll()
+        XCTAssertNil(cache.threadList, "another account never sees this one's list")
+    }
 }

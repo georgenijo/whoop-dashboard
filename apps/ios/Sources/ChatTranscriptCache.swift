@@ -63,6 +63,13 @@ final class ChatTranscriptCache: @unchecked Sendable {
     private let lock = NSLock()
     private var recent = RecentCache<Int, ChatThreadDetail>(capacity: ChatTranscriptCache.capacity)
     private var memoryWarning: NSObjectProtocol?
+    private var rememberedList: ThreadList?
+
+    /// The conversation list as it was last loaded.
+    struct ThreadList {
+        var threads: [ChatThread]
+        var loadedAt: Date
+    }
 
     init() {
         memoryWarning = NotificationCenter.default.addObserver(
@@ -93,7 +100,20 @@ final class ChatTranscriptCache: @unchecked Sendable {
     }
 
     func removeAll() {
-        lock.withLock { recent.removeAll() }
+        lock.withLock {
+            recent.removeAll()
+            rememberedList = nil
+        }
+    }
+
+    /// The list the thread list last showed, so the sidebar and the drawer
+    /// (one of them is in use at a time) pick up where the other left off.
+    var threadList: ThreadList? {
+        lock.withLock { rememberedList }
+    }
+
+    func remember(_ threads: [ChatThread], loadedAt: Date) {
+        lock.withLock { rememberedList = ThreadList(threads: threads, loadedAt: loadedAt) }
     }
 
     /// Fetches the newest conversations that are not cached yet, quietly and

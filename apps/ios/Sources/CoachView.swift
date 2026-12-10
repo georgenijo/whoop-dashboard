@@ -325,6 +325,8 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
     @State private var hasSideRail = false
     /// How wide the side rail's strip of the window is.
     @State private var railInset: CGFloat = 0
+    /// The window's own top inset, without the navigation bar's.
+    @State private var windowTop: CGFloat = 0
 
     /// The sidebar's widths, or nil where the list is a drawer.
     private var metrics: CoachSidebarLayout.Metrics? {
@@ -337,8 +339,7 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
         let width = metrics?.width(stored: CGFloat(storedWidth))
             ?? CoachSidebarLayout.drawerWidth(container: fold.width)
         let canHide = metrics?.canHide ?? false
-        // Settings takes the whole window, as it does on Today.
-        let hidden = (metrics?.isHidden(collapsed: collapsed) ?? false) || showsSettings.wrappedValue
+        let hidden = metrics?.isHidden(collapsed: collapsed) ?? false
         let placement = CoachPanePlacement(isSplit: metrics != nil, width: width, collapsed: hidden, canHide: canHide)
         ZStack(alignment: .topLeading) {
             NavigationStack {
@@ -346,50 +347,81 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
                     .modifier(EdgeSwipe(pan: leadingEdgePan(placement)))
                     .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: hasSideRail))
                     .modifier(DrawerPage(drawer: drawer, placement: placement, hidesTabBar: !hasSideRail))
+                    .modifier(ConversationPlacement(drawer: drawer, placement: placement))
+                    .environment(\.coachSidebarEdge, placement.isSplit && !hidden ? width : 0)
+                    // The sidebar is part of the conversation's root page, so
+                    // a page pushed onto the stack (Settings) covers both and
+                    // is laid out across the whole window from its first frame.
+                    .overlay {
+                        if let metrics {
+                            ZStack(alignment: .topLeading) {
+                                threadList(isPane: true)
+                                    .modifier(SidebarPlacement(drawer: drawer, placement: placement))
+                                if !hidden {
+                                    SidebarEdge(drawer: drawer, metrics: metrics, width: width,
+                                                storedWidth: $storedWidth)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            // The list starts where the window does, not
+                            // under the stack's (empty) navigation bar.
+                            .padding(.top, windowTop)
+                            .ignoresSafeArea(.container, edges: .top)
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: hidden)
                     .toolbar { toolbar(placement) }
                     .navigationDestination(isPresented: showsSettings, destination: settings)
             }
             .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: !hasSideRail))
-            .modifier(ConversationPlacement(drawer: drawer, placement: placement))
-            .environment(\.coachSidebarEdge, placement.isSplit && !hidden ? width : 0)
 
             if !placement.isSplit {
                 DrawerScrim(drawer: drawer, width: width, railInset: hasSideRail ? railInset : 0)
-            }
 
-            // Over the conversation and cut off at its edge, so it shows
-            // exactly where the page has slid away.
-            ThreadListView(
-                selection: selection,
-                highlightedThreadId: highlightedThreadId,
-                isPane: metrics != nil,
-                onPick: { drawer.close() },
-                onNewChat: newChat,
-                onOpenSettings: openSettings
-            )
-            .modifier(SidebarPlacement(drawer: drawer, placement: placement))
-
-            if let metrics, !hidden {
-                SidebarEdge(drawer: drawer, metrics: metrics, width: width, storedWidth: $storedWidth)
+                // Over the conversation and cut off at its edge, so it shows
+                // exactly where the page has slid away.
+                threadList(isPane: false)
+                    .modifier(SidebarPlacement(drawer: drawer, placement: placement))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.Palette.canvas)
-        .modifier(EdgeSwipe(pan: sidebarEdgePan(metrics: metrics, width: width, hidden: hidden)))
-        .background { toggleShortcut(placement) }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: hidden)
+        .modifier(EdgeSwipe(pan: sidebarEdgePan(
+            metrics: metrics, width: width, hidden: hidden || showsSettings.wrappedValue)))
+        .background {
+            if !placement.isSplit || placement.canHide { toggleShortcut(placement) }
+        }
         // A regular width is laid out once the fold has been measured, so the
         // sidebar never opens at a guessed width and jumps.
         .opacity(sizeClass == .regular && fold.width == 0 ? 0 : 1)
         .onChange(of: metrics != nil) { _, _ in drawer.reset() }
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
-            hasSideRail = ChatLayoutRules.hasSideRail(
-                insets: insets,
-                regularWidth: sizeClass == .regular,
-                isPad: UIDevice.current.userInterfaceIdiom == .pad
-            )
-            railInset = insets.trailing
+        // Measured where the keyboard is not counted: a keyboard's bottom
+        // inset would otherwise read as a bar along the bottom edge and take
+        // the shell out of its side-rail layout for as long as it is up.
+        .background {
+            Color.clear
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
+                    hasSideRail = ChatLayoutRules.hasSideRail(
+                        insets: insets,
+                        regularWidth: sizeClass == .regular,
+                        isPad: UIDevice.current.userInterfaceIdiom == .pad
+                    )
+                    railInset = insets.trailing
+                    windowTop = insets.top
+                }
+                .ignoresSafeArea(.keyboard)
         }
+    }
+
+    private func threadList(isPane: Bool) -> some View {
+        ThreadListView(
+            selection: selection,
+            highlightedThreadId: highlightedThreadId,
+            isPane: isPane,
+            onPick: { drawer.close() },
+            onNewChat: newChat,
+            onOpenSettings: openSettings
+        )
     }
 
     private func openSettings() {
@@ -456,10 +488,11 @@ private struct CoachPanes<Chat: View, Settings: View>: View {
     }
 
     /// ⌃⌘S, the system's shortcut for a sidebar, listed in the ⌘ overlay.
+    /// Not built beside a fold, where the sidebar cannot be hidden.
     private func toggleShortcut(_ placement: CoachPanePlacement) -> some View {
         Button(threadsLabel(placement)) { toggleThreads(placement) }
             .keyboardShortcut("s", modifiers: [.control, .command])
-            .disabled(showsSettings.wrappedValue || (placement.isSplit && !placement.canHide))
+            .disabled(showsSettings.wrappedValue)
             .frame(width: 0, height: 0)
             .opacity(0)
             .accessibilityHidden(true)
@@ -485,7 +518,7 @@ private struct CoachPanePlacement: Equatable {
     var isSplit: Bool
     /// The sidebar's width, or the drawer's.
     var width: CGFloat
-    /// The sidebar is hidden, with the threads button or behind Settings.
+    /// The sidebar is hidden with the threads button.
     var collapsed: Bool
     /// The threads button can hide the sidebar (no fold beside it).
     var canHide: Bool
@@ -563,8 +596,8 @@ private struct DrawerSlide: ViewModifier {
 }
 
 /// The conversation's page while the drawer is open: out of VoiceOver's
-/// reach, and on an ordinary iPhone without the tab bar, which would
-/// otherwise float half over the drawer and half over the page.
+/// reach, unmoved by the keyboard, and on an ordinary iPhone without the tab
+/// bar, which would otherwise float half over the drawer and half over the page.
 private struct DrawerPage: ViewModifier {
     let drawer: CoachDrawerModel
     let placement: CoachPanePlacement
@@ -574,6 +607,10 @@ private struct DrawerPage: ViewModifier {
         let open = !placement.isSplit && drawer.isOpen
         content
             .accessibilityHidden(open)
+            .environment(\.coachPageCovered, open)
+            // The drawer's search brings up a keyboard; the page behind must
+            // not lift its composer over it into the strip left in view.
+            .ignoresSafeArea(.keyboard, edges: open ? .bottom : [])
             .toolbar(open && hidesTabBar ? .hidden : .automatic, for: .tabBar)
     }
 }
@@ -817,6 +854,10 @@ private struct CoachSidebarMountedKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct CoachPageCoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct CoachSidebarEdgeKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
@@ -845,6 +886,14 @@ extension EnvironmentValues {
     var coachSidebarMounted: Bool {
         get { self[CoachSidebarMountedKey.self] }
         set { self[CoachSidebarMountedKey.self] = newValue }
+    }
+
+    /// Whether the open drawer has the conversation's page slid aside. A
+    /// system-backed control on the page (the photo picker) is not hidden by
+    /// hiding the page from accessibility, so it hides itself on this.
+    var coachPageCovered: Bool {
+        get { self[CoachPageCoveredKey.self] }
+        set { self[CoachPageCoveredKey.self] = newValue }
     }
 
     /// Where the sidebar beside the conversation ends, or zero with none. The

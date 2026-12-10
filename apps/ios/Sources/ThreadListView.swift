@@ -56,6 +56,8 @@ struct ThreadListView: View {
     /// Rows fade out over this much above the foot: more than a line of
     /// preview, so no line is cut through its letters.
     private static let footFade: CGFloat = 32
+    /// The width of the search field's clear button, kept free of typed text.
+    private static let clearReach: CGFloat = 40
     /// The column the search, New chat and Settings symbols sit in, each on
     /// the text edge, so the three labels share one edge too.
     @ScaledMetric(relativeTo: .body) private var symbolColumn: CGFloat = 24
@@ -117,6 +119,15 @@ struct ThreadListView: View {
             } else if !isFresh {
                 await load()
             }
+        }
+        .onAppear {
+            // The sidebar and the drawer are two views: the one coming into
+            // use as the device opens or closes starts from what the other
+            // had loaded rather than from nothing.
+            guard previewThreads == nil, threads.isEmpty, let remembered = transcripts?.threadList else { return }
+            show(remembered.threads)
+            phase = .loaded
+            lastLoaded = remembered.loadedAt
         }
         .onChange(of: isShown) { _, shown in
             if shown {
@@ -201,6 +212,16 @@ struct ThreadListView: View {
                 .focused($searchFocused)
                 .accessibilityLabel("Search conversations")
                 .accessibilityIdentifier("thread-search")
+        }
+        .padding(.leading, ThreadListEdges.rowBleed)
+        .padding(.trailing, query.isEmpty ? ThreadListEdges.rowBleed : Self.clearReach)
+        .padding(.vertical, 10)
+        .frame(minHeight: 44)
+        .background(Theme.Palette.ground, in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture { searchFocused = true }
+        // Laid over the field, so showing it never changes the field's height.
+        .overlay(alignment: .trailing) {
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -208,20 +229,14 @@ struct ThreadListView: View {
                     Image(systemName: "xmark.circle.fill")
                         .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
-                        .frame(minWidth: 32, minHeight: 44)
+                        .frame(width: Self.clearReach)
+                        .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.leading, ThreadListEdges.rowBleed)
-        .padding(.trailing, query.isEmpty ? ThreadListEdges.rowBleed : 4)
-        .padding(.vertical, query.isEmpty ? 10 : 0)
-        .frame(minHeight: 44)
-        .background(Theme.Palette.ground, in: Capsule())
-        .contentShape(Capsule())
-        .onTapGesture { searchFocused = true }
         .padding(.leading, edges.leading - ThreadListEdges.rowBleed)
         .padding(.trailing, edges.trailing - ThreadListEdges.rowBleed)
         .padding(.top, ThreadListEdges.top)
@@ -378,6 +393,9 @@ struct ThreadListView: View {
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
+                // The app's tint is ink, which would draw this as a pale
+                // capsule with a white glyph.
+                .tint(.red)
             }
         }
         .contextMenu {
@@ -401,6 +419,7 @@ struct ThreadListView: View {
             let _: APIEmptyResponse = try await api.delete("/api/threads/\(thread.id)")
             transcripts?.remove(thread.id)
             show(threads.filter { $0.id != thread.id })
+            transcripts?.remember(threads, loadedAt: lastLoaded ?? .now)
             if case .thread(let id, _) = selection, id == thread.id {
                 selection = nil
             } else if highlightedThreadId == thread.id {
@@ -424,6 +443,7 @@ struct ThreadListView: View {
             show(loaded)
             phase = .loaded
             lastLoaded = Date()
+            transcripts?.remember(loaded, loadedAt: lastLoaded ?? .now)
             prefetchTask?.cancel()
             prefetchTask = Task(priority: .utility) { [transcripts, api] in
                 await transcripts?.prefetch(loaded, api: api)

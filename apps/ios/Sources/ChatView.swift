@@ -20,6 +20,7 @@ struct ChatView: View {
     @Environment(\.paneGeometry) private var pane
     @Environment(\.coachPaneTop) private var paneTop
     @Environment(\.coachSidebarEdge) private var sidebarEdge
+    @Environment(\.coachPageCovered) private var isCovered
     private let conversation: UUID?
     private let onComposerInteraction: (() -> Void)?
     @State private var threadId: Int?
@@ -874,10 +875,11 @@ struct ChatView: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .disabled(isPreparingImages || pendingImages.count >= 3)
+                    .disabled(isPreparingImages || pendingImages.count >= 3 || isCovered)
                     .opacity(pendingImages.count >= 3 ? 0.4 : 1)
                     .accessibilityLabel("Attach photos")
                     .accessibilityValue("\(pendingImages.count) of 3 selected")
+                    .accessibilityHidden(isCovered)
 
                     TextField("Message Coach", text: $input,
                               prompt: Text("Ask Coach")
