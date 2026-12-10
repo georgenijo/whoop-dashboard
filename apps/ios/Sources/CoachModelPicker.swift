@@ -93,9 +93,7 @@ struct CoachModelPicker: View {
         .accessibilityLabel("Coach model")
         .accessibilityValue(store.showsPlaceholder ? "Loading" : label)
         .accessibilityHint("Opens model and reasoning choices")
-        .sheet(isPresented: presenting ?? $isPresented) {
-            CoachModelSheet(store: store)
-        }
+        .modifier(CoachModelSheetPresentation(isPresented: presenting ?? $isPresented, store: store))
         .onReceive(NotificationCenter.default.publisher(for: .coachSettingsDidChange)) { _ in
             // A provider key changed: the catalogs must be fetched again.
             Task { await store.load(api: api, force: true) }
@@ -232,6 +230,19 @@ struct CoachModelSheet: View {
             // Two pages draw the title on the leading one; the bar's own
             // would sit on the crease.
             .modifier(BarTitle(hidden: columns != nil))
+            // A page pushed from here opens the way the last page measured
+            // its bars (`PageBars`), and a bar keeps the title it opened
+            // with. Measured inside this sheet, which is compact and has no
+            // rail beside it, the last page said "bars along the top", and
+            // the next one opened with a large title over the name drawn on
+            // the leading page. The display's bars are on the rail: each time
+            // the two pages come forward that is measured again, as the
+            // regular width the display is.
+            .background {
+                if columns != nil, path.isEmpty {
+                    Color.clear.measuresPageBars().environment(\.horizontalSizeClass, .regular)
+                }
+            }
             .navigationDestination(for: CoachModelProvider.self) { provider in
                 Group {
                     if provider == .chatGPT {
@@ -258,8 +269,10 @@ struct CoachModelSheet: View {
             .sheetDone(identifier: "coach-model-picker-close", enabled: !store.isSaving) { dismiss() }
         }
         // Measured on the stack, not its root page: a page pushed over the
-        // root would leave it without a hinge to measure.
+        // root would leave it without a hinge to measure. Pushed pages read
+        // it from here, so they know the hinge from their first frame.
         .onGeometryChange(for: SheetFold.Measure.self) { SheetFold.measure($0) } action: { fold = $0 }
+        .environment(\.modelSheetFold, fold)
         // Opening the sheet, from the chat or from Settings, checks the
         // providers again quietly; an answer from the last 30 seconds (the
         // chat line's own refresh on tap) is reused, not asked twice.
@@ -317,8 +330,8 @@ struct CoachModelSheet: View {
     }
 
     /// Which provider the control shows. Kept outside the sheet's own state:
-    /// the model button that presents the sheet is rebuilt when iPhone Duo
-    /// opens, and the sheet with it.
+    /// a sheet presented from a view that is built again when iPhone Duo
+    /// opens (anywhere without a `CoachModelSheetHost`) is presented again.
     private var lens: CoachModelSheetLens { .shared }
 
     private var providers: [CoachModelProvider] {
@@ -785,15 +798,83 @@ struct CoachModelSheet: View {
     }
 }
 
+/// Presents the model sheet from a view that outlives the model button.
+///
+/// The button sits in the composer, which is laid out again when iPhone Duo
+/// opens or folds. A sheet attached to the button went with it and was
+/// presented again from its first page: a provider's key page pushed in the
+/// sheet, and a key typed there, were lost on the way. Coach's shell keeps
+/// one container across both displays and presents the sheet from there; the
+/// button only asks for it.
+@MainActor
+@Observable
+final class CoachModelSheetHost {
+    var isPresented = false
+    private(set) var store: CoachModelStore = .shared
+
+    nonisolated init() {}
+
+    func present(_ store: CoachModelStore) {
+        self.store = store
+        isPresented = true
+    }
+}
+
+private struct CoachModelSheetHostKey: EnvironmentKey {
+    static let defaultValue: CoachModelSheetHost? = nil
+}
+
+extension EnvironmentValues {
+    /// The view above that presents the model sheet, if one does.
+    var coachModelSheetHost: CoachModelSheetHost? {
+        get { self[CoachModelSheetHostKey.self] }
+        set { self[CoachModelSheetHostKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Presents the model sheet for every model button inside this view.
+    func hostsCoachModelSheet(_ host: CoachModelSheetHost) -> some View {
+        environment(\.coachModelSheetHost, host)
+            .sheet(isPresented: Bindable(host).isPresented) { CoachModelSheet(store: host.store) }
+    }
+}
+
+/// The model button's sheet: handed to the host above when there is one,
+/// presented from the button itself otherwise (Settings, previews).
+struct CoachModelSheetPresentation: ViewModifier {
+    @Binding var isPresented: Bool
+    let store: CoachModelStore
+    @Environment(\.coachModelSheetHost) private var host
+
+    func body(content: Content) -> some View {
+        if let host {
+            content
+                // A button built again while its sheet is up finds the host
+                // already presenting; one whose flag was set before it
+                // appeared asks now.
+                .onAppear { if isPresented, !host.isPresented { host.present(store) } }
+                .onChange(of: isPresented) { _, shows in
+                    if shows { host.present(store) } else { host.isPresented = false }
+                }
+                .onChange(of: host.isPresented) { _, shows in
+                    if !shows { isPresented = false }
+                }
+        } else {
+            content.sheet(isPresented: $isPresented) { CoachModelSheet(store: store) }
+        }
+    }
+}
+
 /// One level of a model's reasoning: what it is saved as and its name.
 private struct ReasoningStop {
     let id: String
     let label: String
 }
 
-/// The provider the model sheet's control shows. Held outside the sheet: the
-/// model button that presents it is rebuilt when iPhone Duo opens, and a
-/// sheet presented again must not jump back to another provider. A sheet the
+/// The provider the model sheet's control shows. Held outside the sheet: one
+/// presented from a view that is built again when iPhone Duo opens is
+/// presented again, and must not jump back to another provider. A sheet the
 /// person closed starts from the chosen model's provider next time.
 @MainActor
 @Observable
@@ -888,8 +969,19 @@ enum ChoiceControlRules {
     /// A name's inset from its segment's edges. The segments share out
     /// whatever room is left, so in a wide column the names sit further in.
     static let labelInset: CGFloat = 8
-    /// The inset tried before equal segments are given up for uneven ones.
+    /// The inset tried next, before equal segments are given up.
     static let tightInset: CGFloat = 4
+    /// The last try for equal segments: the name nearly at its segment's
+    /// edge (the thumb's corner still clears it) and its mark close beside it.
+    static let snugInset: CGFloat = 2
+    /// Between a name and its mark, and in the snug fit.
+    static let markGap: CGFloat = 4
+    static let snugMarkGap: CGFloat = 2
+
+    /// The fits tried in order for equal segments, roomiest first.
+    static let equalFits: [(inset: CGFloat, markGap: CGFloat)] = [
+        (labelInset, markGap), (tightInset, markGap), (snugInset, snugMarkGap),
+    ]
 
     static func allowsSegments(count: Int) -> Bool { count <= maxSegments }
 }
@@ -897,7 +989,8 @@ enum ChoiceControlRules {
 /// A few fixed choices. Up to five whose names fit on one line are the app's
 /// segmented control, as wide as its column, in equal segments; a column
 /// that is tight for them sets the names closer to their segments' edges
-/// first, and only then lets each segment be as wide as its own name.
+/// (in two steps) first, and only then lets each segment be as wide as its
+/// own name.
 /// Otherwise (more choices, or large text) it is one pop-up button on the
 /// same track.
 struct ChoiceControl<Option: Hashable>: View {
@@ -914,9 +1007,11 @@ struct ChoiceControl<Option: Hashable>: View {
     var body: some View {
         if ChoiceControlRules.allowsSegments(count: options.count) {
             ViewThatFits(in: .horizontal) {
-                segments(equal: true, inset: ChoiceControlRules.labelInset)
-                segments(equal: true, inset: ChoiceControlRules.tightInset)
-                segments(equal: false, inset: ChoiceControlRules.labelInset)
+                ForEach(ChoiceControlRules.equalFits.indices, id: \.self) { index in
+                    let fit = ChoiceControlRules.equalFits[index]
+                    segments(equal: true, inset: fit.inset, markGap: fit.markGap)
+                }
+                segments(equal: false, inset: ChoiceControlRules.labelInset, markGap: ChoiceControlRules.markGap)
                 popUp
             }
         } else {
@@ -924,8 +1019,8 @@ struct ChoiceControl<Option: Hashable>: View {
         }
     }
 
-    private func segments(equal: Bool, inset: CGFloat) -> some View {
-        ChoiceSegments(options: options, selection: $selection, equal: equal, inset: inset,
+    private func segments(equal: Bool, inset: CGFloat, markGap: CGFloat) -> some View {
+        ChoiceSegments(options: options, selection: $selection, equal: equal, inset: inset, markGap: markGap,
                        title: title, mark: mark, identifier: identifier)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(name)
@@ -946,6 +1041,8 @@ private struct ChoiceSegments<Option: Hashable>: View {
     let equal: Bool
     /// Each name's inset from its segment's edges.
     let inset: CGFloat
+    /// Between a name and its mark.
+    let markGap: CGFloat
     let title: (Option) -> String
     let mark: (Option) -> LensMark?
     let identifier: (Option) -> String?
@@ -1000,7 +1097,7 @@ private struct ChoiceSegments<Option: Hashable>: View {
     }
 
     private func label(_ option: Option, mark: LensMark?, weight: Theme.FontStyle.Weight) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: markGap) {
             Text(title(option))
                 .font(Theme.FontStyle.sans(13, weight: weight))
                 .lineLimit(1)
@@ -1128,17 +1225,18 @@ private struct BarTitle: ViewModifier {
 /// A page pushed inside a sheet that a hinge crosses keeps to the page after
 /// the hinge, so none of its lines runs across the crease. That goes for its
 /// name too: the bar would centre it on the crease, so it is drawn on the
-/// page before the hinge, where the sheet's own title is. It measures the hinge itself: a pushed page is
-/// not redrawn when the sheet under it changes. The page stands on the
-/// sheet's surface by its own means (`SettingsPane`); the empty page beside
-/// it is given the same.
+/// page before the hinge, where the sheet's own title is. The hinge is the
+/// one the sheet's stack measures, handed down through the environment, so
+/// the page knows it from its first frame and follows it as the device opens
+/// or folds. The page stands on the sheet's surface by its own means
+/// (`SettingsPane`); the empty page beside it is given the same.
 ///
 /// It is one column on one page, not two around the hinge: `SettingsPane`
 /// places its pages for a pane that rests on the window's leading edge
 /// (`FoldGeometry.hinge(in:)`), which a centred sheet does not.
 private struct OnTrailingPage: ViewModifier {
     let title: String
-    @State private var fold = SheetFold.Measure()
+    @Environment(\.modelSheetFold) private var fold
 
     func body(content: Content) -> some View {
         let columns = SheetFold.columns(fold)
@@ -1161,7 +1259,18 @@ private struct OnTrailingPage: ViewModifier {
             }
         }
         .modifier(BarTitle(hidden: columns != nil))
-        .onGeometryChange(for: SheetFold.Measure.self) { SheetFold.measure($0) } action: { fold = $0 }
+    }
+}
+
+private struct ModelSheetFoldKey: EnvironmentKey {
+    static let defaultValue = SheetFold.Measure()
+}
+
+private extension EnvironmentValues {
+    /// The model sheet's width and hinge, as its stack measures them.
+    var modelSheetFold: SheetFold.Measure {
+        get { self[ModelSheetFoldKey.self] }
+        set { self[ModelSheetFoldKey.self] = newValue }
     }
 }
 

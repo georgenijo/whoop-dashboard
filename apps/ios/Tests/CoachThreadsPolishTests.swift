@@ -391,6 +391,30 @@ final class CoachThreadsPolishTests: XCTestCase {
         XCTAssertFalse(ChoiceControlRules.allowsSegments(count: 6), "None to Max is one pop-up, never a second checklist")
     }
 
+    func testEqualSegmentsAreTriedRoomiestFirstAndNeverFlushToTheEdge() {
+        let fits = ChoiceControlRules.equalFits
+        XCTAssertEqual(fits.first?.inset, ChoiceControlRules.labelInset)
+        XCTAssertEqual(fits.map(\.inset), fits.map(\.inset).sorted(by: >), "each try is closer set than the one before")
+        XCTAssertEqual(fits.last?.inset, ChoiceControlRules.snugInset)
+        XCTAssertGreaterThan(ChoiceControlRules.snugInset, 0, "a name never touches its segment's edge")
+        XCTAssertLessThan(ChoiceControlRules.snugMarkGap, ChoiceControlRules.markGap)
+        XCTAssertGreaterThan(ChoiceControlRules.snugMarkGap, 0)
+    }
+
+    @MainActor
+    func testTheModelSheetIsPresentedByItsHostForTheButtonThatAsked() {
+        let host = CoachModelSheetHost()
+        XCTAssertFalse(host.isPresented)
+        let store = CoachModelStore()
+        host.present(store)
+        XCTAssertTrue(host.isPresented)
+        XCTAssertTrue(host.store === store, "the sheet shows the asking button's models")
+        // Closed and asked for again, as a button built again does.
+        host.isPresented = false
+        host.present(store)
+        XCTAssertTrue(host.isPresented)
+    }
+
     func testSegmentsFillTheColumn() {
         XCTAssertEqual(SegmentRow.widths(ideal: [40, 60, 80], equal: true, offered: 300), [100, 100, 100])
         XCTAssertEqual(SegmentRow.widths(ideal: [40, 60, 80], equal: true, offered: nil), [80, 80, 80],

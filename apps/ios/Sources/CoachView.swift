@@ -266,6 +266,10 @@ struct CoachView: View {
     @State private var veiled = false
     /// A software keyboard is on screen (the drawer's search).
     @State private var keyboardUp = false
+    /// The model sheet is presented from here, not from the composer's
+    /// button, so it stays up, on the page it was on, while the device opens
+    /// or folds.
+    @State private var modelSheet = CoachModelSheetHost()
 
     /// One container at every width. On a regular width the list is a sidebar
     /// beside the conversation; on a compact one it is a drawer under it.
@@ -290,6 +294,7 @@ struct CoachView: View {
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { paneTop = $0 }
         .environment(\.coachPaneTop, paneTop)
         .environment(\.chatTranscripts, transcripts)
+        .hostsCoachModelSheet(modelSheet)
         .measuresFold()
         .task { consumeComposeRequest() }
         .onChange(of: navigation.composeRequest) { _, _ in consumeComposeRequest() }
@@ -297,9 +302,11 @@ struct CoachView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardUp = true
         }
-        // On its way down counts as gone: layout no longer makes room for
-        // it, which is what a conversation put on the page then is given.
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+        // Gone, not on its way down: a conversation put on the page while
+        // the keyboard was still leaving was laid out for the room over it,
+        // and one that ends on a question came to rest a keyboard's height
+        // short of its end.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             keyboardUp = false
         }
         .onDisappear {
@@ -366,9 +373,10 @@ struct CoachView: View {
     /// loads itself.
     ///
     /// Picked from the drawer's search, with the keyboard up, the page also
-    /// slides home empty, and the conversation is put on it once layout has
-    /// stopped making room for the keyboard: one laid out over a keyboard
-    /// arrives at its top and scrolls its whole length as the page moves.
+    /// slides home empty, and the conversation is put on it once the
+    /// keyboard has gone: one laid out over a keyboard arrives at its top and
+    /// scrolls its whole length as the page moves, and one laid out while the
+    /// keyboard is leaving can come to rest short of its end.
     private func open(_ conversation: CoachSelection?) {
         guard case .thread(let id, _) = conversation, conversation != selection else {
             show(conversation)
@@ -461,8 +469,8 @@ struct CoachView: View {
 
 /// When a conversation picked in the drawer is put on its page.
 enum CoachArrival {
-    /// How long the page waits for a keyboard to start down.
-    static let keyboardLimit: Duration = .milliseconds(600)
+    /// How long the page waits for a keyboard to be gone.
+    static let keyboardLimit: Duration = .milliseconds(350)
     /// Between putting a conversation on a page drawn empty and showing it:
     /// two frames, for its first layout.
     static let layout: Duration = .milliseconds(34)
