@@ -39,6 +39,9 @@ export const ROUTABLE_TOOLS = [
   "query_daily_snapshot",
   "query_workout_plans",
   "save_workout_plan",
+  "schedule_garmin_workouts",
+  "list_scheduled_workouts",
+  "remove_scheduled_workout",
   "trigger_whoop_sync",
 ] as const;
 export type RoutableTool = (typeof ROUTABLE_TOOLS)[number];
@@ -266,6 +269,14 @@ export function extractRouteFeatures(input: RouteInput): RouteFeatures & { body:
 // ---------------------------------------------------------------------------
 // Decision
 
+/** Tools that change something; only the agentic lane may use them. */
+const WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "save_workout_plan",
+  "schedule_garmin_workouts",
+  "remove_scheduled_workout",
+  "trigger_whoop_sync",
+]);
+
 const READ_TOOLS: RoutableTool[] = [
   "query_recovery", "query_sleep", "query_strain", "query_workouts",
   "query_journal", "query_naps", "query_steps", "query_daily_snapshot",
@@ -320,7 +331,10 @@ function candidatePlan(f: RouteFeatures & { body: string }, input: RouteInput): 
     if (wantsPlan) {
       return {
         lane: "agentic", domains: f.domains, dateRange, reasoning: "high", toolEnvelope: "subset",
-        allowedTools: ["query_workout_plans", "save_workout_plan", ...READ_TOOLS], risk: "low",
+        allowedTools: [
+          "query_workout_plans", "save_workout_plan", "schedule_garmin_workouts",
+          "list_scheduled_workouts", "remove_scheduled_workout", ...READ_TOOLS,
+        ], risk: "low",
         confidence: 0.85, reasonCode: "write_plan",
       };
     }
@@ -417,7 +431,7 @@ export function validateRoutePlan(plan: unknown): plan is CoachRoutePlan {
   if ((p.lane === "local" || p.lane === "fast_no_tools") && p.toolEnvelope !== "none") return false;
   if (p.lane === "simple_data" && (p.toolEnvelope !== "subset" || p.allowedTools.length !== 1)) return false;
   if (p.lane !== "agentic" && p.risk === "high") return false;
-  if (p.lane !== "agentic" && p.allowedTools.some((t) => t === "save_workout_plan" || t === "trigger_whoop_sync")) {
+  if (p.lane !== "agentic" && p.allowedTools.some((t) => WRITE_TOOLS.has(t))) {
     return false;
   }
   return true;

@@ -92,6 +92,30 @@ describe("PlansScreen", () => {
     expect(screen.getByText(/It will show up here/)).toBeTruthy();
   });
 
+  it("lists the Garmin workouts Coach scheduled, with honest delivery notes", () => {
+    render(
+      <PlansScreen
+        data={data({
+          plans: [PLAN],
+          scheduledWorkouts: [
+            { id: 1, dateLabel: "Dec 12", name: "Tempo 3 x 1 mi", note: "Sent to your watch. It shows up on its next sync.", tone: "ok" },
+            { id: 2, dateLabel: "Dec 20", name: "Long run", note: "On your Garmin calendar. Sent to the watch once it is within a week.", tone: "pending" },
+          ],
+        })}
+      />,
+    );
+    const list = screen.getByTestId("plans-scheduled");
+    expect(within(list).getByText("On your watch")).toBeTruthy();
+    expect(within(list).getByText("Tempo 3 x 1 mi")).toBeTruthy();
+    expect(within(list).getByText(/shows up on its next sync/)).toBeTruthy();
+    expect(within(list).getByText(/within a week/)).toBeTruthy();
+  });
+
+  it("shows no watch list when nothing is scheduled", () => {
+    render(<PlansScreen data={data({ plans: [PLAN], scheduledWorkouts: [] })} />);
+    expect(screen.queryByTestId("plans-scheduled")).toBeNull();
+  });
+
   it("has one primary action and no card, pill or chip", () => {
     const { container } = render(<PlansScreen data={data({ plans: [PLAN] })} />);
     expect(screen.getAllByRole("link", { name: "Adjust with Coach" })).toHaveLength(1);

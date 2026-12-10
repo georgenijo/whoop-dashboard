@@ -12,6 +12,13 @@ import { executeToolResult, newToolTurnState, TOOLS } from "./tools";
 
 const toolNamespace = "whoop";
 const toolNames: ReadonlySet<string> = new Set(TOOLS.map((tool) => tool.name));
+// Writes run one at a time, before the reads of the same round.
+const SERIAL_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "trigger_whoop_sync",
+  "save_workout_plan",
+  "schedule_garmin_workouts",
+  "remove_scheduled_workout",
+]);
 const responsesTools = [{
   type: "namespace",
   name: toolNamespace,
@@ -181,7 +188,7 @@ export async function runChatGptProviderTurn(input: CoachProviderTurnInput): Pro
     // reasoning state. Only Coach's portable text and tool blocks reach SQLite.
     conversation.push(...response.output);
     const opts = { userId, turnState, signal: options.signal, progress: options };
-    const serial = toolUses.filter((tool) => tool.name === "trigger_whoop_sync" || tool.name === "save_workout_plan");
+    const serial = toolUses.filter((tool) => SERIAL_WRITE_TOOLS.has(tool.name));
     const results = new Map<string, Awaited<ReturnType<typeof executeToolResult>>>();
     const execute = async (tool: ToolUseBlock) => {
       options.signal?.throwIfAborted();

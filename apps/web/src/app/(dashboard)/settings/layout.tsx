@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import DevicesCard from "./DevicesCard";
+import GarminConnectCard from "./GarminConnectCard";
 import GarminConnectorCard from "./GarminConnectorCard";
 import styles from "./settings.module.css";
 import { isAdminUser } from "@/lib/admin";
@@ -22,6 +23,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
         <div className={styles.settingsSurface}>
           <DevicesCard isAdmin={isAdminUser(user)} />
           <GarminConnectorCard />
+          <GarminConnectCard />
         </div>
       </div>
     </>

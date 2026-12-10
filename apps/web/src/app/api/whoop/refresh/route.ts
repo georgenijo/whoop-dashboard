@@ -4,6 +4,7 @@ import { runSharedKeyProbe } from "@/lib/coach/shared-key-probe";
 import { listIntegrationUserIds } from "@/lib/db/integrations";
 import { addSyncLog, KEEPALIVE_SYNC_SOURCE } from "@/lib/db/logs";
 import { GARMIN_PROVIDER, runGarminSync } from "@/lib/garmin/sync";
+import { runDeviceSendTopUp } from "@/lib/garmin/workout-delivery";
 import { forModule } from "@/lib/logger";
 import { getValidAccessToken } from "@/lib/whoop/token";
 
@@ -167,6 +168,13 @@ export async function POST(req: Request) {
       }
     });
   }
+
+  // Garmin Connect workouts: the watch only pulls about a week ahead and nothing
+  // pushes a calendar entry to it, so a workout that has just come within a week
+  // is sent to the device here. Bounded, after the response, never throws.
+  after(async () => {
+    await runDeviceSendTopUp();
+  });
 
   const refreshed = users.filter((u) => u.ok).length;
   const failed = users.length - refreshed;

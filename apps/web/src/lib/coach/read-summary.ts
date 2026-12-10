@@ -41,11 +41,22 @@ const TOPICS: Record<string, Topic> = {
   query_journal: { one: "journal entry", many: "journal entries", of: null, title: "Journal" },
   query_daily_snapshot: { one: "daily snapshot", many: "daily snapshots", of: null, title: "Daily snapshot" },
   query_workout_plans: { one: "workout plan", many: "workout plans", of: null, title: "Workout plans" },
+  list_scheduled_workouts: { one: "scheduled workout", many: "scheduled workouts", of: null, title: "Scheduled workouts" },
 };
 
 /** Tools that change something rather than read it. */
 const ACTIONS: Record<string, { done: string; doing: string; title: string }> = {
   save_workout_plan: { done: "Saved a workout plan", doing: "Saving a workout plan", title: "Saving workout plan" },
+  schedule_garmin_workouts: {
+    done: "Scheduled Garmin workouts",
+    doing: "Scheduling Garmin workouts",
+    title: "Scheduling Garmin workouts",
+  },
+  remove_scheduled_workout: {
+    done: "Removed a scheduled workout",
+    doing: "Removing a scheduled workout",
+    title: "Removing scheduled workout",
+  },
   trigger_whoop_sync: { done: "Synced Whoop", doing: "Syncing Whoop", title: "Syncing Whoop" },
 };
 

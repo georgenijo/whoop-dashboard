@@ -1083,6 +1083,39 @@ function migrateSchema(db: DB): void {
       );
     `);
 
+    // Structured workouts the Coach scheduled to the user's Garmin watch via
+    // Garmin Connect (lib/garmin/workout-delivery.ts). One row per
+    // (user, date, name), which is what makes a retried tool call idempotent.
+    // `workout_json` is the normalised StructuredWorkout (SI units);
+    // `delivery_state` is pending | created | scheduled | sent | failed, and the
+    // Garmin ids are kept even when a later step failed, so a retry resumes
+    // instead of duplicating. `plan_id` points at workout_plans without an FK
+    // (a plan can be removed without touching the calendar).
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS scheduled_workouts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        plan_id INTEGER,
+        date TEXT NOT NULL,
+        name TEXT NOT NULL,
+        sport TEXT NOT NULL,
+        workout_json TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        garmin_workout_id TEXT,
+        garmin_schedule_id TEXT,
+        delivery_state TEXT NOT NULL DEFAULT 'pending',
+        last_error TEXT,
+        send_attempts INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TEXT,
+        sent_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (user_id, date, name)
+      );
+      CREATE INDEX IF NOT EXISTS idx_scheduled_workouts_user_date
+        ON scheduled_workouts(user_id, date);
+    `);
+
     // Apple Health daily steps — separate from Whoop daily_summary so Whoop
     // recomputes never clobber HealthKit-only metrics.
     db.exec(`

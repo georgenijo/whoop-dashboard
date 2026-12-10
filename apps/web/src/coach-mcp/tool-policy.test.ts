@@ -16,6 +16,9 @@ describe("Cursor Coach MCP tool policy", () => {
       "query_daily_snapshot",
       "query_workout_plans",
       "save_workout_plan",
+      "schedule_garmin_workouts",
+      "list_scheduled_workouts",
+      "remove_scheduled_workout",
       "trigger_whoop_sync",
       "view_chat_image",
     ]);

@@ -101,6 +101,10 @@
   font: var(--type-row-note);
 }
 
+.scheduled {
+  margin-top: 28px;
+}
+
 .buildOn {
   margin-top: 20px;
 }
