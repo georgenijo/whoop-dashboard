@@ -87,6 +87,16 @@ enum PlansLayout {
     /// The folded column ends this far above the highest the ridge can reach.
     static let foldedRidgeClearance: CGFloat = Theme.Spacing.md
 
+    /// Height of the folded column's window: down to `foldedRidgeClearance`
+    /// above the ridge, or, on a page with no recovery reading and so no
+    /// ground, down to the same distance above the bar or the display's edge.
+    /// Budgeting against a ridge that is not drawn dropped a row of evidence
+    /// and left the lower third of the page empty.
+    static func foldedWindow(_ pane: PaneGeometry, hasGround: Bool) -> CGFloat {
+        let floor = hasGround ? LandformShape.Layout.ridgeTop(pane) : pane.size.height - pane.bottomBar
+        return max(0, floor - foldedRidgeClearance)
+    }
+
     /// How many rows of evidence the folded first screen may carry, most
     /// first: two, then one. The screen takes the first count whose column,
     /// capsule and link included, fits whole above the ridge. A display's

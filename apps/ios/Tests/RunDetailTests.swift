@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Coach
 
@@ -391,17 +392,17 @@ final class RunDetailTests: XCTestCase {
         // A line that runs through the leading corner above the rule.
         let line = (0..<40).map { CGPoint(x: 32 + CGFloat($0) * 4, y: 480) }
         let rule: CGFloat = 500
-        let spot = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: line, ruleY: rule,
+        let spot = HeartRateGround.labelSpot(size: CGSize(width: 183, height: 18), line: line, ruleY: rule,
                                              textLeading: 32, textTrailing: 431)
         XCTAssertTrue(spot.trailing, "The line holds the leading corner, so the label goes to the other side")
         XCTAssertEqual(spot.y, rule - 22)
         // A line across the whole width above the rule pushes the label under it.
         let across = (0..<100).map { CGPoint(x: 32 + CGFloat($0) * 4, y: 480) }
-        let below = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: across, ruleY: rule,
+        let below = HeartRateGround.labelSpot(size: CGSize(width: 183, height: 18), line: across, ruleY: rule,
                                               textLeading: 32, textTrailing: 431)
         XCTAssertEqual(below.y, rule + 4)
         // With nothing in the way the label stays above the rule at the leading edge.
-        let clear = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: [], ruleY: rule,
+        let clear = HeartRateGround.labelSpot(size: CGSize(width: 183, height: 18), line: [], ruleY: rule,
                                               textLeading: 32, textTrailing: 431)
         XCTAssertFalse(clear.trailing)
         XCTAssertEqual(clear.y, rule - 22)
@@ -412,7 +413,7 @@ final class RunDetailTests: XCTestCase {
         // leading corner above the rule, though neither reading is inside it.
         let line = [CGPoint(x: 0, y: 470), CGPoint(x: 240, y: 500), CGPoint(x: 431, y: 560)]
         XCTAssertEqual(HeartRateGround.lineExtent(line, from: 26, to: 220)?.lowerBound ?? 0, 473.25, accuracy: 0.01)
-        let spot = HeartRateGround.labelSpot(label: "Average 141 bpm, Garmin", line: line, ruleY: 500,
+        let spot = HeartRateGround.labelSpot(size: CGSize(width: 183, height: 18), line: line, ruleY: 500,
                                              textLeading: 32, textTrailing: 431)
         XCTAssertFalse(spot.trailing == false && spot.y == 478, "the leading corner above the rule is crossed")
     }
@@ -424,15 +425,22 @@ final class RunDetailTests: XCTestCase {
             return CGPoint(x: x, y: 500 + 45 * sin(CGFloat(i) / 8))
         }
         let rule: CGFloat = 500
-        let label = "Average 138 bpm, Whoop"
-        let spot = HeartRateGround.labelSpot(label: label, line: line, ruleY: rule, textLeading: 32, textTrailing: 431,
-                                             limits: 400 ... 600)
-        let x0 = spot.trailing ? 431 - spot.width : 32
-        let extent = try? XCTUnwrap(HeartRateGround.lineExtent(line, from: x0, to: x0 + spot.width))
-        let rect = spot.y ... spot.y + 20
-        XCTAssertFalse(rect.overlaps(extent ?? 0 ... 0), "the line passes clear of the label")
-        XCTAssertFalse(rect.contains(rule), "and the label is not on the dotted rule")
-        XCTAssertGreaterThanOrEqual(spot.y, 400)
-        XCTAssertLessThanOrEqual(spot.y + 20, 600)
+        // At the default size and at a large accessibility size: the label is
+        // tried at the size it is drawn in, not at an estimate.
+        for textSize in [DynamicTypeSize.large, .accessibility3] {
+            let size = LandformShape.chartLabelSize("Average 138 bpm, Whoop", textSize)
+            let spot = HeartRateGround.labelSpot(size: size, line: line, ruleY: rule, textLeading: 32,
+                                                 textTrailing: 431, limits: 380 ... 640)
+            XCTAssertEqual(spot.width, min(size.width, 399))
+            let x0 = spot.trailing ? 431 - spot.width : 32
+            let extent = try? XCTUnwrap(HeartRateGround.lineExtent(line, from: x0, to: x0 + spot.width))
+            let rect = spot.y ... spot.y + size.height
+            XCTAssertFalse(rect.overlaps(extent ?? 0 ... 0), "the line passes clear of the label at \(textSize)")
+            XCTAssertFalse(rect.contains(rule), "and the label is not on the dotted rule")
+            XCTAssertGreaterThanOrEqual(spot.y, 380)
+            XCTAssertLessThanOrEqual(spot.y + size.height, 640)
+        }
+        XCTAssertGreaterThan(LandformShape.chartLabelSize("Average 138 bpm, Whoop", .accessibility3).height,
+                             LandformShape.chartLabelSize("Average 138 bpm, Whoop", .large).height)
     }
 }

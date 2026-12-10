@@ -218,7 +218,8 @@ struct TodayScreen: View {
         let compact = pane.size.height < 700
         // Rows are clipped 12 pt above the ridge and its average label.
         let clipTop = LandformShape.Layout.textFloor(
-            pane, averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil, gap: 12)
+            pane, averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil, gap: 12,
+            dynamicTypeSize: dynamicTypeSize)
         let scrolled = max(foldedScroll, 0)
         // The ground sinks three times as fast as the page scrolls, and the
         // rows are clipped just above it: they appear from under the ridge's

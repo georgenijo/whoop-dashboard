@@ -116,6 +116,36 @@ final class ThemeTests: XCTestCase {
         }
     }
 
+    func testTheDimBehindAFloatingBarIsTheBarsFootprintNotABand() {
+        // An iPhone 18 Pro: 402 x 874 with an 83 pt bottom inset.
+        let bar = PaneGeometry.floatingBarFrame(in: CGSize(width: 402, height: 874), bottomBar: 83)
+        XCTAssertEqual(bar, CGRect(x: 21, y: 791, width: 360, height: 62))
+        XCTAssertGreaterThan(bar.minX, PaneGeometry.chromeScrimSoftness, "the ground keeps its colour beside the bar")
+        XCTAssertLessThan(bar.maxY + PaneGeometry.chromeScrimSoftness, 874, "and below it")
+    }
+
+    func testTheRailFadeIsEasedAndLeavesTheGroundMostOfItsColour() {
+        let stops = PaneGeometry.railScrimStops
+        XCTAssertEqual(stops.first?.opacity, 0)
+        XCTAssertEqual(stops.last?.opacity ?? 0, PaneGeometry.railScrimOpacity, accuracy: 0.0001)
+        XCTAssertEqual(stops.map(\.opacity), stops.map(\.opacity).sorted())
+        // Eased at both ends: the first and last steps are the smallest.
+        let steps = zip(stops.dropFirst(), stops).map { $0.opacity - $1.opacity }
+        XCTAssertLessThan(steps.first ?? 1, steps[steps.count / 2])
+        XCTAssertLessThan(steps.last ?? 1, steps[steps.count / 2])
+        XCTAssertGreaterThanOrEqual(PaneGeometry.railScrimFade, 48)
+        // The rail carries glyphs only: white on the dimmed fill passes 3:1.
+        let canvas = resolved(Theme.Palette.canvas, .dark)
+        let k = PaneGeometry.railScrimOpacity
+        func channel(_ value: Double) -> Double {
+            value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let c = resolved(Theme.Palette.stateHigh, .dark)
+        let dimmed = 0.2126 * channel(c.r * (1 - k) + canvas.r * k) + 0.7152 * channel(c.g * (1 - k) + canvas.g * k)
+            + 0.0722 * channel(c.b * (1 - k) + canvas.b * k)
+        XCTAssertGreaterThanOrEqual(1.05 / (dimmed + 0.05), 3)
+    }
+
     // MARK: Density
 
     func testOnlyAShortRegularWindowIsDense() {

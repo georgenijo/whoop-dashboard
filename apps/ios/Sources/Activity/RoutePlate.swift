@@ -498,6 +498,7 @@ struct PaceRuler: View {
 /// The curve runs between the text edges and bleeds flat to both sides of
 /// the frame.
 struct HeartRateGround: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: RunDetailModel
     let textLeading: CGFloat
     let textTrailing: CGFloat
@@ -530,12 +531,13 @@ struct HeartRateGround: View {
     /// all four, the label moves off the rule to the nearest band the line
     /// leaves free at either edge: above its highest point there, or below its
     /// lowest, inside `limits` (the ground's frame).
-    static func labelSpot(label: String, line: [CGPoint], ruleY: CGFloat, textLeading: CGFloat,
+    /// `size` is the label as drawn (`LandformShape.chartLabelSize`), so the
+    /// corners it is tried in grow with the text size.
+    static func labelSpot(size: CGSize, line: [CGPoint], ruleY: CGFloat, textLeading: CGFloat,
                           textTrailing: CGFloat, limits: ClosedRange<CGFloat>? = nil)
         -> (width: CGFloat, trailing: Bool, y: CGFloat) {
-        let width = CGFloat(label.count) * 7.6 + 8
-        let height: CGFloat = 20
-        let above = ruleY - 22, below = ruleY + 4
+        let width = min(size.width, textTrailing - textLeading), height = size.height
+        let above = ruleY - height - Theme.Spacing.xxs, below = ruleY + Theme.Spacing.xxs
         func extent(trailing: Bool) -> ClosedRange<CGFloat>? {
             let x0 = trailing ? textTrailing - width : textLeading
             return lineExtent(line, from: x0 - 6, to: x0 + width + 6)
@@ -614,7 +616,8 @@ struct HeartRateGround: View {
                     }
                 }
                 if let label = model.averageHrLabel, let avg = model.averageHr {
-                    let spot = Self.labelSpot(label: label, line: line, ruleY: y(avg),
+                    let spot = Self.labelSpot(size: LandformShape.chartLabelSize(label, dynamicTypeSize),
+                                              line: line, ruleY: y(avg),
                                               textLeading: textLeading, textTrailing: textTrailing,
                                               limits: 0 ... size.height - 8)
                     Text(label)

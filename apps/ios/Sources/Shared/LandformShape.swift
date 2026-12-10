@@ -343,8 +343,16 @@ struct LandformShape: Equatable {
 }
 
 extension LandformShape.Layout {
-    /// How far above the dotted average line its label's top sits.
+    /// How far above the dotted average line its label's top sits, at the
+    /// least: a larger label rises with its own height (`averageLabelRise(_:)`).
     static let averageLabelRise: CGFloat = 22
+
+    /// How far above the dotted average line its label's top sits at a text
+    /// size: the label stands `Spacing.xxs` clear of its rule at every size
+    /// instead of settling onto the dots.
+    static func averageLabelRise(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        max(averageLabelRise, LandformShape.chartLabelSize("0", dynamicTypeSize).height + Theme.Spacing.xxs)
+    }
 
     /// The highest the ridge of a pane-high ground can reach.
     static func ridgeTop(_ pane: PaneGeometry) -> CGFloat {
@@ -354,9 +362,22 @@ extension LandformShape.Layout {
     /// The lowest y a page's text may reach above a pane-high ground: `gap`
     /// clear of the ridge and, when the ground carries one, of its average
     /// label. The average is on the ridge's scale, so its line is never above
-    /// the ridge's top and its label never more than `averageLabelRise` above
-    /// it. Rows that ended only above the ridge ran under "Best week 19.8 mi".
-    static func textFloor(_ pane: PaneGeometry, averageLabel: Bool, gap: CGFloat) -> CGFloat {
-        ridgeTop(pane) - (averageLabel ? averageLabelRise : 0) - gap
+    /// the ridge's top and its label never more than its rise above it, at
+    /// the text size it is drawn in. Rows that ended only above the ridge ran
+    /// under "Best week 19.8 mi".
+    static func textFloor(_ pane: PaneGeometry, averageLabel: Bool, gap: CGFloat,
+                          dynamicTypeSize: DynamicTypeSize = .large) -> CGFloat {
+        ridgeTop(pane) - (averageLabel ? averageLabelRise(dynamicTypeSize) : 0) - gap
+    }
+}
+
+extension LandformShape {
+    /// A chart label's size as it is drawn at a text size, for placing it
+    /// clear of what it annotates.
+    static func chartLabelSize(_ text: String, _ dynamicTypeSize: DynamicTypeSize) -> CGSize {
+        let role = Theme.TypeRole.chartLabel
+        let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
+        return CGSize(width: ceil((text as NSString).size(withAttributes: [.font: font]).width),
+                      height: ceil(font.lineHeight))
     }
 }

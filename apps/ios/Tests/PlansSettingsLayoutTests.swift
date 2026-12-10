@@ -67,6 +67,15 @@ final class PlansSettingsLayoutTests: XCTestCase {
         XCTAssertEqual(PlansLayout.foldedBuildOnCounts(available: 2), [2, 1])
         XCTAssertEqual(PlansLayout.foldedBuildOnCounts(available: 1), [1])
         XCTAssertEqual(PlansLayout.foldedBuildOnCounts(available: 0), [0], "the head alone")
+        // With no recovery reading there is no ground: the column has the
+        // page down to its foot, not down to a ridge that is not drawn.
+        let duo = PaneGeometry.resolve(size: CGSize(width: 466, height: 678), isRegular: false)
+        XCTAssertEqual(PlansLayout.foldedWindow(duo, hasGround: false), 678 - PlansLayout.foldedRidgeClearance)
+        XCTAssertEqual(PlansLayout.foldedWindow(duo, hasGround: true),
+                       LandformShape.Layout.ridgeTop(duo) - PlansLayout.foldedRidgeClearance)
+        var barred = PaneGeometry.resolve(size: CGSize(width: 402, height: 874), isRegular: false)
+        barred.bottomBar = 83
+        XCTAssertEqual(PlansLayout.foldedWindow(barred, hasGround: false), 874 - 83 - PlansLayout.foldedRidgeClearance)
         // The column ends a full step above the lifted ridge of a phone with a tab bar.
         var phone = PaneGeometry.resolve(size: CGSize(width: 402, height: 874), isRegular: false)
         let bare = LandformShape.Layout.ridgeTop(phone)

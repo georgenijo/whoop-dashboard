@@ -3,6 +3,7 @@ import SwiftUI
 /// The year: sessions as the hero, records with their dates as rows, weekly
 /// sessions as ground with a month ruler.
 struct YearScreen: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: YearModel
     let pane: PaneGeometry
 
@@ -190,7 +191,8 @@ struct YearScreen: View {
     private static let foldedBlock = "yearFoldedBlock"
 
     private var foldedRowCount: Int {
-        let bottom = LandformShape.Layout.textFloor(pane, averageLabel: model.averageLabel != nil, gap: 8)
+        let bottom = LandformShape.Layout.textFloor(pane, averageLabel: model.averageLabel != nil, gap: 8,
+                                                        dynamicTypeSize: dynamicTypeSize)
         return FoldedFit.count(rows: allRows.map { FoldedFit.Row(label: $0.label, suffix: nil, note: $0.note) },
                                top: foldedRowsTop, bottom: bottom, pane: pane)
     }

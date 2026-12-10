@@ -339,6 +339,7 @@ struct ActivityHeadingView: View {
 ///   the landform along the bottom; past weeks follow in two columns;
 /// - folded: one column, hero, sessions, the landform, then past weeks.
 struct ActivityScreen: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let model: ActivityLogModel
     @Binding var lens: ActivityLens
     let pane: PaneGeometry
@@ -538,7 +539,8 @@ struct ActivityScreen: View {
         // The window ends above the ridge and its average label (or near the
         // foot when there is no ground).
         let bottom = hasGround
-            ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil, gap: 8)
+            ? LandformShape.Layout.textFloor(pane, averageLabel: pageModel.landform?.averageLabel != nil,
+                                             gap: WholeRows.groundGap(dynamicTypeSize), dynamicTypeSize: dynamicTypeSize)
             : pane.size.height - 16
         let windowTop = foldedWindowTop
         let heroInset = (compact ? 20 : pane.titleTop) + pane.lensBlockHeight + (compact ? 8 : 20) - windowTop
@@ -913,8 +915,20 @@ extension View {
 /// The rule the folded log's window rests by.
 enum WholeRows {
     static let contentSpace = "activityFoldedLog"
-    /// The longest fade at either end of the window.
-    static let fade: CGFloat = 20
+    /// The longest fade at either end of the window: 20 pt, or a row label's
+    /// line at larger text, so a row leaving the window is never left as
+    /// half a line of letters.
+    static func fade(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let role = Theme.TypeRole.rowLabel
+        return max(20, role.uiFont(pointSize: role.scaledSize(dynamicTypeSize)).lineHeight.rounded())
+    }
+
+    /// Between the window's foot and the ground's label. At accessibility
+    /// sizes a line's own leading is as large as the default gap, so the
+    /// label would read as one more line of the week above it.
+    static func groundGap(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xl : Theme.Spacing.xs
+    }
 
     /// The window's height at rest: down to the lowest row or heading bottom
     /// that fits in `available`. With none that fits (or none measured), all
@@ -951,9 +965,11 @@ struct WholeRowWindow<Content: View>: View {
     @State private var rowBottoms: [CGFloat] = []
     @State private var restHeight: CGFloat?
     @State private var scrolled: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let fade = min(WholeRows.fade, max(0, scrolled))
+        let longest = WholeRows.fade(dynamicTypeSize)
+        let fade = min(longest, max(0, scrolled))
         let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: restHeight ?? height, available: height)
         ScrollView {
             content
@@ -971,7 +987,7 @@ struct WholeRowWindow<Content: View>: View {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
                 Rectangle()
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: cut ? WholeRows.fade : fade)
+                    .frame(height: cut ? longest : fade)
             }
         }
         .frame(height: restHeight ?? height, alignment: .top)

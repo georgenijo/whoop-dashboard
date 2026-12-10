@@ -356,8 +356,10 @@ struct PlanDetailScreen: View {
             ForEach(Array(days.enumerated()), id: \.offset) { index, day in
                 let number = numbers[index]
                 if !PlansPresentation.hasDetails(day) {
-                    // A day with nothing to do: no figure, "Rest" regular in ink2.
-                    MarginRow(figure: .value(""), label: day.name.isEmpty ? "Rest" : day.name,
+                    // A day with nothing to do: a quiet dash where a session's
+                    // number goes, so it reads as a day of its own rather than
+                    // one more line of the session above, and "Rest" regular in ink2.
+                    MarginRow(figure: .value("—"), label: day.name.isEmpty ? "Rest" : day.name,
                               labelColor: Theme.Palette.ink2, labelWeight: .regular)
                 } else {
                     let row = MarginRow(

@@ -101,6 +101,7 @@ struct Landform: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
     @State private var drawn = false
     /// The unit under the finger.
     @State private var live: Int?
@@ -114,7 +115,31 @@ struct Landform: View {
         if let shape {
             ZStack(alignment: .topLeading) {
                 let area = shape.areaPath()
-                area.fill(fill.color)
+                // A neutral ground is a breath above the dark canvas (1.2:1),
+                // too little for its ridge, which is the data, to show: there
+                // the ridge carries a 1 pt rim in `ink3`. The coloured fills,
+                // and the neutral one on a light page, define their own edge.
+                let rimmed = fill == .ground && colorScheme == .dark
+                // The rim stops short of a label the ridge runs through,
+                // rather than striking through its letters.
+                let labelGap = shape.averageY.flatMap { y in
+                    averageLabel.map { averageLabelSpot($0, lineY: y, in: shape) }
+                }.flatMap { $0.overlap == .straddling ? $0.rect.insetBy(dx: -Theme.Spacing.xxs, dy: 0) : nil }
+                ZStack {
+                    if rimmed {
+                        area.fill(Theme.Palette.ink3)
+                            .mask {
+                                Rectangle().fill(Color.black)
+                                    .overlay {
+                                        if let labelGap {
+                                            Path(labelGap).fill(Color.black).blendMode(.destinationOut)
+                                        }
+                                    }
+                                    .compositingGroup()
+                            }
+                    }
+                    area.offsetBy(dx: 0, dy: rimmed ? 1 : 0).fill(fill.color)
+                }
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: drawn ? shape.layout.size.width + 80 : 0)
                     }
@@ -285,14 +310,8 @@ struct Landform: View {
     /// is clear; when there is none it is drawn twice, each half clipped to
     /// its side of the ridge.
     private func averageLabelView(_ text: String, lineY: CGFloat, area: Path, in shape: LandformShape) -> some View {
-        let font = UIFont.systemFont(ofSize: Theme.TypeRole.chartLabel.scaledSize(dynamicTypeSize), weight: .medium)
-        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-        let height = ceil(font.lineHeight)
-        // The label stands clear above its rule at every text size: a larger
-        // label rises with its own height instead of settling onto the dots.
-        let top = lineY - max(LandformShape.Layout.averageLabelRise, height + Theme.Spacing.xxs)
-        let placement = shape.averageLabelPlacement(width: width, top: top, height: height,
-                                                    leading: leadingEdge, trailing: trailingEdge)
+        let spot = averageLabelSpot(text, lineY: lineY, in: shape)
+        let placement = (x: spot.rect.minX, overlap: spot.overlap), top = spot.rect.minY
         return ZStack(alignment: .topLeading) {
             switch placement.overlap {
             case .clear:
@@ -311,6 +330,16 @@ struct Landform: View {
             }
         }
         .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
+    }
+
+    /// Where the average label is drawn, and how it sits against the ridge.
+    private func averageLabelSpot(_ text: String, lineY: CGFloat,
+                                  in shape: LandformShape) -> (rect: CGRect, overlap: LandformShape.Overlap) {
+        let size = LandformShape.chartLabelSize(text, dynamicTypeSize)
+        let top = lineY - LandformShape.Layout.averageLabelRise(dynamicTypeSize)
+        let placement = shape.averageLabelPlacement(width: size.width, top: top, height: size.height,
+                                                    leading: leadingEdge, trailing: trailingEdge)
+        return (CGRect(origin: CGPoint(x: placement.x, y: top), size: size), placement.overlap)
     }
 
     /// The label at (`x`, `top`) inside a frame the size of the whole landform,

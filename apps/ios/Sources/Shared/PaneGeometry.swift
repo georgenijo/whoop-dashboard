@@ -302,10 +302,34 @@ extension PaneGeometry {
         besideRail && safeAreaTop < emptyBarMaximumInset ? 0 : safeAreaTop
     }
 
-    /// How far the page dims toward the canvas under system glass in Dark
-    /// Mode (`ChromeScrim`), and the length it takes to get there.
+    /// How far the page dims toward the canvas behind a floating tab bar in
+    /// Dark Mode (`ChromeScrim`): enough for its white 10 pt labels to pass
+    /// 4.5:1 over a ground's fill.
     static let chromeScrimOpacity: Double = 0.6
-    static let chromeScrimFeather: CGFloat = 16
+    /// The same beside iPhone Duo's rail, which carries glyphs only (3:1), so
+    /// the ground keeps most of its colour there.
+    static let railScrimOpacity: Double = 0.35
+    /// A floating tab bar's distance from the display's side and bottom edges.
+    static let floatingBarMargin: CGFloat = 21
+    /// How far the dim behind a floating bar spreads past the bar's outline.
+    static let chromeScrimSoftness: CGFloat = 6
+    /// The length of the rail's fade, centred on the rail's leading edge.
+    static let railScrimFade: CGFloat = 48
+
+    /// The footprint of a floating tab bar that holds `bottomBar` of a
+    /// display's bottom edge: as far from the bottom as from the sides.
+    static func floatingBarFrame(in size: CGSize, bottomBar: CGFloat) -> CGRect {
+        let margin = min(floatingBarMargin, bottomBar / 2)
+        return CGRect(x: margin, y: size.height - bottomBar,
+                      width: max(0, size.width - 2 * margin), height: bottomBar - margin)
+    }
+
+    /// The rail fade's stops: a smoothstep from clear to `railScrimOpacity`,
+    /// so neither end of the fade shows as an edge.
+    static let railScrimStops: [(location: Double, opacity: Double)] = (0...8).map {
+        let t = Double($0) / 8
+        return (t, t * t * (3 - 2 * t) * railScrimOpacity)
+    }
 
     /// The bar a bottom safe-area inset holds, if any: a floating tab bar is
     /// taller than a home indicator's inset (`ChatLayoutRules.bottomBarMinimumInset`).
@@ -348,10 +372,12 @@ struct PaneReader<Content: View>: View {
 
 /// Keeps the system's glass legible over a ground in Dark Mode. A ground's
 /// fill is light and runs under the tab bar and iPhone Duo's rail, whose
-/// glyphs are white there: white on the green is 2.3:1. Under the glass the
-/// page dims toward the canvas, so the fill arrives at the bar already dark
-/// (white on it passes 4.5:1) and the ground still reaches the display's
-/// edge. Light Mode needs none: its glyphs are dark on the same fill.
+/// glyphs are white there: white on the green is 2.3:1. The page never gets a
+/// band of colour beneath its controls: the dim is the bar's own footprint,
+/// soft at the outline, so it reads as the glass's tint and the ground keeps
+/// its colour beside and below the bar. Beside the rail, whose groups the
+/// page cannot place, the ground eases a third of the way toward the canvas
+/// over a long fade. Light Mode needs none: its glyphs are dark on the fill.
 private struct ChromeScrim: View {
     @Environment(\.colorScheme) private var colorScheme
     /// Height of a bar over the display's bottom edge, or 0.
@@ -361,32 +387,27 @@ private struct ChromeScrim: View {
 
     var body: some View {
         if colorScheme == .dark, bottomBar > 0 || rail > 0 {
-            let dim = Theme.Palette.canvas.opacity(PaneGeometry.chromeScrimOpacity)
-            ZStack(alignment: .bottomTrailing) {
+            GeometryReader { display in
                 if bottomBar > 0 {
-                    let feather = PaneGeometry.chromeScrimFeather
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [dim.opacity(0), dim], startPoint: .top, endPoint: .bottom)
-                            .frame(height: feather)
-                        dim
-                    }
-                    .frame(height: bottomBar + feather / 2)
-                    .frame(maxWidth: .infinity)
+                    let bar = PaneGeometry.floatingBarFrame(in: display.size, bottomBar: bottomBar)
+                    Capsule()
+                        .fill(Theme.Palette.canvas.opacity(PaneGeometry.chromeScrimOpacity))
+                        .frame(width: bar.width, height: bar.height)
+                        .blur(radius: PaneGeometry.chromeScrimSoftness)
+                        .offset(x: bar.minX, y: bar.minY)
                 }
                 if rail > 0 {
-                    // From the trailing text edge, so the ground eases into
-                    // the rail's column instead of meeting a hard edge.
-                    let feather = PaneGeometry.foldedInset + PaneGeometry.chromeScrimFeather / 2
-                    HStack(spacing: 0) {
-                        LinearGradient(colors: [dim.opacity(0), dim], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: feather)
-                        dim
-                    }
-                    .frame(width: rail + PaneGeometry.foldedInset)
-                    .frame(maxHeight: .infinity)
+                    let fade = PaneGeometry.railScrimFade
+                    LinearGradient(
+                        stops: PaneGeometry.railScrimStops.map {
+                            .init(color: Theme.Palette.canvas.opacity($0.opacity),
+                                  location: $0.location * fade / (rail + fade / 2))
+                        },
+                        startPoint: .leading, endPoint: .trailing)
+                        .frame(width: rail + fade / 2, height: display.size.height)
+                        .offset(x: display.size.width - rail - fade / 2)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)

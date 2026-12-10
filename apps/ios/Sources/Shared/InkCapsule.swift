@@ -2,24 +2,27 @@ import SwiftUI
 
 /// The one primary action per screen: 50 pt tall, fully rounded, filled
 /// `button` with `buttonInk` text. Pin it 32 pt above the pane bottom
-/// (`PaneGeometry.capsuleBottomInset`).
+/// (`PaneGeometry.capsuleBottomInset`). At accessibility text sizes a long
+/// title keeps the size the person chose and takes a second line, and the
+/// capsule grows from its 50 pt to hold it.
 struct InkCapsule: View {
     let title: String
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button(action: action) {
             Text(title)
                 .typeRole(.capsule)
                 .foregroundStyle(Theme.Palette.buttonInk)
-                // At the largest text sizes a long title steps down to fit
-                // its page rather than ending in an ellipsis.
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Theme.Spacing.xl)
-                .frame(height: 50)
-                .background(Theme.Palette.button, in: Capsule())
-                .contentShape(Capsule())
+                .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? Theme.Spacing.xs : 0)
+                .frame(minHeight: 50)
+                .background(Theme.Palette.button, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
         }
         .buttonStyle(CapsulePressStyle())
     }

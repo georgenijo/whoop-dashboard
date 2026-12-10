@@ -212,8 +212,7 @@ struct PlansScreen: View {
     /// window, never cut by it. What cannot fit even then (saved plans, larger
     /// type) scrolls under a short fade.
     private var folded: some View {
-        let ridgeTop = LandformShape.Layout.ridgeTop(pane)
-        let window = max(0, ridgeTop - PlansLayout.foldedRidgeClearance)
+        let window = PlansLayout.foldedWindow(pane, hasGround: landformSamples != nil)
         let fitting = plans.isEmpty ? PlansLayout.foldedBuildOnCounts(available: allBuildOnRows.count) : []
         return ViewThatFits(in: .vertical) {
             ForEach(fitting, id: \.self) { count in
