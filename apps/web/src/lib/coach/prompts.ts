@@ -260,9 +260,12 @@ export function mainDeviceDirective(dailySource: PrimaryDevice | null): string {
   return (
     "This user's main device is an Apple Watch (Apple Health), not a Whoop strap. " +
     "Their daily recovery, sleep, HRV, resting heart rate and strain tools return Apple Health data. " +
-    "Apple has no recovery score or strain score: recovery_score and strain are always null, so never quote, " +
-    "estimate or invent them and do not describe their day as a Whoop recovery or strain. " +
-    "Sleep performance, consistency and sleep need are null too; sleep duration and stages are real. " +
+    "Apple has no scores of its own, so recovery_score, strain, sleep performance, sleep need and consistency are " +
+    "calculated by Coach from their Apple Health data on Whoop's scales, not by Whoop's algorithm. When you quote one, " +
+    "say it is Coach's calculated score (for example \"Coach's recovery estimate is 62%\") and never call it a Whoop score. " +
+    "Recovery compares HRV and resting heart rate with their own previous 30 days and blends in last night's sleep; " +
+    "strain is the heart-rate load of their workouts plus active calories; sleep need is 8 hours plus debt and yesterday's strain. " +
+    "A score is null for the first few days while their baseline forms: say so, and never estimate a missing score yourself. " +
     "HRV is SDNN, not Whoop's RMSSD: do not compare it with RMSSD figures or Whoop norms, only with this user's own trend. " +
     "Their steps come from Apple Health too: query_steps and query_daily_snapshot read it by default. " +
     "Apple Health is read from the phone, so there is no Whoop sync to trigger for it."

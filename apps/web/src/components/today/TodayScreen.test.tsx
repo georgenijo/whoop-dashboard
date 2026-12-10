@@ -191,7 +191,24 @@ describe("TodayScreen with MULTI_DEVICE", () => {
     expect(link.textContent).toContain("ms");
     const caption = screen.getByTestId("hero-caption").textContent ?? "";
     expect(caption).toContain("Resting heart rate 55 bpm");
-    expect(caption).toContain("Apple Health doesn’t score recovery.");
+    expect(caption).toContain("Coach’s recovery score appears after a few days of Apple Watch data.");
+    expect(screen.queryByTestId("hero-note")).toBeNull();
+  });
+
+  it("a recovery score Coach calculated from Apple Health says so", () => {
+    render(
+      <TodayScreen
+        data={data({ facts: { score: 62, hrv: 48.4, rhr: 55, vitalsHero: true, scoreNote: "Calculated by Coach from Apple Health." } })}
+        dayDetailEnabled={false}
+      />,
+    );
+    expect(screen.getByRole("link", { name: /Recovery, 62 percent/ })).toBeTruthy();
+    expect(screen.getByTestId("hero-note").textContent).toBe("Calculated by Coach from Apple Health.");
+  });
+
+  it("a Whoop score carries no note", () => {
+    render(<TodayScreen data={data({ facts: { score: 62 } })} dayDetailEnabled={false} />);
+    expect(screen.queryByTestId("hero-note")).toBeNull();
   });
 
   it("without the flag a missing score keeps today's empty state", () => {

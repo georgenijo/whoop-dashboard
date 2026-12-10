@@ -106,12 +106,16 @@ struct DashboardPayload: Decodable {
         let hrvMs: Double?
         let rhrBpm: Double?
         let updatedAt: String?
+        /// "Calculated by Coach from Apple Health." when `score` is Coach's own
+        /// calculation (Apple Health main device). Absent from older servers.
+        var scoreNote: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case score
             case hrvMs = "hrv_ms"
             case rhrBpm = "rhr_bpm"
             case updatedAt = "updated_at"
+            case scoreNote = "score_note"
         }
     }
 
