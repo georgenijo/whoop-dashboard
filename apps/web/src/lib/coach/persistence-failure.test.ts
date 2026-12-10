@@ -74,6 +74,40 @@ describe("runAndPersistCoachTurn failure", () => {
     expect(mocks.addChatMessages).toHaveBeenCalledWith(7, handle.accumulator, "aborted");
   });
 
+  it("records what OpenAI reported for a failed ChatGPT turn in chat_logs details", async () => {
+    const { ChatGptRequestError } = await import("./chatgpt-client");
+    mocks.run.mockRejectedValueOnce(new ChatGptRequestError("unavailable", {
+      stage: "http",
+      status: 400,
+      type: "invalid_request_error",
+      code: "invalid_type",
+      param: "instructions",
+      requestId: "req_test",
+      message: "Invalid type for 'instructions': expected a string, but got an array instead.",
+    }));
+
+    await expect(run()).rejects.toBeInstanceOf(ChatGptRequestError);
+
+    const details = JSON.parse(mocks.addChatLog.mock.calls[0][0].details);
+    expect(details.error_class).toBe("upstream_error");
+    expect(details.upstream).toEqual({
+      reason: "unavailable",
+      stage: "http",
+      status: 400,
+      type: "invalid_request_error",
+      code: "invalid_type",
+      param: "instructions",
+      request_id: "req_test",
+      message: "Invalid type for 'instructions': expected a string, but got an array instead.",
+    });
+  });
+
+  it("adds no upstream details for other providers' failures", async () => {
+    mocks.run.mockRejectedValueOnce(new Error("boom"));
+    await expect(run()).rejects.toThrow("boom");
+    expect(JSON.parse(mocks.addChatLog.mock.calls[0][0].details)).not.toHaveProperty("upstream");
+  });
+
   it("still rethrows the original failure when storing the error row fails", async () => {
     const err = new Error("boom");
     mocks.run.mockRejectedValueOnce(err);

@@ -26,15 +26,33 @@ const failureMessages: Record<ChatGptFailure, string> = {
   unavailable: "ChatGPT could not finish the Coach request. Try again shortly.",
 };
 
+/**
+ * What OpenAI said about a failed request (or, for a local failure, what went
+ * wrong), safe to store in chat_logs: identifiers and a sanitized message, never
+ * a bearer or the user's content. `status` is the HTTP status; a failure
+ * reported inside an accepted stream has `stage: "stream"` and status 200.
+ */
+export type ChatGptUpstreamDetails = {
+  stage?: "http" | "stream" | "network" | "response";
+  status?: number;
+  type?: string;
+  code?: string;
+  param?: string;
+  requestId?: string;
+  message?: string;
+};
+
 export class ChatGptRequestError extends Error {
-  constructor(
-    readonly reason: ChatGptFailure,
-    readonly status?: number,
-    readonly code?: string,
-    readonly requestId?: string,
-  ) {
+  readonly status?: number;
+  readonly code?: string;
+  readonly requestId?: string;
+
+  constructor(readonly reason: ChatGptFailure, readonly upstream: ChatGptUpstreamDetails = {}) {
     super(failureMessages[reason]);
     this.name = "ChatGptRequestError";
+    this.status = upstream.status;
+    this.code = upstream.code;
+    this.requestId = upstream.requestId;
   }
 }
 
@@ -50,17 +68,83 @@ function identifier(value: unknown): string | undefined {
   return typeof value === "string" && /^[\w.-]{1,128}$/.test(value) ? value : undefined;
 }
 
-function requestError(response: Response, body: unknown): ChatGptRequestError {
-  const code = identifier(apiObject(body).code);
+function parameterPath(value: unknown): string | undefined {
+  return typeof value === "string" && /^[\w.[\]-]{1,200}$/.test(value) ? value : undefined;
+}
+
+const MAX_UPSTREAM_MESSAGE = 300;
+
+/**
+ * An upstream error message reduced to what is safe to keep: credentials and
+ * long opaque strings are redacted, and a quoted value is kept only when it is
+ * a parameter path (`'instructions'`, `'tools[0].type'`), since other quoted
+ * values can echo the request's content.
+ */
+export function sanitizeUpstreamMessage(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value
+    .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\beyJ[\w-]+\.[\w-]+(?:\.[\w-]+)?/g, "[redacted]")
+    .replace(/(?<!\w)(['"`])(.*?)\1(?!\w)/g, (match, quote: string, inner: string) =>
+      /^[\w.[\]-]{1,80}$/.test(inner) ? match : `${quote}…${quote}`)
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]")
+    .replace(/[\w+/=-]{32,}/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text ? text.slice(0, MAX_UPSTREAM_MESSAGE) : undefined;
+}
+
+function responseRequestId(response: Response): string | undefined {
+  // The Responses endpoint for plan usage answers with x-oai-request-id.
+  return identifier(response.headers.get("x-request-id") ?? response.headers.get("x-oai-request-id"));
+}
+
+function requestError(response: Response, body: unknown, stage: "http" | "stream"): ChatGptRequestError {
+  const error = apiObject(body);
+  const code = identifier(error.code);
   let reason: ChatGptFailure = "unavailable";
   if (code === "subscription_sharing_usage_limit_exceeded") reason = "quota";
   else if (response.status === 401 || code === "subscription_sharing_invalid_user") reason = "reauthorization_required";
   else if (code === "model_not_found") reason = "model_unavailable";
   else if (response.status === 403 || code === "subscription_sharing_user_not_eligible" || code === "subscription_sharing_unsupported_capability") reason = "restricted";
   else if (response.status === 429 || code === "rate_limit_exceeded") reason = "rate_limited";
-  const requestId = identifier(response.headers.get("x-request-id"));
-  log.warn({ reason, status: response.status, code, request_id: requestId }, "ChatGPT plan request failed");
-  return new ChatGptRequestError(reason, response.status, code, requestId);
+  const upstream: ChatGptUpstreamDetails = {
+    stage,
+    status: response.status,
+    type: identifier(error.type),
+    code,
+    param: parameterPath(error.param),
+    requestId: responseRequestId(response),
+    message: sanitizeUpstreamMessage(error.message ?? error.detail),
+  };
+  log.warn({ reason, ...upstreamLogFields(upstream) }, "ChatGPT plan request failed");
+  return new ChatGptRequestError(reason, upstream);
+}
+
+function upstreamLogFields(upstream: ChatGptUpstreamDetails) {
+  const { requestId, ...rest } = upstream;
+  return Object.fromEntries(
+    Object.entries({ ...rest, request_id: requestId }).filter(([, value]) => value !== undefined),
+  );
+}
+
+/**
+ * chat_logs details for a failed ChatGPT turn: the failure class plus what
+ * OpenAI reported (status, code, param, request id, sanitized message). Null
+ * for any other error.
+ */
+export function chatGptFailureDetails(error: unknown): Record<string, unknown> | null {
+  if (error instanceof ChatGptRequestError) {
+    return { reason: error.reason, ...upstreamLogFields(error.upstream) };
+  }
+  if (error instanceof ChatGptAuthError) return { reason: error.reason, stage: "auth" };
+  return null;
+}
+
+function localFailure(error: unknown): string {
+  if (!(error instanceof Error)) return "request failed";
+  const cause = apiObject((error as { cause?: unknown }).cause).code;
+  return identifier(cause) ? `${error.name} (${cause})` : error.name;
 }
 
 async function chatGptFetch(path: string, token: string, init: RequestInit): Promise<Response> {
@@ -72,12 +156,12 @@ async function chatGptFetch(path: string, token: string, init: RequestInit): Pro
       cache: "no-store",
       redirect: "error",
     });
-  } catch {
-    throw new ChatGptRequestError("unavailable");
+  } catch (error) {
+    throw new ChatGptRequestError("unavailable", { stage: "network", message: localFailure(error) });
   }
   if (!response.ok) {
     const body = apiObject(await response.json().catch(() => null));
-    throw requestError(response, body.error);
+    throw requestError(response, body.error ?? body, "http");
   }
   return response;
 }
@@ -98,7 +182,7 @@ async function fetchWithRenewal(userId: number, path: string, token: string, ini
       // admission. Record the rejection under the same lock as renewal so
       // concurrent calls stop using that bearer and respect the backoff.
       await getChatGptAccessToken(userId, replacement);
-      throw new ChatGptRequestError("unavailable", retryError.status, retryError.code, retryError.requestId);
+      throw new ChatGptRequestError("unavailable", retryError.upstream);
     }
   }
 }
@@ -107,7 +191,11 @@ export async function listChatGptModels(userId: number): Promise<ChatGptModel[]>
   const token = await getChatGptAccessToken(userId);
   const { response } = await fetchWithRenewal(userId, "/models", token, { signal: AbortSignal.timeout(30_000) });
   const { models } = apiObject(await response.json().catch(() => null));
-  if (!Array.isArray(models)) throw new ChatGptRequestError("unavailable");
+  if (!Array.isArray(models)) {
+    throw new ChatGptRequestError("unavailable", {
+      stage: "response", status: response.status, requestId: responseRequestId(response), message: "model list had no models array",
+    });
+  }
 
   const visible = new Map<string, ChatGptModel>();
   for (const value of models) {
@@ -135,8 +223,15 @@ function parseEvent(frame: string): ApiObject {
   try {
     return apiObject(JSON.parse(data));
   } catch {
-    throw new ChatGptRequestError("unavailable");
+    throw new ChatGptRequestError("unavailable", { stage: "stream", message: "stream event was not JSON" });
   }
+}
+
+function streamEventError(event: ApiObject, result: ApiObject): unknown {
+  if (event.type === "response.incomplete" && !result.error) {
+    return { type: event.type, code: apiObject(result.incomplete_details).reason };
+  }
+  return result.error ?? event.error ?? event;
 }
 
 export async function streamChatGptResponse(
@@ -156,8 +251,11 @@ export async function streamChatGptResponse(
       body: JSON.stringify({ ...request, store: false, stream: true }),
       signal: requestSignal,
     });
+    const streamFailure = (message: string) => new ChatGptRequestError("unavailable", {
+      stage: "stream", status: response.status, requestId: responseRequestId(response), message,
+    });
     const reader = response.body?.getReader();
-    if (!reader) throw new ChatGptRequestError("unavailable");
+    if (!reader) throw streamFailure("response had no body");
     const decoder = new TextDecoder();
     let buffer = "";
     try {
@@ -175,13 +273,13 @@ export async function streamChatGptResponse(
             return { output: result.output.map(apiObject), usage: apiObject(result.usage) };
           }
           if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") {
-            const error = requestError(response, result.error ?? event.error ?? event);
+            const error = requestError(response, streamEventError(event, result), "stream");
             if (error.reason === "reauthorization_required") {
               // An accepted stream may already have emitted visible text.
               // Renew for the next turn without replaying this request.
               requestSignal.throwIfAborted();
               await getChatGptAccessToken(userId, responseToken);
-              throw new ChatGptRequestError("unavailable");
+              throw new ChatGptRequestError("unavailable", error.upstream);
             }
             throw error;
           }
@@ -190,8 +288,9 @@ export async function streamChatGptResponse(
           }
           separator = /\r?\n\r?\n/.exec(buffer);
         }
-        if (buffer.length > MAX_EVENT_CHARS) throw new ChatGptRequestError("unavailable");
+        if (buffer.length > MAX_EVENT_CHARS) throw streamFailure("stream event exceeded the size limit");
       }
+      throw streamFailure("stream ended before response.completed");
     } finally {
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
@@ -199,7 +298,6 @@ export async function streamChatGptResponse(
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof ChatGptRequestError || error instanceof ChatGptAuthError) throw error;
-    throw new ChatGptRequestError("unavailable");
+    throw new ChatGptRequestError("unavailable", { stage: "network", message: localFailure(error) });
   }
-  throw new ChatGptRequestError("unavailable");
 }

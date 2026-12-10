@@ -1,11 +1,15 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { listChatGptModels, streamChatGptResponse } from "./chatgpt-client";
+import { listChatGptModels, sanitizeUpstreamMessage, streamChatGptResponse } from "./chatgpt-client";
 import { runCoachProviderTurn, type CoachProviderTurnInput } from "./provider-runner";
 
-const fakes = vi.hoisted(() => ({ credential: vi.fn(), execute: vi.fn() }));
+const fakes = vi.hoisted(() => ({ credential: vi.fn(), execute: vi.fn(), dailySource: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ getUserSettings: () => null }));
+vi.mock("@/lib/db/daily-source", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/db/daily-source")>(),
+  getDailySource: fakes.dailySource,
+}));
 vi.mock("./chatgpt-auth", async (importOriginal) => ({
   ...await importOriginal<typeof import("./chatgpt-auth")>(),
   getChatGptAccessToken: fakes.credential,
@@ -58,6 +62,7 @@ function stream(...events: unknown[]) {
 beforeEach(() => {
   fakes.credential.mockReset().mockResolvedValue("test-chatgpt-bearer");
   fakes.execute.mockReset();
+  fakes.dailySource.mockReset().mockReturnValue("whoop");
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -97,6 +102,99 @@ describe("Coach using a ChatGPT plan", () => {
     ] });
     expect(onTextDelta).toHaveBeenLastCalledWith(reply);
     expect(input.usage).toMatchObject({ input_tokens_total: 200, cache_read_input_tokens_total: 46, calls: 2, context_tokens: 123 });
+  });
+
+  it("sends a request in the Responses API's shape: instructions as one string", async () => {
+    // Production: every ChatGPT turn failed with a 400 invalid_type on
+    // 'instructions' because the Anthropic system-prompt block array was sent.
+    fakes.dailySource.mockReturnValue("garmin");
+    const fetch = vi.fn().mockResolvedValue(stream(complete([
+      { type: "message", content: [{ type: "output_text", text: "Okay." }] },
+    ])));
+    vi.stubGlobal("fetch", fetch);
+    await runCoachProviderTurn(turn());
+    const payload = JSON.parse(fetch.mock.calls[0][1].body);
+
+    expect(typeof payload.instructions).toBe("string");
+    expect(payload.instructions).toMatch(/^Today's date is \d{4}-\d{2}-\d{2}\.\n\n/);
+    expect(payload.instructions).not.toContain("[object Object]");
+    // The user's main device reaches the prompt, as on the Anthropic loop.
+    expect(fakes.dailySource).toHaveBeenCalledWith(14);
+    expect(payload.instructions).toContain("main device is a Garmin watch");
+
+    expect(Object.keys(payload).sort()).toEqual(["input", "instructions", "model", "store", "stream", "tools"]);
+    expect(payload.input).toEqual([{ role: "user", content: [{ type: "input_text", text: "How is my recovery?" }] }]);
+    const [namespace] = payload.tools;
+    expect(namespace).toMatchObject({ type: "namespace", name: "whoop", description: expect.any(String) });
+    expect(namespace.tools.length).toBeGreaterThan(0);
+    for (const tool of namespace.tools) {
+      expect(Object.keys(tool).sort()).toEqual(["description", "name", "parameters", "strict", "type"]);
+      expect(tool).toMatchObject({ type: "function", name: expect.stringMatching(/^\w{1,64}$/), strict: false });
+      expect(tool.parameters).toMatchObject({ type: "object" });
+    }
+  });
+
+  it("keeps OpenAI's status, code, param, request id and message from a rejected request", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: {
+      type: "invalid_request_error",
+      code: "invalid_type",
+      param: "instructions",
+      message: "Invalid type for 'instructions': expected a string, but got an array instead.",
+    } }, { status: 400, headers: { "x-oai-request-id": "req_abc123" } })));
+
+    await expect(streamChatGptResponse(14, {}, vi.fn())).rejects.toMatchObject({
+      reason: "unavailable",
+      status: 400,
+      code: "invalid_type",
+      requestId: "req_abc123",
+      upstream: {
+        stage: "http",
+        status: 400,
+        type: "invalid_request_error",
+        code: "invalid_type",
+        param: "instructions",
+        requestId: "req_abc123",
+        message: "Invalid type for 'instructions': expected a string, but got an array instead.",
+      },
+    });
+  });
+
+  it("keeps the request id and message of a failure inside an accepted stream", async () => {
+    const error = {
+      type: "invalid_request_error",
+      code: "subscription_sharing_usage_limit_exceeded",
+      message: "The ChatGPT user has reached their Subscription Sharing usage limit.",
+    };
+    const response = stream({ type: "error", error }, { type: "response.failed", response: { status: "failed", error } });
+    response.headers.set("x-oai-request-id", "req_stream1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    await expect(streamChatGptResponse(14, {}, vi.fn())).rejects.toMatchObject({
+      reason: "quota",
+      upstream: { stage: "stream", status: 200, requestId: "req_stream1", message: error.message },
+    });
+  });
+
+  it("records why a stream ended without a completed response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream({ type: "response.output_text.delta", delta: "Partial" })));
+    await expect(streamChatGptResponse(14, {}, vi.fn())).rejects.toMatchObject({
+      reason: "unavailable",
+      upstream: { stage: "stream", status: 200, message: "stream ended before response.completed" },
+    });
+  });
+
+  it("strips credentials and quoted request content from an upstream message", () => {
+    const message = sanitizeUpstreamMessage(
+      "Invalid value 'my private note about my knee' for 'input[0].content'. You've used Bearer abc.def.ghi " +
+      "and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl for person@example.com, key sk-proj-0123456789abcdefghijklmnopqrstuv.",
+    );
+    expect(message).toBe(
+      "Invalid value '…' for 'input[0].content'. You've used Bearer [redacted] " +
+      "and [redacted] for [email], key [redacted].",
+    );
+    expect(sanitizeUpstreamMessage("x".repeat(1000))).toBe("[redacted]");
+    expect(sanitizeUpstreamMessage("word ".repeat(200))!.length).toBe(300);
+    expect(sanitizeUpstreamMessage(undefined)).toBeUndefined();
   });
 
   it("uses existing thread context and drops orphaned tool blocks", async () => {

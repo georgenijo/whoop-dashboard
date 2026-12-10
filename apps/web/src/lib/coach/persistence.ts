@@ -11,6 +11,7 @@ import {
   type ChatThreadContext,
 } from "@/lib/db";
 import type { ApiKeyOrigin } from "./api-key";
+import { chatGptFailureDetails } from "./chatgpt-client";
 import { classifyChatError, type ClassifiedChatError } from "./error-mapping";
 import { resolveCatalogModel } from "./model-resolution";
 import {
@@ -199,6 +200,9 @@ export async function runAndPersistCoachTurn(
 
   // Sanitised failure class for the #444 detector; set only on the error path.
   let errorClass: string | null = null;
+  // What the provider reported for a failed turn (status, code, request id,
+  // sanitized message); never tokens or user content. Error path only.
+  let upstream: Record<string, unknown> | null = null;
 
   // Issue #489 — shadow routing. Default-off (COACH_TURN_ROUTING unset): no
   // router code runs. In shadow mode the plan is only recorded; the turn still
@@ -208,6 +212,7 @@ export async function runAndPersistCoachTurn(
   const buildDetails = () =>
     JSON.stringify({
       ...(errorClass ? { error_class: errorClass } : {}),
+      ...(upstream ? { upstream } : {}),
       full_prompt: turn.displayText,
       prompt_chars: turn.displayText.length,
       attachments: turn.images.map(({ id, width, height }) => ({
@@ -319,6 +324,7 @@ export async function runAndPersistCoachTurn(
     } else {
       failure = classifyChatError(err);
       errorClass = failure.reason ?? failure.kind;
+      upstream = chatGptFailureDetails(err);
     }
     addChatLog({
       user_id: userId,

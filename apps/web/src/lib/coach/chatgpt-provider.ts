@@ -1,7 +1,8 @@
 import "server-only";
 
-import type { ToolUseBlock } from "@anthropic-ai/sdk/resources/messages";
+import type { TextBlockParam, ToolUseBlock } from "@anthropic-ai/sdk/resources/messages";
 import { getUserSettings, type ChatMessageInsert } from "@/lib/db";
+import { getDailySource } from "@/lib/db/daily-source";
 import { buildAnthropicConversation } from "./conversation";
 import { apiObject, ChatGptRequestError, streamChatGptResponse } from "./chatgpt-client";
 import { resolveDistanceUnit } from "./distance-unit";
@@ -37,6 +38,13 @@ function buildResponsesTools(tools: readonly CoachToolEntry[]) {
 }
 
 type InputItem = Record<string, unknown>;
+
+// The Responses API takes `instructions` as one string. Coach's system prompt
+// is built as Anthropic text blocks (for prompt caching); sending that array
+// made every ChatGPT request fail with a 400 `invalid_type` on `instructions`.
+export function responsesInstructions(blocks: readonly TextBlockParam[]): string {
+  return blocks.map((block) => block.text.trim()).filter(Boolean).join("\n\n");
+}
 
 function textOutput(content: unknown): string {
   return typeof content === "string" ? content : JSON.stringify(content ?? "");
@@ -99,24 +107,28 @@ function responseText(output: InputItem[]): string {
   }).join("");
 }
 
+function invalidResponse(message: string): ChatGptRequestError {
+  return new ChatGptRequestError("unavailable", { stage: "response", message });
+}
+
 function responseToolUses(output: InputItem[], usedIds: Set<unknown>, allowed: ReadonlySet<string>): ToolUseBlock[] {
   const calls = output.filter((item) => item.type === "function_call");
-  if (calls.length > allowed.size) throw new ChatGptRequestError("unavailable");
+  if (calls.length > allowed.size) throw invalidResponse("more tool calls than tools offered");
   return calls.map(({ call_id, name, namespace, arguments: args, status }) => {
     if (
       typeof call_id !== "string" || !call_id || usedIds.has(call_id) ||
       (namespace != null && namespace !== toolNamespace) || (status != null && status !== "completed") ||
       typeof name !== "string" || !allowed.has(name) || typeof args !== "string"
     ) {
-      throw new ChatGptRequestError("unavailable");
+      throw invalidResponse("tool call was not one Coach offered");
     }
     let input: unknown;
     try {
       input = JSON.parse(args);
     } catch {
-      throw new ChatGptRequestError("unavailable");
+      throw invalidResponse("tool call arguments were not JSON");
     }
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new ChatGptRequestError("unavailable");
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw invalidResponse("tool call arguments were not an object");
     usedIds.add(call_id);
     return { type: "tool_use", id: call_id, name, input, caller: { type: "direct" } };
   });
@@ -143,11 +155,11 @@ export async function runChatGptProviderTurn(input: CoachProviderTurnInput): Pro
   const selected = selectCoachTools(userId);
   const responsesTools = buildResponsesTools(selected);
   const allowedNames: ReadonlySet<string> = new Set(selected.map((tool) => tool.name));
-  const instructions = buildSystemPrompt(
+  const instructions = responsesInstructions(buildSystemPrompt(
     new Date(), settings?.coach_goals ?? null, settings?.system_prompt ?? null,
-    resolveDistanceUnit(settings?.distance_unit), settings?.tz ?? null, undefined,
+    resolveDistanceUnit(settings?.distance_unit), settings?.tz ?? null, getDailySource(userId),
     hasGarminWorkoutTools(selected),
-  );
+  ));
   const conversation = buildResponsesInput(input);
   const usedIds = new Set(conversation.filter((item) => item.type === "function_call").map((item) => item.call_id));
   const messages = input.accumulator ?? [];
@@ -182,7 +194,7 @@ export async function runChatGptProviderTurn(input: CoachProviderTurnInput): Pro
     const toolUses = responseToolUses(response.output, usedIds, allowedNames);
     assistant.blocks = [...(assistant.content ? [{ type: "text", text: assistant.content }] : []), ...toolUses];
     if (toolUses.length === 0) {
-      if (!assistant.content) throw new ChatGptRequestError("unavailable");
+      if (!assistant.content) throw invalidResponse("completed response had no text and no tool calls");
       return { reply: assistant.content, iterations, messages };
     }
     if (iterations >= MAX_TOOL_ITERATIONS) throw new Error(`Tool-use iteration limit exceeded (${MAX_TOOL_ITERATIONS})`);
