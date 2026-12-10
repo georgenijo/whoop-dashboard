@@ -22,6 +22,10 @@ struct ThreadListView: View {
     var onNewChat: (() -> Void)? = nil
     /// Opens Settings; the row is left out when nil.
     var onOpenSettings: (() -> Void)? = nil
+    /// The system bars are on iPhone Duo's side rail, as the Coach shell
+    /// measured it: the bottom inset holds no home indicator, so the
+    /// Settings foot goes down to the composer's level.
+    var besideRail = false
 
     @Environment(\.api) private var api
     @Environment(\.chatInFlight) private var inFlight
@@ -81,6 +85,7 @@ struct ThreadListView: View {
             if let onOpenSettings, isMounted, !searchFocused { settingsRow(onOpenSettings) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .ignoresSafeArea(.container, edges: besideRail ? .bottom : [])
         .trackScreen("coach.list", tab: "coach")
         .background(Theme.Palette.canvas)
         .onReceive(NotificationCenter.default.publisher(for: .chatThreadListChanged)) { _ in
@@ -298,7 +303,10 @@ struct ThreadListView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.interactively)
+            // A scroll puts the keyboard away in one motion. Interactive dismissal
+            // tracked the finger and, on the open Duo's split keyboard, could be
+            // left resting partway when the drag ended (George, 2026-12-10).
+            .scrollDismissesKeyboard(.immediately)
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.bottom, Self.footFade - 8, for: .scrollContent)
         }
@@ -349,7 +357,7 @@ struct ThreadListView: View {
         .padding(.leading, edges.leading)
         .padding(.trailing, edges.trailing)
         .padding(.top, 4)
-        .padding(.bottom, 8)
+        .padding(.bottom, settingsBottomInset)
         .background(Theme.Palette.canvas.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) {
             // Rows scroll out under the foot through a short fade, not a rule.
@@ -359,6 +367,15 @@ struct ThreadListView: View {
                 .offset(y: -Self.footFade)
                 .allowsHitTesting(false)
         }
+    }
+
+    /// Beside the rail the Settings foot ends as far above the display's
+    /// bottom as the conversation's composer does (`ChatView.composerBottomInset`),
+    /// so both panes end on one line. Elsewhere the home indicator's inset
+    /// is kept and 8 pt is enough.
+    private var settingsBottomInset: CGFloat {
+        guard besideRail else { return 8 }
+        return pane?.pose == .folded || !isPane ? PaneGeometry.foldedInset : PaneGeometry.capsuleBottomInset
     }
 
     private func row(_ thread: ChatThread) -> some View {

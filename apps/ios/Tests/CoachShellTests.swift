@@ -8,23 +8,26 @@ final class CoachShellTests: XCTestCase {
 
     // MARK: Sidebar width
 
-    func testSidebarOnAFoldIsTheLeftPageAndNothingElse() throws {
+    func testSidebarOnAFoldOpensAsTheLeftPageAndDragsNarrower() throws {
         let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: duoHinge))
-        XCTAssertEqual(metrics.range, 495 ... 495)
-        XCTAssertFalse(metrics.isResizable, "any other width lays the conversation across the crease")
+        XCTAssertEqual(metrics.range, 280 ... 495, "never wider than the left page")
+        XCTAssertTrue(metrics.isResizable, "George asked for a draggable divider on the open Duo")
         XCTAssertEqual(metrics.defaultWidth, 495)
         XCTAssertEqual(metrics.width(stored: nil), 495)
         XCTAssertEqual(metrics.width(stored: 0), 495, "nothing saved is the default")
-        XCTAssertEqual(metrics.width(stored: 360), 495, "a width saved on a display without a fold")
-        for proposed in stride(from: CGFloat(0), through: 900, by: 5) {
-            XCTAssertEqual(metrics.resting(proposed), 495, "\(proposed)")
+        XCTAssertEqual(metrics.width(stored: 360), 360, "a saved narrower width is kept")
+        XCTAssertEqual(metrics.resting(120), 280)
+        XCTAssertEqual(metrics.resting(400), 400, "the edge stays under the finger away from the fold")
+        XCTAssertEqual(metrics.resting(431), 431, "just outside the snap")
+        for proposed in stride(from: CGFloat(432), through: 900, by: 1) {
+            XCTAssertEqual(metrics.resting(proposed), 495, "near or past the fold lands on its far side: \(proposed)")
         }
     }
 
-    func testSidebarOnAFoldCannotBeHidden() throws {
+    func testSidebarCanBeHiddenWithOrWithoutAFold() throws {
         let duo = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: duoHinge))
-        XCTAssertFalse(duo.canHide, "hidden, the conversation would run across the crease")
-        XCTAssertFalse(duo.isHidden(collapsed: true), "a choice saved on a display without a fold")
+        XCTAssertTrue(duo.canHide, "the open Duo needs a way to close the list")
+        XCTAssertTrue(duo.isHidden(collapsed: true))
         XCTAssertFalse(duo.isHidden(collapsed: false))
         let pad = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 1_024, hinge: nil))
         XCTAssertTrue(pad.canHide)

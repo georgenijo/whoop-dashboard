@@ -126,6 +126,6 @@ final class PaneGeometryTests: XCTestCase {
     func testCoachListSitsOnTheHingeWhenThereIsOne() throws {
         let metrics = try XCTUnwrap(CoachSidebarLayout.Metrics(container: 867, hinge: 455 ... 495))
         XCTAssertEqual(metrics.defaultWidth, 495, "the conversation starts where the fold ends")
-        XCTAssertEqual(metrics.range.upperBound, 495, "a wider sidebar would lay its rows across the crease (#626)")
+        XCTAssertEqual(metrics.range.upperBound, 495, "a wider sidebar would lay its rows across the crease")
     }
 }
