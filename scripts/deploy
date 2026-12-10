@@ -124,6 +124,11 @@
 #   scripts/deploy              # deploy origin/main
 #   scripts/deploy --ref <ref>  # deploy a specific ref (sha, tag or branch)
 #   scripts/deploy --check      # report drift only, change nothing
+#   scripts/deploy --contains <sha>
+#                               # --check, then exit 0 only if the build serving
+#                               # traffic contains <sha>. Web CI cancels superseded
+#                               # runs, so a merge often ships inside a newer
+#                               # commit and never appears by its own sha.
 #
 # Env overrides: DEPLOY_NODE_VERSION (bypass .nvmrc — needed to deploy a ref
 # that predates it), DEPLOY_FLEET_NODE, DEPLOY_APP_ROOT, DEPLOY_REPO_URL,
@@ -192,12 +197,17 @@ LOCK_SENTINEL_SECONDS=21600   # 6h self-expiry backstop
 
 REF=origin/main
 CHECK_ONLY=0
+CONTAINS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref)
       [ $# -ge 2 ] || { echo "--ref needs a value" >&2; exit 2; }
       REF="$2"; shift 2 ;;
     --check) CHECK_ONLY=1; shift ;;
+    --contains)
+      [ $# -ge 2 ] || { echo "--contains needs a commit sha" >&2; exit 2; }
+      [[ "$2" =~ ^[0-9a-f]{7,40}$ ]] || { echo "--contains takes a 7-40 character hex sha, got: $2" >&2; exit 2; }
+      CONTAINS="$2"; CHECK_ONLY=1; shift 2 ;;
     # Print the header block, however long it happens to be — a hardcoded line
     # range silently truncates the usage text the moment the header grows.
     -h|--help) awk 'NR > 1 { if (!/^#/) exit; print }' "$0"; exit 0 ;;
@@ -616,7 +626,7 @@ trap on_exit EXIT
 # available during the slow step.
 say "Current state on $FLEET_NODE"
 STATE_OUT=$(fleet exec --timeout 180 "$FLEET_NODE" \
-  "bash -s -- '$APP_ROOT' '$REPO_URL' '$NODE_VERSION_OVERRIDE' '$CURSOR_AGENT_BIN' '$REF' '$PORT'" <<'REMOTE_STATE'
+  "bash -s -- '$APP_ROOT' '$REPO_URL' '$NODE_VERSION_OVERRIDE' '$CURSOR_AGENT_BIN' '$REF' '$PORT' '$CONTAINS'" <<'REMOTE_STATE'
 set -euo pipefail
 ROOT=$1
 REPO_URL=$2
@@ -624,6 +634,7 @@ NODE_OVERRIDE=$3
 CURSOR_AGENT_BIN=$4
 REF=$5
 PORT=$6
+CONTAINS=${7:-}
 cd "$ROOT" || { echo "app root $ROOT not found" >&2; exit 1; }
 
 # The default path fetches exactly the one refspec it needs. A non-default --ref
@@ -685,6 +696,18 @@ echo "##SERVICE=$(systemctl is-active whoop-web.service 2>/dev/null || echo inac
 SERVING=$(curl -sS --max-time 10 "http://127.0.0.1:$PORT/api/health" 2>/dev/null \
   | sed -n 's/.*"sha":"\([^"]*\)".*/\1/p' || true)
 echo "##SERVING=$SERVING"
+# --contains: is the asked-for commit inside the build serving traffic (or the
+# checkout, when the service reports no sha)? Ancestry, not equality.
+if [ -n "$CONTAINS" ]; then
+  HEAD_FOR=${SERVING:-$(git rev-parse HEAD)}
+  if git merge-base --is-ancestor "$CONTAINS" "$HEAD_FOR" 2>/dev/null; then
+    echo "##CONTAINS=yes"
+  elif git cat-file -e "${CONTAINS}^{commit}" 2>/dev/null && git cat-file -e "${HEAD_FOR}^{commit}" 2>/dev/null; then
+    echo "##CONTAINS=no"
+  else
+    echo "##CONTAINS=unknown"
+  fi
+fi
 
 # --- which Node builds this ref ---
 # From .nvmrc AT THE TARGET SHA, via `git show` — not the working tree (still on
@@ -794,6 +817,14 @@ printf '%s\n' "$STATE_OUT" | grep -v '^##' || true
 
 if [ -n "$NODE_ERROR" ]; then
   printf '\n  NODE: %s\n' "$NODE_ERROR"
+fi
+
+if [ -n "$CONTAINS" ]; then
+  case "$(kv CONTAINS)" in
+    yes) printf '  %-14s %s\n' "contains:" "$CONTAINS: yes, it is live"; exit 0 ;;
+    no)  printf '  %-14s %s\n' "contains:" "$CONTAINS: no, not deployed yet"; exit 1 ;;
+    *)   printf '  %-14s %s\n' "contains:" "$CONTAINS: unknown commit on $FLEET_NODE (not on main?)"; exit 1 ;;
+  esac
 fi
 
 if [ "$CHECK_ONLY" = "1" ]; then

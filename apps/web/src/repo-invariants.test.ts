@@ -64,7 +64,7 @@ describe("source invariants", () => {
     expect(
       prefixes,
       "Changing AUTH_EXEMPT_PREFIXES widens or narrows the unauthenticated surface. " +
-        "That is a policy change: record it in docs/decisions/DECISIONS.md, then update this list.",
+        "That is a policy change: record it in docs/decisions/ (one file per decision), then update this list.",
     ).toEqual([
       "/signin",
       "/api/auth/",

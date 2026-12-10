@@ -321,6 +321,7 @@ Manual operator commands:
 
 ```bash
 scripts/deploy --check              # read-only main/live drift report
+scripts/deploy --contains <sha>     # exit 0 only if the live build contains <sha>
 scripts/deploy --ref <full-sha>     # deploy the CI-validated revision
 ```
 
@@ -384,8 +385,8 @@ in [`docs/operations/frame-morning-brief.md`](docs/operations/frame-morning-brie
 Before changing code, read [`AGENTS.md`](AGENTS.md) and the current Next.js
 documentation bundled under `apps/web/node_modules/next/dist/docs/`. Most repo
 rules are tests; `cd apps/web && npm test` reports any you break. Architectural and process decisions
-are recorded newest-first in
-[`docs/decisions/DECISIONS.md`](docs/decisions/DECISIONS.md).
+are recorded one file each in [`docs/decisions/`](docs/decisions/README.md); entries up to
+2026-12-10 are in the closed log [`docs/decisions/DECISIONS.md`](docs/decisions/DECISIONS.md).
 
 Repository changes must be made on a branch and merged through a pull request.
 At minimum, web changes must pass:

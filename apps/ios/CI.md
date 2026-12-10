@@ -71,12 +71,12 @@ Commit subjects are the release notes, so write them for the person using the ap
 For an iOS release, verify all of the following; a merged PR or green web build alone is insufficient:
 
 - Native Verify tests passed for the intended revision/PR merge.
-- Beta's source commit matches the intended merged revision.
+- Beta's source commit is the intended merged revision or a later `main` commit that contains it.
 - Beta started actual build actions and its required archive succeeded.
 - The uploaded TestFlight build finished processing and is ready for internal testing.
 - The build is assigned to the existing `Internal` group. Do not infer distribution from archive success alone.
 
-`scripts/ios-beta.py <merged-sha>` checks the second through fourth points in one step: it reuses the Beta run for that commit or, when Xcode Cloud did not start one on push, starts Beta on `main` (whose tip contains the merged commit), then waits until the run succeeds and its TestFlight build is `VALID`, and prints the build number. It exits 1 on a failed run, failed processing or timeout (`--timeout`, default 3600s), and 2 on a credential or configuration error. Run it with the same `--env-file` as `ios-cloud.py`; the key is on the Mac mini at `~/.appstoreconnect/asc.env`. Unlike `ios-cloud.py`, it starts builds. It does not check the `Internal` group assignment.
+`scripts/ios-beta.py <merged-sha>` checks the second through fourth points in one step. It follows the oldest recent Beta run whose source commit contains the merged commit (its own, or a newer one: Beta has `autoCancel`, so a merge minutes after another cancels the earlier run). With none, it waits up to `--grace` (default 180 s) for Xcode Cloud's own run, and only then starts Beta on `main` after checking that `main` contains the commit. A run that ends `CANCELED` counts if its TestFlight build is `VALID` (often the case), is waited on if its build is still processing, and hands over to the newer containing run if it never produced a build. It waits until the build is `VALID` and prints the build number. Containment uses `git merge-base` in a checkout and GitHub's compare API in a `git archive` copy. It exits 1 on a failed run, failed processing or timeout (`--timeout`, default 3600s), and 2 on a credential or configuration error. Run it with the same `--env-file` as `ios-cloud.py`; the key is on the Mac mini at `~/.appstoreconnect/asc.env`. Unlike `ios-cloud.py`, it starts builds. It does not check the `Internal` group assignment.
 
 If a run fails before starting, inspect the workflow's Xcode/macOS relationships and run `doctor` before retrying. Runs 42–44 in November 2026 failed with no actions and a null Xcode relationship after the old 26.4.1 pin disappeared from Apple's catalog.
 
