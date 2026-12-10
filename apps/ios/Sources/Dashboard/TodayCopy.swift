@@ -37,8 +37,9 @@ struct TodayFacts: Equatable {
     var stepsToday: Double?
     var stepsYesterday: Double?
 
-    /// Multiple devices is on: with no recovery score (Apple Health has none)
-    /// the hero leads with HRV or resting heart rate instead of an empty dash.
+    /// Multiple devices is on: until Coach can calculate a recovery score for
+    /// an Apple Health main device (it needs a few days of baseline) the hero
+    /// leads with HRV or resting heart rate instead of an empty dash.
     var vitalsHero = false
     /// The sentence after the vital when there is no score. Nil means Apple
     /// Health's; Garmin's names Body Battery.
@@ -47,6 +48,10 @@ struct TodayFacts: Equatable {
     /// recovery ("Body Battery" for Garmin). The hero then names it, shows it
     /// with no percent sign and never calls it a recovery band.
     var scoreName: String?
+
+    /// Shown under a recovery score Coach calculated itself, so nobody
+    /// mistakes it for a Whoop score. Nil for a Whoop score.
+    var scoreNote: String?
 
     /// Yesterday's workouts; nil when unknown (an older server).
     var yesterdayWorkouts: [Workout]?
@@ -114,6 +119,8 @@ enum TodayCopy {
         var accessibilityLabel: String?
         /// The figure is a vital (HRV or resting heart rate), not a recovery score.
         var isVitals = false
+        /// Where the score came from when it is not Whoop's, as a quiet line.
+        var note: String?
     }
 
     /// A figure row.
@@ -151,10 +158,10 @@ enum TodayCopy {
             let whose = facts.scoreDate.map { "\(context.weekday($0))’s" } ?? "the latest day’s"
             return Hero(figure: figure, lead: "Today’s reading hasn’t arrived.",
                         rest: "This is \(whose): \(band.lowercased()) recovery.",
-                        quiet: quiet, hasReading: true)
+                        quiet: quiet, hasReading: true, note: facts.scoreNote)
         }
         return Hero(figure: figure, lead: "\(band) recovery.", rest: drivers(facts, context: context),
-                    quiet: quiet, hasReading: true)
+                    quiet: quiet, hasReading: true, note: facts.scoreNote)
     }
 
     /// No recovery score, but HRV or resting heart rate exist (Apple Health as
@@ -162,7 +169,7 @@ enum TodayCopy {
     static func vitalsHero(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Hero? {
         let hrv = facts.hrv.map { context.number($0.rounded()) }
         let rhr = facts.rhr.map { context.number($0.rounded()) }
-        let note = facts.vitalsNote ?? "Apple Health doesn’t score recovery."
+        let note = facts.vitalsNote ?? "Coach’s recovery score appears after a few days of Apple Watch data."
         if let hrv {
             return Hero(figure: hrv, lead: "HRV \(hrv) ms.",
                         rest: rhr.map { "Resting heart rate \($0) bpm. \(note)" } ?? note,
@@ -393,6 +400,7 @@ extension TodayFacts {
             return TodayFormat.signedAmount(of: delta.label)
         }
         score = payload.recoveryHero.score
+        scoreNote = payload.recoveryHero.scoreNote
         scoreDate = payload.dataDate.flatMap { Self.day($0, calendar: calendar) }
         isFallback = payload.isFallback
         recoveryAverage = RecoveryHeroView.thirtyDayAverage(payload.recoveryTrend, now: now, calendar: calendar)

@@ -14,6 +14,8 @@ import { rollingMean } from "@/lib/analytics/trends";
 import { todayInTz } from "@/lib/analytics/dayDetail";
 import { toTodayWorkout, type TodayWorkout } from "@/lib/ios/today-workouts";
 import { buildTodayBrief, type TodayBrief } from "@/lib/ios/today-brief";
+import { getDailySource } from "@/lib/db/daily-source";
+import { scoreNoteFor } from "@/lib/devices";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +29,10 @@ type RecoveryHero = {
   hrv_ms: number | null;
   rhr_bpm: number | null;
   updated_at: string | null;
+  // "Calculated by Coach from Apple Health." when `score` is Coach's own
+  // calculation (Apple Health main device), else null. Additive; absent on
+  // servers that predate it.
+  score_note: string | null;
 };
 
 type AiInsight = {
@@ -117,6 +123,7 @@ export async function GET(req: Request) {
       hrv_ms: latestRecovery?.hrv ?? null,
       rhr_bpm: latestRecovery?.rhr ?? null,
       updated_at: overview.hasData ? getLatestWhoopDataTimestamp(user.id) : null,
+      score_note: latestRecovery?.recovery_score != null ? scoreNoteFor(getDailySource(user.id)) : null,
     };
 
     // data_date is the latest row's date; is_fallback fires when the most

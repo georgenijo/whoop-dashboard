@@ -49,7 +49,7 @@ import {
 import { feelLabel, paceFromSpeed, type GarminLap, type GarminSessionEffort } from "@/lib/garmin/streams";
 import { isGarminEnabled } from "@/lib/garmin-flag";
 import { runGarminSync } from "@/lib/garmin/sync";
-import { querySteps } from "./steps";
+import { defaultStepsSource, querySteps } from "./steps";
 import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./local-time";
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
@@ -366,7 +366,7 @@ export const TOOLS: ToolSchema[] = [
   {
     name: "query_steps",
     description:
-      "Query steps from WHOOP (default) or Apple Health. WHOOP queries read saved cycle step counts and refresh them from the API only when the range includes today and the saved data is more than 15 minutes old (refresh capped at 3 s). Return {rows, _meta} including source, refresh status, steps_stale and time basis. WHOOP rows include cycle boundaries and is_partial; dates label cycles, not midnight-to-midnight totals. Never mix sources or treat missing rows as zero. Use at most 366 days per call.",
+      "Query steps from the user's main device by default (WHOOP for a Whoop user, Apple Health for an Apple Watch user), or from the source named. WHOOP queries read saved cycle step counts and refresh them from the API only when the range includes today and the saved data is more than 15 minutes old (refresh capped at 3 s). Return {rows, _meta} including source, refresh status, steps_stale and time basis. WHOOP rows include cycle boundaries and is_partial; dates label cycles, not midnight-to-midnight totals. Never mix sources or treat missing rows as zero. Use at most 366 days per call.",
     input_schema: {
       ...DATE_RANGE_SCHEMA,
       properties: {
@@ -378,7 +378,7 @@ export const TOOLS: ToolSchema[] = [
             { type: "string", enum: ["whoop", "apple_health"] },
             { type: "null" },
           ],
-          description: "WHOOP by default; Apple Health only when requested.",
+          description: "Null reads the user's main device. Name a source only when the user asks for that one.",
         },
       },
       required: ["start_date", "end_date", "source"],
@@ -1163,7 +1163,7 @@ async function runTool(
       if ((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 >= 366) {
         throw new ToolInputError("Query at most 366 days of steps at a time.", { code: "steps_range_too_large" });
       }
-      return querySteps(options.userId, startDate, endDate, source ?? "whoop", options.signal);
+      return querySteps(options.userId, startDate, endDate, source ?? defaultStepsSource(options.userId), options.signal);
     }
     case "query_journal":
       return getJournalRange(options.userId, startDate, endDate);
@@ -1173,7 +1173,7 @@ async function runTool(
         sleep: getSleepRangeRaw(options.userId, startDate, endDate),
         strain: getStrainRange(options.userId, startDate, endDate),
         workouts: buildWorkoutsPayload(options.userId, startDate, endDate),
-        steps: await querySteps(options.userId, startDate, endDate, "whoop", options.signal),
+        steps: await querySteps(options.userId, startDate, endDate, defaultStepsSource(options.userId), options.signal),
       };
     default:
       throw new ToolInputError(`Unknown tool: ${name}`, {

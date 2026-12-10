@@ -24,6 +24,18 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 ---
 
+## 2026-12-09: Coach calculates its own scores for an Apple Watch main device
+
+**Decision:** Apple has no recovery, strain, sleep performance, sleep need or consistency score, so for a user whose main device is Apple Health, Coach calculates its own from the raw measurements the phone uploads and stores them in the same `apple_*` columns the Whoop scores use (`lib/healthkit/apple-scores.ts`), recalculated on every HealthKit upload and when a HealthKit workout lands. Every reader, page, the Morning Brief and the Coach tools pick them up unchanged. They keep Whoop's names and scales, with a note: "Calculated by Coach from Apple Health." under the score on the web and iOS Today hero (`recovery_hero.score_note` on `/api/ios/dashboard`), and the Coach prompt and health context say they are Coach's calculations, never Whoop scores. Formulas, each against the person's own history: **recovery** 1-99 from ln(HRV) and resting HR as z-scores against the previous 30 days (at least 4 days needed, else null while the baseline forms), 0.65/0.35 weighted, through a normal CDF so a typical day reads 50, then 80% that and 20% sleep performance; **strain** 0-21 as 21 x (1 - e^(-load/107)), load = Banister TRIMP of the day's workouts (HealthKit heart-rate series, else average HR x duration; max HR from the user's highest daily max, 160-210) plus 0.08 x active calories outside workouts; **sleep need** 8 h + half of last night's shortfall below 8 h (at most 1 h) + up to 45 min for yesterday's strain above 8; **sleep performance** asleep (light + deep + REM) over need, at most 100; **consistency** 100 minus the average bed/wake deviation from the previous four nights, scaled to 0 at two hours.
+
+**Rationale:** George's call (2026-12-09), reversing the "none is invented" rule from the same day: an Apple Watch-only tester otherwise gets an empty recovery ring, Recovery Drivers and strain target, which is most of the app. Same names plus a note (rather than "Readiness"/"Load") keeps every screen and the Coach working unchanged; the note and the prompt keep anyone from mistaking them for Whoop's. Simple, documented formulas over a black box so the Coach can explain a number.
+
+**Known limits:** Strain has no all-day heart-rate stream, so everyday activity comes from active calories (which scale with body size). Per-workout strain for HealthKit-only workouts is not calculated yet. HRV is SDNN, so recovery stays comparable only within one person. Only the Today hero carries the note; other screens show the number unlabeled.
+
+**Status:** active; supersedes the "no score is invented" part of "One main device supplies daily metrics" (2026-12-09)
+
+---
+
 ## 2026-12-09: Auto-deploy green `main` from a pull-based deployer on opti (#763)
 
 **Decision:** `main` deploys itself. A systemd timer on opti (`whoop-auto-deploy.timer`, every ~2 min) runs `scripts/auto-deploy`, which deploys main's HEAD with `scripts/deploy --ref <sha>` once that sha's newest **Web CI** run concluded `success`. It never deploys a pending, failed or cancelled run; it backs off a sha that failed to deploy (no retry loop) and opens a GitHub issue; it does not redeploy a sha prod was rolled back from; `~/.local/state/whoop-auto-deploy/paused` pauses it; it skips while the on-box deploy lock is held. History lands in `deploys.jsonl` on opti, shown by `scripts/coach deploys`. `scripts/deploy` itself is unchanged and stays the manual path.
@@ -114,7 +126,7 @@ Maintained via the `/decisions` skill. See `~/.claude/skills/decisions/SKILL.md`
 
 **Rationale:** George's call: people will wear different devices, and per-metric picking multiplies the states (and the Coach's explanations) for little value. One main device keeps every daily number explainable as "from your Whoop" or "from your Oura". Making the read layer source-aware before adding sources means later PRs add a source without touching every reader.
 
-**Status:** active
+**Status:** active; the "no score is invented" rule for Apple Health is superseded by "Coach calculates its own scores for an Apple Watch main device" (2026-12-09)
 
 **References:** `apps/web/src/lib/db/daily-source.ts`, `apps/web/src/lib/db/connected-devices.ts`, `apps/web/src/lib/healthkit/daily-ingest.ts`, `apps/web/src/lib/db/apple-health-daily.test.ts`, `apps/ios/Sources/HealthKit/HealthDailyAggregator.swift`, `apps/web/src/lib/devices.ts`, `apps/web/src/app/api/me/devices/route.ts`, `apps/web/src/lib/db/daily-source.test.ts`, `apps/web/src/lib/db/page-reads.equivalence.test.ts`
 

@@ -63,8 +63,9 @@ export type TodayFacts = {
   yesterday: string | null;
 
   /**
-   * MULTI_DEVICE is on: with no recovery score (Apple Health has none) the
-   * hero leads with HRV or resting heart rate instead of an empty dash.
+   * MULTI_DEVICE is on and the main device is Apple Health: until Coach can
+   * calculate a recovery score (it needs a few days of baseline) the hero
+   * leads with HRV or resting heart rate instead of an empty dash.
    */
   vitalsHero?: boolean;
   /**
@@ -78,6 +79,11 @@ export type TodayFacts = {
    * with no percent sign and never calls it a recovery band.
    */
   scoreName?: string;
+  /**
+   * Shown under a recovery score Coach calculated itself (Apple Health main
+   * device), so nobody mistakes it for a Whoop score.
+   */
+  scoreNote?: string;
 };
 
 export type CopyContext = { distanceUnit: DistanceUnit; tz: string };
@@ -109,6 +115,8 @@ export type Hero = {
   unit?: string;
   /** The figure is a vital (HRV or resting heart rate), not a recovery score. */
   isVitals?: boolean;
+  /** Where the score came from, when it is not Whoop's ("Calculated by Coach from Apple Health."). */
+  note?: string;
 };
 
 const dateOf = (day: string) => {
@@ -149,9 +157,9 @@ export function dateLine(day: string): string {
 
 // MARK: Hero
 
-/** No recovery score but HRV or resting heart rate exist (Apple Health as the main device). */
+/** No recovery score yet but HRV or resting heart rate exist (Apple Health as the main device). */
 export function vitalsHero(facts: TodayFacts): Hero | null {
-  const note = facts.vitalsNote ?? "Apple Health doesn’t score recovery.";
+  const note = facts.vitalsNote ?? "Coach’s recovery score appears after a few days of Apple Watch data.";
   const hrv = facts.hrv !== null ? number(round(facts.hrv)) : null;
   const rhr = facts.rhr !== null ? number(round(facts.rhr)) : null;
   if (hrv !== null) {
@@ -218,6 +226,7 @@ export function hero(facts: TodayFacts, context: CopyContext = DEFAULT_CONTEXT):
       unit: "",
     };
   }
+  const note = facts.scoreNote ? { note: facts.scoreNote } : {};
   if (facts.isFallback) {
     const whose = facts.scoreDate ? `${weekday(facts.scoreDate)}’s` : "the latest day’s";
     return {
@@ -226,9 +235,10 @@ export function hero(facts: TodayFacts, context: CopyContext = DEFAULT_CONTEXT):
       rest: `This is ${whose}: ${band.toLowerCase()} recovery.`,
       quiet,
       hasReading: true,
+      ...note,
     };
   }
-  return { figure, lead: `${band} recovery.`, rest: drivers(facts, context), quiet, hasReading: true };
+  return { figure, lead: `${band} recovery.`, rest: drivers(facts, context), quiet, hasReading: true, ...note };
 }
 
 /** "9 below your 30-day average." Null without a baseline to compare with. */

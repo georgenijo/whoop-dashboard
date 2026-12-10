@@ -1,5 +1,6 @@
 import "server-only";
 import { openWrite, type DB } from "@/lib/db/connection";
+import { recomputeAppleScores } from "./apple-scores";
 
 // HealthKit daily-metrics ingestion (Apple Watch as a main device). The phone
 // aggregates raw HealthKit samples into one record per local calendar day and
@@ -10,13 +11,17 @@ import { openWrite, type DB } from "@/lib/db/connection";
 //
 // Mapping to the Whoop-shaped tables:
 //   apple_sleep     one row per wake day (`sleep_id` = `apple:<date>`), stage
-//                   totals in light/deep/rem/awake/in_bed ms. Apple has no sleep
-//                   need, performance, consistency or disturbance count: NULL.
+//                   totals in light/deep/rem/awake/in_bed ms. Disturbance count
+//                   stays NULL (Apple has none).
 //   apple_recovery  hrv (SDNN, NOT Whoop's RMSSD), rhr, spo2 (percent).
-//                   recovery_score and skin_temp stay NULL: Apple has no recovery
-//                   score and this path does not invent one.
-//   apple_cycles    kilojoule (active energy), avg_hr, max_hr. strain stays NULL.
+//                   skin_temp stays NULL.
+//   apple_cycles    kilojoule (active energy), avg_hr, max_hr.
 //   apple_daily_summary  recomputed from the three above plus the workouts table.
+//
+// Apple has no recovery, strain, sleep need, performance or consistency score.
+// Coach calculates its own from these rows after every upload
+// (apple-scores.ts) and stores them in the same columns, labelled on screen as
+// calculated by Coach from Apple Health.
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
@@ -207,10 +212,13 @@ const UPSERT_SLEEP = `
 
 // Mirrors the Whoop rollup (sync.ts / whoop/upsert.ts): sleep_hours is light +
 // deep + REM, the day's workouts_count counts every source's workouts for the
-// date. Recovery score and strain are NULL for Apple Health, so day_strain and
-// recovery_score stay NULL here too.
+// date. Recovery, strain and sleep performance are Coach's calculated scores
+// (apple-scores.ts), NULL until they can be calculated.
 const SELECT_SUMMARY = `
   SELECT
+    CAST(ROUND(r.recovery_score) AS INTEGER) AS recovery_score,
+    CAST(ROUND(s.performance) AS INTEGER) AS sleep_performance,
+    c.strain AS day_strain,
     r.hrv AS hrv_ms,
     CAST(r.rhr AS INTEGER) AS resting_hr,
     CASE WHEN s.date IS NULL THEN NULL
@@ -233,8 +241,8 @@ const UPSERT_SUMMARY = `
     user_id, date, recovery_score, hrv_ms, resting_hr, sleep_hours, sleep_efficiency,
     sleep_performance, day_strain, max_hr, avg_hr, kilojoules, workouts_count
   ) VALUES (
-    @user_id, @date, NULL, @hrv_ms, @resting_hr, @sleep_hours, @sleep_efficiency,
-    NULL, NULL, @max_hr, @avg_hr, @kilojoules, @workouts_count
+    @user_id, @date, @recovery_score, @hrv_ms, @resting_hr, @sleep_hours, @sleep_efficiency,
+    @sleep_performance, @day_strain, @max_hr, @avg_hr, @kilojoules, @workouts_count
   )
 `;
 
@@ -244,20 +252,25 @@ function recomputeInDb(db: DB, date: string, userId: number): void {
 }
 
 /**
- * Refresh the Apple daily summary rows that already exist for these dates (a
- * workout landing changes that day's workouts_count). Never creates a row, so a
- * Whoop-main user with HealthKit workouts gets no Apple summary rows.
+ * A workout landed on these dates: recalculate Coach's Apple scores from the
+ * earliest (the workout changes that day's strain, and so the next night's
+ * sleep need and the recovery after it), then refresh the Apple daily summary
+ * rows that already exist. Never creates a summary row, so a Whoop-main user
+ * with HealthKit workouts gets no Apple summary rows.
  */
 export function refreshAppleDailySummaries(dates: Iterable<string>, userId: number): void {
-  const list = [...new Set(dates)];
+  const list = [...new Set(dates)].sort();
   if (list.length === 0) return;
   const db = openWrite();
   if (!db) return;
   try {
     const exists = db.prepare("SELECT 1 FROM apple_daily_summary WHERE date = ? AND user_id = ?");
-    for (const date of list) {
-      if (exists.get(date, userId)) recomputeInDb(db, date, userId);
-    }
+    db.transaction(() => {
+      const touched = new Set([...list, ...recomputeAppleScores(db, userId, list[0])]);
+      for (const date of touched) {
+        if (exists.get(date, userId)) recomputeInDb(db, date, userId);
+      }
+    })();
   } finally {
     db.close();
   }
@@ -338,9 +351,14 @@ export function ingestHealthKitDailyMetrics(
             "UPDATE apple_sleep SET respiratory_rate = ? WHERE sleep_id = ? AND user_id = ?",
           ).run(d.respiratory_rate, `apple:${d.date}`, userId);
         }
-        recomputeInDb(db, d.date, userId);
         result.upserted += 1;
       }
+      // Scores depend on earlier days (baselines, last night's sleep, yesterday's
+      // strain), so recalculate from the earliest uploaded day forward, then
+      // roll every touched day into the summary.
+      const earliest = batch.map((d) => d.date).sort()[0];
+      const touched = new Set([...batch.map((d) => d.date), ...recomputeAppleScores(db, userId, earliest)]);
+      for (const date of touched) recomputeInDb(db, date, userId);
     });
     tx([...valid.values()]);
   } finally {

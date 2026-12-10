@@ -100,6 +100,34 @@ describe("GET /api/ios/dashboard", () => {
     expect(hero.score).toBe(75);
     expect(hero.hrv_ms).toBe(60);
     expect(hero.rhr_bpm).toBe(50);
+    // A Whoop score carries no note.
+    expect(hero.score_note).toBeNull();
+  });
+
+  it("notes a recovery score Coach calculated from Apple Health", async () => {
+    vi.stubEnv("MULTI_DEVICE", "1");
+    const d = testDb.db();
+    try {
+      d.prepare("INSERT OR REPLACE INTO user_settings (user_id, primary_device, updated_at) VALUES (1, 'apple_health', datetime('now'))").run();
+      d.prepare("INSERT INTO apple_recovery (user_id, date, recovery_score, hrv, rhr) VALUES (1, '2026-05-10', 62, 48, 55)").run();
+    } finally {
+      d.close();
+    }
+    try {
+      const body = (await (await route.GET(makeIosRequest("/api/ios/dashboard?range=30d"))).json()) as Record<string, unknown>;
+      const hero = body.recovery_hero as Record<string, unknown>;
+      expect(hero.score).toBe(62);
+      expect(hero.score_note).toBe("Calculated by Coach from Apple Health.");
+    } finally {
+      vi.unstubAllEnvs();
+      const c = testDb.db();
+      try {
+        c.prepare("DELETE FROM apple_recovery WHERE user_id = 1").run();
+        c.prepare("DELETE FROM user_settings WHERE user_id = 1").run();
+      } finally {
+        c.close();
+      }
+    }
   });
 
   it("returns 401 when auth rejects", async () => {

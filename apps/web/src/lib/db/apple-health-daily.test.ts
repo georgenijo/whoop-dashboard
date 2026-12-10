@@ -33,6 +33,8 @@ import {
   validateDailyMetrics,
 } from "@/lib/healthkit/daily-ingest";
 import { buildCursorSystemPrompt, buildSystemPrompt, mainDeviceDirective } from "@/lib/coach/prompts";
+import { executeTool } from "@/lib/coach/tools";
+import { newToolTurnState } from "@/lib/coach/tool-turn-state";
 
 const APPLE_A = 1; // apple main, also has Whoop rows (must never be served)
 const APPLE_B = 2; // apple main, different data
@@ -182,7 +184,7 @@ describe("validateDailyMetrics", () => {
 });
 
 describe("ingestHealthKitDailyMetrics", () => {
-  it("skips invalid rows, writes valid ones, and never invents a score", () => {
+  it("skips invalid rows, writes valid ones, and gives no recovery score without a baseline", () => {
     const res = ingestHealthKitDailyMetrics(
       [{ date: "2026-03-05", resting_hr: 50 }, { date: "nope", resting_hr: 50 }, { date: "2026-03-06" }],
       NOBODY,
@@ -212,8 +214,14 @@ describe("ingestHealthKitDailyMetrics", () => {
       awake_ms: 3_000_000,
       respiratory_rate: 14.2,
       nap: 0,
-      performance: null,
-      sleep_need_ms: null,
+      // Coach's calculated scores: 6.7 h asleep against an 8 h need (no debt,
+      // and the day before was a light 6.3 strain); no earlier nights to
+      // measure consistency against.
+      performance: 83,
+      sleep_need_ms: 28_800_000,
+      need_from_baseline_ms: 28_800_000,
+      need_from_debt_ms: 0,
+      need_from_strain_ms: 0,
       consistency: null,
       start_local: "2026-03-01T23:10:00",
     });
@@ -222,7 +230,8 @@ describe("ingestHealthKitDailyMetrics", () => {
       "SELECT strain, kilojoule, avg_hr, max_hr FROM apple_cycles WHERE user_id = ? AND date = '2026-03-02'",
       APPLE_A,
     )[0];
-    expect(cycle.strain).toBeNull();
+    // 620 active kcal and a run with no heart rate: everyday load only.
+    expect(cycle.strain).toBe(7.8);
     expect(cycle.kilojoule).toBeCloseTo(620 * 4.184, 3);
     expect([cycle.avg_hr, cycle.max_hr]).toEqual([71, 168]);
     const summary = rows<Record<string, number | null>>(
@@ -230,9 +239,10 @@ describe("ingestHealthKitDailyMetrics", () => {
       APPLE_A,
     )[0];
     expect(summary).toMatchObject({
+      // Two days are not a baseline yet, so recovery is still calibrating.
       recovery_score: null,
-      day_strain: null,
-      sleep_performance: null,
+      day_strain: 7.8,
+      sleep_performance: 83,
       hrv_ms: 48.5,
       resting_hr: 52,
       workouts_count: 1,
@@ -358,7 +368,7 @@ describe("forDaily for an Apple Health main device", () => {
 });
 
 describe("existing daily readers on an Apple Health main device", () => {
-  it("recovery readers: score is null, HRV and RHR are Apple's", () => {
+  it("recovery readers: no score while calibrating, HRV and RHR are Apple's", () => {
     expect(getLatestRecovery(APPLE_A)).toEqual({
       date: "2026-03-02",
       recovery_score: null,
@@ -370,7 +380,7 @@ describe("existing daily readers on an Apple Health main device", () => {
     expect(getRecoveryTrend(APPLE_A, 30).map((r) => r.date)).toEqual(["2026-03-01", "2026-03-02"]);
   });
 
-  it("sleep readers: stages and efficiency, no performance, no naps", () => {
+  it("sleep readers: stages, efficiency and Coach's performance, no naps", () => {
     const s = getLatestSleep(APPLE_A);
     expect(s).toMatchObject({
       date: "2026-03-02",
@@ -379,8 +389,8 @@ describe("existing daily readers on an Apple Health main device", () => {
       deep_ms: 5_000_000,
       rem_ms: 6_000_000,
       awake_ms: 3_000_000,
-      performance: null,
-      sleep_need_ms: null,
+      performance: 83,
+      sleep_need_ms: 28_800_000,
       respiratory_rate: 14.2,
       start_local: "2026-03-01T23:10:00",
     });
@@ -389,15 +399,15 @@ describe("existing daily readers on an Apple Health main device", () => {
     expect(getNaps(APPLE_A, "2026-01-01", "2026-12-31")).toEqual([]);
   });
 
-  it("strain readers: activity energy and heart rate, strain null", () => {
-    expect(getLatestCycle(APPLE_A)).toMatchObject({ date: "2026-03-02", strain: null, avg_hr: 71, max_hr: 168 });
+  it("strain readers: activity energy, heart rate and Coach's strain", () => {
+    expect(getLatestCycle(APPLE_A)).toMatchObject({ date: "2026-03-02", strain: 7.8, avg_hr: 71, max_hr: 168 });
     expect(getStrainTrend(APPLE_A, 30)).toHaveLength(2);
   });
 
   it("summary, overview, PRs, record series and recovery links", () => {
     const sum = getDailySummary(APPLE_A, "2026-03-01", "2026-03-02");
     expect(sum.map((d) => d.date)).toEqual(["2026-03-01", "2026-03-02"]);
-    expect(sum[1]).toMatchObject({ recovery_score: null, day_strain: null, hrv_ms: 48.5, resting_hr: 52 });
+    expect(sum[1]).toMatchObject({ recovery_score: null, day_strain: 7.8, hrv_ms: 48.5, resting_hr: 52 });
     expect(getOverview(APPLE_A, 30).hasData).toBe(true);
     const prs = getPRStats(APPLE_A);
     expect(prs.bestHRV?.value).toBe(48.5);
@@ -436,7 +446,7 @@ describe("existing daily readers on an Apple Health main device", () => {
     expect(brief.metrics.resting_heart_rate).toMatchObject({ value: 52, source: "apple_health" });
     expect(brief.metrics.sleep_duration.source).toBe("apple_health");
     expect(brief.metrics.recovery_score.value).toBeNull();
-    expect(brief.metrics.strain.value).toBeNull();
+    expect(brief.metrics.strain).toMatchObject({ value: 7.8, source: "apple_health" });
     const sources = Object.values(brief.metrics).map((m) => m.source);
     expect(sources).not.toContain("whoop");
   });
@@ -480,5 +490,55 @@ describe("Coach prompt", () => {
     expect(withApple.at(-1)).toEqual(withWhoop.at(-1));
     expect(buildCursorSystemPrompt(new Date(), null, null, "km", "UTC", "apple_health")).toContain("SDNN");
     expect(buildCursorSystemPrompt(new Date(), null, null, "km", "UTC")).not.toContain("SDNN");
+  });
+});
+
+describe("Coach steps follow the device the user actually has", () => {
+  const STEPS_ONLY = 5; // no main device, only Apple Health steps
+
+  type StepsResult = { rows: { date: string; steps: number; source: string }[]; _meta: { source: string } };
+  const ask = async (userId: number, tool: "query_steps" | "query_daily_snapshot", source?: string | null) => {
+    const input = { start_date: "2026-03-01", end_date: "2026-03-02", ...(source === undefined ? {} : { source }) };
+    const result = (await executeTool(tool, input, { userId, turnState: newToolTurnState() })) as
+      StepsResult | { steps: StepsResult };
+    return "steps" in result ? result.steps : result;
+  };
+
+  beforeAll(() => {
+    run("INSERT OR IGNORE INTO users (id) VALUES (?)", STEPS_ONLY);
+    for (const [user, steps] of [[APPLE_A, 8400], [WHOOP_USER, 1111], [STEPS_ONLY, 5000]]) {
+      run("INSERT INTO daily_steps (user_id, date, steps, source) VALUES (?, '2026-03-02', ?, 'apple_health')", user, steps);
+    }
+    // APPLE_A also has old Whoop steps; the main device still wins.
+    for (const [user, steps] of [[APPLE_A, 999], [WHOOP_USER, 7200]]) {
+      run(
+        "INSERT INTO whoop_cycle_steps (user_id, cycle_id, date, cycle_start, cycle_end, step_count) VALUES (?, ?, '2026-03-02', '2026-03-02T06:00:00Z', '2026-03-03T06:00:00Z', ?)",
+        user, 100 + user, steps,
+      );
+    }
+  });
+
+  it("reads Apple Health for an Apple Watch user, in both tools", async () => {
+    for (const tool of ["query_steps", "query_daily_snapshot"] as const) {
+      const steps = await ask(APPLE_A, tool);
+      expect(steps._meta.source).toBe("apple_health");
+      expect(steps.rows.map((r) => r.steps)).toEqual([8400]);
+    }
+    expect((await ask(APPLE_A, "query_steps", null))._meta.source).toBe("apple_health");
+  });
+
+  it("keeps WHOOP for a Whoop user, who can still ask for Apple Health by name", async () => {
+    for (const tool of ["query_steps", "query_daily_snapshot"] as const) {
+      const steps = await ask(WHOOP_USER, tool);
+      expect(steps._meta.source).toBe("whoop");
+      expect(steps.rows.map((r) => r.steps)).toEqual([7200]);
+    }
+    expect((await ask(WHOOP_USER, "query_steps", "apple_health")).rows.map((r) => r.steps)).toEqual([1111]);
+  });
+
+  it("uses whatever source holds the steps when there is no main device", async () => {
+    const steps = await ask(STEPS_ONLY, "query_steps");
+    expect(steps._meta.source).toBe("apple_health");
+    expect(steps.rows.map((r) => r.steps)).toEqual([5000]);
   });
 });

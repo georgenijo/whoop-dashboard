@@ -41,3 +41,14 @@ export function isPrimaryDevice(value: unknown): value is PrimaryDevice {
 export function canBeMainDevice(id: DeviceId): id is PrimaryDevice {
   return isPrimaryDevice(id);
 }
+
+/**
+ * Apple has no recovery, strain or sleep score, so Coach calculates its own
+ * (lib/healthkit/apple-scores.ts). Every screen that headlines one for an
+ * Apple Health main device shows this note; null for every other device.
+ */
+export const APPLE_SCORE_NOTE = "Calculated by Coach from Apple Health.";
+
+export function scoreNoteFor(device: PrimaryDevice | null | undefined): string | null {
+  return device === "apple_health" ? APPLE_SCORE_NOTE : null;
+}

@@ -1111,8 +1111,9 @@ function migrateSchema(db: DB): void {
     // `sleep` and `daily_summary` tables so `forDaily()` can serve the existing
     // daily readers by renaming the table, not rewriting each reader. They are
     // separate tables (not rows in the Whoop ones) so a Whoop sync never
-    // touches Apple data and vice versa. Apple has no recovery or strain score:
-    // those columns stay NULL. `hrv` holds Apple's SDNN, not Whoop's RMSSD.
+    // touches Apple data and vice versa. Apple has no recovery, strain or sleep
+    // score: Coach calculates its own into those columns
+    // (lib/healthkit/apple-scores.ts). `hrv` holds Apple's SDNN, not Whoop's RMSSD.
     // `date` is the user's local calendar day; sleep is filed on the wake day.
     db.exec(`
       CREATE TABLE IF NOT EXISTS apple_recovery (

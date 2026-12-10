@@ -192,5 +192,28 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(hero.figure, "71")
         XCTAssertEqual(hero.unit, "%")
         XCTAssertFalse(hero.isVitals)
+        XCTAssertNil(hero.note, "a Whoop score carries no note")
+    }
+
+    func testCoachCalculatedScoreSaysSo() {
+        var facts = TodayFacts(score: 62, hrv: 48, rhr: 55, vitalsHero: true)
+        facts.scoreNote = "Calculated by Coach from Apple Health."
+        XCTAssertEqual(TodayCopy.hero(facts, context: todayCtx).note, "Calculated by Coach from Apple Health.")
+        facts.isFallback = true
+        XCTAssertEqual(TodayCopy.hero(facts, context: todayCtx).note, "Calculated by Coach from Apple Health.")
+    }
+
+    func testCalibratingVitalsHeroExplainsWhenTheScoreArrives() {
+        let hero = TodayCopy.hero(TodayFacts(score: nil, hrv: 48, rhr: 55, vitalsHero: true), context: todayCtx)
+        XCTAssertTrue(hero.rest?.contains("Coach’s recovery score appears after a few days of Apple Watch data.") == true)
+        XCTAssertNil(hero.note)
+    }
+
+    func testDashboardDecodesTheScoreNote() throws {
+        let json = #"{"score": 62, "hrv_ms": 48, "rhr_bpm": 55, "updated_at": null, "score_note": "Calculated by Coach from Apple Health."}"#
+        let hero = try JSONDecoder().decode(DashboardPayload.RecoveryHero.self, from: Data(json.utf8))
+        XCTAssertEqual(hero.scoreNote, "Calculated by Coach from Apple Health.")
+        let old = try JSONDecoder().decode(DashboardPayload.RecoveryHero.self, from: Data(#"{"score": 62}"#.utf8))
+        XCTAssertNil(old.scoreNote)
     }
 }

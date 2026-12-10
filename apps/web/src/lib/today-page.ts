@@ -14,6 +14,7 @@ import {
 import type { LandformReadings } from "@/lib/coach-ds/landform-readings";
 import type { Sample } from "@/lib/coach-ds/landform-shape";
 import { getConnectedDevices } from "@/lib/db/connected-devices";
+import { APPLE_SCORE_NOTE } from "@/lib/devices";
 import { isFeatureEnabled } from "@/lib/feature-flags";
 import { getOverview, getRecoveryTrend, getTodayWorkouts, type RecoveryRow } from "@/lib/db";
 import { msToHoursNumber } from "@/lib/format";
@@ -108,7 +109,7 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
       durationSec: w.duration_sec,
     })),
     yesterday: brief.yesterday.date,
-    ...(mainDevice === "apple_health" ? { vitalsHero: true } : {}),
+    ...(mainDevice === "apple_health" ? { vitalsHero: true, scoreNote: APPLE_SCORE_NOTE } : {}),
     // Garmin: its Body Battery at wake stands in for the score when it has one
     // (named as such); without one the hero leads with HRV or resting heart rate.
     ...(mainDevice === "garmin"
