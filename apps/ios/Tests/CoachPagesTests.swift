@@ -305,6 +305,19 @@ final class CoachPagesTests: XCTestCase {
         XCTAssertEqual(ChatGreeting.line(at: nine, calendar: calendar, firstName: "George"), "Morning, George.")
     }
 
+    func testGreetingCentersBetweenTheBarAndTheComposer() {
+        // An ordinary iPhone: 110 pt of status and navigation bar, and the
+        // composer at 733. The view is laid out inside the safe area, so the
+        // space it centers in is what lies between them.
+        let space: CGFloat = 733 - 110
+        let center = ChatGreetingLayout.centerY(height: space, block: 84)
+        let above = center - 42
+        let below = space - center - 42
+        XCTAssertEqual(above / (above + below), 0.5 - ChatGreetingLayout.opticalLift * space / (above + below),
+                       accuracy: 0.001)
+        XCTAssertLessThan(below - above, 2 * ChatGreetingLayout.opticalLift * space + 0.5, "only the optical lift apart")
+    }
+
     func testGreetingSitsJustAboveTheMiddleOfTheSpaceOverTheComposer() {
         let center = ChatGreetingLayout.centerY(height: 600, block: 90)
         XCTAssertEqual(center, 300 - 600 * ChatGreetingLayout.opticalLift)
@@ -326,8 +339,8 @@ final class CoachPagesTests: XCTestCase {
         let page = try XCTUnwrap(landscape.rightPage)
         let hinge: ClosedRange<CGFloat> = 455 ... 495
         let edges = CoachInsets.chat(pane: landscape)
-        // Beside the list the column already starts after the fold.
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, width: 372), 0)
+        // Beside a list pinned to the fold the column already starts after it.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 495, width: 372), 0)
         // Alone it is given the whole pane, so it starts where the hinge ends
         // and its text is on the right page, exactly as beside the list.
         let start = ChatLayoutRules.columnStart(hinge: hinge, width: 867)
@@ -337,6 +350,88 @@ final class CoachPagesTests: XCTestCase {
         // No hinge (folded, iPad, held portrait): nothing to keep clear of.
         XCTAssertEqual(ChatLayoutRules.columnStart(hinge: nil, width: 386), 0)
         XCTAssertEqual(ChatLayoutRules.columnStart(hinge: nil, width: 1024), 0)
+    }
+
+    func testColumnStartIsMeasuredInTheWindowNotTheViewsOwnSpace() {
+        let hinge: ClosedRange<CGFloat> = 455 ... 495
+        // A list dragged narrower than the left page leaves the fold inside
+        // the conversation: only the rest of the way to the hinge's end is skipped.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 400, width: 467), 95)
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 300, width: 567), 195)
+        // A list wider than the left page: the fold is behind the list.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 520, width: 347), 0)
+        // A view that ends before the fold (a narrow column on the left page).
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 0, width: 440), 0)
+        // Never more than the view is wide.
+        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 480, width: 10), 10)
+    }
+
+    func testBothPagesAreUsedWhenTheConversationHasThem() throws {
+        let page = try XCTUnwrap(landscape.rightPage)
+        let hinge: ClosedRange<CGFloat> = 455 ... 495
+        let edges = CoachInsets.chat(pane: landscape)
+        let spread = try XCTUnwrap(ChatLayoutRules.spread(hinge: hinge, width: 867, trailing: edges.trailing))
+        // The left page's text is the pane's left page; the answer starts on
+        // the right page; nothing is set within 24 pt of the fold.
+        XCTAssertEqual(spread.leading, landscape.leftPage.lowerBound)
+        XCTAssertEqual(spread.leading + spread.leftWidth, landscape.leftPage.upperBound)
+        XCTAssertEqual(spread.rightStart, page.lowerBound)
+        XCTAssertEqual(spread.rightStart,
+                       ChatLayoutRules.columnStart(hinge: hinge, width: 867) + edges.leading,
+                       "the answer and the composer share a left edge")
+        // Beside the list, folded, or with no fold there is one page.
+        XCTAssertNil(ChatLayoutRules.spread(hinge: hinge, minX: 495, width: 372, trailing: edges.trailing))
+        XCTAssertNil(ChatLayoutRules.spread(hinge: hinge, minX: 300, width: 567, trailing: edges.trailing),
+                     "a sliver of left page is not a page")
+        XCTAssertNil(ChatLayoutRules.spread(hinge: nil, width: 1024, trailing: 24))
+    }
+
+    func testQuestionStaysOnItsPageWhileItsAnswerIsRead() {
+        // Not scrolled past: drawn where it was laid out.
+        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: 120, height: 60, turnHeight: 900, pinTop: 28), 0)
+        // The answer has scrolled 300 pt past the top: the question follows.
+        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: -272, height: 60, turnHeight: 900, pinTop: 28), 300)
+        // It never leaves its own turn, so the next question pushes it away.
+        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: -2_000, height: 60, turnHeight: 900, pinTop: 28), 840)
+        // A turn no taller than its question has nowhere to go.
+        XCTAssertEqual(ChatTurnLayout.pinnedOffset(top: -50, height: 60, turnHeight: 60, pinTop: 28), 0)
+    }
+
+    func testComposerGivesALongDraftTheWholeWidth() {
+        let fits = ChatComposerRules.stacks(text: "Run?", lineWidth: 40, available: 172, accessibilitySize: false)
+        XCTAssertFalse(fits, "a short draft shares the row with the controls")
+        XCTAssertFalse(ChatComposerRules.stacks(text: "", lineWidth: 0, available: 172, accessibilitySize: false))
+        XCTAssertTrue(ChatComposerRules.stacks(text: "Should I run tomorrow?", lineWidth: 180, available: 172,
+                                               accessibilitySize: false))
+        XCTAssertTrue(ChatComposerRules.stacks(text: "Should I run", lineWidth: 172 - ChatComposerRules.wrapSlack + 1,
+                                               available: 172, accessibilitySize: false),
+                      "it changes shape just before the field would wrap")
+        XCTAssertTrue(ChatComposerRules.stacks(text: "One\ntwo", lineWidth: 30, available: 172, accessibilitySize: false))
+        XCTAssertTrue(ChatComposerRules.stacks(text: "", lineWidth: 0, available: 172, accessibilitySize: true),
+                      "at accessibility sizes the placeholder has the whole width too")
+        XCTAssertFalse(ChatComposerRules.stacks(text: "Run?", lineWidth: 40, available: 0, accessibilitySize: false),
+                       "not before the composer has been measured")
+        // The folded display: 334 of glass leaves 184 for the draft beside a 44 pt model button.
+        XCTAssertEqual(ChatComposerRules.fieldWidth(composer: 334, modelButton: 44), 184)
+        XCTAssertEqual(ChatComposerRules.fieldWidth(composer: 334, modelButton: 30), 184, "the button is a 44 pt target")
+    }
+
+    func testCoachMarkIsTheIconsLetterWithFlatEnds() {
+        let path = CoachMarkShape().path(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+        // An upright oval, 84 wide, centered: its left edge is at 8.
+        XCTAssertEqual(path.boundingRect.height, 100, accuracy: 0.5)
+        XCTAssertEqual(path.boundingRect.minX, 50 - 100 * CoachMarkShape.aspect / 2, accuracy: 0.5)
+        // Ink in the stroke, none in the bowl or in the opening on the right.
+        XCTAssertTrue(path.contains(CGPoint(x: 12, y: 50)))
+        XCTAssertFalse(path.contains(CGPoint(x: 50, y: 50)))
+        XCTAssertFalse(path.contains(CGPoint(x: 88, y: 50)), "open on the right")
+        // The ends are cut level: the same x is ink just above the cut and
+        // clear just below it, top and bottom alike.
+        let cut = 50 - 100 * CoachMarkShape.opening / 2
+        XCTAssertTrue(path.contains(CGPoint(x: 82, y: cut - 2)))
+        XCTAssertFalse(path.contains(CGPoint(x: 82, y: cut + 2)))
+        XCTAssertTrue(path.contains(CGPoint(x: 82, y: 100 - cut + 2)))
+        XCTAssertFalse(path.contains(CGPoint(x: 82, y: 100 - cut - 2)))
     }
 
     func testOneReadingColumnForTextChartsAndComposer() {
@@ -358,13 +453,10 @@ final class CoachPagesTests: XCTestCase {
         }
     }
 
-    func testModelButtonShowsOneStatusGlyph() {
-        XCTAssertEqual(CoachModelPickerStatus.resolve(hasProblem: false, disabled: false, compact: false), .chevron)
-        XCTAssertEqual(CoachModelPickerStatus.resolve(hasProblem: false, disabled: true, compact: false), .none)
-        XCTAssertEqual(CoachModelPickerStatus.resolve(hasProblem: false, disabled: false, compact: true), .none)
-        XCTAssertEqual(CoachModelPickerStatus.resolve(hasProblem: true, disabled: false, compact: false), .warning)
-        XCTAssertEqual(CoachModelPickerStatus.resolve(hasProblem: true, disabled: true, compact: true), .warning,
-                       "a provider that can't answer is always said")
+    func testModelButtonKeepsItsChevronUnlessBusyOrCompact() {
+        XCTAssertTrue(CoachModelPickerStatus.showsChevron(disabled: false, compact: false))
+        XCTAssertFalse(CoachModelPickerStatus.showsChevron(disabled: true, compact: false))
+        XCTAssertFalse(CoachModelPickerStatus.showsChevron(disabled: false, compact: true))
     }
 
     func testThinkingCueOnlyForAnOwedReplyWithNothingShowingIt() {

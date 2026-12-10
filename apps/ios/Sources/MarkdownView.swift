@@ -205,9 +205,10 @@ struct MarkdownView: View {
                 attr[run.range].foregroundColor = emphasis
             }
             if intent.contains(.code) {
-                attr[run.range].font = Theme.FontStyle.code(13.5)
+                // No fill: a run background hugs the glyphs with square
+                // corners and makes a line of figures look patched.
+                attr[run.range].font = Theme.FontStyle.code(14.5)
                 attr[run.range].foregroundColor = Theme.Palette.ink
-                attr[run.range].backgroundColor = Theme.Palette.ground
             }
         }
         for run in attr.runs where run.link != nil {

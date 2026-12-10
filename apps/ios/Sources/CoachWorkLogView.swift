@@ -43,7 +43,7 @@ struct CoachWorkLogView: View {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
                 } label: {
-                    (Text(sentence) + Text(" ") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
+                    (Text(sentence) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
                         .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
                         .multilineTextAlignment(.leading)
@@ -200,7 +200,7 @@ struct LiveCoachWorkView: View {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
                 } label: {
-                    (Text(sentence) + Text(" ") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
+                    (Text(sentence) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
                         .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
                         .multilineTextAlignment(.leading)

@@ -35,16 +35,48 @@ enum ChatLayoutRules {
     /// centered column, so every edge lines up.
     static let readingColumn: CGFloat = readingMeasure + 2 * PaneGeometry.foldedInset
 
-    /// Where the conversation's column starts inside the `width` it was given.
+    /// Where the conversation's column starts inside the view it was given.
     ///
-    /// Beside the list the column already starts after the fold. With the
-    /// list hidden it is given the whole pane and would run across a real
-    /// hinge, so it starts where the hinge ends: the same place it has beside
-    /// the list, with the same text edges, and nothing on the crease. A
-    /// display with no hinge (iPad) has nothing to avoid.
-    static func columnStart(hinge: ClosedRange<CGFloat>?, width: CGFloat) -> CGFloat {
-        guard let hinge, width > hinge.upperBound else { return 0 }
-        return hinge.upperBound
+    /// The hinge is a fact of the window, so it is compared with where this
+    /// view sits in the window (`minX`), never with the view's own zero.
+    /// Beside the list the view already starts after the fold. Wherever the
+    /// fold falls inside the view (the list hidden, or a list narrower than
+    /// the left page), the column starts where the hinge ends, so nothing
+    /// sits on the crease. A display with no hinge (iPad) has nothing to avoid.
+    static func columnStart(hinge: ClosedRange<CGFloat>?, minX: CGFloat = 0, width: CGFloat) -> CGFloat {
+        guard let hinge, hinge.upperBound > minX, hinge.lowerBound < minX + width else { return 0 }
+        return max(0, min(hinge.upperBound - minX, width))
+    }
+
+    /// Both pages of an open display, when the conversation has them to
+    /// itself: questions and what Coach read on the left page, answers and
+    /// the composer on the right. All in the view's own coordinates.
+    struct Spread: Equatable {
+        /// Where the left page's text starts.
+        var leading: CGFloat
+        /// The left page's text width.
+        var leftWidth: CGFloat
+        /// From the end of the left page's text to the start of the right's:
+        /// the fold and its clearance each side.
+        var gutter: CGFloat
+
+        /// Where the right page's text starts.
+        var rightStart: CGFloat { leading + leftWidth + gutter }
+    }
+
+    /// The narrowest page worth setting text on.
+    static let minimumPage: CGFloat = 280
+
+    /// The spread for a view at `minX` in the window and `width` wide, or nil
+    /// when the fold does not leave a usable page each side of it (beside
+    /// the list, folded, no fold at all).
+    static func spread(hinge: ClosedRange<CGFloat>?, minX: CGFloat = 0, width: CGFloat, trailing: CGFloat) -> Spread? {
+        guard let hinge else { return nil }
+        let leading = PaneGeometry.landscapeLeading
+        let leftEnd = hinge.lowerBound - PaneGeometry.pageGap - minX
+        let rightStart = hinge.upperBound + PaneGeometry.pageGap - minX
+        guard leftEnd - leading >= minimumPage, width - trailing - rightStart >= minimumPage else { return nil }
+        return Spread(leading: leading, leftWidth: leftEnd - leading, gutter: rightStart - leftEnd)
     }
 
     /// A horizontal inset wider than a landscape iPhone's sensor housing
@@ -112,6 +144,37 @@ enum ChatComposerRules {
     static func action(canSubmit: Bool, isBusy: Bool, canStop: Bool) -> Action {
         if canStop && !canSubmit { return .stop }
         return isBusy ? .queue : .send
+    }
+
+    /// Room kept beyond the draft's measured width, for the caret and the
+    /// field's own rounding, so the composer changes shape just before the
+    /// field would wrap.
+    static let wrapSlack: CGFloat = 6
+
+    /// Whether the composer is two rows: the draft across the top, and
+    /// Attach, the model and Send beneath it. One row holds only a draft that
+    /// fits on one line beside the controls; a longer one, or any draft at an
+    /// accessibility text size, gets the whole width to itself.
+    /// - Parameters:
+    ///   - lineWidth: the draft set on one line.
+    ///   - available: the width the field has in the one-row composer.
+    static func stacks(text: String, lineWidth: CGFloat, available: CGFloat, accessibilitySize: Bool) -> Bool {
+        if accessibilitySize { return true }
+        guard !text.isEmpty, available > 0 else { return false }
+        return text.contains(where: \.isNewline) || lineWidth + wrapSlack > available
+    }
+
+    /// The controls sit this far inside the glass edge.
+    static let glassInset: CGFloat = 3
+    /// The draft's side inset on a row of its own: 16 pt from the glass edge.
+    static let stackedFieldInset: CGFloat = 13
+    static let stackedFieldTop: CGFloat = 11
+    static let stackedCornerRadius: CGFloat = 25
+
+    /// Width the draft has in the one-row composer: the glass, less Attach,
+    /// the model button, Send and the field's own padding.
+    static func fieldWidth(composer: CGFloat, modelButton: CGFloat) -> CGFloat {
+        composer - 2 * glassInset - 2 * controlHeight - max(controlHeight, modelButton) - 12
     }
 
     /// Clear space above and below a single line of the draft.
@@ -253,5 +316,52 @@ final class ChatAttachmentCache: @unchecked Sendable {
 
     func removeAll() {
         cache.removeAllObjects()
+    }
+}
+
+/// The composer's four pieces (Attach, the draft, the model, Send), in that
+/// order, as one row or as the draft above a row of controls. One layout for
+/// both, so changing shape moves the same views instead of replacing them.
+struct ChatComposerLayout: Layout {
+    var stacked: Bool
+
+    private struct Pieces {
+        let attach: CGSize, model: CGSize, send: CGSize, field: CGSize
+        var controls: CGFloat { max(attach.height, model.height, send.height) }
+    }
+
+    private func measure(_ subviews: Subviews, width: CGFloat) -> Pieces {
+        let attach = subviews[0].sizeThatFits(.unspecified)
+        let model = subviews[2].sizeThatFits(.unspecified)
+        let send = subviews[3].sizeThatFits(.unspecified)
+        let fieldWidth = stacked ? width : max(0, width - attach.width - model.width - send.width)
+        let field = subviews[1].sizeThatFits(ProposedViewSize(width: fieldWidth, height: nil))
+        return Pieces(attach: attach, model: model, send: send,
+                      field: CGSize(width: fieldWidth, height: field.height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 4 else { return .zero }
+        let width = proposal.width ?? 320
+        let pieces = measure(subviews, width: width)
+        let height = stacked ? pieces.field.height + pieces.controls : max(pieces.field.height, pieces.controls)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 4 else { return }
+        let pieces = measure(subviews, width: bounds.width)
+        // The controls keep to the bottom edge: beside the last line of a
+        // one-row draft, or on their own row under a stacked one.
+        func place(_ index: Int, size: CGSize, x: CGFloat) {
+            subviews[index].place(at: CGPoint(x: x, y: bounds.maxY), anchor: .bottomLeading,
+                                  proposal: ProposedViewSize(size))
+        }
+        place(0, size: pieces.attach, x: bounds.minX)
+        place(3, size: pieces.send, x: bounds.maxX - pieces.send.width)
+        place(2, size: pieces.model,
+              x: stacked ? bounds.minX + pieces.attach.width : bounds.maxX - pieces.send.width - pieces.model.width)
+        subviews[1].place(at: CGPoint(x: stacked ? bounds.minX : bounds.minX + pieces.attach.width, y: bounds.minY),
+                          anchor: .topLeading, proposal: ProposedViewSize(pieces.field))
     }
 }

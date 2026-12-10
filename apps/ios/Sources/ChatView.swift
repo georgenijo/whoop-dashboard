@@ -111,6 +111,11 @@ struct ChatView: View {
     /// The width this conversation was given: the column beside the list, or
     /// the whole pane when the list is hidden.
     @State private var columnWidth: CGFloat = 0
+    /// Where this conversation starts in the window. The fold is a fact of
+    /// the window, so it is found from here, not from this view's own zero.
+    @State private var columnMinX: CGFloat = 0
+    /// Width of the model button in the one-row composer.
+    @State private var modelButtonWidth: CGFloat = ChatComposerRules.controlHeight
     /// A message is waiting for a model change to finish saving.
     @State private var savingModelBeforeSend = false
     @FocusState private var isComposerFocused: Bool
@@ -216,7 +221,17 @@ struct ChatView: View {
 
     /// Where the column starts in the width this view was given: after the
     /// hinge when the list is hidden and the conversation has the whole pane.
-    private var columnStart: CGFloat { ChatLayoutRules.columnStart(hinge: fold.hinge, width: columnWidth) }
+    private var columnStart: CGFloat {
+        ChatLayoutRules.columnStart(hinge: fold.hinge, minX: columnMinX, width: columnWidth)
+    }
+
+    /// Both pages, when the open display is this conversation's alone:
+    /// questions on the left page, answers and the composer on the right.
+    private var spread: ChatLayoutRules.Spread? {
+        guard pane?.pose == .landscape else { return nil }
+        return ChatLayoutRules.spread(hinge: fold.hinge, minX: columnMinX, width: columnWidth,
+                                      trailing: insets.trailing)
+    }
 
     /// Something to say above the composer.
     private var hasNotice: Bool {
@@ -237,7 +252,7 @@ struct ChatView: View {
             }
             .trackScreen("coach.chat", tab: "coach")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(ComposerBar(width: columnWidth) {
+            .modifier(ComposerBar(width: columnWidth, underlap: hasSideRail ? composerBottomInset : 0) {
                 VStack(spacing: 0) {
                     if hasNotice {
                         // The transcript shows through the bar, so what the
@@ -288,6 +303,11 @@ struct ChatView: View {
             // back would hold the column wide after the pane narrows.
             .frame(minWidth: 0, maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
+            // Only a display with a fold needs to know where the view sits,
+            // so a pushed screen sliding in elsewhere never redraws for it.
+            .onGeometryChange(for: CGFloat.self) { [hasHinge = fold.hinge != nil] proxy in
+                hasHinge ? proxy.frame(in: .global).minX.rounded() : 0
+            } action: { columnMinX = $0 }
         // iPhone Duo draws its system bars on a side rail on both displays, so
         // the bottom inset holds no home indicator and only leaves a gap under
         // the composer. Ordinary iPhones keep it. Keyboard avoidance is kept.
@@ -527,13 +547,14 @@ struct ChatView: View {
             loadingCue.padding(.leading, columnStart)
         } else if rows.isEmpty && queue.isEmpty {
             // A new conversation is a blank page: Coach's mark and one line,
-            // centered in the space above the composer and inside the text
+            // centered between the bar and the composer and inside the text
             // edges, so it never sits on a fold.
+            // With both pages to itself the greeting takes the left one and
+            // the composer the right, so neither page is left blank.
             ChatGreetingView(band: greetingBand)
-                .padding(.leading, insets.leading + columnStart)
-                .padding(.trailing, insets.trailing)
+                .padding(.leading, spread?.leading ?? insets.leading + columnStart)
+                .padding(.trailing, spread.map { columnWidth - $0.leading - $0.leftWidth } ?? insets.trailing)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { contentTopGlobal = $0 }
-                .ignoresSafeArea(.container, edges: .top)
                 .contentShape(Rectangle())
                 .onTapGesture { isComposerFocused = false }
         } else {
@@ -574,6 +595,8 @@ struct ChatView: View {
                             ChatTurnView(
                                 rows: turn.rows,
                                 portrait: pane?.pose == .portrait,
+                                spread: spread,
+                                pinTop: Self.transcriptTop,
                                 thinking: index == lastTurnIndex && showsThinkingCue,
                                 activeTools: activeTools,
                                 liveNotes: streamText.notes,
@@ -601,36 +624,44 @@ struct ChatView: View {
                     }
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows.count)
                     .onAppear { ThreadSwitchTrace.transcriptAppeared(thread: threadId, cached: openedFromCache) }
+                    // The end marker sits under the clearance, so going to
+                    // the end rests the last line clear of the soft edge
+                    // above the composer, fully sharp.
                     Color.clear
                         .frame(height: 1)
+                        .padding(.top, Self.endClearance)
                         .id(Self.bottomAnchorId)
                         // Any frame change, including a split-view
                         // relayout, reports where the end now is.
                         .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.frame(in: .named(Self.scrollSpace)).minY
-                        } action: { minY in
-                            scrollState.update(bottomEdge: minY)
+                            proxy.frame(in: .named(Self.scrollSpace)).maxY
+                        } action: { maxY in
+                            scrollState.update(bottomEdge: maxY)
                         }
                 }
-                .padding(.leading, insets.leading)
+                .padding(.leading, spread?.leading ?? insets.leading)
                 .padding(.trailing, insets.trailing)
                 .padding(.top, Self.transcriptTop)
-                .padding(.bottom, Theme.Spacing.md)
                 .coordinateSpace(name: FoldClearanceSpace.contentSpace)
                 .environment(\.coachInsets, insets)
                 .environment(\.foldClearance, foldClearance)
-                .frame(maxWidth: ChatLayoutRules.readingColumn)
+                // Across both pages the turns place themselves either side
+                // of the fold; otherwise one centered reading column.
+                .frame(maxWidth: spread == nil ? ChatLayoutRules.readingColumn : .infinity)
                 .frame(maxWidth: .infinity)
-                .padding(.leading, columnStart)
+                .padding(.leading, spread == nil ? columnStart : 0)
             }
             .scrollContentBackground(.hidden)
             .coordinateSpace(name: Self.scrollSpace)
             .modifier(TranscriptViewport(pose: pane?.pose, top: $contentTopGlobal))
             .background {
                 GeometryReader { geometry in
-                    Color.clear.onChange(of: geometry.size.height, initial: true) { _, height in
-                        scrollState.viewportHeight = height
-                    }
+                    // The scroll view's own frame ends where the composer's
+                    // bar begins; only its content runs on beneath.
+                    Color.clear
+                        .onChange(of: geometry.size.height, initial: true) { _, height in
+                            scrollState.viewportHeight = height
+                        }
                 }
             }
             .modifier(InitialBottomAnchor())
@@ -650,8 +681,10 @@ struct ChatView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: rows.last?.id) { _, newLastId in
-                if let newLastId, scrollState.isAtBottom {
-                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(newLastId, anchor: .bottom) }
+                // To the end marker, not the row: the "Thinking…" line and
+                // the live work row are drawn under the last row.
+                if newLastId != nil, scrollState.isAtBottom {
+                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom) }
                 }
             }
             .onChange(of: queue.count) { old, new in
@@ -708,6 +741,9 @@ struct ChatView: View {
 
     /// Top padding of the transcript's first turn.
     static let transcriptTop: CGFloat = 28
+    /// Space under the last line at rest: the depth of the soft edge above
+    /// the composer, so the newest line is never inside the blur.
+    static let endClearance: CGFloat = 36
 
     /// Where the scroll content starts in pane coordinates, once measured.
     private var contentTop: CGFloat? { contentTopGlobal.map { $0 - paneTop } }
@@ -735,8 +771,9 @@ struct ChatView: View {
         return (band.lowerBound - contentTop) ... (band.upperBound - contentTop)
     }
 
-    /// One glass field: Attach, the draft, the model and Send on a single
-    /// center line. Send is ink only when there is something to send.
+    /// One glass field. A short draft shares a center line with Attach, the
+    /// model and Send; a longer one sits above them. Send is ink only when
+    /// there is something to send.
     private var composer: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
@@ -784,12 +821,11 @@ struct ChatView: View {
                     .padding(.horizontal, 16)
                 }
 
-                // Bottom-aligned, so Attach, the model and Send stay beside
-                // the last line when a long draft or large text grows the
-                // field. Each is as tall as a one-line field, which puts a
-                // single line, its placeholder and every control on one
-                // center line.
-                HStack(alignment: .bottom, spacing: 0) {
+                // One row while the draft fits on a line beside the controls;
+                // a longer draft, or large text, takes the whole width and
+                // the controls move to a row beneath it. The same four views
+                // either way, so the field keeps its focus and its caret.
+                ChatComposerLayout(stacked: composerStacks) {
                     PhotosPicker(
                         selection: $photoPickerItems,
                         maxSelectionCount: max(1, 3 - pendingImages.count),
@@ -800,7 +836,7 @@ struct ChatView: View {
                             .foregroundStyle(Theme.Palette.ink)
                             .frame(width: 36, height: 36)
                             .background(Theme.Palette.ground, in: Circle())
-                            .frame(width: 44, height: composerRowHeight)
+                            .frame(width: 44, height: composerControlHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(ChatPressStyle())
@@ -823,26 +859,31 @@ struct ChatView: View {
                         .textFieldStyle(.plain)
                         .focused($isComposerFocused)
                         .id(ComposerFieldIdentity(width: Int(composerFieldWidth.rounded()), resets: composerResetCount))
-                        .padding(.leading, 8)
-                        .padding(.trailing, 4)
-                        .padding(.vertical, ChatComposerRules.fieldPadding)
-                        .frame(minHeight: composerRowHeight)
+                        .padding(.leading, composerStacks ? ChatComposerRules.stackedFieldInset : 8)
+                        .padding(.trailing, composerStacks ? ChatComposerRules.stackedFieldInset : 4)
+                        .padding(.top, composerStacks ? ChatComposerRules.stackedFieldTop : ChatComposerRules.fieldPadding)
+                        .padding(.bottom, composerStacks ? 2 : ChatComposerRules.fieldPadding)
+                        .frame(minHeight: composerStacks ? nil : composerRowHeight)
                         .accessibilityIdentifier("chat-message-input")
 
-                    // The model, as its maker's mark, between the field and
-                    // Send: one line of chrome instead of a second line below.
-                    CoachModelPicker(disabled: isSending, compact: !input.isEmpty, height: composerRowHeight,
+                    // The model, as its maker's mark, beside Send.
+                    // Compact only where it shares the row with a draft.
+                    CoachModelPicker(disabled: isSending, compact: modelButtonIsCompact, height: composerControlHeight,
                                      store: chatModel, presenting: $showModelPicker)
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: input.isEmpty)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: modelButtonIsCompact)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                            if modelButtonIsCompact { modelButtonWidth = width }
+                        }
 
                     composerAction
                         .sensoryFeedback(.impact(weight: .light), trigger: isSending) { _, sending in sending }
                 }
-                .padding(.horizontal, 3)
+                .padding(.horizontal, ChatComposerRules.glassInset)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: composerStacks)
             }
             .padding(.top, pendingImages.isEmpty && !isPreparingImages ? 3 : 8)
             .padding(.bottom, 3)
-            .coachGlass(in: RoundedRectangle(cornerRadius: (composerRowHeight + 6) / 2, style: .continuous))
+            .coachGlass(in: RoundedRectangle(cornerRadius: composerCornerRadius, style: .continuous))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 // Replacing the field drops focus; give it back if it had it.
                 let hadFocus = isComposerFocused
@@ -876,7 +917,7 @@ struct ChatView: View {
                         .foregroundStyle(Theme.Palette.buttonInk)
                 }
                 .frame(width: 36, height: 36)
-                .frame(width: 44, height: composerRowHeight)
+                .frame(width: 44, height: composerControlHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(ChatPressStyle())
@@ -895,7 +936,7 @@ struct ChatView: View {
                         .foregroundStyle(canSend ? Theme.Palette.buttonInk : Theme.Palette.ink3)
                 }
                 .frame(width: 36, height: 36)
-                .frame(width: 44, height: composerRowHeight)
+                .frame(width: 44, height: composerControlHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(ChatPressStyle())
@@ -927,6 +968,31 @@ struct ChatView: View {
         let role = Theme.TypeRole.heroCaption
         return ChatComposerRules.rowHeight(
             lineHeight: role.uiFont(pointSize: role.scaledSize(dynamicTypeSize)).lineHeight)
+    }
+
+    /// Whether the draft has the composer's width to itself, with the
+    /// controls on a row beneath it.
+    private var composerStacks: Bool {
+        let role = Theme.TypeRole.heroCaption
+        let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
+        return ChatComposerRules.stacks(
+            text: input,
+            lineWidth: (input as NSString).size(withAttributes: [.font: font]).width,
+            available: ChatComposerRules.fieldWidth(composer: composerFieldWidth, modelButton: modelButtonWidth),
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    }
+
+    private var modelButtonIsCompact: Bool { !input.isEmpty && !composerStacks }
+
+    /// Attach, the model and Send: as tall as the one-line row they share
+    /// with the draft, or a plain 44 pt on a row of their own.
+    private var composerControlHeight: CGFloat {
+        composerStacks ? ChatComposerRules.controlHeight : composerRowHeight
+    }
+
+    /// A capsule around one row; the same corners once the box is taller.
+    private var composerCornerRadius: CGFloat {
+        composerStacks ? ChatComposerRules.stackedCornerRadius : (composerRowHeight + 2 * ChatComposerRules.glassInset) / 2
     }
 
     /// The message box ends 32 pt above the pane bottom beside the rail (24
@@ -1857,6 +1923,11 @@ private struct ComposerFieldIdentity: Hashable {
 private struct ChatTurnView: View {
     let rows: [ChatView.ChatRow]
     let portrait: Bool
+    /// Both pages of the open display, when the conversation has them.
+    var spread: ChatLayoutRules.Spread?
+    /// Where a pinned question rests, from the top of the transcript's
+    /// view: where the first question sits before any scrolling.
+    var pinTop: CGFloat = 0
     /// The question is still waiting on a reply that nothing else shows.
     var thinking = false
     let activeTools: [LiveToolActivity]
@@ -1872,8 +1943,16 @@ private struct ChatTurnView: View {
                       onAttachmentTap: onAttachmentTap)
     }
 
+    @State private var turnHeight: CGFloat = 0
+
     var body: some View {
-        if portrait && ChatTurnLayout.splitsColumns(rows) { twoColumns } else { oneColumn }
+        if let spread {
+            pages(spread)
+        } else if portrait && ChatTurnLayout.splitsColumns(rows) {
+            twoColumns
+        } else {
+            oneColumn
+        }
     }
 
     private var oneColumn: some View {
@@ -1883,14 +1962,44 @@ private struct ChatTurnView: View {
                     .padding(.top, index == 0 ? 0 : MessageBubble.gapBefore(row))
                     .id(row.id)
             }
-            if thinking {
-                Text("Thinking…")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .padding(.top, 6)
-                    .accessibilityLabel("Coach is thinking")
-            }
+            if thinking { thinkingCue }
         }
+    }
+
+    private var thinkingCue: some View {
+        Text("Thinking…")
+            .typeRole(.rowNote)
+            .foregroundStyle(Theme.Palette.ink2)
+            .padding(.top, 6)
+            .accessibilityLabel("Coach is thinking")
+    }
+
+    /// The open display with the list put away: the question and what Coach
+    /// read on the left page, the answer and its charts on the right, the
+    /// fold between them. The question stays in view on its page for as long
+    /// as its answer is being read, so the left page is never blank beside a
+    /// long answer.
+    private func pages(_ spread: ChatLayoutRules.Spread) -> some View {
+        HStack(alignment: .top, spacing: spread.gutter) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    bubble(row, .margin, first: index == 0)
+                }
+                if thinking { thinkingCue }
+            }
+            .frame(width: spread.leftWidth, alignment: .topLeading)
+            .visualEffect { [turnHeight, pinTop] content, proxy in
+                content.offset(y: ChatTurnLayout.pinnedOffset(
+                    top: proxy.frame(in: .scrollView).minY, height: proxy.size.height,
+                    turnHeight: turnHeight, pinTop: pinTop))
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(rows) { row in bubble(row, .answer) }
+                ForEach(rows) { row in bubble(row, .blocks) }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { turnHeight = $0 }
     }
 
     private var twoColumns: some View {
@@ -2223,6 +2332,7 @@ final class ChatScrollState {
     @ObservationIgnored var onHoldBottom: (() -> Void)?
     @ObservationIgnored private var holdBottomUntil: Date?
     @ObservationIgnored var now: () -> Date = Date.init
+    /// Height of the transcript that can be read: down to the composer's bar.
     @ObservationIgnored var viewportHeight: CGFloat = 0 {
         didSet {
             // The keyboard, or a draft growing to more lines, shortens the
@@ -2265,6 +2375,11 @@ final class ChatScrollState {
         return true
     }
 
+    /// How far the end may sit under the composer and still count as the
+    /// end: a bounce, or a rounding of a point or two. Past it the newest
+    /// line is going out of sight and "Latest reply" shows.
+    static let endSlack: CGFloat = 12
+
     /// `bottomEdge` is the end-of-transcript marker's y in the scroll viewport.
     func update(bottomEdge: CGFloat) {
         lastBottomEdge = bottomEdge
@@ -2273,7 +2388,7 @@ final class ChatScrollState {
 
     private func refreshPosition() {
         guard viewportHeight > 0, let bottomEdge = lastBottomEdge else { return }
-        let atBottom = bottomEdge <= viewportHeight + 120
+        let atBottom = bottomEdge <= viewportHeight + Self.endSlack
         if !atBottom, let until = holdBottomUntil, now() < until {
             // Rows are still rewrapping after a fold; stay on the end rather
             // than reporting a scroll the reader never made.
@@ -2351,17 +2466,42 @@ private struct ComposerBar<Bar: View>: ViewModifier {
     /// The conversation's width. A bar is offered no width of its own, and
     /// would shrink to the composer's narrowest.
     let width: CGFloat
+    /// Space left under the composer where the bars are on a side rail.
+    /// Lines that have passed beneath the composer fade out across it
+    /// instead of showing again, smeared, below the glass.
+    let underlap: CGFloat
     @ViewBuilder let bar: () -> Bar
 
-    init(width: CGFloat, @ViewBuilder bar: @escaping () -> Bar) {
+    init(width: CGFloat, underlap: CGFloat = 0, @ViewBuilder bar: @escaping () -> Bar) {
         self.width = width
+        self.underlap = underlap
         self.bar = bar
     }
+
+    /// The fade starts this far up behind the composer's glass.
+    private static var fadeLead: CGFloat { ChatComposerRules.controlHeight / 2 }
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
-                .safeAreaBar(edge: .bottom, spacing: 0) { bar().frame(width: width > 0 ? width : nil) }
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    bar()
+                        .frame(width: width > 0 ? width : nil)
+                        .background(alignment: .bottom) {
+                            if underlap > 0 {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Theme.Palette.canvas.opacity(0), location: 0),
+                                        .init(color: Theme.Palette.canvas, location: Self.fadeLead / (Self.fadeLead + underlap)),
+                                        .init(color: Theme.Palette.canvas, location: 1)
+                                    ],
+                                    startPoint: .top, endPoint: .bottom
+                                )
+                                .frame(height: Self.fadeLead + underlap)
+                                .allowsHitTesting(false)
+                            }
+                        }
+                }
                 .scrollEdgeEffectStyle(.soft, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
@@ -2484,6 +2624,18 @@ enum ChatTurnLayout {
     static let shortAnswerLines = 4
     /// Beside the fold the transcript's scroll indicator sits this far in from the rail.
     static let landscapeIndicatorInset: CGFloat = 12
+
+    /// How far down a question is drawn from where it was laid out, so it
+    /// stays on its page while its answer scrolls past.
+    /// - Parameters:
+    ///   - top: the question's laid-out top in the transcript's view.
+    ///   - height: the height of the question and what Coach read.
+    ///   - turnHeight: the height of the whole turn; the question never
+    ///     leaves it, so the next turn's question pushes it away.
+    ///   - pinTop: where it rests, from the top of the transcript's view.
+    static func pinnedOffset(top: CGFloat, height: CGFloat, turnHeight: CGFloat, pinTop: CGFloat) -> CGFloat {
+        min(max(0, pinTop - top), max(0, turnHeight - height))
+    }
 
     /// Two columns only for a finished, short answer; a long one, or one still
     /// arriving, is one column so the left column never sits empty beside it.

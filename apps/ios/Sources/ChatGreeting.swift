@@ -92,17 +92,36 @@ enum ChatGreetingLayout {
     }
 }
 
-/// Coach's mark: the app icon's C drawn as an open ring, the same figure the
-/// recovery ring makes.
+/// The app icon's C: an upright oval stroke, open on the right, with its two
+/// ends cut flat and level like the letter's. Proportions are the icon's.
+struct CoachMarkShape: Shape {
+    /// Width over height of the letter.
+    static let aspect: CGFloat = 0.84
+    /// Stroke weight, as a share of the height.
+    static let weight: CGFloat = 0.122
+    /// Height of the opening, as a share of the height.
+    static let opening: CGFloat = 0.38
+
+    func path(in rect: CGRect) -> Path {
+        let height = min(rect.height, rect.width / Self.aspect)
+        let letter = CGRect(x: rect.midX - height * Self.aspect / 2, y: rect.midY - height / 2,
+                            width: height * Self.aspect, height: height)
+        let stroke = height * Self.weight
+        let gap = height * Self.opening
+        let ring = Path(ellipseIn: letter).subtracting(Path(ellipseIn: letter.insetBy(dx: stroke, dy: stroke)))
+        // Everything right of the middle between the two cuts is the opening.
+        let cut = CGRect(x: letter.midX, y: letter.midY - gap / 2, width: letter.width, height: gap)
+        return ring.subtracting(Path(cut))
+    }
+}
+
+/// Coach's mark, in ink.
 struct CoachMark: View {
-    var size: CGFloat = 36
+    var size: CGFloat = 40
 
     var body: some View {
-        let line = size * 0.13
-        Circle()
-            .trim(from: 0.115, to: 0.885)
-            .stroke(Theme.Palette.ink, style: StrokeStyle(lineWidth: line, lineCap: .round))
-            .padding(line / 2)
+        CoachMarkShape()
+            .fill(Theme.Palette.ink)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
@@ -113,24 +132,33 @@ struct ChatGreetingView: View {
     /// A horizontal fold band in this view's own coordinates, if any.
     var band: ClosedRange<CGFloat>?
 
-    @ScaledMetric(relativeTo: .title) private var lineSize: CGFloat = 26
+    /// The mark grows with the line under it, to the same limit.
+    @ScaledMetric(relativeTo: .title) private var markSize: CGFloat = 40
+    @Environment(\.scenePhase) private var scenePhase
     @State private var blockHeight: CGFloat = 0
-    /// Read once, so the line does not change under someone at midnight.
+    /// Set when the page appears and again when the app comes back, so a
+    /// chat left open since morning does not still say so in the evening,
+    /// and never changes under someone looking at it.
     @State private var line = ChatGreeting.line()
+
+    /// The largest text size the greeting follows: a quiet line, not a headline.
+    static let largestTextSize = DynamicTypeSize.accessibility2
+    static let largestMark: CGFloat = 64
 
     var body: some View {
         GeometryReader { proxy in
             let fits = blockHeight > 0 && blockHeight + 24 <= proxy.size.height
             VStack(spacing: 18) {
-                CoachMark()
+                CoachMark(size: min(markSize, Self.largestMark))
                 Text(line)
-                    .font(.system(size: min(lineSize, 40), weight: .medium, design: .rounded))
+                    .font(Theme.FontStyle.display(26, weight: .medium))
                     .foregroundStyle(Theme.Palette.ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("chat-greeting")
             }
+            .dynamicTypeSize(...Self.largestTextSize)
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { blockHeight = $0 }
             .position(
@@ -141,6 +169,9 @@ struct ChatGreetingView: View {
             .opacity(fits ? 1 : 0)
             .animation(.easeOut(duration: 0.2), value: fits)
             .accessibilityHidden(!fits)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { line = ChatGreeting.line() }
         }
     }
 }
