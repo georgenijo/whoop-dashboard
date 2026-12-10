@@ -4,7 +4,6 @@ import { getSyncLogs } from "@/lib/db";
 import { getIntegration } from "@/lib/db/integrations";
 import { GarminApiError } from "@/lib/garmin/client";
 import { GARMIN_PROVIDER, removeGarminKey, runGarminSync, saveGarminKey } from "@/lib/garmin/sync";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 
 export const dynamic = "force-dynamic";
 
@@ -20,10 +19,6 @@ type ConnectorResponse = {
 // A personal API key is a short opaque string. Bound the length and reject
 // whitespace so a stray paste can't be forwarded to Garmin as a header value.
 const MAX_KEY_LENGTH = 512;
-
-function notFound() {
-  return new NextResponse(null, { status: 404 });
-}
 
 function statusFor(userId: number): ConnectorResponse {
   const integration = getIntegration(userId, GARMIN_PROVIDER);
@@ -45,10 +40,8 @@ function statusFor(userId: number): ConnectorResponse {
   };
 }
 
-/** GET /api/connectors/garmin — Settings card status. 404 when GARMIN is off,
- *  before auth. Never returns the key. */
+/** GET /api/connectors/garmin — Settings card status. Never returns the key. */
 export async function GET(req: Request) {
-  if (!isGarminEnabled()) return notFound();
   const auth = await requireAuth(req);
   return NextResponse.json(statusFor(auth.user.id));
 }
@@ -60,7 +53,6 @@ export async function GET(req: Request) {
  * connected user. The key is never logged or echoed.
  */
 export async function POST(req: Request) {
-  if (!isGarminEnabled()) return notFound();
   const auth = await requireAuth(req);
   const userId = auth.user.id;
 
@@ -108,7 +100,6 @@ export async function POST(req: Request) {
 /** DELETE /api/connectors/garmin — forget the key. Already-merged activities
  *  and their Garmin-corrected sport/distance stay; nothing new is pulled. */
 export async function DELETE(req: Request) {
-  if (!isGarminEnabled()) return notFound();
   const auth = await requireAuth(req);
   const removed = removeGarminKey(auth.user.id);
   return NextResponse.json({ ok: true, removed });

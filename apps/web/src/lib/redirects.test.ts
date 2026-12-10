@@ -24,8 +24,6 @@ describe("removed page redirects", () => {
   it("is permanent and leaves pages that still exist alone", () => {
     expect(REMOVED_PAGE_REDIRECTS.every((r) => r.permanent)).toBe(true);
     const sources = REMOVED_PAGE_REDIRECTS.map((r) => r.source);
-    expect(sources).not.toContain("/recovery/drivers");
-    expect(sources).not.toContain("/sleep/regularity");
     expect(sources.some((s) => s.startsWith("/workouts/"))).toBe(false);
     expect(sources.some((s) => s.includes("*"))).toBe(false);
   });

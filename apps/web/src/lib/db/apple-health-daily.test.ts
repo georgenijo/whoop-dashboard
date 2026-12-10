@@ -7,7 +7,7 @@ import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -24,7 +24,6 @@ import { getLatestSleep, getNaps, getSleepRange, getSleepTrend } from "./sleep";
 import { getLatestCycle, getStrainTrend } from "./strain";
 import { getDailySummary, getHealthContext, getOverview } from "./summary";
 import { getPRStats, getRecordSeries } from "./prs";
-import { getRecoveryLinksRange } from "./recovery-drivers";
 import { buildMorningBrief } from "./morning-brief";
 import { upsertUserSettings } from "./user_settings";
 import {
@@ -125,13 +124,6 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
-});
-
-beforeEach(() => {
-  process.env.MULTI_DEVICE = "1";
-});
-afterEach(() => {
-  delete process.env.MULTI_DEVICE;
 });
 
 describe("validateDailyMetrics", () => {
@@ -356,15 +348,6 @@ describe("forDaily for an Apple Health main device", () => {
     expect(forDaily(APPLE_A).read(() => "x")).toBeNull();
   });
 
-  it("with the flag off every user is Whoop-sourced, as before", () => {
-    delete process.env.MULTI_DEVICE;
-    expect(getDailySource(APPLE_A)).toBe("whoop");
-    expect(getLatestRecovery(APPLE_A)).toMatchObject({ recovery_score: 81, hrv: 70 });
-    expect(getLatestSleep(APPLE_A)?.performance).toBe(90);
-    expect(getLatestCycle(APPLE_A)?.strain).toBe(12);
-    // And with it off, a user with no Whoop data still reads nothing.
-    expect(getLatestRecovery(APPLE_B)).toBeNull();
-  });
 });
 
 describe("existing daily readers on an Apple Health main device", () => {
@@ -404,7 +387,7 @@ describe("existing daily readers on an Apple Health main device", () => {
     expect(getStrainTrend(APPLE_A, 30)).toHaveLength(2);
   });
 
-  it("summary, overview, PRs, record series and recovery links", () => {
+  it("summary, overview, PRs and record series", () => {
     const sum = getDailySummary(APPLE_A, "2026-03-01", "2026-03-02");
     expect(sum.map((d) => d.date)).toEqual(["2026-03-01", "2026-03-02"]);
     expect(sum[1]).toMatchObject({ recovery_score: null, day_strain: 7.8, hrv_ms: 48.5, resting_hr: 52 });
@@ -414,8 +397,6 @@ describe("existing daily readers on an Apple Health main device", () => {
     expect(prs.lowestRHR?.value).toBe(52);
     expect(prs.loggingStreak).toBeTruthy();
     expect(getRecordSeries(APPLE_A).hrv.length).toBeGreaterThan(0);
-    const links = getRecoveryLinksRange(APPLE_A, "2026-03-01", "2026-03-03");
-    expect(links.length).toBeGreaterThan(0);
   });
 
   it("PR stats follow a new ingest (the cache counter is bumped by the Apple tables)", () => {

@@ -1,14 +1,14 @@
 // @vitest-environment node
 //
 // The main-device seam: forDaily / getPrimaryDevice / the connected-devices
-// read model, against a real temp SQLite file with several users. Flag off must
-// be the legacy behaviour for everyone; flag on must route daily reads by the
-// user's own main device and never let one user's choice touch another's.
+// read model, against a real temp SQLite file with several users. Daily reads
+// follow each user's own main device and one user's choice never touches
+// another's.
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -25,7 +25,6 @@ import { getLatestSleep, getNaps, getSleepTrend } from "./sleep";
 import { getLatestCycle, getStrainTrend } from "./strain";
 import { getDailySummary, getHealthContext, getOverview } from "./summary";
 import { getPRStats, getRecordSeries } from "./prs";
-import { getRecoveryLinksRange } from "./recovery-drivers";
 import { buildMorningBrief } from "./morning-brief";
 import { getWorkoutRowsRange } from "./workouts";
 import { getUserSettings, upsertUserSettings } from "./user_settings";
@@ -89,17 +88,6 @@ afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-beforeEach(() => {
-  delete process.env.MULTI_DEVICE;
-});
-afterEach(() => {
-  delete process.env.MULTI_DEVICE;
-});
-
-const on = () => {
-  process.env.MULTI_DEVICE = "1";
-};
-
 /** Every daily reader, for one user, as one comparable snapshot. */
 function dailySnapshot(uid: number) {
   return {
@@ -114,7 +102,6 @@ function dailySnapshot(uid: number) {
     summary: getDailySummary(uid, "2026-01-01", "2026-12-31"),
     overview: getOverview(uid, 30),
     prs: getPRStats(uid),
-    links: getRecoveryLinksRange(uid, "2026-01-01", "2026-12-31"),
     health: getHealthContext(uid, 30),
   };
 }
@@ -133,8 +120,7 @@ const EMPTY_DAILY = (uid: number) => {
     s.summary.length === 0 &&
     !s.overview.hasData &&
     s.prs.bestHRV === null &&
-    s.prs.lowestRHR === null &&
-    s.links.length === 0
+    s.prs.lowestRHR === null
   );
 };
 
@@ -166,27 +152,15 @@ describe("primary device setting", () => {
   });
 });
 
-describe("flag off: legacy behaviour for everyone", () => {
-  it("every user is Whoop-sourced, whatever they stored", () => {
-    for (const u of ALL_USERS) expect(getDailySource(u)).toBe("whoop");
-    expect(getLatestRecovery(OURA_CHOSEN)?.recovery_score).toBe(82);
-    expect(getLatestRecovery(NOTHING)).toBeNull();
-    expect(getLatestSleep(OURA_CHOSEN)).not.toBeNull();
-  });
-});
-
-describe("flag on: daily reads follow the main device", () => {
-  it("whoop users (inferred or chosen) read exactly what they read with the flag off", () => {
-    const off = [WHOOP_INFERRED, WHOOP_CHOSEN, ROWS_NO_INTEGRATION].map((u) => dailySnapshot(u));
-    on();
-    const onSnap = [WHOOP_INFERRED, WHOOP_CHOSEN, ROWS_NO_INTEGRATION].map((u) => dailySnapshot(u));
-    expect(onSnap).toEqual(off);
-    expect(onSnap[0].latestRecovery?.recovery_score).toBe(81);
-    expect(onSnap[0].naps).toHaveLength(1);
+describe("daily reads follow the main device", () => {
+  it("whoop users (inferred or chosen) read their Whoop rows", () => {
+    const snaps = [WHOOP_INFERRED, WHOOP_CHOSEN, ROWS_NO_INTEGRATION].map((u) => dailySnapshot(u));
+    for (const u of [WHOOP_INFERRED, WHOOP_CHOSEN, ROWS_NO_INTEGRATION]) expect(getDailySource(u)).toBe("whoop");
+    expect(snaps[0].latestRecovery?.recovery_score).toBe(81);
+    expect(snaps[0].naps).toHaveLength(1);
   });
 
   it("a user whose main device is not whoop gets empty daily data, not Whoop rows", () => {
-    on();
     expect(getDailySource(OURA_CHOSEN)).toBe("oura");
     expect(EMPTY_DAILY(OURA_CHOSEN)).toBe(true);
     expect(EMPTY_DAILY(APPLE_ONLY)).toBe(true);
@@ -194,13 +168,11 @@ describe("flag on: daily reads follow the main device", () => {
   });
 
   it("a user with no main device gets empty daily data", () => {
-    on();
     expect(getDailySource(NOTHING)).toBeNull();
     expect(EMPTY_DAILY(NOTHING)).toBe(true);
   });
 
   it("workouts and steps still come from non-main devices", () => {
-    on();
     expect(getWorkoutRowsRange(OURA_CHOSEN, "2026-03-01", "2026-03-03")).toHaveLength(1);
     expect(getWorkoutRowsRange(APPLE_ONLY, "2026-03-01", "2026-03-03")).toHaveLength(1);
     expect(getRecordSeries(OURA_CHOSEN).workoutDuration).toHaveLength(1);
@@ -226,15 +198,11 @@ describe("flag on: daily reads follow the main device", () => {
       });
     const sources = (uid: number) =>
       Object.values(brief(uid).brief.metrics).map((m) => (m as { source?: string }).source);
-    // Flag off: the Oura-choosing user is still Whoop-sourced (legacy).
-    expect(sources(OURA_CHOSEN)).toContain("whoop");
-    on();
     expect(sources(WHOOP_CHOSEN)).toContain("whoop");
     expect(sources(OURA_CHOSEN)).not.toContain("whoop");
   });
 
   it("one user's choice never changes another user's reads", () => {
-    on();
     const before = dailySnapshot(WHOOP_CHOSEN);
     setPrimaryDevice(WHOOP_INFERRED, "oura");
     try {
@@ -249,7 +217,6 @@ describe("flag on: daily reads follow the main device", () => {
   });
 
   it("PR stats are not served stale across a main-device switch", () => {
-    on();
     expect(getPRStats(ROWS_NO_INTEGRATION).bestHRV).not.toBeNull();
     setPrimaryDevice(ROWS_NO_INTEGRATION, "apple_health");
     try {
@@ -261,7 +228,6 @@ describe("flag on: daily reads follow the main device", () => {
   });
 
   it("forDaily keeps forUser's placeholder contract on the whoop path", () => {
-    on();
     expect(() => forDaily(WHOOP_CHOSEN).all("SELECT date FROM recovery")).toThrow(/user_id/);
     expect(() => forDaily(0)).toThrow();
   });

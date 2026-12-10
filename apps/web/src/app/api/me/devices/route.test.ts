@@ -5,7 +5,7 @@ import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -56,13 +56,9 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  process.env.MULTI_DEVICE = "1";
   auth.userId = A;
   auth.calls = 0;
   auth.reject = false;
-});
-afterEach(() => {
-  delete process.env.MULTI_DEVICE;
 });
 
 const url = "http://localhost/api/me/devices";
@@ -74,17 +70,6 @@ const put = (body: unknown, raw?: string) =>
       body: raw ?? JSON.stringify(body),
     }),
   );
-
-describe("flag", () => {
-  it.each([undefined, "0", "true", ""])("MULTI_DEVICE=%s: both verbs 404 before auth", async (v) => {
-    if (v === undefined) delete process.env.MULTI_DEVICE;
-    else process.env.MULTI_DEVICE = v;
-    expect((await route.GET(new Request(url))).status).toBe(404);
-    expect((await put({ main_device: "whoop" })).status).toBe(404);
-    expect(auth.calls).toBe(0);
-    expect(settings.getUserSettings(A)).toBeNull();
-  });
-});
 
 describe("auth", () => {
   it("passes a rejected session through as 401", async () => {

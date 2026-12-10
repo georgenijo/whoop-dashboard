@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initIosTestDb, makeIosRequest } from "../_helpers.test";
 import { rmSync } from "node:fs";
-import { addDays, todayInTz } from "@/lib/analytics/dayDetail";
+import { addDays, todayInTz } from "@/lib/analytics/calendarDate";
 
 vi.mock("server-only", () => ({}));
 
@@ -105,7 +105,6 @@ describe("GET /api/ios/dashboard", () => {
   });
 
   it("notes a recovery score Coach calculated from Apple Health", async () => {
-    vi.stubEnv("MULTI_DEVICE", "1");
     const d = testDb.db();
     try {
       d.prepare("INSERT OR REPLACE INTO user_settings (user_id, primary_device, updated_at) VALUES (1, 'apple_health', datetime('now'))").run();
@@ -119,7 +118,6 @@ describe("GET /api/ios/dashboard", () => {
       expect(hero.score).toBe(62);
       expect(hero.score_note).toBe("Calculated by Coach from Apple Health.");
     } finally {
-      vi.unstubAllEnvs();
       const c = testDb.db();
       try {
         c.prepare("DELETE FROM apple_recovery WHERE user_id = 1").run();

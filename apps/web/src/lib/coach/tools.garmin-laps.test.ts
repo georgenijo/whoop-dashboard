@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSyntheticFit, buildZip, SYNTH_CENTER } from "@/lib/garmin/__fixtures__/synthetic-activity";
 
 vi.mock("server-only", () => ({}));
@@ -34,7 +34,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  process.env.GARMIN = "1";
   sync.clearGarminTokenCache();
   const db = new Database(dbFile);
   for (const t of [
@@ -51,9 +50,6 @@ beforeEach(() => {
   db.close();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
@@ -151,13 +147,6 @@ describe("query_workouts: Garmin laps", () => {
     await ingest([activity(1, 1)]);
     const other = await queryWorkouts(2);
     expect(other.rows).toEqual([]);
-  });
-
-  it("flag off: rows carry no garmin object at all", async () => {
-    await ingest([activity(1, 1)]);
-    process.env.GARMIN = "0";
-    const { rows } = await queryWorkouts();
-    expect(rows[0].garmin).toBeUndefined();
   });
 
   it("documents laps in the tool description", () => {

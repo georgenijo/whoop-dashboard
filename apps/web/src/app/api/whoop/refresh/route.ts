@@ -3,7 +3,6 @@ import { secretMatches } from "@/lib/auth/secret-compare";
 import { runSharedKeyProbe } from "@/lib/coach/shared-key-probe";
 import { listIntegrationUserIds } from "@/lib/db/integrations";
 import { addSyncLog, KEEPALIVE_SYNC_SOURCE } from "@/lib/db/logs";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { GARMIN_PROVIDER, runGarminSync } from "@/lib/garmin/sync";
 import { forModule } from "@/lib/logger";
 import { getValidAccessToken } from "@/lib/whoop/token";
@@ -155,20 +154,18 @@ export async function POST(req: Request) {
     runSharedKeyProbe().catch(() => ({ ran: false as const, reason: "error" as const })),
   ]);
 
-  // GARMIN=1 only: the Garmin Personal API is pull-only (no webhooks), so this
-  // 30-minute tick is what brings new Garmin activities in without a manual
-  // Sync. Runs after the response so it never extends the timer's curl budget
-  // and never feeds the 200/502 Whoop-refresh status; runGarminSync never
-  // throws and logs its own sync_logs row.
-  if (isGarminEnabled()) {
-    const garminUserIds = listIntegrationUserIds(GARMIN_PROVIDER, { activeOnly: true });
-    if (garminUserIds.length > 0) {
-      after(async () => {
-        for (const userId of garminUserIds) {
-          await runGarminSync({ userId });
-        }
-      });
-    }
+  // The Garmin Personal API is pull-only (no webhooks), so this 30-minute tick
+  // is what brings new Garmin activities in without a manual Sync. Runs after
+  // the response so it never extends the timer's curl budget and never feeds
+  // the 200/502 Whoop-refresh status; runGarminSync never throws and logs its
+  // own sync_logs row.
+  const garminUserIds = listIntegrationUserIds(GARMIN_PROVIDER, { activeOnly: true });
+  if (garminUserIds.length > 0) {
+    after(async () => {
+      for (const userId of garminUserIds) {
+        await runGarminSync({ userId });
+      }
+    });
   }
 
   const refreshed = users.filter((u) => u.ok).length;

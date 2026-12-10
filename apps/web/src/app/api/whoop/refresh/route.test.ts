@@ -45,7 +45,6 @@ vi.mock("@/lib/coach/shared-key-probe", () => ({
   runSharedKeyProbe: () => runSharedKeyProbeMock(),
 }));
 
-const garminEnabledMock = vi.fn<() => boolean>(() => false);
 const runGarminSyncMock = vi.fn();
 const afterCallbacks: Array<() => Promise<void> | void> = [];
 
@@ -53,10 +52,6 @@ vi.mock("next/server", () => ({
   after: (cb: () => Promise<void> | void) => {
     afterCallbacks.push(cb);
   },
-}));
-
-vi.mock("@/lib/garmin-flag", () => ({
-  isGarminEnabled: () => garminEnabledMock(),
 }));
 
 vi.mock("@/lib/garmin/sync", () => ({
@@ -90,8 +85,6 @@ beforeEach(async () => {
   logMock.fatal.mockReset();
   listIntegrationUserIdsMock.mockReturnValue([]);
   runSharedKeyProbeMock.mockReset();
-  garminEnabledMock.mockReset();
-  garminEnabledMock.mockReturnValue(false);
   runGarminSyncMock.mockReset();
   runGarminSyncMock.mockResolvedValue({ success: true });
   afterCallbacks.length = 0;
@@ -369,20 +362,8 @@ describe("POST /api/whoop/refresh — shared Cursor key probe (#525)", () => {
 });
 
 describe("POST /api/whoop/refresh — Garmin pull on the keepalive tick", () => {
-  it("does nothing Garmin-related when GARMIN is off", async () => {
+  it("schedules a Garmin sync for each active Garmin user after the response", async () => {
     process.env.WHOOP_REFRESH_SECRET = SECRET;
-    listIntegrationUserIdsMock.mockImplementation((provider) => (provider === "whoop" ? [1] : [1]));
-    getValidAccessTokenMock.mockResolvedValue("tok");
-    const res = await route.POST(makeRequest(`Bearer ${SECRET}`));
-    expect(res.status).toBe(200);
-    expect(listIntegrationUserIdsMock).not.toHaveBeenCalledWith("garmin", expect.anything());
-    expect(afterCallbacks).toHaveLength(0);
-    expect(runGarminSyncMock).not.toHaveBeenCalled();
-  });
-
-  it("schedules a Garmin sync for each active Garmin user after the response when GARMIN is on", async () => {
-    process.env.WHOOP_REFRESH_SECRET = SECRET;
-    garminEnabledMock.mockReturnValue(true);
     listIntegrationUserIdsMock.mockImplementation((provider) =>
       provider === "garmin" ? [1, 7] : [1],
     );
@@ -399,7 +380,6 @@ describe("POST /api/whoop/refresh — Garmin pull on the keepalive tick", () => 
 
   it("a failing Garmin sync never changes the Whoop refresh status", async () => {
     process.env.WHOOP_REFRESH_SECRET = SECRET;
-    garminEnabledMock.mockReturnValue(true);
     listIntegrationUserIdsMock.mockImplementation((provider) => (provider === "garmin" ? [1] : [1]));
     getValidAccessTokenMock.mockResolvedValue("tok");
     runGarminSyncMock.mockResolvedValue({ success: false });

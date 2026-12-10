@@ -11,7 +11,7 @@ import { scheduleInsightRegeneration } from "@/lib/insights";
 import { buildKPITiles, type KPITile } from "@/lib/ios/kpi";
 import { parseRange, localToday } from "@/lib/ios/range";
 import { rollingMean } from "@/lib/analytics/trends";
-import { todayInTz } from "@/lib/analytics/dayDetail";
+import { todayInTz } from "@/lib/analytics/calendarDate";
 import { toTodayWorkout, type TodayWorkout } from "@/lib/ios/today-workouts";
 import { buildTodayBrief, type TodayBrief } from "@/lib/ios/today-brief";
 import { getDailySource } from "@/lib/db/daily-source";

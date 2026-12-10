@@ -1,5 +1,5 @@
 import "server-only";
-import { addDays, todayInTz } from "@/lib/analytics/dayDetail";
+import { addDays, todayInTz } from "@/lib/analytics/calendarDate";
 import { resolveDistanceUnit, type DistanceUnit } from "@/lib/coach/distance-unit";
 import {
   LANDFORM_DAYS,
@@ -15,7 +15,6 @@ import type { LandformReadings } from "@/lib/coach-ds/landform-readings";
 import type { Sample } from "@/lib/coach-ds/landform-shape";
 import { getConnectedDevices } from "@/lib/db/connected-devices";
 import { APPLE_SCORE_NOTE } from "@/lib/devices";
-import { isFeatureEnabled } from "@/lib/feature-flags";
 import { getOverview, getRecoveryTrend, getTodayWorkouts, type RecoveryRow } from "@/lib/db";
 import { msToHoursNumber } from "@/lib/format";
 import { buildTodayBrief } from "@/lib/ios/today-brief";
@@ -39,7 +38,7 @@ export type TodayPageData = {
   /** Today's workouts, newest first; empty when there are none. */
   workouts: WorkoutInput[];
   /**
-   * MULTI_DEVICE is on and the user has no main device: the page shows a
+   * The user has no main device: the page shows a
    * "Choose your main device" prompt instead of empty recovery content.
    */
   needsMainDevice?: boolean;
@@ -63,8 +62,7 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
   const today = todayInTz(now, tz);
   const unit = resolveDistanceUnit(distanceUnit);
 
-  // MULTI_DEVICE: undefined when off, so the page is exactly as before.
-  const mainDevice = isFeatureEnabled("MULTI_DEVICE") ? getConnectedDevices(userId).main_device : undefined;
+  const mainDevice = getConnectedDevices(userId).main_device;
 
   const overview = getOverview(userId, LANDFORM_DAYS, "apple_health");
   const trend30 = getRecoveryTrend(userId, LANDFORM_DAYS);

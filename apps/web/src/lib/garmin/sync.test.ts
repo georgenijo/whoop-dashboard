@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -68,7 +68,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  process.env.GARMIN = "1";
   m.sync.clearGarminTokenCache();
   const db = new Database(dbFile);
   for (const t of ["workouts", "garmin_activities", "daily_summary", "sync_logs", "integrations"]) {
@@ -77,9 +76,6 @@ beforeEach(() => {
   db.close();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
@@ -214,17 +210,6 @@ describe("Whoop re-sync does not clobber the Garmin overlay", () => {
     ]);
   });
 
-  it("with GARMIN off, a re-sync restores Whoop's own values (identical to today)", async () => {
-    m.upsert.upsertWorkout(whoopRecord(), 1, TZ);
-    const fetchImpl = garminFetch([GARMIN_RUN]);
-    await connect(fetchImpl);
-    await m.sync.runGarminSync({ userId: 1, fetchImpl });
-    expect(workouts()[0].sport).toBe("running");
-
-    process.env.GARMIN = "0";
-    m.upsert.upsertWorkout(whoopRecord(), 1, TZ);
-    expect(workouts()[0]).toMatchObject({ sport: "activity", distance_m: null });
-  });
 });
 
 describe("reverse order: Garmin first, Whoop later", () => {
@@ -365,30 +350,6 @@ describe("HealthKit duplicate merge for generic 'activity'/'workout' sports", ()
     expect(workouts().map((w) => w.id)).toEqual([WHOOP_RUN.id]);
     expect(rows("SELECT workout_id FROM garmin_activities")).toEqual([{ workout_id: WHOOP_RUN.id }]);
     expect(workouts()[0].sport).toBe("running");
-  });
-});
-
-describe("flag off = no-op", () => {
-  it("runGarminSync does nothing and never calls Garmin", async () => {
-    const fetchImpl = garminFetch([GARMIN_RUN]);
-    process.env.GARMIN = "0";
-    const r = await m.sync.runGarminSync({ userId: 1, fetchImpl });
-    expect(r).toMatchObject({ success: false, skipped: "disabled" });
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(rows("SELECT * FROM garmin_activities")).toEqual([]);
-    expect(rows("SELECT * FROM sync_logs WHERE source = 'garmin'")).toEqual([]);
-  });
-
-  it("the Whoop write path leaves a stray garmin link alone", () => {
-    const db = new Database(dbFile);
-    db.prepare(
-      `INSERT INTO garmin_activities (user_id, activity_id, start_utc, duration_sec, sport, distance_m, workout_id, synced_at)
-       VALUES (1, '1', '2026-11-30T22:51:40.000Z', 7670, 'Running', 13063, ?, 'x')`,
-    ).run(WHOOP_RUN.id);
-    db.close();
-    process.env.GARMIN = "0";
-    m.upsert.upsertWorkout(whoopRecord(), 1, TZ);
-    expect(workouts()[0]).toMatchObject({ sport: "activity", distance_m: null });
   });
 });
 

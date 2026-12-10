@@ -5,7 +5,7 @@ export type ToolTurnState = {
   syncAttempts: number;
   savedPlanHashes: Map<string, number>;
   mcpToolCalls: number;
-  /** Set once trigger_whoop_sync has pulled Garmin this turn (GARMIN=1 only). */
+  /** Set once trigger_whoop_sync has pulled Garmin this turn. */
   garminSynced?: boolean;
 };
 

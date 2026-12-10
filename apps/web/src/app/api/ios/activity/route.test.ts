@@ -460,8 +460,7 @@ describe("GET /api/ios/activity", () => {
       bbox: [1, 2, 1.1, 2.1],
     };
 
-    it("flags a route only with GARMIN on and >= 2 stream points", async () => {
-      vi.stubEnv("GARMIN", "1");
+    it("flags a route only with >= 2 stream points", async () => {
       seed("with-route", "2026-12-02", "2026-12-02T20:00:00Z", 40 * MIN, { distance_m: 6000 });
       seed("no-points", "2026-12-03", "2026-12-03T20:00:00Z", 40 * MIN, { distance_m: 6000 });
       seed("no-stream", "2026-12-04", "2026-12-04T20:00:00Z", 40 * MIN, { distance_m: 6000 });
@@ -477,15 +476,7 @@ describe("GET /api/ios/activity", () => {
       expect(byId["plain"]).toMatchObject({ has_route: false, sources: ["whoop"] });
     });
 
-    it("reports no route and no Garmin source with GARMIN off", async () => {
-      seed("with-route", "2026-12-02", "2026-12-02T20:00:00Z", 40 * MIN, { distance_m: 6000 });
-      testDb.seedGarmin("with-route", { streams: { route: route2 } });
-      const s = (await get()).weeks[1].sessions[0];
-      expect(s).toMatchObject({ has_route: false, sources: ["whoop"] });
-    });
-
     it("does not show another user's route", async () => {
-      vi.stubEnv("GARMIN", "1");
       seed("mine", "2026-12-02", "2026-12-02T20:00:00Z", 40 * MIN, { distance_m: 6000 });
       testDb.seedGarmin("mine", { userId: 2, streams: { route: route2 } });
       expect((await get()).weeks[1].sessions[0].has_route).toBe(false);

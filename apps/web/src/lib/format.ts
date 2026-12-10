@@ -1,13 +1,5 @@
 export type Zone = "green" | "yellow" | "red";
 
-/** Recovery zones from colors_and_type.css:56-58 (>66 green, 33-66 yellow, <33 red). */
-export function recoveryZone(score: number | null | undefined): Zone {
-  if (score == null) return "green";
-  if (score >= 67) return "green";
-  if (score >= 34) return "yellow";
-  return "red";
-}
-
 export function recoveryZoneLabel(zone: Zone): string {
   if (zone === "green") return "Green · primed to train";
   if (zone === "yellow") return "Yellow · moderate day";

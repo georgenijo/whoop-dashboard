@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initIosTestDb, makeIosRequest } from "../../_helpers.test";
 import { rmSync } from "node:fs";
 import { localToday } from "@/lib/ios/range";
@@ -30,9 +30,6 @@ beforeEach(() => {
   testDb.reset();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => {
   rmSync(testDb.tmpRoot, { recursive: true, force: true });
@@ -76,26 +73,14 @@ const LAP = {
 };
 
 describe("GET /api/ios/workouts/[id] — Garmin", () => {
-  it("flag off: no garmin and no sources even with a linked activity", async () => {
-    testDb.seedWorkout("w1", localToday(), { sport: "running", duration_sec: 3600 });
-    testDb.seedGarmin("w1", { streams: { series: SERIES, route: ROUTE, laps: [LAP] } });
-    const { res, body } = await get("w1");
-    expect(res.status).toBe(200);
-    expect(body).not.toHaveProperty("garmin");
-    expect(body).not.toHaveProperty("sources");
-    expect(JSON.stringify(body)).not.toContain("51.5");
-  });
-
-  it("flag on, no linked activity: garmin absent, sources is the plain origin", async () => {
-    process.env.GARMIN = "1";
+  it("no linked activity: garmin absent, sources is the plain origin", async () => {
     testDb.seedWorkout("w1", localToday(), { sport: "running" });
     const { body } = await get("w1");
     expect(body).not.toHaveProperty("garmin");
     expect(body.sources).toEqual(["whoop"]);
   });
 
-  it("flag on + linked activity: metrics, streams, route, laps, session, humanised extras", async () => {
-    process.env.GARMIN = "1";
+  it("with a linked activity: metrics, streams, route, laps, session, humanised extras", async () => {
     testDb.seedWorkout("w1", localToday(), { sport: "running", duration_sec: 3600 });
     testDb.seedGarmin("w1", {
       hrZones: [60, 600, 1200, 900, 300],
@@ -140,7 +125,6 @@ describe("GET /api/ios/workouts/[id] — Garmin", () => {
   });
 
   it("linked activity without a usable file: scalars and extras only, no streams keys", async () => {
-    process.env.GARMIN = "1";
     testDb.seedWorkout("w1", localToday(), { sport: "running" });
     testDb.seedGarmin("w1", { avgSpeedMps: null });
     const { body } = await get("w1");
@@ -152,7 +136,6 @@ describe("GET /api/ios/workouts/[id] — Garmin", () => {
   });
 
   it("Garmin-only row is labelled garmin alone", async () => {
-    process.env.GARMIN = "1";
     testDb.seedWorkout("garmin:77", localToday(), { sport: "running" });
     testDb.seedGarmin("garmin:77", { activityId: "77" });
     const { body } = await get("garmin:77");
@@ -160,7 +143,6 @@ describe("GET /api/ios/workouts/[id] — Garmin", () => {
   });
 
   it("never returns another user's Garmin data", async () => {
-    process.env.GARMIN = "1";
     testDb.seedWorkout("w1", localToday(), { sport: "running" });
     // Same workout id, activity owned by user 2: user 1 must not see it.
     testDb.seedGarmin("w1", { userId: 2, streams: { route: ROUTE, series: SERIES } });
@@ -170,13 +152,11 @@ describe("GET /api/ios/workouts/[id] — Garmin", () => {
   });
 
   it("404 for an unknown workout", async () => {
-    process.env.GARMIN = "1";
     const { res } = await get("nope");
     expect(res.status).toBe(404);
   });
 
   it("does not log coordinates", async () => {
-    process.env.GARMIN = "1";
     const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) =>
       vi.spyOn(console, m).mockImplementation(() => {}),
     );

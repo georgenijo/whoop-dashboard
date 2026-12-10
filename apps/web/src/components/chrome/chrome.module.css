@@ -96,13 +96,6 @@
   color: var(--ink);
 }
 
-.moreDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ink);
-}
-
 .tools {
   display: flex;
   align-items: center;

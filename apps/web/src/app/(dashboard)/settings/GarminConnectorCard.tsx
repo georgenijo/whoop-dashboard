@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import styles from "./settings.module.css";
 
-// Garmin Personal API connector card for /settings, rendered by ./layout.tsx
-// only when GARMIN=1. Whoop stays the source for sleep/recovery/strain; Garmin
+// Garmin Personal API connector card for /settings, rendered by ./layout.tsx.
+// Whoop stays the source for sleep/recovery/strain; Garmin
 // supplies sport, distance and run metrics for activities recorded on a Garmin
 // watch worn alongside the strap. The pasted key is sent once to the server
 // and is never kept in state after submit or shown again.

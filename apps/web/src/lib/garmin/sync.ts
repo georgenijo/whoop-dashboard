@@ -8,7 +8,6 @@ import {
   upsertIntegration,
 } from "@/lib/db/integrations";
 import { addSyncLog } from "@/lib/db/logs";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { forModule } from "@/lib/logger";
 import {
   parseDate,
@@ -131,7 +130,7 @@ export function removeGarminKey(userId: number): number {
 export type GarminSyncResult = {
   success: boolean;
   /** Set when nothing was attempted. */
-  skipped?: "disabled" | "not_connected" | "needs_reauth";
+  skipped?: "not_connected" | "needs_reauth";
   error?: string;
   fetched: number;
   linked: number;
@@ -339,7 +338,6 @@ export async function runGarminSync(opts: {
   fetchImpl?: typeof fetch;
   now?: Date;
 }): Promise<GarminSyncResult> {
-  if (!isGarminEnabled()) return emptyResult({ skipped: "disabled" });
   const t0 = Date.now();
   const startedAt = new Date(t0).toISOString();
   const fetchImpl = opts.fetchImpl ?? fetch;

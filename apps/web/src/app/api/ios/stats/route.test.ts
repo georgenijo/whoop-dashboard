@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initIosTestDb, makeIosRequest } from "../_helpers.test";
 import { rmSync } from "node:fs";
 import { localToday } from "@/lib/ios/range";
@@ -26,9 +26,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => testDb.reset());
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 afterAll(() => rmSync(testDb.tmpRoot, { recursive: true, force: true }));
 
 const getStats = async (range = "30d") => {
@@ -37,21 +34,12 @@ const getStats = async (range = "30d") => {
 };
 
 describe("GET /api/ios/stats — Garmin VO2 max", () => {
-  it("flag off: garmin_vo2max absent even with stored estimates", async () => {
-    testDb.seedVo2(localToday(), "running", 52.4);
-    const { res, body } = await getStats();
-    expect(res.status).toBe(200);
-    expect(body).not.toHaveProperty("garmin_vo2max");
-  });
-
-  it("flag on, nothing stored: garmin_vo2max absent", async () => {
-    process.env.GARMIN = "1";
+  it("nothing stored: garmin_vo2max absent", async () => {
     const { body } = await getStats();
     expect(body).not.toHaveProperty("garmin_vo2max");
   });
 
-  it("flag on: estimates inside the range, oldest first, precise value preferred", async () => {
-    process.env.GARMIN = "1";
+  it("estimates inside the range, oldest first, precise value preferred", async () => {
     const today = localToday();
     testDb.seedVo2(today, "running", 52.4);
     testDb.seedVo2(shiftDate(today, -10), "running", 51.8);
@@ -66,7 +54,6 @@ describe("GET /api/ios/stats — Garmin VO2 max", () => {
   });
 
   it("only returns the signed-in user's estimates", async () => {
-    process.env.GARMIN = "1";
     testDb.seedVo2(localToday(), "running", 60, 2);
     const { body } = await getStats();
     expect(body).not.toHaveProperty("garmin_vo2max");

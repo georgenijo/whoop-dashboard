@@ -5,22 +5,11 @@ import { Suspense } from "react";
 import Rail from "@/components/chrome/Rail";
 import TopBar from "@/components/chrome/TopBar";
 import TabBar from "@/components/chrome/TabBar";
-import type { NavFlags } from "@/components/chrome/nav-model";
 import ClientLogBootstrap from "@/components/ClientLogBootstrap";
 import WebVitalsReporter from "@/components/WebVitalsReporter";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { addRouteLog } from "@/lib/db";
 import { requireAuthOrSignin } from "@/lib/auth";
-import { isPeriodCompareEnabled } from "@/lib/period-compare-flag";
-import { isHealthAlertsEnabled } from "@/lib/health-alerts-flag";
-import { loadHealthAlerts } from "@/lib/health-alerts";
-import { alertBadgeCount } from "@/lib/analytics/healthAlerts";
-import { isHealthReportEnabled } from "@/lib/health-report-flag";
-import { isRecoveryDriversPageEnabled } from "@/lib/recovery-drivers-page-flag";
-import { isSleepRegularityEnabled } from "@/lib/sleep-regularity-flag";
-import { isDataHealthEnabled } from "@/lib/data-health-flag";
-import { isShareCardEnabled } from "@/lib/share-card-flag";
-import { isBaselinesPageEnabled } from "@/lib/baselines-flag";
 import "../globals.css";
 import "../../styles/quiet-instrument.css";
 import "../../styles/coach-shell.css";
@@ -92,14 +81,6 @@ export default async function RootLayout({
     new Request("http://localhost", { headers: requestHeaders }),
   );
 
-  const compareEnabled = isPeriodCompareEnabled();
-  const showReport = isHealthReportEnabled();
-  const showRecoveryDrivers = isRecoveryDriversPageEnabled();
-  const showSleepRegularity = isSleepRegularityEnabled();
-  const showDataHealth = isDataHealthEnabled();
-  const showShareCard = isShareCardEnabled();
-  const showBaselines = isBaselinesPageEnabled();
-
   const route = requestHeaders.get("x-whoop-route-log-route");
   const startedAt = requestHeaders.get("x-whoop-route-log-started-at");
   const startMs = Number(requestHeaders.get("x-whoop-route-log-start-ms"));
@@ -120,28 +101,6 @@ export default async function RootLayout({
     );
   }
 
-  // Health Alerts nav entry + badge (HEALTH_ALERTS=1). Flag off: no reads,
-  // no entry. A failed read hides the badge rather than breaking the shell.
-  let alertsNav: { count: number } | undefined;
-  if (isHealthAlertsEnabled()) {
-    try {
-      alertsNav = { count: alertBadgeCount(loadHealthAlerts(user.id)) };
-    } catch {
-      alertsNav = { count: 0 };
-    }
-  }
-
-  const navFlags: NavFlags = {
-    compareEnabled,
-    alerts: alertsNav,
-    showReport,
-    showRecoveryDrivers,
-    showSleepRegularity,
-    showDataHealth,
-    showShareCard,
-    showBaselines,
-  };
-
   return (
     // Light and dark follow the system (`prefers-color-scheme`); an explicit
     // `data-theme="light" | "dark"` on this element would override it.
@@ -156,7 +115,7 @@ export default async function RootLayout({
         <WebVitalsReporter />
         <div className="app">
           <Suspense fallback={null}>
-            <Rail {...navFlags} />
+            <Rail />
           </Suspense>
           <main className="main">
             <Suspense fallback={null}>
@@ -168,7 +127,7 @@ export default async function RootLayout({
           </main>
         </div>
         <Suspense fallback={null}>
-          <TabBar {...navFlags} />
+          <TabBar />
         </Suspense>
       </body>
     </html>

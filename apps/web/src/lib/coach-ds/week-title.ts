@@ -1,4 +1,4 @@
-import { addDays } from "@/lib/analytics/dayDetail";
+import { addDays } from "@/lib/analytics/calendarDate";
 
 const month = (day: string) => {
   const [y, m, d] = day.split("-").map(Number);

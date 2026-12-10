@@ -6,7 +6,7 @@ import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -194,10 +194,6 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
-});
-
-beforeEach(() => {
-  process.env.MULTI_DEVICE = "1";
 });
 
 describe("calculated on ingest", () => {

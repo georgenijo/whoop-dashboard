@@ -35,12 +35,9 @@ function Row({ row, href }: { row: TodayRow; href: string }) {
  */
 export default function TodayScreen({
   data,
-  dayDetailEnabled,
   nudge,
 }: {
   data: TodayPageData;
-  /** `/day` 404s unless DAY_DETAIL is on, so the earlier-days row needs it. */
-  dayDetailEnabled: boolean;
   /** A quiet line under the date (finish setup, reconnect Whoop). */
   nudge?: ReactNode;
 }) {
@@ -48,7 +45,7 @@ export default function TodayScreen({
   const hero = heroCopy(facts, context);
 
   if (data.needsMainDevice) {
-    // MULTI_DEVICE, no main device: nothing to show yet, so say so and offer the one next step.
+    // No main device: nothing to show yet, so say so and offer the one next step.
     return (
       <div className={`ds-today ${styles.today}`} data-testid="today-choose-device">
         <div className={styles.pages}>
@@ -146,11 +143,6 @@ export default function TodayScreen({
                 );
               })
             )}
-            {dayDetailEnabled ? (
-              <Link href="/day" className={styles.earlier}>
-                Yesterday and earlier days <span aria-hidden="true">›</span>
-              </Link>
-            ) : null}
           </div>
           <div className={styles.actions}>
             {/* Coach has no prefilled-prompt entry yet: the capsule opens the newest thread. */}

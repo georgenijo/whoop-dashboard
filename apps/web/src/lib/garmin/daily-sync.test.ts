@@ -7,7 +7,7 @@ import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -145,13 +145,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  process.env.MULTI_DEVICE = "1";
-  process.env.GARMIN = "1";
   resetGarmin();
-});
-afterEach(() => {
-  delete process.env.MULTI_DEVICE;
-  delete process.env.GARMIN;
 });
 
 async function sync(userId: number, served?: Served, now = NOW) {

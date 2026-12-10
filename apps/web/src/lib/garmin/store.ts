@@ -9,8 +9,7 @@ import {
 
 // Garmin write path (scoped.test.ts allowlists this file as a domain write
 // helper: every statement binds `user_id` itself on the caller's open write
-// connection). Pure DB logic — no network, no flag checks; callers gate on
-// `isGarminEnabled()`.
+// connection). Pure DB logic — no network, no flag checks.
 //
 // Model: `garmin_activities` holds Garmin's own record and the LINK to a
 // `workouts` row (`workout_id`). The Whoop sync re-upserts workouts with

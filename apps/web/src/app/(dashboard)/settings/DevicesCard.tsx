@@ -6,7 +6,7 @@ import styles from "./settings.module.css";
 import type { ConnectedDevice, ConnectedDevices } from "@/lib/db/connected-devices";
 import type { DeviceId } from "@/lib/devices";
 
-// Settings -> Devices, rendered by ./layout.tsx only when MULTI_DEVICE=1.
+// Settings -> Devices, rendered by ./layout.tsx.
 // One MAIN device supplies sleep, recovery, HRV, resting HR and strain; every
 // other connected device only adds workouts. The list is read from
 // GET /api/me/devices and the main device is switched with PUT. Oura is
@@ -43,10 +43,8 @@ function statusLine(device: ConnectedDevice): string {
 }
 
 export default function DevicesCard({
-  garminEnabled,
   isAdmin = false,
 }: {
-  garminEnabled: boolean;
   /** Set by ./layout.tsx from ADMIN_APPLE_SUB; offers "Preview setup". */
   isAdmin?: boolean;
 }) {
@@ -169,7 +167,7 @@ export default function DevicesCard({
                       Connect Whoop
                     </button>
                   ) : null}
-                  {device.id === "garmin" && garminEnabled ? (
+                  {device.id === "garmin" ? (
                     <a
                       href="#garmin-heading"
                       className={device.connected ? styles.secondaryButton : styles.primaryButton}

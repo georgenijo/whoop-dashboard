@@ -47,13 +47,12 @@ import {
   type GarminRunMetrics,
 } from "@/lib/db/garmin";
 import { feelLabel, paceFromSpeed, type GarminLap, type GarminSessionEffort } from "@/lib/garmin/streams";
-import { isGarminEnabled } from "@/lib/garmin-flag";
 import { runGarminSync } from "@/lib/garmin/sync";
 import { defaultStepsSource, querySteps } from "./steps";
 import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./local-time";
 
 /** A workout row as the Coach sees it; `garmin` is present only for workouts
- *  merged with a Garmin activity (flag on). */
+ *  merged with a Garmin activity. */
 type CoachWorkoutRow = WorkoutRow & { garmin?: CoachGarmin };
 
 /** One Garmin lap as the Coach sees it: no GPS, no per-second data, nulls dropped. */
@@ -633,34 +632,28 @@ function buildWorkoutsPayload(
   const settings = getUserSettings(userId);
   const tz = resolveCoachTimeZone(settings?.tz);
   const unit = resolveDistanceUnit(settings?.distance_unit);
-  // Garmin (default-off): sport and distance on each row are already the
-  // Garmin-corrected values (stamped onto `workouts`); this only adds the run
-  // metrics that have no `workouts` column. Flag off = rows are unchanged.
-  const garmin = isGarminEnabled()
-    ? getGarminMetricsForWorkouts(
-        userId,
-        result.rows.map((r) => r.id),
-      )
-    : null;
-  const laps = garmin
-    ? getGarminLapsForWorkouts(
-        userId,
-        result.rows.filter((r) => garmin.has(r.id)).map((r) => r.id),
-      )
-    : null;
+  // Garmin: sport and distance on each row are already the Garmin-corrected
+  // values (stamped onto `workouts`); this only adds the run metrics that have
+  // no `workouts` column.
+  const garmin = getGarminMetricsForWorkouts(
+    userId,
+    result.rows.map((r) => r.id),
+  );
+  const laps = getGarminLapsForWorkouts(
+    userId,
+    result.rows.filter((r) => garmin.has(r.id)).map((r) => r.id),
+  );
   // Laps for the most recent Garmin workouts only (rows are newest-first).
   const withLaps = new Set(
     result.rows
-      .filter((r) => laps?.has(r.id))
+      .filter((r) => laps.has(r.id))
       .slice(0, COACH_LAPS_MAX_WORKOUTS)
       .map((r) => r.id),
   );
-  const sessions = garmin
-    ? getGarminSessionsForWorkouts(
-        userId,
-        result.rows.filter((r) => garmin.has(r.id)).map((r) => r.id),
-      )
-    : null;
+  const sessions = getGarminSessionsForWorkouts(
+    userId,
+    result.rows.filter((r) => garmin.has(r.id)).map((r) => r.id),
+  );
   const rows: CoachWorkoutRow[] = result.rows.map((r) => {
     const row: CoachWorkoutRow = {
       ...r,
@@ -674,10 +667,10 @@ function buildWorkoutsPayload(
           ? null
           : Math.round(metersToUnit(r.distance_m, unit) * 10_000) / 10_000,
     };
-    const g = garmin?.get(r.id);
+    const g = garmin.get(r.id);
     if (g) {
-      const l = laps?.get(r.id);
-      const base = compactGarminRun(g, sessions?.get(r.id));
+      const l = laps.get(r.id);
+      const base = compactGarminRun(g, sessions.get(r.id));
       row.garmin = l
         ? {
             ...base,
@@ -700,20 +693,18 @@ function buildWorkoutsPayload(
   }
   addSportFilterMeta(_meta, userId, startDate, endDate, sport, result.total_count);
   const payload: ReturnType<typeof buildWorkoutsPayload> = { rows, _meta };
-  // Garmin's daily VO2 max estimates for the same date range, when the flag is
-  // on and any are stored. They exist per day, not per workout, so they ride
-  // beside the rows rather than inside them.
-  if (garmin) {
-    const vo2 = getGarminVo2Max(userId, startDate, endDate);
-    if (vo2.length > 0) {
-      const kept = vo2.length > COACH_VO2_MAX_ROWS ? vo2.slice(-COACH_VO2_MAX_ROWS) : vo2;
-      payload.garmin_vo2max = {
-        label: "Garmin VO2 max (est.)",
-        unit: "ml/kg/min",
-        rows: kept.map((v) => ({ ...v, vo2max: Math.round(v.vo2max * 10) / 10 })),
-        ...(kept.length < vo2.length ? { truncated: true as const } : {}),
-      };
-    }
+  // Garmin's daily VO2 max estimates for the same date range, when any are
+  // stored. They exist per day, not per workout, so they ride beside the rows
+  // rather than inside them.
+  const vo2 = getGarminVo2Max(userId, startDate, endDate);
+  if (vo2.length > 0) {
+    const kept = vo2.length > COACH_VO2_MAX_ROWS ? vo2.slice(-COACH_VO2_MAX_ROWS) : vo2;
+    payload.garmin_vo2max = {
+      label: "Garmin VO2 max (est.)",
+      unit: "ml/kg/min",
+      rows: kept.map((v) => ({ ...v, vo2max: Math.round(v.vo2max * 10) / 10 })),
+      ...(kept.length < vo2.length ? { truncated: true as const } : {}),
+    };
   }
   return payload;
 }
@@ -760,7 +751,7 @@ type SyncToolResult = (SyncResult | SyncToolSkipped | SyncToolAlreadyAttempted) 
 };
 
 /**
- * `trigger_whoop_sync` = the Whoop pull below, plus (GARMIN=1, Garmin
+ * `trigger_whoop_sync` = the Whoop pull below, plus (when Garmin is
  * connected) one Garmin pull per turn. Garmin's Personal API is pull-only, so
  * without this a run recorded minutes ago is invisible to the Coach until the
  * 30-minute keepalive tick. Garmin runs AFTER Whoop so the overlap match sees
@@ -774,10 +765,10 @@ async function handleTriggerWhoopSync(
   onProgress?: (e: SyncProgressEvent) => void,
 ): Promise<SyncToolResult> {
   const whoop: SyncToolResult = await handleTriggerWhoopOnly(userId, turnState, signal, onProgress);
-  if (!isGarminEnabled() || turnState.garminSynced) return whoop;
+  if (turnState.garminSynced) return whoop;
   turnState.garminSynced = true;
   const g = await runGarminSync({ userId });
-  if (g.skipped === "disabled" || g.skipped === "not_connected") return whoop;
+  if (g.skipped === "not_connected") return whoop;
   const garmin: SyncToolGarmin = {
     success: g.success,
     new_activities: g.created,

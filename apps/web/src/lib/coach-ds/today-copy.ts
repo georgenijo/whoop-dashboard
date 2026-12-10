@@ -1,4 +1,4 @@
-import { addDays } from "@/lib/analytics/dayDetail";
+import { addDays } from "@/lib/analytics/calendarDate";
 import type { DistanceUnit } from "@/lib/coach/distance-unit";
 import { dailyReadings, type LandformReadings } from "./landform-readings";
 import type { Sample } from "./landform-shape";
@@ -63,7 +63,7 @@ export type TodayFacts = {
   yesterday: string | null;
 
   /**
-   * MULTI_DEVICE is on and the main device is Apple Health: until Coach can
+   * The main device is Apple Health: until Coach can
    * calculate a recovery score (it needs a few days of baseline) the hero
    * leads with HRV or resting heart rate instead of an empty dash.
    */

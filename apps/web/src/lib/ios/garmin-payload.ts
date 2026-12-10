@@ -10,7 +10,7 @@ import type {
 
 // The optional `garmin` object on GET /api/ios/workouts/[id]. Pure shaping of
 // what `lib/db/garmin.ts` already reads; the route decides whether to call it
-// (GARMIN=1 and a linked activity). Every key but `activity_id` and `extras` is
+// (a linked activity). Every key but `activity_id` and `extras` is
 // omitted when absent, so the app decodes it with optionals and an older build
 // that never asks for it is unaffected.
 //

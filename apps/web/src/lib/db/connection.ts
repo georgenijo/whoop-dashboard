@@ -686,9 +686,10 @@ function migrateSchema(db: DB): void {
         incident_open INTEGER NOT NULL DEFAULT 0,
         detail TEXT
       );
-      -- Environment page (ENVIRONMENT_PAGE=1): cached daily weather, daylight
-      -- and air quality from Open-Meteo (keyless public API), written by
-      -- lib/environment/refresh.ts. Keyed by LOCATION, not user: it is public
+      -- UNUSED since the Environment page was removed (kept: the production
+      -- schema is additive-only and never dropped). Cached daily weather,
+      -- daylight and air quality from Open-Meteo (keyless public API). Keyed by
+      -- LOCATION, not user: it is public
       -- data about a place, and joins to a user's Whoop rows by date at read
       -- time. weather_source is 'archive' (final) or 'forecast' (recent,
       -- replaced by archive values once available). aq_fetched_at is set

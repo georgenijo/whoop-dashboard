@@ -113,7 +113,6 @@ const AGENT_DOCS = [
     "docs/operations/environment-and-deploy.md",
     "docs/operations/frame-morning-brief.md",
     "docs/plans-contract.md",
-    "docs/data-export.md",
     "docs/vault-key-operations.md",
   ].map((f) => path.join(ROOT, f)),
 ].filter((f) => existsSync(f));

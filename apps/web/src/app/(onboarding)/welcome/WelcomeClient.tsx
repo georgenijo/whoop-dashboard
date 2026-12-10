@@ -18,10 +18,6 @@ const GARMIN_ERRORS: Record<string, string> = {
 type WelcomeClientProps = {
   initialStage: Stage;
   initialGoals: string[];
-  /** The Garmin connector is on: offer Garmin as a device on the device step. */
-  garminEnabled?: boolean;
-  /** MULTI_DEVICE: ask "What do you wear?" before the Whoop-specific steps. */
-  multiDevice?: boolean;
   /**
    * Admin-only replay (`/welcome?preview=1`, gated on the server). Every
    * screen renders as a new person sees it, but nothing is written, no sign-in
@@ -48,8 +44,6 @@ const FEATURES: readonly { label: string; caption: string }[] = [
 export default function WelcomeClient({
   initialStage,
   initialGoals,
-  garminEnabled = false,
-  multiDevice = false,
   preview = false,
 }: WelcomeClientProps) {
   const [stage, setStage] = useState<Stage>(initialStage);
@@ -98,15 +92,13 @@ export default function WelcomeClient({
   const runSync = useCallback(async (): Promise<void> => {
     try {
       await send("/api/sync/onboarding", { method: "POST" });
-      if (multiDevice) {
-        // Whoop connected during onboarding: make it the main device.
-        // intentional: best-effort; an unset main device is inferred as Whoop.
-        await send("/api/me/devices", {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ main_device: "whoop" }),
-        }).catch(() => {});
-      }
+      // Whoop connected during onboarding: make it the main device.
+      // intentional: best-effort; an unset main device is inferred as Whoop.
+      await send("/api/me/devices", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ main_device: "whoop" }),
+      }).catch(() => {});
     } catch {
       // swallow — the redirect below is the user-visible end state.
     } finally {
@@ -115,7 +107,7 @@ export default function WelcomeClient({
       // Full reload required to cross out of the (onboarding) route group.
       leave();
     }
-  }, [multiDevice, send, leave]);
+  }, [send, leave]);
 
   // session-scoped guard so React-19 strict-mode double-mount doesn't
   // double-fire. Set before the fetch so the second mount sees the flag.
@@ -149,7 +141,7 @@ export default function WelcomeClient({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ goals: [...goals] }),
     }).catch(() => {});
-    setStage(multiDevice ? "device" : "connect");
+    setStage("device");
   }
 
   async function handleSkipConnect(): Promise<void> {
@@ -278,14 +270,12 @@ export default function WelcomeClient({
               <span className={styles.featureNote}>Connect from the iPhone app</span>
             </button>
           </li>
-          {garminEnabled ? (
-            <li>
-              <button type="button" className={styles.device} onClick={() => setStage("garmin")}>
-                <span className={styles.featureName}>Garmin</span>
-                <span className={styles.featureNote}>Connect with a Garmin API key</span>
-              </button>
-            </li>
-          ) : null}
+          <li>
+            <button type="button" className={styles.device} onClick={() => setStage("garmin")}>
+              <span className={styles.featureName}>Garmin</span>
+              <span className={styles.featureNote}>Connect with a Garmin API key</span>
+            </button>
+          </li>
         </ul>
         <button type="button" className={styles.link} onClick={() => void handleSkipConnect()}>
           I&apos;ll do this later &rarr;

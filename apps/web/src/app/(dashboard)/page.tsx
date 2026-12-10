@@ -4,11 +4,10 @@ import { Suspense, type ReactNode } from "react";
 import TzBackfill from "@/components/onboarding/TzBackfill";
 import TodayNudge from "@/components/today/TodayNudge";
 import TodayScreen, { TodayFallback } from "@/components/today/TodayScreen";
-import { todayInTz } from "@/lib/analytics/dayDetail";
+import { todayInTz } from "@/lib/analytics/calendarDate";
 import { requireAuthOrSignin } from "@/lib/auth";
 import { getUserSettings } from "@/lib/db";
 import { getIntegrationStatus } from "@/lib/db/integrations";
-import { isDayDetailEnabled } from "@/lib/day-detail-flag";
 import { loadTodayPage } from "@/lib/today-page";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +34,7 @@ export default async function TodayPage() {
   // Three states for the Whoop nudge: no integration row (finish setup), a row
   // that needs re-authorising (reconnect), or neither (no line at all).
   const whoop = getIntegrationStatus(user.id, "whoop");
-  // (With MULTI_DEVICE and no main device, Today shows its own "Choose your
+  // (With no main device, Today shows its own "Choose your
   // main device" prompt instead, so the Whoop line would only repeat it.)
   const nudge = !whoop.exists ? (
     <TodayNudge href="/welcome?stage=connect" action="Connect Whoop">
@@ -73,7 +72,7 @@ async function TodayBody({
 }) {
   await yieldToStream();
   const data = loadTodayPage(userId, tz, distanceUnit);
-  return <TodayScreen data={data} dayDetailEnabled={isDayDetailEnabled()} nudge={nudge} />;
+  return <TodayScreen data={data} nudge={nudge} />;
 }
 
 // The SQLite driver is synchronous. Yield once before the reads so React can

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -80,7 +80,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  process.env.GARMIN = "1";
   garminSync.clearGarminTokenCache();
   whoopGetMock.mockReset();
   whoopGetAllMock.mockReset();
@@ -97,9 +96,6 @@ beforeEach(() => {
   db.close();
 });
 
-afterEach(() => {
-  delete process.env.GARMIN;
-});
 
 afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
 
@@ -149,21 +145,10 @@ describe("runWhoopSync (persistAll) with Garmin", () => {
       expect.objectContaining({ id: RUN_ID, sport: "running", distance_m: 13063.3896484375, strain: 14.2 }),
     ]);
   });
-
-  it("GARMIN off: Whoop's values are written untouched", async () => {
-    const f = garminFetch([GARMIN_RUN]);
-    await garminSync.saveGarminKey(1, "k", f);
-    await garminSync.runGarminSync({ userId: 1, fetchImpl: f });
-    process.env.GARMIN = "0";
-    await syncMod.runWhoopSync({ userId: 1 });
-    // Whoop's workout is written as-is and the Garmin-only row is left alone.
-    expect(workouts().find((w) => w.id === RUN_ID)).toMatchObject({ sport: "activity", distance_m: null });
-  });
 });
 
 describe("runWhoopSync (persistAll) HealthKit duplicates", () => {
-  it("folds a HealthKit 'workout' duplicate into the Whoop 'activity' row — with Garmin off", async () => {
-    process.env.GARMIN = "0";
+  it("folds a HealthKit 'workout' duplicate into the Whoop 'activity' row — with no Garmin linked", async () => {
     const db = new Database(dbFile);
     db.prepare(
       `INSERT INTO workouts (user_id, id, external_id, source, date, sport, duration_sec, raw)

@@ -462,3 +462,8 @@
     transition: none;
   }
 }
+
+/* The Devices and Garmin cards rendered below the settings page (layout.tsx). */
+.settingsBelow {
+  margin-top: calc(-1 * var(--s3, 12px));
+}
