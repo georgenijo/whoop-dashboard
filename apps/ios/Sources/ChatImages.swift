@@ -78,6 +78,15 @@ enum ChatLayoutRules {
         guard !isPad, insets.bottom < bottomBarMinimumInset else { return false }
         return regularWidth || max(insets.leading, insets.trailing) >= sideRailMinimumInset
     }
+
+    /// True when no bar runs along the top to carry the conversation's name,
+    /// so the page names itself. Unlike `hasSideRail` this never reads the
+    /// bottom inset: the keyboard raises that one, and the name must not
+    /// change places each time the composer is focused.
+    static func namesItsOwnPage(insets: EdgeInsets, regularWidth: Bool, isPad: Bool = false) -> Bool {
+        guard !isPad else { return false }
+        return regularWidth || max(insets.leading, insets.trailing) >= sideRailMinimumInset
+    }
 }
 
 enum ChatComposerRules {

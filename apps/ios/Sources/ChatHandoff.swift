@@ -15,9 +15,22 @@ final class ChatHandoff {
 
     struct Held {
         let rows: [ChatView.ChatRow]
+        /// The name the transcript was shown under. It stays with the
+        /// transcript, so the page never names one conversation over
+        /// another's words.
+        let title: String?
         /// The signed-in client the transcript belongs to, so one account's
-        /// conversation is never drawn for another.
-        let owner: ObjectIdentifier
+        /// conversation is never drawn for another. Weak, and compared by
+        /// identity: a released client's address can be given to a new one.
+        private(set) weak var owner: AnyObject?
+
+        init(rows: [ChatView.ChatRow], title: String?, owner: AnyObject) {
+            self.rows = rows
+            self.title = title
+            self.owner = owner
+        }
+
+        func belongs(to client: AnyObject) -> Bool { owner === client }
     }
 
     private var onScreen: Held?
@@ -26,16 +39,27 @@ final class ChatHandoff {
     nonisolated init() {}
 
     /// Called by the conversation on screen whenever its transcript changes.
-    func show(_ rows: [ChatView.ChatRow], owner: ObjectIdentifier, scroll: ChatScrollState) {
-        onScreen = Held(rows: rows, owner: owner)
+    func show(_ rows: [ChatView.ChatRow], title: String?, owner: AnyObject, scroll: ChatScrollState) {
+        onScreen = Held(rows: rows, title: title, owner: owner)
         self.scroll = scroll
+    }
+
+    /// Signing out forgets the transcript: nothing of one session is kept
+    /// for the next.
+    func clear() {
+        onScreen = nil
+        scroll = nil
     }
 
     /// What a conversation that has to load may draw until it has: the
     /// transcript on screen now, or nil when there is nothing fit to hold.
     func held() -> Held? {
-        guard let onScreen, Self.holds(onScreen.rows, atEnd: scroll?.isAtBottom ?? false) else { return nil }
-        return onScreen
+        guard let onScreen else { return nil }
+        guard onScreen.owner != nil else {
+            clear()
+            return nil
+        }
+        return Self.holds(onScreen.rows, atEnd: scroll?.isAtBottom ?? false) ? onScreen : nil
     }
 
     /// Only a settled transcript read at its end is held. The held copy is

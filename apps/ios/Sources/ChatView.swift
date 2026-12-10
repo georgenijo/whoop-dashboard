@@ -36,6 +36,8 @@ struct ChatView: View {
     /// Bumped on submit to rebuild the field; see `submit()`.
     @State private var composerResetCount = 0
     @State private var hasSideRail = false
+    /// No bar runs along the top, so the page draws the conversation's name.
+    @State private var namesItsOwnPage = false
     /// Identifies the running dropped-reply recovery. Bumping it (on a send, a
     /// history refresh or "Stop waiting") makes an older probe loop stand down
     /// without touching rows or in-flight state.
@@ -245,6 +247,21 @@ struct ChatView: View {
         ChatTitleRules.visible(current: currentTitle, initial: initialTitle)
     }
 
+    /// The name on screen. While the transcript being left is still held it
+    /// is that transcript's name, so the name and the words change together.
+    private var shownTitle: String? {
+        if let heldTranscript, heldRows != nil { return heldTranscript.title }
+        return visibleTitle
+    }
+
+    /// Beside the side rail the page carries its own header. A conversation
+    /// keeps the header's line from its first question, before the server
+    /// has named it, so the name arriving never moves the transcript.
+    private var showsPageHeader: Bool {
+        ChatTitleRules.pageHeader(namesItsOwnPage: namesItsOwnPage, title: shownTitle,
+                                  isBlank: rows.isEmpty && queue.isEmpty && heldRows == nil)
+    }
+
     /// Something to say above the composer.
     private var hasNotice: Bool {
         recoveryStatus == .waiting || (loadError != nil && !rows.isEmpty) || sendError != nil
@@ -264,7 +281,10 @@ struct ChatView: View {
                 if focused { onComposerInteraction?() }
             }
             .onChange(of: rows, initial: true) { _, rows in
-                ChatHandoff.shared.show(rows, owner: ObjectIdentifier(api), scroll: scrollState)
+                ChatHandoff.shared.show(rows, title: visibleTitle, owner: api, scroll: scrollState)
+            }
+            .onChange(of: visibleTitle) { _, title in
+                ChatHandoff.shared.show(rows, title: title, owner: api, scroll: scrollState)
             }
             .trackScreen("coach.chat", tab: "coach")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -282,7 +302,7 @@ struct ChatView: View {
             }
             // Beside the side rail there is no bar along the top to name the
             // conversation, so the page does, on the transcript's text edge.
-            .modifier(ConversationHeader(title: hasSideRail ? visibleTitle : nil,
+            .modifier(ConversationHeader(shown: showsPageHeader, title: shownTitle,
                                          insets: insets, columnStart: columnStart))
             .modifier(ComposerBar(width: columnWidth) {
                 VStack(spacing: 0) {
@@ -345,11 +365,20 @@ struct ChatView: View {
                 isPad: UIDevice.current.userInterfaceIdiom == .pad
             )
         } action: { hasSideRail = $0 }
+        // Where the name goes is read apart from the bottom inset, which the
+        // keyboard raises: focusing the composer must not move the name.
+        .onGeometryChange(for: Bool.self) { proxy in
+            ChatLayoutRules.namesItsOwnPage(
+                insets: proxy.safeAreaInsets,
+                regularWidth: sizeClass == .regular,
+                isPad: UIDevice.current.userInterfaceIdiom == .pad
+            )
+        } action: { namesItsOwnPage = $0 }
         // A phone's bar names the conversation between Threads and New chat.
         // Beside the side rail the bar draws nothing (the page's own header
         // does), and a new chat has no name to show.
-        .modifier(ConversationBarTitle(title: visibleTitle, inBar: !hasSideRail))
-        .modifier(TranscriptUnderBar(hasSideRail: hasSideRail))
+        .modifier(ConversationBarTitle(title: shownTitle, inBar: !namesItsOwnPage))
+        .modifier(TranscriptUnderBar(hasSideRail: namesItsOwnPage, underHeader: showsPageHeader))
         .toolbar {
             // A navigation-bar item (not `.keyboard`, which floats over the composer),
             // so iPhone Duo's cover display puts it on the side rail with Back/New chat.
@@ -667,7 +696,7 @@ struct ChatView: View {
     /// The transcript being left, while this conversation's own loads and
     /// comes to rest.
     private var heldRows: [ChatRow]? {
-        guard #available(iOS 18.0, *), let heldTranscript, heldTranscript.owner == ObjectIdentifier(api) else { return nil }
+        guard #available(iOS 18.0, *), let heldTranscript, heldTranscript.belongs(to: api) else { return nil }
         return heldTranscript.rows
     }
 
@@ -710,7 +739,7 @@ struct ChatView: View {
         content
             .padding(.leading, insets.leading)
             .padding(.trailing, insets.trailing)
-            .padding(.top, hasSideRail && visibleTitle != nil ? Self.transcriptTopUnderHeader : Self.transcriptTop)
+            .padding(.top, showsPageHeader ? Self.transcriptTopUnderHeader : Self.transcriptTop)
             .coordinateSpace(name: FoldClearanceSpace.contentSpace)
             .environment(\.coachInsets, insets)
             .environment(\.foldClearance, foldClearance)
@@ -2098,7 +2127,8 @@ private struct ChatTurnView: View {
     }
 
     private var oneColumn: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let rows = ChatThinkingCue.withoutIdleWorkRow(rows, hasTools: !activeTools.isEmpty)
+        return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 bubble(row, .whole)
                     .padding(.top, index == 0 ? 0 : MessageBubble.gapBefore(row))
@@ -2783,6 +2813,14 @@ enum ChatTitleRules {
         }
         return nil
     }
+
+    /// Whether the page draws its own header line: only where no bar runs
+    /// along the top, and never on a blank new chat. A conversation without
+    /// a name yet keeps the line's height, so the name arriving after the
+    /// first reply moves nothing.
+    static func pageHeader(namesItsOwnPage: Bool, title: String?, isBlank: Bool) -> Bool {
+        namesItsOwnPage && (title != nil || !isBlank)
+    }
 }
 
 /// The conversation's name in a phone's top bar. The bar always carries the
@@ -2819,59 +2857,74 @@ private struct ConversationBarTitle: ViewModifier {
 
 /// The conversation's name at the top of its page, where the system bars are
 /// on the side rail: one quiet line on the transcript's text edge. It stays
-/// put while the transcript scrolls, and lines fade into the canvas as they
-/// pass under it.
+/// put while the transcript scrolls. Lines blur out under it through the
+/// system's soft scroll edge, as they do under a phone's bar, and fade into
+/// the canvas from the name's baseline down.
 private struct ConversationHeader: ViewModifier {
+    let shown: Bool
     let title: String?
     let insets: CoachInsets
     let columnStart: CGFloat
 
-    /// How far below the header the transcript fades out; the transcript's
-    /// first line rests just clear of it (`transcriptTopUnderHeader`).
-    private static let fade: CGFloat = 24
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far below the name's baseline the transcript fades out: about one
+    /// line of the transcript, at any text size.
+    @ScaledMetric(relativeTo: .body) private var fade: CGFloat = 24
+    private static let below: CGFloat = 6
 
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .top, spacing: 0) {
-            if let title {
-                Text(title)
-                    .typeRole(.sectionLabel)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    // The transcript's own column, so the name starts on
-                    // the edge its lines do.
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, insets.leading)
-                    .padding(.trailing, insets.trailing)
-                    .frame(maxWidth: ChatLayoutRules.readingColumn)
-                    .frame(maxWidth: .infinity)
-                    .padding(.leading, columnStart)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                    .background {
-                        // Canvas behind the name, then the fade beneath it.
-                        VStack(spacing: 0) {
-                            Theme.Palette.canvas
-                            // Eased, so a line is nearly gone by the time
-                            // it reaches the name.
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Theme.Palette.canvas, location: 0),
-                                    .init(color: Theme.Palette.canvas.opacity(0.88), location: 0.35),
-                                    .init(color: Theme.Palette.canvas.opacity(0.5), location: 0.7),
-                                    .init(color: Theme.Palette.canvas.opacity(0), location: 1)
-                                ],
-                                startPoint: .top, endPoint: .bottom
-                            )
-                            .frame(height: Self.fade)
-                        }
-                        .padding(.bottom, -Self.fade)
-                        .ignoresSafeArea(edges: .top)
-                        .allowsHitTesting(false)
+        if #available(iOS 26.0, *) {
+            content.safeAreaBar(edge: .top, spacing: 0) { header }
+        } else {
+            content.safeAreaInset(edge: .top, spacing: 0) { header }
+        }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if shown {
+            // A space keeps the line's height before the name arrives.
+            Text(title ?? " ")
+                .typeRole(.sectionLabel)
+                .foregroundStyle(Theme.Palette.ink2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .id(title)
+                .transition(.opacity)
+                // The transcript's own column, so the name starts on
+                // the edge its lines do.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .frame(maxWidth: ChatLayoutRules.readingColumn)
+                .frame(maxWidth: .infinity)
+                .padding(.leading, columnStart)
+                .padding(.top, 4)
+                .padding(.bottom, Self.below)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: title)
+                .background {
+                    // Canvas behind the name, then the fade from its
+                    // baseline down.
+                    VStack(spacing: 0) {
+                        Theme.Palette.canvas
+                        LinearGradient(
+                            stops: [
+                                .init(color: Theme.Palette.canvas, location: 0),
+                                .init(color: Theme.Palette.canvas.opacity(0.8), location: 0.3),
+                                .init(color: Theme.Palette.canvas.opacity(0.4), location: 0.65),
+                                .init(color: Theme.Palette.canvas.opacity(0), location: 1)
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: fade)
                     }
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("chat-title")
-            }
+                    .padding(.bottom, Self.below - fade)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                }
+                .accessibilityHidden(title == nil)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("chat-title")
         }
     }
 }
@@ -2884,6 +2937,8 @@ private struct ConversationHeader: ViewModifier {
 /// bar, except beside the rail, where it would only be a blank band.
 private struct TranscriptUnderBar: ViewModifier {
     let hasSideRail: Bool
+    /// The page draws its own header, which the transcript scrolls under.
+    var underHeader = false
 
     /// How far below the bar the transcript fades out.
     private static let fade: CGFloat = 20
@@ -2911,7 +2966,7 @@ private struct TranscriptUnderBar: ViewModifier {
                 }
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .scrollEdgeEffectStyle(.soft, for: .top)
-                .scrollEdgeEffectHidden(hasSideRail, for: .top)
+                .scrollEdgeEffectHidden(hasSideRail && !underHeader, for: .top)
         } else {
             content
                 .toolbarBackground(Theme.Palette.canvas, for: .navigationBar)
@@ -2979,6 +3034,17 @@ enum ChatThinkingCue {
     static func isNeeded(rows: [ChatView.ChatRow], awaitingReply: Bool) -> Bool {
         guard awaitingReply, let last = rows.last else { return false }
         return last.startsTurn
+    }
+
+    /// The rows to draw while a reply runs. The work row says "Thinking…"
+    /// until there is something to show; once the answer's words are
+    /// arriving they say it, and the line would only sit above them. A row
+    /// with tools to report stays.
+    static func withoutIdleWorkRow(_ rows: [ChatView.ChatRow], hasTools: Bool) -> [ChatView.ChatRow] {
+        guard !hasTools, rows.contains(where: { if case .streaming = $0 { return true }; return false }) else {
+            return rows
+        }
+        return rows.filter { if case .typing = $0 { return false }; return true }
     }
 }
 

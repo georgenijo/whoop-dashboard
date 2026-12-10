@@ -161,8 +161,9 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 - **Coach.**
   - Threads on the left page, with the day as the margin figure. The conversation is on the right.
   - The reader's question sits in one quiet bubble: regular weight on `ground`, against the trailing edge. A bold question on the left edge read as one of Coach's own headings, and a long transcript as one document. The answer has no surface: regular ink straight on the page.
-  - A conversation says which one it is: its title is in the phone's top bar, between Threads and New chat, and on iPhone Duo (bars on the side rail) it is one `ink2` line pinned to the top of the conversation's page. A new chat shows no title.
-  - Only the latest failed turn carries its reason and Retry. Earlier ones are one `ink2` line, "Reply didn't finish".
+  - A conversation says which one it is: its title is in the phone's top bar, between Threads and New chat, and on iPhone Duo (bars on the side rail) it is one `ink2` line pinned to the top of the conversation's page, where it stays when the keyboard is up. The line's height is kept from the first question, so the name arriving moves nothing. A new chat shows no title. A transcript held while the next one loads keeps its own name until both change.
+  - A failed turn carries its reason and Retry only while it is the conversation's last reply. Earlier ones, and one the conversation has since moved on from, are one `ink2` line, "Reply didn't finish".
+  - "Thinking…" gives way to the answer's first words; a line reporting what Coach read stays above them.
   - The transcript fades into the canvas where it meets the top of the page and across the top of the composer's glass, so nothing readable sits behind the title, the placeholder or a draft, and nothing shows again below the composer.
   - A button that already asks the question ("Review with Coach") sends it on the tap; one that offers a starting point ("Ask Coach about this run") leaves a draft.
   - What Coach read is one `ink2` sentence ("Read 30 days of recovery, 7 nights of sleep and 2 workouts") that expands to one line per tool call.

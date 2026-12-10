@@ -22,6 +22,46 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertEqual(ChatTitleRules.visible(current: "  ", initial: " Easy week plan "), "Easy week plan")
     }
 
+    func testTheKeyboardNeverMovesTheNameOffItsPage() {
+        // iPhone Duo's cover display: bars on the trailing rail.
+        let rail = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 96)
+        let railWithKeyboard = EdgeInsets(top: 0, leading: 0, bottom: 320, trailing: 96)
+        XCTAssertTrue(ChatLayoutRules.namesItsOwnPage(insets: rail, regularWidth: false))
+        XCTAssertTrue(ChatLayoutRules.namesItsOwnPage(insets: railWithKeyboard, regularWidth: false))
+        XCTAssertFalse(ChatLayoutRules.hasSideRail(insets: railWithKeyboard, regularWidth: false),
+                       "the composer's rule does read the bottom inset, so it cannot place the name")
+        // Unfolded: regular width, keyboard up.
+        XCTAssertTrue(ChatLayoutRules.namesItsOwnPage(
+            insets: EdgeInsets(top: 0, leading: 0, bottom: 320, trailing: 0), regularWidth: true))
+        // A phone names the conversation in its bar, keyboard or not; so does iPad.
+        let phone = EdgeInsets(top: 59, leading: 0, bottom: 83, trailing: 0)
+        XCTAssertFalse(ChatLayoutRules.namesItsOwnPage(insets: phone, regularWidth: false))
+        XCTAssertFalse(ChatLayoutRules.namesItsOwnPage(
+            insets: EdgeInsets(top: 59, leading: 0, bottom: 340, trailing: 0), regularWidth: false))
+        XCTAssertFalse(ChatLayoutRules.namesItsOwnPage(insets: rail, regularWidth: true, isPad: true))
+    }
+
+    func testThePageHeaderKeepsItsLineFromTheFirstQuestion() {
+        XCTAssertTrue(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: "Long run pacing", isBlank: false))
+        XCTAssertTrue(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: nil, isBlank: false),
+                      "the name arriving after the first reply must not move the transcript")
+        XCTAssertTrue(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: "Easy week plan", isBlank: true),
+                      "a named conversation still loading")
+        XCTAssertFalse(ChatTitleRules.pageHeader(namesItsOwnPage: true, title: nil, isBlank: true),
+                       "a new blank chat shows nothing")
+        XCTAssertFalse(ChatTitleRules.pageHeader(namesItsOwnPage: false, title: "Long run pacing", isBlank: false))
+    }
+
+    func testThinkingGivesWayToTheAnswersFirstWords() {
+        let asked = [message(1, .user)]
+        let streaming = asked + [.typing, .streaming(id: UUID(), content: "Recovery is high")]
+        XCTAssertEqual(ChatThinkingCue.withoutIdleWorkRow(streaming, hasTools: false).count, 2)
+        XCTAssertEqual(ChatThinkingCue.withoutIdleWorkRow(streaming, hasTools: true).count, 3,
+                       "what Coach read stays above the answer")
+        XCTAssertEqual(ChatThinkingCue.withoutIdleWorkRow(asked + [.typing], hasTools: false).count, 2,
+                       "nothing has arrived, so the line still says so")
+    }
+
     func testANewChatShowsNoTitle() {
         XCTAssertNil(ChatTitleRules.visible(current: nil, initial: nil))
         XCTAssertNil(ChatTitleRules.visible(current: "", initial: " \n"))
@@ -41,13 +81,22 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertFalse(context.isQuiet(6))
     }
 
-    func testAFailedTurnAnsweredLaterIsStillTheLatestFailure() {
+    func testAFailedTurnAnsweredLaterIsHistoryWithNothingToRetry() {
         let rows = [
             message(1, .user), message(2, .assistant, status: .error),
             message(3, .user), message(4, .assistant),
         ]
-        XCTAssertEqual(ChatFailedTurnRetry.latestFailed(in: rows), 2)
+        XCTAssertNil(ChatFailedTurnRetry.latestFailed(in: rows), "Retry would re-ask an old question")
+        XCTAssertTrue(FailedTurnRetryContext(latest: nil).isQuiet(2))
         XCTAssertNil(ChatFailedTurnRetry.latestFailed(in: [message(1, .user), message(2, .assistant)]))
+    }
+
+    func testAFailedTurnKeepsItsRetryWhileTheNextQuestionIsStillUnanswered() {
+        let rows = [
+            message(1, .user), message(2, .assistant, status: .error),
+            .optimistic(id: UUID(), content: "Again?", attachments: []), .typing,
+        ]
+        XCTAssertEqual(ChatFailedTurnRetry.latestFailed(in: rows), 2)
     }
 
     func testAnEarlierFailureBeingSentAgainStillSaysSo() {
@@ -59,9 +108,10 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertFalse(context.isQuiet(4), "“Sent again below” must stay on screen")
     }
 
-    func testWithoutAConversationEveryFailedTurnIsDrawnInFull() {
-        // A notice drawn outside a conversation (a preview) has no latest turn.
-        XCTAssertFalse(FailedTurnRetryContext().isQuiet(4))
+    func testAFailureSentAgainAfterTheConversationMovedOnStillSaysSo() {
+        var context = FailedTurnRetryContext(latest: nil)
+        context.retried = [2]
+        XCTAssertFalse(context.isQuiet(2))
     }
 
     // MARK: The long-press preview
@@ -204,18 +254,35 @@ final class CoachConversationTests: XCTestCase {
     func testTheHandoffOffersTheTranscriptOnScreenOnlyWhileItIsAtItsEnd() {
         let handoff = ChatHandoff()
         let scroll = ChatScrollState()
-        let owner = ObjectIdentifier(scroll)
+        let owner = NSObject()
         XCTAssertNil(handoff.held())
-        handoff.show([message(1, .user), message(2, .assistant)], owner: owner, scroll: scroll)
+        handoff.show([message(1, .user), message(2, .assistant)], title: "Long run pacing", owner: owner, scroll: scroll)
         XCTAssertEqual(handoff.held()?.rows.count, 2)
-        XCTAssertEqual(handoff.held()?.owner, owner)
+        XCTAssertEqual(handoff.held()?.title, "Long run pacing", "the name travels with its transcript")
+        XCTAssertEqual(handoff.held()?.belongs(to: owner), true)
+        XCTAssertEqual(handoff.held()?.belongs(to: NSObject()), false)
         // The reader scrolls up: the end marker is now far below the viewport.
         scroll.viewportHeight = 600
         scroll.update(bottomEdge: 2_000)
         XCTAssertNil(handoff.held())
         // The next conversation takes the screen with nothing drawn yet.
         scroll.update(bottomEdge: 600)
-        handoff.show([], owner: owner, scroll: scroll)
+        handoff.show([], title: nil, owner: owner, scroll: scroll)
+        XCTAssertNil(handoff.held())
+    }
+
+    @MainActor
+    func testSigningOutOrLosingTheClientForgetsTheTranscript() {
+        let handoff = ChatHandoff()
+        let scroll = ChatScrollState()
+        var owner: NSObject? = NSObject()
+        handoff.show([message(1, .user), message(2, .assistant)], title: nil, owner: owner!, scroll: scroll)
+        XCTAssertNotNil(handoff.held())
+        owner = nil
+        XCTAssertNil(handoff.held(), "a released client's transcript is never offered to the next")
+        let next = NSObject()
+        handoff.show([message(1, .user), message(2, .assistant)], title: nil, owner: next, scroll: scroll)
+        handoff.clear()
         XCTAssertNil(handoff.held())
     }
 }

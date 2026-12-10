@@ -351,13 +351,19 @@ enum ChatFailedTurnRetry {
         return nil
     }
 
-    /// The failed turn that keeps its reason and its Retry: the last one in
-    /// the transcript. Earlier failures are history and shrink to one line,
-    /// so a run of them is not a stack of identical notices.
+    /// The failed turn that keeps its reason and its Retry: the last reply
+    /// in the transcript, when it failed. Once a later question has been
+    /// answered the failure is history, and Retry would re-ask an old
+    /// question at the end of the thread. Earlier failures shrink to one
+    /// line, so a run of them is not a stack of identical notices.
     static func latestFailed(in rows: [ChatView.ChatRow]) -> Int? {
         for row in rows.reversed() {
-            if case .persisted(let message) = row, message.role == .assistant, message.status == .error {
-                return message.id
+            switch row {
+            case .persisted(let message), .completed(_, let message):
+                guard message.role == .assistant else { continue }
+                return message.status == .error ? message.id : nil
+            case .optimistic, .sent, .streaming, .typing:
+                continue
             }
         }
         return nil
@@ -397,10 +403,11 @@ struct FailedTurnRetryContext {
     var latest: Int?
     var perform: (Int) -> Void = { _ in }
 
-    /// An earlier failure, while a later one carries the Retry. One being
-    /// sent again, or already sent again from here, keeps saying so.
+    /// A failure that is history: a later one carries the Retry, or the
+    /// conversation went on to an answer. One being sent again, or already
+    /// sent again from here, keeps saying so.
     func isQuiet(_ failedId: Int) -> Bool {
-        guard let latest, latest != failedId else { return false }
+        guard latest != failedId else { return false }
         return retrying != failedId && !retried.contains(failedId)
     }
 }
