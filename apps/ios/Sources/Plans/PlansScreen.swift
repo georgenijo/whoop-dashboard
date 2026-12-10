@@ -241,7 +241,7 @@ struct PlansScreen: View {
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-            .padding(.top, compactFolded ? 20 : pane.titleTop)
+            .padding(.top, pane.titleTop(compact: compactFolded))
             .frame(width: pane.size.width, alignment: .topLeading)
         }
         .frame(width: pane.size.width, height: window, alignment: .topLeading)
