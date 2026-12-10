@@ -48,8 +48,15 @@ enum ChatModelHandoff {
         if let listed = options.first(where: { $0.id == pref }) { return listed }
         let provider = CoachModelProvider.allCases.first { pref.hasPrefix($0.preferencePrefix) } ?? .anthropic
         let rawID = pref.hasPrefix(provider.preferencePrefix) ? String(pref.dropFirst(provider.preferencePrefix.count)) : pref
-        let label = provider == .anthropic ? CoachModelSelection.friendlyName(rawID) : rawID
+        let label = provider == .anthropic ? CoachModelSelection.friendlyName(rawID) : readable(rawID)
         return CoachModelOption(id: pref, label: label, detail: nil, provider: provider)
+    }
+
+    /// "gpt-6.2-sol" as "GPT-6.2 Sol"; other ids as they are.
+    static func readable(_ rawID: String) -> String {
+        let parts = rawID.split(separator: "-").map(String.init)
+        guard parts.count >= 2, parts[0].lowercased() == "gpt" else { return rawID }
+        return (["GPT-" + parts[1]] + parts.dropFirst(2).map(\.capitalized)).joined(separator: " ")
     }
 
     /// The short name the divider shows: "Sonnet 5.5", not "Claude Sonnet 5.5",

@@ -66,6 +66,8 @@ final class ChatModelHandoffTests: XCTestCase {
         XCTAssertEqual(gone.provider, .anthropic)
         XCTAssertEqual(ChatModelHandoff.shortName(gone), "Opus 4.8")
         XCTAssertEqual(ChatModelHandoff.option("cursor:composer-2.5-fast", in: []).provider, .cursor)
+        XCTAssertEqual(ChatModelHandoff.option("chatgpt:gpt-6.2-sol", in: []).label, "GPT-6.2 Sol")
+        XCTAssertEqual(ChatModelHandoff.readable("composer-2.5-fast"), "composer-2.5-fast")
     }
 
     func testAnEarlierFailureKeepsItsReasonInOneClause() {
