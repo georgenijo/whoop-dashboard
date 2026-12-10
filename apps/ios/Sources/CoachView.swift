@@ -11,13 +11,13 @@ enum CoachSelection: Hashable {
 
 /// Where the thread list sits and how wide it is.
 ///
-/// On a regular width the list is a sidebar that stays beside the
-/// conversation. On a display with a fold it is the left page, no wider and no
-/// narrower: its edge sits on the fold's far side, so the list ends before the
-/// crease and the conversation starts after it (#626). Any other width, and
-/// no sidebar at all, would lay the conversation across the crease, so there
-/// the sidebar always shows. Without a fold the person drags the edge to
-/// resize it, clamped so neither side starves, and can hide it.
+/// On a regular width the list is a sidebar beside the conversation. On a
+/// display with a fold it opens as the left page: its edge sits on the fold's
+/// far side, so the list ends before the crease and the conversation starts
+/// after it. The person can drag the edge narrower (it snaps back onto the
+/// fold near it) or hide the list, and the conversation then crosses the
+/// crease by their choice (decision 2026-11-15). Without a fold the edge
+/// resizes, clamped so neither side starves, and the list can be hidden.
 ///
 /// On a compact width the list is a drawer under the conversation, which
 /// slides aside to show it.
@@ -47,17 +47,16 @@ enum CoachSidebarLayout {
         var hinge: ClosedRange<CGFloat>?
         var defaultWidth: CGFloat
 
-        /// Whether the edge can be dragged to another width. Not beside a
-        /// fold, where the one width is the left page.
+        /// Whether the edge can be dragged to another width.
         var isResizable: Bool { range.lowerBound < range.upperBound }
 
-        /// Whether the sidebar can be put away. Not beside a fold: the
-        /// conversation would spread over both pages and across the crease.
-        var canHide: Bool { hinge == nil }
+        /// Whether the sidebar can be put away. Beside a fold too: the
+        /// conversation then spreads over both pages, which is the person's
+        /// choice (decision 2026-11-15), not the default.
+        var canHide: Bool { true }
 
-        /// Whether a sidebar the person hid is hidden here. A choice made
-        /// on a display without a fold is not carried onto one.
-        func isHidden(collapsed: Bool) -> Bool { collapsed && canHide }
+        /// Whether a sidebar the person hid is hidden here.
+        func isHidden(collapsed: Bool) -> Bool { collapsed }
 
         /// Nil when the container cannot hold a sidebar and a conversation
         /// side by side; the list is a drawer there.
@@ -66,7 +65,10 @@ enum CoachSidebarLayout {
             if let hinge,
                hinge.upperBound >= CoachSidebarLayout.minimumWidth,
                container - hinge.upperBound >= CoachSidebarLayout.minimumChat {
-                range = hinge.upperBound ... hinge.upperBound
+                // Opens as the left page and can be dragged narrower; never
+                // wider than the left page, where its rows would cross the
+                // crease. A width near the fold snaps onto it (`resting`).
+                range = CoachSidebarLayout.minimumWidth ... hinge.upperBound
                 self.hinge = hinge
                 defaultWidth = hinge.upperBound
                 return
@@ -77,9 +79,16 @@ enum CoachSidebarLayout {
             defaultWidth = min(max(container * 0.36, 300), min(360, widest))
         }
 
-        /// Where a sidebar edge dragged to `proposed` comes to rest.
+        /// How close to the fold an edge has to come to land on it.
+        static let foldSnap: CGFloat = 24
+
+        /// Where a sidebar edge dragged to `proposed` comes to rest. Beside a
+        /// fold an edge let go in the band, or just short of it, lands on the
+        /// fold's far side, so it never rests on the crease.
         func resting(_ proposed: CGFloat) -> CGFloat {
-            min(max(proposed, range.lowerBound), range.upperBound)
+            let clamped = min(max(proposed, range.lowerBound), range.upperBound)
+            if let hinge, clamped > hinge.lowerBound - Self.foldSnap { return hinge.upperBound }
+            return clamped
         }
 
         /// The width to show for what was saved; nothing saved is the default.
@@ -319,8 +328,6 @@ private struct CoachPanes<Chat: View>: View {
     @AppStorage(CoachSidebarLayout.collapsedKey) private var collapsed = false
     /// The system bars are on iPhone Duo's side rail, not along the top.
     @State private var hasSideRail = false
-    /// How wide the side rail's strip of the window is.
-    @State private var railInset: CGFloat = 0
     /// The window's own top inset, without the navigation bar's.
     @State private var windowTop: CGFloat = 0
 
@@ -372,7 +379,7 @@ private struct CoachPanes<Chat: View>: View {
             .modifier(DrawerSlide(drawer: drawer, placement: placement, isActive: !hasSideRail))
 
             if !placement.isSplit {
-                DrawerScrim(drawer: drawer, width: width, railInset: hasSideRail ? railInset : 0)
+                DrawerScrim(drawer: drawer, width: width)
 
                 // Over the conversation and cut off at its edge, so it shows
                 // exactly where the page has slid away.
@@ -402,7 +409,6 @@ private struct CoachPanes<Chat: View>: View {
                         regularWidth: sizeClass == .regular,
                         isPad: UIDevice.current.userInterfaceIdiom == .pad
                     )
-                    railInset = insets.trailing
                     windowTop = insets.top
                 }
                 .ignoresSafeArea(.keyboard)
@@ -416,7 +422,8 @@ private struct CoachPanes<Chat: View>: View {
             isPane: isPane,
             onPick: { drawer.close() },
             onNewChat: newChat,
-            onOpenSettings: openSettings
+            onOpenSettings: openSettings,
+            besideRail: hasSideRail
         )
     }
 
@@ -439,8 +446,7 @@ private struct CoachPanes<Chat: View>: View {
         return EdgePan(strip: strip, direction: .trailing, onBegin: { collapsed = false })
     }
 
-    /// A drag on the sidebar's edge resizes it. Beside a fold there is one
-    /// width, so the edge does not move.
+    /// A drag on the sidebar's edge resizes it.
     private func sidebarEdgePan(metrics: CoachSidebarLayout.Metrics?, width: CGFloat, hidden: Bool) -> EdgePan? {
         guard let metrics, !hidden, metrics.isResizable else { return nil }
         return EdgePan(
@@ -484,7 +490,6 @@ private struct CoachPanes<Chat: View>: View {
     }
 
     /// ⌃⌘S, the system's shortcut for a sidebar, listed in the ⌘ overlay.
-    /// Not built beside a fold, where the sidebar cannot be hidden.
     private func toggleShortcut(_ placement: CoachPanePlacement) -> some View {
         Button(threadsLabel(placement)) { toggleThreads(placement) }
             .keyboardShortcut("s", modifiers: [.control, .command])
@@ -614,24 +619,17 @@ private struct DrawerPage: ViewModifier {
 /// Dims the page the drawer has slid aside; a tap or a drag on it puts the
 /// page back. It is drawn over the navigation stack, so nothing the stack
 /// draws (a bar's edge effect) is left undimmed. Beside iPhone Duo's side
-/// rail the page stops at the rail: the strip under the rail is canvas, dimmed
-/// like the page, so the rail's glass and the clock never sit on slid text and
-/// the dimmed plane still runs to the screen's edge.
+/// rail the page slides whole, under the rail as it sits when closed: a strip
+/// of canvas there cut the page off in a hard line mid-drag.
 private struct DrawerScrim: View {
     let drawer: CoachDrawerModel
     let width: CGFloat
-    let railInset: CGFloat
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if drawer.isRevealed {
             let progress = drawer.progress(width: width)
             ZStack(alignment: .trailing) {
-                if railInset > 0 {
-                    Theme.Palette.canvas
-                        .frame(width: railInset)
-                        .allowsHitTesting(false)
-                }
                 Color.black
                     .opacity((colorScheme == .dark ? 0.45 : 0.22) * progress)
                     .overlay(alignment: .leading) {

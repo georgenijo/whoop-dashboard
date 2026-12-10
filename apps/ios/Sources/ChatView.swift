@@ -680,7 +680,10 @@ struct ChatView: View {
                     settleAtEnd(proxy)
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
+            // A scroll puts the keyboard away in one motion. Interactive dismissal
+            // tracked the finger and, on the open Duo's split keyboard, could be
+            // left resting partway when the drag ended (George, 2026-12-10).
+            .scrollDismissesKeyboard(.immediately)
             .onChange(of: rows.last?.id) { _, newLastId in
                 // To the end marker, not the row: the "Thinking…" line and
                 // the live work row are drawn under the last row.
