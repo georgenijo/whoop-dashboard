@@ -181,9 +181,12 @@ struct CoachModelSheet: View {
     /// The provider word last tapped; nil follows the chosen model's provider.
     @State private var chosenLens: CoachModelProvider?
     /// The list's own height and the bars around it (title, reasoning,
-    /// search, home indicator), so the sheet is as tall as what it holds.
+    /// search), so the sheet is as tall as what it holds.
     @State private var listHeight: CGFloat = 0
     @State private var chromeHeight: CGFloat = 0
+    /// The home indicator's inset: inside the bars' measure, but the sheet
+    /// adds it to a fitted height itself.
+    @State private var homeIndicator: CGFloat = 0
     /// Follows the fitted height as the list changes ("older", search), so
     /// the sheet never stays at a height it no longer offers.
     @State private var detent: PresentationDetent = .medium
@@ -252,6 +255,7 @@ struct CoachModelSheet: View {
         .task { await store.load(api: api, maxAge: 30) }
         // The lens follows the chosen model when its provider changes.
         .onChange(of: selection.selectedOption.provider) { _, provider in chosenLens = provider }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom.rounded(.up) } action: { homeIndicator = $0 }
         .presentationDetents(detents, selection: $detent)
         .onChange(of: fittedHeight) { _, height in detent = height.map { .height($0) } ?? .medium }
         .presentationDragIndicator(.visible)
@@ -266,12 +270,15 @@ struct CoachModelSheet: View {
         [fittedHeight.map { .height($0) } ?? .medium, .large]
     }
 
-    private var fittedHeight: CGFloat? { Self.fittedHeight(list: listHeight, chrome: chromeHeight) }
+    private var fittedHeight: CGFloat? {
+        Self.fittedHeight(list: listHeight, chrome: chromeHeight, homeIndicator: homeIndicator)
+    }
 
-    /// The list and its bars, once both are measured; nil before.
-    static func fittedHeight(list: CGFloat, chrome: CGFloat) -> CGFloat? {
-        guard list > 0, chrome > 0 else { return nil }
-        return list + chrome
+    /// The list and its bars, once both are measured; nil before. A height
+    /// detent is measured above the home indicator, so its inset comes off.
+    static func fittedHeight(list: CGFloat, chrome: CGFloat, homeIndicator: CGFloat) -> CGFloat? {
+        guard list > 0, chrome > homeIndicator else { return nil }
+        return list + chrome - homeIndicator
     }
 
     /// "Saving…", "Loading models…" or "Checking providers…"; nil when idle.
