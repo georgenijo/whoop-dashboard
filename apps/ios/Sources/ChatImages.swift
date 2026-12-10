@@ -161,6 +161,27 @@ enum ChatComposerRules {
     static let fieldPadding: CGFloat = 8
     /// Attach, the model and Send are 44 pt targets.
     static let controlHeight: CGFloat = 44
+    /// The round controls' drawn size at the default text size.
+    static let controlDiameter: CGFloat = 36
+    /// The most the controls grow with the text size: half again, a 54 pt
+    /// circle. Past that they would crowd the draft out of the composer.
+    static let maximumControlScale: CGFloat = 1.5
+    /// Clear space around a round control inside its target.
+    static let controlMargin: CGFloat = 4
+
+    /// The round controls' drawn size for body text scaled by `textScale`
+    /// (1 at the default size). They never shrink below the default. In a
+    /// one-line `row` shared with the draft they also stay inside it.
+    static func controlDiameter(textScale: CGFloat, row: CGFloat?) -> CGFloat {
+        let scaled = (controlDiameter * min(max(textScale, 1), maximumControlScale)).rounded()
+        guard let row else { return scaled }
+        return max(controlDiameter, min(scaled, row - 2 * controlMargin))
+    }
+
+    /// A control's touch target: 44 pt, or more once the control outgrows it.
+    static func controlTarget(diameter: CGFloat) -> CGFloat {
+        max(controlHeight, diameter + 2 * controlMargin)
+    }
 
     /// Height of the composer's one-line row. The controls take this height
     /// and stay beside the last line as a draft grows, so their centers are

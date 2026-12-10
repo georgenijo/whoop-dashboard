@@ -351,6 +351,18 @@ enum ChatFailedTurnRetry {
         return nil
     }
 
+    /// The failed turn that keeps its reason and its Retry: the last one in
+    /// the transcript. Earlier failures are history and shrink to one line,
+    /// so a run of them is not a stack of identical notices.
+    static func latestFailed(in rows: [ChatView.ChatRow]) -> Int? {
+        for row in rows.reversed() {
+            if case .persisted(let message) = row, message.role == .assistant, message.status == .error {
+                return message.id
+            }
+        }
+        return nil
+    }
+
     static func state(for failedId: Int, retried: Set<Int>, retrying: Int?, busy: Bool) -> State {
         if retrying == failedId { return .retrying }
         if retried.contains(failedId) { return .retried }
@@ -381,7 +393,16 @@ struct FailedTurnRetryContext {
     var retried: Set<Int> = []
     var retrying: Int?
     var busy = false
+    /// The one failed turn drawn in full, with Retry; see `latestFailed`.
+    var latest: Int?
     var perform: (Int) -> Void = { _ in }
+
+    /// An earlier failure, while a later one carries the Retry. One being
+    /// sent again, or already sent again from here, keeps saying so.
+    func isQuiet(_ failedId: Int) -> Bool {
+        guard let latest, latest != failedId else { return false }
+        return retrying != failedId && !retried.contains(failedId)
+    }
 }
 
 private struct FailedTurnRetryKey: EnvironmentKey {
@@ -395,9 +416,10 @@ extension EnvironmentValues {
     }
 }
 
-/// A stored failed turn: a clear "didn't finish" line in ink, the server's
-/// reason in `ink2`, and Retry, which sends the question again. Not a Coach
-/// answer, so it never looks like gray narration.
+/// A stored failed turn. The latest one is a clear "didn't finish" line in
+/// ink, the server's reason in `ink2`, and Retry, which sends the question
+/// again. Earlier ones are one `ink2` line. Not a Coach answer, so it never
+/// looks like gray narration.
 struct FailedTurnNotice: View {
     let message: ChatMessage
     @Environment(\.failedTurnRetry) private var retry
@@ -413,6 +435,31 @@ struct FailedTurnNotice: View {
     }
 
     var body: some View {
+        if retry?.isQuiet(message.id) == true {
+            quietLine
+        } else {
+            notice
+        }
+    }
+
+    /// An earlier failure: what happened, and nothing to act on.
+    private var quietLine: some View {
+        Label {
+            Text("Reply didn’t finish")
+                .typeRole(.rowNote)
+        } icon: {
+            Image(systemName: "exclamationmark.circle")
+                .accessibilityHidden(true)
+        }
+        .labelStyle(.titleAndIcon)
+        .foregroundStyle(Theme.Palette.ink2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reply didn’t finish. \(reason)")
+        .accessibilityIdentifier("coach-failed-turn-earlier")
+    }
+
+    private var notice: some View {
         VStack(alignment: .leading, spacing: 2) {
             VStack(alignment: .leading, spacing: 2) {
                 Label {

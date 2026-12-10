@@ -13,14 +13,18 @@ struct CoachModelPicker: View {
     let compact: Bool
     /// Height of the row the button sits in, so its center is the row's.
     let height: CGFloat
+    /// How much larger than usual the mark is drawn: the composer's other
+    /// controls grow with the text size, and this one keeps pace.
+    let scale: CGFloat
     /// The app's one model store, shared with Settings and every chat.
     let store: CoachModelStore
 
-    init(disabled: Bool, compact: Bool = false, height: CGFloat = 44, store: CoachModelStore? = nil,
-         presenting: Binding<Bool>? = nil) {
+    init(disabled: Bool, compact: Bool = false, height: CGFloat = 44, scale: CGFloat = 1,
+         store: CoachModelStore? = nil, presenting: Binding<Bool>? = nil) {
         self.disabled = disabled
         self.compact = compact
         self.height = height
+        self.scale = scale
         self.store = store ?? .shared
         self.presenting = presenting
     }
@@ -36,10 +40,10 @@ struct CoachModelPicker: View {
             HStack(spacing: 5) {
                 Group {
                     if !store.showsPlaceholder, let logo = ModelLogo(store.selection.selectedOption) {
-                        logo.image(size: 20)
+                        logo.image(size: (20 * scale).rounded())
                     } else {
                         Text(store.showsPlaceholder ? "Model" : (compact ? shortName : store.selection.triggerLabel))
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: (13 * scale).rounded(), weight: .medium))
                             .lineLimit(1)
                     }
                 }
@@ -69,7 +73,7 @@ struct CoachModelPicker: View {
                 }
                 if CoachModelPickerStatus.showsChevron(disabled: disabled, compact: compact) {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: (10 * scale).rounded(), weight: .semibold))
                         .foregroundStyle(Theme.Palette.ink3)
                         .accessibilityHidden(true)
                 }

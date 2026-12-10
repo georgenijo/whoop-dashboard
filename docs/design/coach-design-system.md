@@ -160,7 +160,11 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 - **Year.** Sessions this year as the hero, records with dates as rows, and weekly sessions as a `ground` `Landform` with a month ruler.
 - **Coach.**
   - Threads on the left page, with the day as the margin figure. The conversation is on the right.
-  - No bubbles. The question is semibold and the answer regular.
+  - The reader's question sits in one quiet bubble: regular weight on `ground`, against the trailing edge. A bold question on the left edge read as one of Coach's own headings, and a long transcript as one document. The answer has no surface: regular ink straight on the page.
+  - A conversation says which one it is: its title is in the phone's top bar, between Threads and New chat, and on iPhone Duo (bars on the side rail) it is one `ink2` line pinned to the top of the conversation's page. A new chat shows no title.
+  - Only the latest failed turn carries its reason and Retry. Earlier ones are one `ink2` line, "Reply didn't finish".
+  - The transcript fades into the canvas where it meets the top of the page and across the top of the composer's glass, so nothing readable sits behind the title, the placeholder or a draft, and nothing shows again below the composer.
+  - A button that already asks the question ("Review with Coach") sends it on the tap; one that offers a starting point ("Ask Coach about this run") leaves a draft.
   - What Coach read is one `ink2` sentence ("Read 30 days of recovery, 7 nights of sleep and 2 workouts") that expands to one line per tool call.
   - Inline charts are `Landform`s.
   - The composer is a glass field where the capsule would sit.

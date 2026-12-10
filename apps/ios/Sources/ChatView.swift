@@ -22,6 +22,7 @@ struct ChatView: View {
     @Environment(\.coachPaneTop) private var paneTop
     @Environment(\.coachSidebarEdge) private var sidebarEdge
     @Environment(\.coachPageCovered) private var isCovered
+    @Environment(\.appNavigation) private var navigation
     private let conversation: UUID?
     private let onComposerInteraction: (() -> Void)?
     @State private var threadId: Int?
@@ -75,6 +76,12 @@ struct ChatView: View {
     /// Shown when the first load is slow, so an empty canvas is never mistaken
     /// for an empty conversation.
     @State private var showsLoadingCue = false
+    /// The transcript that was on screen when this conversation opened with
+    /// nothing of its own to draw yet; see `ChatHandoff`.
+    @State private var heldTranscript: ChatHandoff.Held?
+    /// The opening draft is a request already made ("Review with Coach") and
+    /// goes out as soon as a model is ready; see `ChatOpeningSend`.
+    @State private var sendsDraftOnOpen = false
     @State private var streamingAssistant: StreamingAssistant?
     /// The live reply's answer text and the narration folded out of it.
     @State private var streamText = CoachStreamText()
@@ -121,6 +128,10 @@ struct ChatView: View {
     /// A message is waiting for a model change to finish saving.
     @State private var savingModelBeforeSend = false
     @FocusState private var isComposerFocused: Bool
+    /// How far the text-size setting has grown body text. Attach, the model
+    /// and Send grow with it (up to a limit), so they are not left small
+    /// beside a draft set in accessibility type.
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
     private struct QueuedModelConfirmation {
         let id: UUID
@@ -157,6 +168,8 @@ struct ChatView: View {
             self._rows = State(initialValue: Self.historyRows(cached.messages))
             self._currentTitle = State(initialValue: cached.thread.title)
             self._openedFromCache = State(initialValue: true)
+        } else if seed == nil, threadId != nil {
+            self._heldTranscript = State(initialValue: ChatHandoff.shared.held())
         }
         if let seed {
             var seeded = seed.messages.map { ChatRow.persisted($0) }
@@ -227,6 +240,11 @@ struct ChatView: View {
         ChatLayoutRules.columnStart(hinge: fold.hinge, minX: columnMinX, width: columnWidth)
     }
 
+    /// The conversation's name, once it has one.
+    private var visibleTitle: String? {
+        ChatTitleRules.visible(current: currentTitle, initial: initialTitle)
+    }
+
     /// Something to say above the composer.
     private var hasNotice: Bool {
         recoveryStatus == .waiting || (loadError != nil && !rows.isEmpty) || sendError != nil
@@ -239,10 +257,14 @@ struct ChatView: View {
                 retried: retriedFailedTurns,
                 retrying: retryingFailedTurn,
                 busy: isBusy || hasUnresolvedTurn || isPreparingImages,
+                latest: ChatFailedTurnRetry.latestFailed(in: rows),
                 perform: { retryFailedTurn($0) }
             ))
             .onChange(of: isComposerFocused) { _, focused in
                 if focused { onComposerInteraction?() }
+            }
+            .onChange(of: rows, initial: true) { _, rows in
+                ChatHandoff.shared.show(rows, owner: ObjectIdentifier(api), scroll: scrollState)
             }
             .trackScreen("coach.chat", tab: "coach")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -258,6 +280,10 @@ struct ChatView: View {
                 // Centered on the column.
                 .padding(.leading, columnStart)
             }
+            // Beside the side rail there is no bar along the top to name the
+            // conversation, so the page does, on the transcript's text edge.
+            .modifier(ConversationHeader(title: hasSideRail ? visibleTitle : nil,
+                                         insets: insets, columnStart: columnStart))
             .modifier(ComposerBar(width: columnWidth) {
                 VStack(spacing: 0) {
                     if hasNotice {
@@ -319,9 +345,10 @@ struct ChatView: View {
                 isPad: UIDevice.current.userInterfaceIdiom == .pad
             )
         } action: { hasSideRail = $0 }
-        // The conversation opens on its first question, which is its title;
-        // the bar keeps the name for the system (Back, accessibility) but draws none.
-        .modifier(PageDrawnTitle(title: currentTitle ?? initialTitle ?? "New chat"))
+        // A phone's bar names the conversation between Threads and New chat.
+        // Beside the side rail the bar draws nothing (the page's own header
+        // does), and a new chat has no name to show.
+        .modifier(ConversationBarTitle(title: visibleTitle, inBar: !hasSideRail))
         .modifier(TranscriptUnderBar(hasSideRail: hasSideRail))
         .toolbar {
             // A navigation-bar item (not `.keyboard`, which floats over the composer),
@@ -346,6 +373,7 @@ struct ChatView: View {
                     await loadHistory()
                     didLoadInitial = true
                     showsLoadingCue = false
+                    await uncoverWhenSettled()
                     // recoveryStatus is view-local @State, so it doesn't survive leaving and
                     // reopening this thread; re-arm the bar/send-block from the shared store.
                     if let threadId, chatInFlight.inFlight[threadId] != nil {
@@ -355,7 +383,30 @@ struct ChatView: View {
             }
             // A quick load never flashes the cue.
             try? await Task.sleep(for: .milliseconds(ChatLoadingCue.delayMilliseconds))
-            if !Task.isCancelled, !didLoadInitial { showsLoadingCue = true }
+            if !Task.isCancelled, !didLoadInitial {
+                // A wait this long says so, on a clear page.
+                heldTranscript = nil
+                showsLoadingCue = true
+            }
+        }
+        .task {
+            guard ChatOpeningSend.claims(requested: navigation.sendOnOpen, conversation: conversation,
+                                         threadId: threadId, hasRows: !rows.isEmpty, draft: input) else { return }
+            navigation.sendOnOpen = nil
+            sendsDraftOnOpen = true
+            // No model in time (offline, no provider): the draft stays in the
+            // composer for the person to send, and never goes out later.
+            try? await Task.sleep(for: .seconds(ChatOpeningSend.patienceSeconds))
+            sendsDraftOnOpen = false
+        }
+        .onChange(of: sendsDraftOnOpen && canSend) { _, ready in
+            guard ready else { return }
+            sendsDraftOnOpen = false
+            submit()
+        }
+        .onChange(of: input) { _, _ in
+            // The draft was edited before it went: it is the person's now.
+            sendsDraftOnOpen = false
         }
         .onReceive(NotificationCenter.default.publisher(for: .chatThreadNeedsRefresh)) { note in
             guard let id = note.object as? Int, id == threadId, !isSending else { return }
@@ -547,7 +598,11 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.leading, columnStart)
         } else if rows.isEmpty && queue.isEmpty && threadId != nil && !didLoadInitial {
-            loadingCue.padding(.leading, columnStart)
+            if let held = heldRows {
+                heldPage(held)
+            } else {
+                loadingCue.padding(.leading, columnStart)
+            }
         } else if rows.isEmpty && queue.isEmpty {
             // A new conversation is a blank page: Coach's mark and one line,
             // centered between the bar and the composer and inside the text
@@ -564,7 +619,28 @@ struct ChatView: View {
                 .onTapGesture { isComposerFocused = false }
         } else {
             transcript
+                // Lazy rows are measured as they draw, so a transcript's
+                // first frames can sit short of its end. The one being left
+                // covers them until this one has come to rest.
+                .overlay {
+                    if let held = heldRows {
+                        heldPage(held).background(Theme.Palette.canvas)
+                    }
+                }
         }
+    }
+
+    /// Takes the held transcript away once this one rests at its end.
+    @MainActor
+    private func uncoverWhenSettled() async {
+        guard heldTranscript != nil else { return }
+        for _ in 0 ..< ChatHandoff.settleChecks {
+            try? await Task.sleep(for: .milliseconds(ChatHandoff.frameMilliseconds))
+            if scrollState.isMeasuredAtEnd { break }
+        }
+        // One more frame, for the last jump to be on screen.
+        try? await Task.sleep(for: .milliseconds(2 * ChatHandoff.frameMilliseconds))
+        heldTranscript = nil
     }
 
     /// History is on its way: the canvas and the composer, and after a moment
@@ -588,10 +664,65 @@ struct ChatView: View {
         .accessibilityIdentifier("chat-loading")
     }
 
+    /// The transcript being left, while this conversation's own loads and
+    /// comes to rest.
+    private var heldRows: [ChatRow]? {
+        guard #available(iOS 18.0, *), let heldTranscript, heldTranscript.owner == ObjectIdentifier(api) else { return nil }
+        return heldTranscript.rows
+    }
+
+    /// The previous conversation exactly as it stood, at its end: something
+    /// to look at, nothing to touch.
+    private func heldPage(_ held: [ChatRow]) -> some View {
+        ScrollView {
+            transcriptColumn(VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(Self.turns(held).enumerated()), id: \.element.id) { index, turn in
+                        ChatTurnView(
+                            rows: turn.rows,
+                            portrait: pane?.pose == .portrait,
+                            activeTools: [],
+                            api: api,
+                            cache: attachmentCache,
+                            onAttachmentTap: { _ in }
+                        )
+                        .padding(.top, index > 0 ? Self.turnGap : 0)
+                    }
+                }
+                Color.clear
+                    .frame(height: 1)
+                    .padding(.top, Self.endClearance)
+            })
+        }
+        .scrollContentBackground(.hidden)
+        .modifier(InitialBottomAnchor())
+        .scrollDisabled(true)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        // Drawn as it was: the same failed turn in full, nothing to retry.
+        .environment(\.failedTurnRetry, FailedTurnRetryContext(
+            busy: true, latest: ChatFailedTurnRetry.latestFailed(in: held)))
+    }
+
+    /// The transcript's column: its text edges, its measure and its place
+    /// beside the fold.
+    private func transcriptColumn(_ content: some View) -> some View {
+        content
+            .padding(.leading, insets.leading)
+            .padding(.trailing, insets.trailing)
+            .padding(.top, hasSideRail && visibleTitle != nil ? Self.transcriptTopUnderHeader : Self.transcriptTop)
+            .coordinateSpace(name: FoldClearanceSpace.contentSpace)
+            .environment(\.coachInsets, insets)
+            .environment(\.foldClearance, foldClearance)
+            .frame(maxWidth: ChatLayoutRules.readingColumn)
+            .frame(maxWidth: .infinity)
+            .padding(.leading, columnStart)
+    }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 0) {
+                transcriptColumn(VStack(spacing: 0) {
                     LazyVStack(spacing: 0) {
                         if rows.isEmpty, let loadError {
                             loadErrorCard(loadError)
@@ -607,7 +738,7 @@ struct ChatView: View {
                                 cache: attachmentCache,
                                 onAttachmentTap: { selectedAttachment = $0 }
                             )
-                            .padding(.top, index > 0 ? 30 : 0)
+                            .padding(.top, index > 0 ? Self.turnGap : 0)
                             .transition(
                                 .asymmetric(
                                     insertion: .opacity.combined(with: .offset(y: 14)),
@@ -622,7 +753,7 @@ struct ChatView: View {
                                 onRemove: { queue.remove(item.id) }
                             )
                             .id("q-\(item.id.uuidString)")
-                            .padding(.top, 30)
+                            .padding(.top, Self.turnGap)
                         }
                     }
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows.count)
@@ -641,16 +772,7 @@ struct ChatView: View {
                         } action: { maxY in
                             scrollState.update(bottomEdge: maxY)
                         }
-                }
-                .padding(.leading, insets.leading)
-                .padding(.trailing, insets.trailing)
-                .padding(.top, Self.transcriptTop)
-                .coordinateSpace(name: FoldClearanceSpace.contentSpace)
-                .environment(\.coachInsets, insets)
-                .environment(\.foldClearance, foldClearance)
-                .frame(maxWidth: ChatLayoutRules.readingColumn)
-                .frame(maxWidth: .infinity)
-                .padding(.leading, columnStart)
+                })
             }
             .scrollContentBackground(.hidden)
             .coordinateSpace(name: Self.scrollSpace)
@@ -745,6 +867,10 @@ struct ChatView: View {
 
     /// Top padding of the transcript's first turn.
     static let transcriptTop: CGFloat = 28
+    /// The same, under the page's own header: clear of the fade beneath it.
+    static let transcriptTopUnderHeader: CGFloat = 24
+    /// Space between one turn's answer and the next question.
+    static let turnGap: CGFloat = 30
     /// Space under the last line at rest: the depth of the soft edge above
     /// the composer, so the newest line is never inside the blur.
     static let endClearance: CGFloat = 36
@@ -836,11 +962,11 @@ struct ChatView: View {
                         matching: .images
                     ) {
                         Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.system(size: composerGlyph(17), weight: .medium))
                             .foregroundStyle(Theme.Palette.ink)
-                            .frame(width: 36, height: 36)
+                            .frame(width: composerControlDiameter, height: composerControlDiameter)
                             .background(Theme.Palette.ground, in: Circle())
-                            .frame(width: 44, height: composerControlHeight)
+                            .frame(width: composerControlWidth, height: composerControlHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(ChatPressStyle())
@@ -874,6 +1000,7 @@ struct ChatView: View {
                     // The model, as its maker's mark, beside Send.
                     // Compact only where it shares the row with a draft.
                     CoachModelPicker(disabled: isSending, compact: modelButtonIsCompact, height: composerControlHeight,
+                                     scale: composerControlDiameter / ChatComposerRules.controlDiameter,
                                      store: chatModel, presenting: $showModelPicker)
                         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: modelButtonIsCompact)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -918,11 +1045,11 @@ struct ChatView: View {
                 ZStack {
                     Circle().fill(Theme.Palette.button)
                     Image(systemName: "stop.fill")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: composerGlyph(13), weight: .bold))
                         .foregroundStyle(Theme.Palette.buttonInk)
                 }
-                .frame(width: 36, height: 36)
-                .frame(width: 44, height: composerControlHeight)
+                .frame(width: composerControlDiameter, height: composerControlDiameter)
+                .frame(width: composerControlWidth, height: composerControlHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(ChatPressStyle())
@@ -937,11 +1064,11 @@ struct ChatView: View {
                     Circle()
                         .fill(canSend ? Theme.Palette.button : Theme.Palette.ground)
                     Image(systemName: queues ? "text.append" : "arrow.up")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: composerGlyph(15), weight: .bold))
                         .foregroundStyle(canSend ? Theme.Palette.buttonInk : Theme.Palette.ink3)
                 }
-                .frame(width: 36, height: 36)
-                .frame(width: 44, height: composerControlHeight)
+                .frame(width: composerControlDiameter, height: composerControlDiameter)
+                .frame(width: composerControlWidth, height: composerControlHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(ChatPressStyle())
@@ -990,14 +1117,31 @@ struct ChatView: View {
     private var modelButtonIsCompact: Bool { !input.isEmpty && !composerStacks }
 
     /// Attach, the model and Send: as tall as the one-line row they share
-    /// with the draft, or a plain 44 pt on a row of their own.
+    /// with the draft, or their own target height on a row of their own.
     private var composerControlHeight: CGFloat {
-        composerStacks ? ChatComposerRules.controlHeight : composerRowHeight
+        composerStacks ? ChatComposerRules.controlTarget(diameter: composerControlDiameter) : composerRowHeight
+    }
+
+    /// The round controls' size at this text size. Beside the draft they
+    /// stay inside the row; on a row of their own they grow with the type.
+    private var composerControlDiameter: CGFloat {
+        ChatComposerRules.controlDiameter(textScale: textScale, row: composerStacks ? nil : composerRowHeight)
+    }
+
+    private var composerControlWidth: CGFloat {
+        ChatComposerRules.controlTarget(diameter: composerControlDiameter)
+    }
+
+    /// A control's glyph, grown in step with its circle.
+    private func composerGlyph(_ size: CGFloat) -> CGFloat {
+        (size * composerControlDiameter / ChatComposerRules.controlDiameter).rounded()
     }
 
     /// A capsule around one row; the same corners once the box is taller.
     private var composerCornerRadius: CGFloat {
-        composerStacks ? ChatComposerRules.stackedCornerRadius : (composerRowHeight + 2 * ChatComposerRules.glassInset) / 2
+        composerStacks
+            ? ChatComposerRules.stackedCornerRadius + (composerControlHeight - ChatComposerRules.controlHeight) / 2
+            : (composerRowHeight + 2 * ChatComposerRules.glassInset) / 2
     }
 
     /// The message box ends 32 pt above the pane bottom beside the rail (24
@@ -1921,8 +2065,8 @@ private struct ComposerFieldIdentity: Hashable {
     let textSize: DynamicTypeSize
 }
 
-/// One turn: the question, what Coach read, and the answer, in three voices
-/// and no bubbles. Beside the fold (landscape) and folded it is one column.
+/// One turn: the question in its bubble, then what Coach read and the answer
+/// set straight on the page. Beside the fold (landscape) and folded it is one column.
 /// Held portrait a short finished answer is two columns, 24 apart: the
 /// question and what Coach read on the left, the answer on the right, and any
 /// chart across both. A longer answer (or one still arriving) stays one
@@ -1968,7 +2112,7 @@ private struct ChatTurnView: View {
         Text("Thinking…")
             .typeRole(.rowNote)
             .foregroundStyle(Theme.Palette.ink2)
-            .padding(.top, 6)
+            .padding(.top, 10)
             .accessibilityLabel("Coach is thinking")
     }
 
@@ -1993,7 +2137,7 @@ private struct ChatTurnView: View {
     }
 }
 
-/// One row's pieces: the question is semibold 17, what Coach read is `ink2`
+/// One row's pieces: the question is in its bubble, what Coach read is `ink2`
 /// 15, the answer regular 17. Copy and Share live in the answer's long-press menu.
 private struct MessageBubble: View {
     /// Which pieces of the row to draw.
@@ -2020,15 +2164,16 @@ private struct MessageBubble: View {
     let api: APIClient
     let cache: ChatAttachmentCache
     let onAttachmentTap: (ChatAttachment) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// 6 pt under the question when Coach read something, 12 when it answers directly.
+    /// 10 pt under the question when Coach read something, 16 when it answers directly.
     static func gapBefore(_ row: ChatView.ChatRow) -> CGFloat {
         switch row {
-        case .typing: return 6
+        case .typing: return 10
         case .persisted(let message), .completed(_, let message):
             return message.role == .assistant
-                && CoachWorkLogView.sentence(for: message.workLog, stopped: message.status == .aborted) != nil ? 6 : 12
-        default: return 12
+                && CoachWorkLogView.sentence(for: message.workLog, stopped: message.status == .aborted) != nil ? 10 : 16
+        default: return 16
         }
     }
 
@@ -2098,7 +2243,11 @@ private struct MessageBubble: View {
         attachments: [ChatAttachment],
         pendingAttachments: [PendingChatImage]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // The reader's own words sit on a raised surface against the trailing
+        // edge, so a question is never mistaken for one of Coach's headings.
+        // Beside its answer (portrait's two columns) it keeps the leading edge.
+        let alignment: HorizontalAlignment = part == .margin ? .leading : .trailing
+        return VStack(alignment: alignment, spacing: 8) {
             if !attachments.isEmpty || !pendingAttachments.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(attachments) { attachment in
@@ -2122,15 +2271,18 @@ private struct MessageBubble: View {
                 }
             }
             if !content.isEmpty {
-                Text(content)
-                    .typeRole(.heroCaption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(ChatRowStyle.questionInk(row))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: measure ?? .infinity, alignment: .leading)
+                ChatQuestionBubble(text: content, ink: ChatRowStyle.questionInk(row))
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = content
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                    }
             }
         }
+        .padding(.leading, part == .margin ? 0 : ChatQuestionBubble.gutter(dynamicTypeSize))
+        .frame(maxWidth: measure ?? ChatLayoutRules.readingMeasure, alignment: Alignment(horizontal: alignment, vertical: .top))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -2154,7 +2306,8 @@ private struct MessageBubble: View {
                    alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .modifier(AnswerMenu(summary: summary, enabled: !isStreaming))
+            .modifier(AnswerMenu(summary: summary, markdown: content.isEmpty ? summary : content,
+                                 enabled: !isStreaming))
         let blocks = CoachPresentationBlocksView(blocks: presentationBlocks)
             .foregroundStyle(Theme.Palette.ink)
             .padding(.top, 4)
@@ -2175,9 +2328,14 @@ private struct MessageBubble: View {
     }
 }
 
-/// Copy and Share for a finished answer, on a long press.
+/// Copy and Share for a finished answer, on a long press. The menu's
+/// preview is the answer's opening at reading size: the system's own preview
+/// is the whole view scaled to fit, which turns a long answer into a column
+/// of unreadable specks.
 private struct AnswerMenu: ViewModifier {
     let summary: String
+    /// The answer as written, for the preview.
+    let markdown: String
     let enabled: Bool
 
     func body(content: Content) -> some View {
@@ -2193,11 +2351,100 @@ private struct AnswerMenu: ViewModifier {
                     ShareLink(item: summary) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
+                } preview: {
+                    AnswerPreview(markdown: markdown)
                 }
                 .accessibilityAction(named: "Copy answer") { UIPasteboard.general.string = summary }
         } else {
             content
         }
+    }
+}
+
+/// The opening of an answer, as the long-press menu shows it.
+enum AnswerExcerpt {
+    /// About a dozen lines at the default text size.
+    static let limit = 520
+
+    /// The answer's first paragraphs, up to `limit` characters, and whether
+    /// anything was left out. Whole paragraphs where they fit; a first
+    /// paragraph longer than the limit is cut at a word.
+    static func opening(_ markdown: String, limit: Int = limit) -> (text: String, isCut: Bool) {
+        let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > limit else { return (trimmed, false) }
+        var kept: [Substring] = []
+        var length = 0
+        for paragraph in trimmed.split(separator: "\n\n", omittingEmptySubsequences: true) {
+            guard length + paragraph.count <= limit else { break }
+            kept.append(paragraph)
+            length += paragraph.count + 2
+        }
+        if !kept.isEmpty { return (kept.joined(separator: "\n\n"), true) }
+        let head = trimmed.prefix(limit)
+        let cut = head.lastIndex(where: \.isWhitespace).map { head[..<$0] } ?? head
+        return (String(cut), true)
+    }
+}
+
+/// What lifts off the page when an answer is long-pressed: its opening lines
+/// at the size they are read, fading out where the answer runs on.
+private struct AnswerPreview: View {
+    let markdown: String
+
+    @State private var height: CGFloat = 0
+
+    private static let width: CGFloat = 340
+    private static let maximumHeight: CGFloat = 232
+    private static let fade: CGFloat = 48
+
+    var body: some View {
+        let excerpt = AnswerExcerpt.opening(markdown)
+        let shown = height > 0 ? min(height, Self.maximumHeight) : Self.maximumHeight
+        let runsOn = excerpt.isCut || height > Self.maximumHeight
+        MarkdownView(content: excerpt.text, style: .chat)
+            .foregroundStyle(Theme.Palette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .frame(width: Self.width - 2 * SheetSurface.margin, height: shown, alignment: .topLeading)
+            .clipped()
+            .mask {
+                LinearGradient(
+                    stops: [.init(color: .black, location: 0),
+                            .init(color: .black, location: runsOn ? 1 - Self.fade / max(shown, Self.fade) : 1),
+                            .init(color: runsOn ? .clear : .black, location: 1)],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            .padding(SheetSurface.margin)
+            .background(SheetSurface.color)
+    }
+}
+
+/// A question as the reader sent it: their words on the `ground` surface.
+/// Regular weight, so it reads as a message and not as a heading. Shared by
+/// sent questions and ones still queued.
+struct ChatQuestionBubble: View {
+    /// Space kept clear on the bubble's far side, so a long question still
+    /// reads as set against one edge. Less at accessibility text sizes,
+    /// where a narrow column holds only a few words to the line.
+    static func gutter(_ size: DynamicTypeSize) -> CGFloat {
+        size.isAccessibilitySize ? 20 : 44
+    }
+    static let cornerRadius: CGFloat = 20
+
+    let text: String
+    var ink: Color = Theme.Palette.ink
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        Text(text)
+            .typeRole(.heroCaption)
+            .foregroundStyle(ink)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Theme.Palette.ground, in: shape)
+            .contentShape(.contextMenuPreview, shape)
     }
 }
 
@@ -2338,6 +2585,10 @@ final class ChatScrollState {
     /// Gaps between the re-jumps after a fold, about one split-view animation.
     static let settleDelaysMilliseconds = [120, 250, 400]
 
+    /// The end has been measured and is in view: the transcript has come to
+    /// rest where it opens.
+    var isMeasuredAtEnd: Bool { viewportHeight > 0 && lastBottomEdge != nil && isAtBottom }
+
     /// A split-view reappearance during folding must not repeat the initial jump.
     func takeInitialPosition() -> Bool {
         guard !positionedHistory else { return false }
@@ -2392,7 +2643,7 @@ private struct ChatNoticeText: View {
 
     @State private var height: CGFloat = 0
 
-    private static let fade: CGFloat = 20
+    private static let fade: CGFloat = 24
     private var shown: CGFloat { ChatLayoutRules.noticeTextHeight(content: height, pane: pane) }
 
     var body: some View {
@@ -2505,6 +2756,126 @@ private struct ComposerBar<Bar: View>: ViewModifier {
     }
 }
 
+/// A conversation opened by a button that already asked the question
+/// ("Review with Coach") sends its draft once, without a second tap.
+enum ChatOpeningSend {
+    /// How long the draft waits for a model before it is left in the composer.
+    static let patienceSeconds: Double = 6
+
+    /// Whether this conversation is the one the request was made for and is
+    /// still the untouched new chat it opened as.
+    static func claims(requested: UUID?, conversation: UUID?, threadId: Int?, hasRows: Bool, draft: String) -> Bool {
+        guard let requested, requested == conversation, threadId == nil, !hasRows else { return false }
+        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Which name a conversation shows.
+enum ChatTitleRules {
+    /// The thread's own title, or the one it was opened with while it loads.
+    /// Nil for a conversation that has none yet (a new chat): nothing is
+    /// drawn rather than a placeholder.
+    static func visible(current: String?, initial: String?) -> String? {
+        for candidate in [current, initial] {
+            if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return nil
+    }
+}
+
+/// The conversation's name in a phone's top bar. The bar always carries the
+/// name for the system (accessibility, the app switcher); it is drawn only
+/// where the bar runs along the top and the conversation has a name.
+private struct ConversationBarTitle: ViewModifier {
+    let title: String?
+    let inBar: Bool
+
+    private var draws: Bool { inBar && title != nil }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .navigationTitle(title ?? "New chat")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(removing: draws ? nil : .title)
+        } else {
+            content
+                .navigationTitle(title ?? "New chat")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        if draws, let title {
+                            Text(title).font(.headline).lineLimit(1)
+                        } else {
+                            Color.clear.frame(width: 1, height: 1)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+/// The conversation's name at the top of its page, where the system bars are
+/// on the side rail: one quiet line on the transcript's text edge. It stays
+/// put while the transcript scrolls, and lines fade into the canvas as they
+/// pass under it.
+private struct ConversationHeader: ViewModifier {
+    let title: String?
+    let insets: CoachInsets
+    let columnStart: CGFloat
+
+    /// How far below the header the transcript fades out; the transcript's
+    /// first line rests just clear of it (`transcriptTopUnderHeader`).
+    private static let fade: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            if let title {
+                Text(title)
+                    .typeRole(.sectionLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    // The transcript's own column, so the name starts on
+                    // the edge its lines do.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
+                    .frame(maxWidth: ChatLayoutRules.readingColumn)
+                    .frame(maxWidth: .infinity)
+                    .padding(.leading, columnStart)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                    .background {
+                        // Canvas behind the name, then the fade beneath it.
+                        VStack(spacing: 0) {
+                            Theme.Palette.canvas
+                            // Eased, so a line is nearly gone by the time
+                            // it reaches the name.
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Theme.Palette.canvas, location: 0),
+                                    .init(color: Theme.Palette.canvas.opacity(0.88), location: 0.35),
+                                    .init(color: Theme.Palette.canvas.opacity(0.5), location: 0.7),
+                                    .init(color: Theme.Palette.canvas.opacity(0), location: 1)
+                                ],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                            .frame(height: Self.fade)
+                        }
+                        .padding(.bottom, -Self.fade)
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
+                    }
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("chat-title")
+            }
+        }
+    }
+}
+
 /// The top of the transcript. On iOS 26 lines pass under the bar's glass
 /// buttons through the system's soft scroll edge, as they do under the
 /// composer. Beside the side rail the bar holds nothing over the
@@ -2514,9 +2885,30 @@ private struct ComposerBar<Bar: View>: ViewModifier {
 private struct TranscriptUnderBar: ViewModifier {
     let hasSideRail: Bool
 
+    /// How far below the bar the transcript fades out.
+    private static let fade: CGFloat = 20
+
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
+                // The soft edge alone leaves lines readable behind the
+                // conversation's name, in the same ink. They fade into the
+                // canvas as they reach the bar instead.
+                .overlay(alignment: .top) {
+                    if !hasSideRail {
+                        VStack(spacing: 0) {
+                            Theme.Palette.canvas
+                                .ignoresSafeArea(.container, edges: .top)
+                                .frame(height: 1)
+                            LinearGradient(
+                                colors: [Theme.Palette.canvas, Theme.Palette.canvas.opacity(0)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                            .frame(height: Self.fade)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .scrollEdgeEffectHidden(hasSideRail, for: .top)

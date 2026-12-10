@@ -92,7 +92,9 @@ struct RootView: View {
             applyPendingPushRoute()
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachComposeRequested)) { note in
-            navigation.composeRequest = CoachComposeRequest(draft: note.object as? String)
+            let request = CoachComposeRequest(draft: note.object as? String)
+            navigation.composeRequest = request
+            navigation.sendOnOpen = CoachComposeRequest.sendsOnOpen(note) ? request.id : nil
             tab = .coach
         }
     }
