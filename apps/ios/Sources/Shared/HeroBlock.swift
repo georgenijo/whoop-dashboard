@@ -52,7 +52,7 @@ struct HeroCaptionView: View {
         .foregroundStyle(Theme.Palette.ink)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Self.spoken([[lead, rest].compactMap { $0 }.joined(separator: " "), badge, quiet]))
+        .accessibilityLabel(Self.spoken([[lead, rest].compactMap { $0 }.joined(separator: " "), quiet]))
     }
 
     /// The caption as VoiceOver reads it. Combining the lines would join
