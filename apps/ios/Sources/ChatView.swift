@@ -22,7 +22,6 @@ struct ChatView: View {
     @Environment(\.coachPaneTop) private var paneTop
     @Environment(\.coachSidebarEdge) private var sidebarEdge
     @Environment(\.coachPageCovered) private var isCovered
-    @Environment(\.appNavigation) private var navigation
     private let conversation: UUID?
     private let onComposerInteraction: (() -> Void)?
     @State private var threadId: Int?
@@ -89,9 +88,12 @@ struct ChatView: View {
     /// is laid out but not drawn, so a first frame that sits off its end is
     /// never on screen.
     @State private var transcriptAtRest = false
-    /// The opening draft is a request already made ("Review with Coach") and
-    /// goes out as soon as a model is ready; see `ChatOpeningSend`.
-    @State private var sendsDraftOnOpen = false
+    /// A request already made ("Review with Coach"), shown as its question
+    /// from the first frame and waiting for a model; see `ChatOpeningSend`.
+    @State private var openingQuestion: ChatOpeningSend.Question?
+    /// The question row an opening request drew before it was sent, for the
+    /// send to take over instead of adding its own.
+    @State private var placedQuestion: UUID?
     @State private var streamingAssistant: StreamingAssistant?
     /// The live reply's answer text and the narration folded out of it.
     @State private var streamText = CoachStreamText()
@@ -152,7 +154,8 @@ struct ChatView: View {
         let model: CoachModelOption
     }
 
-    /// `initialDraft` only pre-fills the composer; nothing is sent until the user taps send.
+    /// `initialDraft` only pre-fills the composer; nothing is sent until the user taps send,
+    /// unless the button that opened the chat already asked (`ChatOpeningSend`).
     /// `conversation` identifies a new chat to its container (CoachView), which
     /// is told the thread id once the server assigns one.
     /// Fixed transcript for previews and rendering tests; skips the network.
@@ -176,7 +179,20 @@ struct ChatView: View {
         self.conversation = conversation
         self.onComposerInteraction = onComposerInteraction
         self._threadId = State(initialValue: threadId)
-        self._input = State(initialValue: initialDraft ?? "")
+        let opening = seed == nil
+            ? ChatOpeningSend.question(requested: ChatOpeningSend.requested, conversation: conversation,
+                                       threadId: threadId, draft: initialDraft)
+            : nil
+        self._input = State(initialValue: ChatOpeningSend.composerDraft(initialDraft, threadId: threadId,
+                                                                        opening: opening))
+        if let opening {
+            // The question is on the page in the chat's first frame, and
+            // the composer never lays the draft out.
+            self._rows = State(initialValue: [.optimistic(id: opening.id, content: opening.text, attachments: []),
+                                              .typing])
+            self._openingQuestion = State(initialValue: opening)
+            self._placedQuestion = State(initialValue: opening.id)
+        }
         if seed == nil, let cached {
             // A transcript opened before: shown in the first frame, then
             // refreshed by the usual history load.
@@ -443,23 +459,20 @@ struct ChatView: View {
             }
         }
         .task {
-            guard ChatOpeningSend.claims(requested: navigation.sendOnOpen, conversation: conversation,
-                                         threadId: threadId, hasRows: !rows.isEmpty, draft: input) else { return }
-            navigation.sendOnOpen = nil
-            sendsDraftOnOpen = true
-            // No model in time (offline, no provider): the draft stays in the
-            // composer for the person to send, and never goes out later.
+            guard openingQuestion != nil else { return }
+            // Claimed: no other chat sends it.
+            if ChatOpeningSend.requested == conversation { ChatOpeningSend.requested = nil }
+            // No model in time (offline, no provider): the question comes
+            // off the page and waits in the composer for the person to
+            // send, and never goes out later.
             try? await Task.sleep(for: .seconds(ChatOpeningSend.patienceSeconds))
-            sendsDraftOnOpen = false
+            guard !Task.isCancelled, let unsent = openingQuestion else { return }
+            openingQuestion = nil
+            withdrawPlacedQuestion()
+            if input.isEmpty { input = unsent.text }
         }
-        .onChange(of: sendsDraftOnOpen && canSend) { _, ready in
-            guard ready else { return }
-            sendsDraftOnOpen = false
-            submit()
-        }
-        .onChange(of: input) { _, _ in
-            // The draft was edited before it went: it is the person's now.
-            sendsDraftOnOpen = false
+        .onChange(of: openingQuestion != nil && chatModel.visibleOption != nil, initial: true) { _, ready in
+            if ready { sendOpeningQuestion() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .chatThreadNeedsRefresh)) { note in
             guard let id = note.object as? Int, id == threadId, !isSending else { return }
@@ -709,6 +722,9 @@ struct ChatView: View {
         }
         transcriptAtRest = true
         heldTranscript = nil
+        // The switch ends for the person when the transcript is drawn, not
+        // when it was laid out under the one being left.
+        ThreadSwitchTrace.transcriptAppeared(thread: threadId, cached: openedFromCache)
     }
 
     /// History is on its way: the canvas and the composer, and after a moment
@@ -826,10 +842,9 @@ struct ChatView: View {
                         }
                     }
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows.count)
-                    .onAppear { ThreadSwitchTrace.transcriptAppeared(thread: threadId, cached: openedFromCache) }
+                    .onAppear { ThreadSwitchTrace.mark("transcript laid out", thread: threadId) }
                     // The end marker sits under the clearance, so going to
-                    // the end rests the last line clear of the soft edge
-                    // above the composer, fully sharp.
+                    // the end rests the last line clear of the composer.
                     Color.clear
                         .frame(height: 1)
                         .padding(.top, Self.endClearance)
@@ -940,9 +955,12 @@ struct ChatView: View {
     static let transcriptTopUnderHeader: CGFloat = 24
     /// Space between one turn's answer and the next question.
     static let turnGap: CGFloat = 30
-    /// Space under the last line at rest: the depth of the soft edge above
-    /// the composer, so the newest line is never inside the blur.
-    static let endClearance: CGFloat = 36
+    /// Space under the last line at rest, on top of the composer's own
+    /// margin. Nothing is drawn between the transcript and the composer, so
+    /// this is only air: enough that the newest line belongs to the page
+    /// and not to the field, and more than `ChatScrollState.endSlack`, so
+    /// the latest-reply arrow shows before that line is under the glass.
+    static let endClearance: CGFloat = 14
 
     /// Where the scroll content starts in pane coordinates, once measured.
     private var contentTop: CGFloat? { contentTopGlobal.map { $0 - paneTop } }
@@ -1306,6 +1324,32 @@ struct ChatView: View {
         }
     }
 
+    /// Sends the request the chat opened with. It never passes through the
+    /// composer: its question is already on the page.
+    @MainActor
+    private func sendOpeningQuestion() {
+        guard let question = openingQuestion, let model = chatModel.visibleOption, !isSending else { return }
+        openingQuestion = nil
+        let submission = ChatSubmission(draft: ChatDraft(text: question.text, images: []), modelPref: model.id)
+        sendError = nil
+        isSending = true
+        let account = chatModel.account
+        sendTask = Task { _ = await send(submission, fromQueue: false, account: account) }
+    }
+
+    /// Takes an opening question that was drawn but never sent back off the
+    /// page.
+    @MainActor
+    private func withdrawPlacedQuestion() {
+        guard let placed = placedQuestion else { return }
+        placedQuestion = nil
+        rows.removeAll { row in
+            if case .typing = row { return true }
+            if case .optimistic(let id, _, _) = row, id == placed { return true }
+            return false
+        }
+    }
+
     @MainActor
     private func sendNextQueued() async {
         guard drainReady, let next = queue.popNext() else { return }
@@ -1477,6 +1521,7 @@ struct ChatView: View {
         // Not sent: the message goes back, with its photos, and the queue
         // pauses, so the person decides.
         isSending = false
+        withdrawPlacedQuestion()
         placeFailedDraft(submission, fromQueue: fromQueue)
         return result
     }
@@ -1498,15 +1543,22 @@ struct ChatView: View {
         sendError = nil
         endRecovery()
         let baselineMessageId = latestPersistedMessageId
-        let optimisticId = UUID()
-        rows.append(
-            .optimistic(
-                id: optimisticId,
-                content: trimmed,
-                attachments: draft.images
+        let optimisticId: UUID
+        if let placed = placedQuestion {
+            // An opening request drew its question and "Thinking…" already.
+            placedQuestion = nil
+            optimisticId = placed
+        } else {
+            optimisticId = UUID()
+            rows.append(
+                .optimistic(
+                    id: optimisticId,
+                    content: trimmed,
+                    attachments: draft.images
+                )
             )
-        )
-        rows.append(.typing)
+            rows.append(.typing)
+        }
         // An explicit follow-up reveals the submitted turn, even if the user
         // was reading older messages. Background updates keep their place.
         jumpRequest += 1
@@ -2888,16 +2940,39 @@ private struct ComposerBar<Bar: View>: ViewModifier {
 }
 
 /// A conversation opened by a button that already asked the question
-/// ("Review with Coach") sends its draft once, without a second tap.
+/// ("Review with Coach") sends it once, without a second tap. The question
+/// is on the page from the chat's first frame and goes out when a model is
+/// ready; it is never a draft in the composer unless no model comes.
 enum ChatOpeningSend {
-    /// How long the draft waits for a model before it is left in the composer.
+    /// The question a chat opens with.
+    struct Question: Equatable {
+        let id = UUID()
+        let text: String
+    }
+
+    /// How long the question waits for a model before it is handed to the
+    /// composer as a draft.
     static let patienceSeconds: Double = 6
 
-    /// Whether this conversation is the one the request was made for and is
-    /// still the untouched new chat it opened as.
-    static func claims(requested: UUID?, conversation: UUID?, threadId: Int?, hasRows: Bool, draft: String) -> Bool {
-        guard let requested, requested == conversation, threadId == nil, !hasRows else { return false }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// The compose request whose chat sends as it opens, until that chat
+    /// claims it. Read while the chat is being built, before it has an
+    /// environment to ask.
+    @MainActor static var requested: UUID?
+
+    /// The question to send, when this conversation is the one the request
+    /// was made for and is still the new chat it opened as.
+    static func question(requested: UUID?, conversation: UUID?, threadId: Int?, draft: String?) -> Question? {
+        guard let requested, requested == conversation, threadId == nil else { return nil }
+        let text = (draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : Question(text: text)
+    }
+
+    /// What the composer starts with: nothing when the draft is already on
+    /// the page as a question, or when the chat it was written for has
+    /// since been sent (a chat rebuilt after its first message has a thread).
+    static func composerDraft(_ draft: String?, threadId: Int?, opening: Question?) -> String {
+        guard opening == nil, threadId == nil else { return "" }
+        return draft ?? ""
     }
 }
 

@@ -94,7 +94,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coachComposeRequested)) { note in
             let request = CoachComposeRequest(draft: note.object as? String)
             navigation.composeRequest = request
-            navigation.sendOnOpen = CoachComposeRequest.sendsOnOpen(note) ? request.id : nil
+            ChatOpeningSend.requested = CoachComposeRequest.sendsOnOpen(note) ? request.id : nil
             tab = .coach
         }
     }

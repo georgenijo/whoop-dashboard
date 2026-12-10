@@ -31,9 +31,6 @@ enum SettingsRequest: Equatable {
 @Observable
 final class AppNavigation {
     var composeRequest: CoachComposeRequest?
-    /// The compose request whose draft its chat sends as it opens, until
-    /// that chat claims it.
-    var sendOnOpen: UUID?
     /// A page Settings should open on top of itself, kept until it does.
     var settingsRequest: SettingsRequest?
     nonisolated init() {}

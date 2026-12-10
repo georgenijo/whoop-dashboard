@@ -171,24 +171,36 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertFalse(CoachComposeRequest.sendsOnOpen(Notification(name: .coachComposeRequested, object: "Draft")))
     }
 
-    func testOnlyTheChatTheReviewOpenedSendsItsDraft() {
+    func testOnlyTheChatTheReviewOpenedSendsItsQuestion() {
         let id = UUID()
-        XCTAssertTrue(ChatOpeningSend.claims(requested: id, conversation: id, threadId: nil, hasRows: false,
-                                             draft: "Review today."))
-        XCTAssertFalse(ChatOpeningSend.claims(requested: id, conversation: UUID(), threadId: nil, hasRows: false,
+        XCTAssertEqual(ChatOpeningSend.question(requested: id, conversation: id, threadId: nil,
+                                                draft: " Review today.\n")?.text, "Review today.")
+        XCTAssertNil(ChatOpeningSend.question(requested: id, conversation: UUID(), threadId: nil,
                                               draft: "Review today."), "another new chat")
-        XCTAssertFalse(ChatOpeningSend.claims(requested: nil, conversation: id, threadId: nil, hasRows: false,
+        XCTAssertNil(ChatOpeningSend.question(requested: nil, conversation: id, threadId: nil,
                                               draft: "Review today."), "a draft nobody asked to send")
     }
 
     func testAChatThatAlreadyHasAThreadOrNothingToSayNeverSendsOnOpen() {
         let id = UUID()
-        XCTAssertFalse(ChatOpeningSend.claims(requested: id, conversation: id, threadId: 7, hasRows: false,
-                                              draft: "Review today."))
-        XCTAssertFalse(ChatOpeningSend.claims(requested: id, conversation: id, threadId: nil, hasRows: true,
-                                              draft: "Review today."))
-        XCTAssertFalse(ChatOpeningSend.claims(requested: id, conversation: id, threadId: nil, hasRows: false,
-                                              draft: "  \n"))
+        XCTAssertNil(ChatOpeningSend.question(requested: id, conversation: id, threadId: 7, draft: "Review today."))
+        XCTAssertNil(ChatOpeningSend.question(requested: id, conversation: id, threadId: nil, draft: "  \n"))
+        XCTAssertNil(ChatOpeningSend.question(requested: id, conversation: id, threadId: nil, draft: nil))
+    }
+
+    func testARequestOnThePageIsNeverAlsoADraftInTheComposer() {
+        let opening = ChatOpeningSend.Question(text: "Review today.")
+        XCTAssertEqual(ChatOpeningSend.composerDraft("Review today.", threadId: nil, opening: opening), "")
+        XCTAssertEqual(ChatOpeningSend.composerDraft("Ask about this run", threadId: nil, opening: nil),
+                       "Ask about this run", "a starting point is still a draft")
+        XCTAssertEqual(ChatOpeningSend.composerDraft("Review today.", threadId: 7, opening: nil), "",
+                       "a chat rebuilt after its first message does not get the draft back")
+        XCTAssertEqual(ChatOpeningSend.composerDraft(nil, threadId: nil, opening: nil), "")
+    }
+
+    func testTheLastLineRestsCloseToTheComposerButClearOfTheArrowsSlack() {
+        XCTAssertGreaterThan(ChatView.endClearance, ChatScrollState.endSlack)
+        XCTAssertLessThanOrEqual(ChatView.endClearance, 16, "no band is drawn above the composer to make room for")
     }
 
     #if DEBUG
