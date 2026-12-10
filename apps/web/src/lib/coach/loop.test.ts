@@ -6,6 +6,7 @@
 // could not catch that, because the gap was between the DB and the SDK call.
 // These tests assert against the params actually handed to the Anthropic SDK.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APIError } from "@anthropic-ai/sdk";
 import type { Message } from "@anthropic-ai/sdk/resources/messages";
 
 const streamMock = vi.hoisted(() => vi.fn());
@@ -27,8 +28,15 @@ vi.mock("@anthropic-ai/sdk", () => {
   return { default: Anthropic, APIError };
 });
 vi.mock("@/lib/db", () => ({ getUserSettings: getUserSettingsMock }));
+vi.mock("./tool-selection", async () => {
+  const { COACH_TOOL_REGISTRY } = await import("./tool-registry");
+  const pick = (name: string) => COACH_TOOL_REGISTRY.find((tool) => tool.name === name)!;
+  return {
+    selectCoachTools: () => [pick("query_sleep"), pick("list_scheduled_workouts")],
+    isCoachToolAvailable: () => true,
+  };
+});
 vi.mock("./tools", () => ({
-  TOOLS: [{ name: "query_sleep", strict: true, input_schema: { type: "object", properties: {} } }],
   newToolTurnState: vi.fn(() => ({
     syncAttempts: 0,
     savedPlanHashes: new Map(),
@@ -474,5 +482,59 @@ describe("context-window figure (issue #608)", () => {
         usage.cache_creation_input_tokens_total +
         usage.cache_read_input_tokens_total,
     ).toBe(68_800);
+  });
+});
+
+describe("strict tool schema complexity fallback", () => {
+  const strictModel = { id: "strict-model", thinking: "none", efforts: ["off"], max_tokens: 4096, strict_tools: true };
+
+  function badRequest(message: string): APIError {
+    // The mocked APIError above takes just a message.
+    const err = new (APIError as unknown as new (message: string) => APIError)(message);
+    (err as { status?: number }).status = 400;
+    return err;
+  }
+
+  async function execute() {
+    return runAnthropicSdk(1, 42,
+      { displayText: "Check my sleep", modelText: "Check my sleep", images: [] },
+      [], [], { calls: 0, input_tokens_total: 0, output_tokens_total: 0,
+        cache_creation_input_tokens_total: 0, cache_read_input_tokens_total: 0 },
+      { iterations: 0 }, "personal-key", "user", {}, undefined, "strict-model");
+  }
+
+  beforeEach(() => {
+    listModelsMock.mockResolvedValue([strictModel]);
+    getUserSettingsMock.mockReturnValue(null);
+  });
+
+  it.each([
+    "Schemas contains too many optional parameters (36) across all strict tools (limit: 24)",
+    "Schemas contains too many parameters with union types (17) (limit: 16)",
+    "Schema is too complex for compilation.",
+  ])("retries once with every tool non-strict after: %s", async (message) => {
+    streamMock.mockImplementationOnce(() => { throw badRequest(message); }).mockReturnValueOnce(fakeStream());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await execute();
+    warn.mockRestore();
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    const [first, retry] = streamMock.mock.calls.map(([params]) => params);
+    expect(first.tools.some((tool: { strict?: boolean }) => tool.strict)).toBe(true);
+    expect(retry.tools.length).toBe(first.tools.length);
+    expect(retry.tools.some((tool: { strict?: boolean }) => tool.strict)).toBe(false);
+  });
+
+  it("does not retry other 400s", async () => {
+    streamMock.mockImplementation(() => { throw badRequest("messages.0.content: invalid"); });
+    await expect(execute()).rejects.toThrow("invalid");
+    expect(streamMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries only once when the non-strict request is rejected too", async () => {
+    streamMock.mockImplementation(() => { throw badRequest("Schema is too complex for compilation."); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(execute()).rejects.toThrow("too complex");
+    warn.mockRestore();
+    expect(streamMock).toHaveBeenCalledTimes(2);
   });
 });

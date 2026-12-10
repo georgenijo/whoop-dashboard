@@ -1,6 +1,6 @@
 // Stdio MCP server that exposes Coach tools to the Cursor Composer
 // provider. Spawned as a subprocess BY cursor-agent (see cursor-loop.ts), one
-// process per coach turn. It reuses the app's real `executeTool` / `TOOLS`, so
+// process per coach turn. It reuses the app's real `executeTool` and tool registry, so
 // tool output shapes and `forUser(userId)` scoping are identical to the
 // Anthropic path — no SQL duplication, and the CI scoped-SQL guard stays happy.
 //
@@ -15,8 +15,8 @@
 // Protocol: newline-delimited JSON-RPC 2.0 over stdio (the transport
 // cursor-agent speaks). stdout carries ONLY protocol frames — all diagnostics
 // go to stderr, or cursor-agent will fail to parse the stream.
+import { isCoachToolAvailable, selectCoachTools } from "@/lib/coach/tool-selection";
 import {
-  TOOLS,
   captureToolInput,
   captureToolResponse,
   countToolRows,
@@ -31,12 +31,12 @@ import {
   type CoachMcpAuditEvent,
 } from "./audit-events";
 import { viewChatImage } from "./chat-image-tool";
-import { COACH_MCP_TOOL_NAMES, isCoachMcpToolName } from "./tool-policy";
+import { MCP_ONLY_TOOL_NAMES } from "./tool-policy";
 import { CoachMcpTurnState } from "./turn-state";
 
-// Tools surfaced to Composer. CROSS-PROVIDER NOTE (issue #421): prod runs the
-// Cursor (Composer) coach, not Anthropic, so a tool registered ONLY in the
-// Anthropic `TOOLS` array would be dead on prod — it MUST also be listed here.
+// Tools surfaced to Composer: the Coach tool registry's selection for this
+// process's user, plus MCP-only extras (view_chat_image). One registry feeds
+// every provider, so there is no separate Cursor list to keep in sync.
 //
 // `trigger_whoop_sync` and `save_workout_plan` are exposed despite being
 // writes: both are core Coach features, and their existing executeTool paths
@@ -106,7 +106,7 @@ function listTools() {
     name: string;
     description: string;
     inputSchema: unknown;
-  }> = TOOLS.filter((t) => COACH_MCP_TOOL_NAMES.has(t.name)).map((t) => ({
+  }> = selectCoachTools(USER_ID).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: t.input_schema,
@@ -133,7 +133,10 @@ function listTools() {
 async function callTool(id: JsonRpcId, params: unknown) {
   const p = (params ?? {}) as { name?: string; arguments?: unknown };
   const name = p.name;
-  if (!isCoachMcpToolName(name)) {
+  if (
+    typeof name !== "string" ||
+    !(MCP_ONLY_TOOL_NAMES.includes(name) || isCoachToolAvailable(USER_ID, name))
+  ) {
     return replyError(id, -32601, `Unknown or unavailable tool: ${name}`);
   }
   const callId = randomUUID();

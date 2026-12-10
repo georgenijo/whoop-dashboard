@@ -8,31 +8,33 @@ import { resolveDistanceUnit } from "./distance-unit";
 import { MAX_TOOL_ITERATIONS, synthesizePreamble, type Usage } from "./loop";
 import { buildSystemPrompt } from "./prompts";
 import type { CoachProviderTurnInput, CoachProviderTurnResult } from "./provider-runner";
-import { executeToolResult, newToolTurnState, TOOLS } from "./tools";
+import { COACH_TOOL_REGISTRY, COACH_WRITE_TOOL_NAMES, hasGarminWorkoutTools, type CoachToolEntry } from "./tool-registry";
+import { selectCoachTools } from "./tool-selection";
+import { executeToolResult, newToolTurnState } from "./tools";
+
 
 const toolNamespace = "whoop";
-const toolNames: ReadonlySet<string> = new Set(TOOLS.map((tool) => tool.name));
-// Writes run one at a time, before the reads of the same round.
-const SERIAL_WRITE_TOOLS: ReadonlySet<string> = new Set([
-  "trigger_whoop_sync",
-  "save_workout_plan",
-  "schedule_garmin_workouts",
-  "remove_scheduled_workout",
-]);
-const responsesTools = [{
-  type: "namespace",
-  name: toolNamespace,
-  description: "The user's health data and coaching tools in Whoop Dashboard.",
-  tools: TOOLS.map((tool) => ({
-    type: "function",
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.input_schema,
-    // Some Coach tools have optional fields. Our existing dispatcher validates
-    // their inputs and enforces the same user scope for every provider.
-    strict: false,
-  })),
-}];
+// Every tool the registry knows, for replaying earlier turns' tool calls.
+const toolNames: ReadonlySet<string> = new Set(COACH_TOOL_REGISTRY.map((tool) => tool.name));
+
+// Chosen per request from the registry selection (the user's connections decide
+// which tools exist), then presented in the Responses API's function format.
+function buildResponsesTools(tools: readonly CoachToolEntry[]) {
+  return [{
+    type: "namespace",
+    name: toolNamespace,
+    description: "The user's health data and coaching tools in Whoop Dashboard.",
+    tools: tools.map((tool) => ({
+      type: "function",
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.input_schema,
+      // Some Coach tools have optional fields. Our existing dispatcher validates
+      // their inputs and enforces the same user scope for every provider.
+      strict: false,
+    })),
+  }];
+}
 
 type InputItem = Record<string, unknown>;
 
@@ -97,14 +99,14 @@ function responseText(output: InputItem[]): string {
   }).join("");
 }
 
-function responseToolUses(output: InputItem[], usedIds: Set<unknown>): ToolUseBlock[] {
+function responseToolUses(output: InputItem[], usedIds: Set<unknown>, allowed: ReadonlySet<string>): ToolUseBlock[] {
   const calls = output.filter((item) => item.type === "function_call");
-  if (calls.length > TOOLS.length) throw new ChatGptRequestError("unavailable");
+  if (calls.length > allowed.size) throw new ChatGptRequestError("unavailable");
   return calls.map(({ call_id, name, namespace, arguments: args, status }) => {
     if (
       typeof call_id !== "string" || !call_id || usedIds.has(call_id) ||
       (namespace != null && namespace !== toolNamespace) || (status != null && status !== "completed") ||
-      typeof name !== "string" || !toolNames.has(name) || typeof args !== "string"
+      typeof name !== "string" || !allowed.has(name) || typeof args !== "string"
     ) {
       throw new ChatGptRequestError("unavailable");
     }
@@ -138,9 +140,13 @@ export async function runChatGptProviderTurn(input: CoachProviderTurnInput): Pro
   const startedAt = Date.now();
   const turnState = newToolTurnState();
   const settings = getUserSettings(userId);
+  const selected = selectCoachTools(userId);
+  const responsesTools = buildResponsesTools(selected);
+  const allowedNames: ReadonlySet<string> = new Set(selected.map((tool) => tool.name));
   const instructions = buildSystemPrompt(
     new Date(), settings?.coach_goals ?? null, settings?.system_prompt ?? null,
-    resolveDistanceUnit(settings?.distance_unit), settings?.tz ?? null,
+    resolveDistanceUnit(settings?.distance_unit), settings?.tz ?? null, undefined,
+    hasGarminWorkoutTools(selected),
   );
   const conversation = buildResponsesInput(input);
   const usedIds = new Set(conversation.filter((item) => item.type === "function_call").map((item) => item.call_id));
@@ -173,7 +179,7 @@ export async function runChatGptProviderTurn(input: CoachProviderTurnInput): Pro
     const text = responseText(response.output) || assistant.content;
     if (!assistant.content && text) onText(text);
     assistant.content = text.trim();
-    const toolUses = responseToolUses(response.output, usedIds);
+    const toolUses = responseToolUses(response.output, usedIds, allowedNames);
     assistant.blocks = [...(assistant.content ? [{ type: "text", text: assistant.content }] : []), ...toolUses];
     if (toolUses.length === 0) {
       if (!assistant.content) throw new ChatGptRequestError("unavailable");
@@ -188,7 +194,7 @@ export async function runChatGptProviderTurn(input: CoachProviderTurnInput): Pro
     // reasoning state. Only Coach's portable text and tool blocks reach SQLite.
     conversation.push(...response.output);
     const opts = { userId, turnState, signal: options.signal, progress: options };
-    const serial = toolUses.filter((tool) => SERIAL_WRITE_TOOLS.has(tool.name));
+    const serial = toolUses.filter((tool) => COACH_WRITE_TOOL_NAMES.has(tool.name));
     const results = new Map<string, Awaited<ReturnType<typeof executeToolResult>>>();
     const execute = async (tool: ToolUseBlock) => {
       options.signal?.throwIfAborted();

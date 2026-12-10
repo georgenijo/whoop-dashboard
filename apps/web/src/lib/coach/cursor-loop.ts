@@ -21,6 +21,8 @@ import { getUserSettings, type ChatMessageInsert } from "@/lib/db";
 import { dbPath } from "@/lib/db/connection";
 import { getDailySource } from "@/lib/db/daily-source";
 import { buildCursorSystemPrompt } from "./prompts";
+import { hasGarminWorkoutTools } from "./tool-registry";
+import { selectCoachTools } from "./tool-selection";
 import { formatNowLine, localDate, resolveCoachTimeZone } from "./local-time";
 import { resolveDistanceUnit } from "./distance-unit";
 import { CursorAgentError, isCursorPlanLimitReply, resolveCursorKey } from "./cursor-key";
@@ -556,6 +558,7 @@ export function cursorSystemPromptForUser(userId: number): string {
     resolveDistanceUnit(userSettings?.distance_unit),
     userSettings?.tz ?? null,
     getDailySource(userId),
+    hasGarminWorkoutTools(selectCoachTools(userId)),
   );
 }
 

@@ -1,23 +1,20 @@
+import { COACH_TOOL_REGISTRY } from "@/lib/coach/tool-registry";
+
 // Every Cursor-backed Coach model runs through the same allowlisted MCP
-// server. Keep this list provider-agnostic so switching models never silently
-// removes a Coach capability. The underlying executeTool path still enforces
-// tenant scoping, per-turn write deduplication, and sync cooldowns.
-export const COACH_MCP_TOOL_NAMES = new Set([
-  "query_recovery",
-  "query_sleep",
-  "query_strain",
-  "query_workouts",
-  "query_naps",
-  "query_steps",
-  "query_journal",
-  "query_daily_snapshot",
-  "query_workout_plans",
-  "save_workout_plan",
-  "schedule_garmin_workouts",
-  "list_scheduled_workouts",
-  "remove_scheduled_workout",
-  "trigger_whoop_sync",
-  "view_chat_image",
+// server. The names come from the provider-neutral Coach tool registry, so
+// switching models never silently removes a Coach capability and a new registry
+// tool reaches Cursor with no second list to update. This is the superset any
+// user could be offered; the server lists and allows only the tools the
+// registry selects for its user (a Garmin tool needs Garmin Connect linked).
+// The underlying executeTool path still enforces tenant scoping, per-turn
+// write deduplication, and sync cooldowns.
+
+/** The one MCP-only extra: it reads a chat attachment, not user health data. */
+export const MCP_ONLY_TOOL_NAMES: readonly string[] = ["view_chat_image"];
+
+export const COACH_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...COACH_TOOL_REGISTRY.map((tool) => tool.name),
+  ...MCP_ONLY_TOOL_NAMES,
 ]);
 
 export function isCoachMcpToolName(name: unknown): name is string {

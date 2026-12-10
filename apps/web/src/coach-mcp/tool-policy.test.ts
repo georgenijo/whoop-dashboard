@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { COACH_MCP_TOOL_NAMES, isCoachMcpToolName } from "./tool-policy";
+import { COACH_MCP_TOOL_NAMES, isCoachMcpToolName, MCP_ONLY_TOOL_NAMES } from "./tool-policy";
 
 vi.mock("server-only", () => ({}));
 
@@ -33,19 +33,17 @@ describe("Cursor Coach MCP tool policy", () => {
     expect(isCoachMcpToolName(undefined)).toBe(false);
   });
 
-  it("exposes every tool in TOOLS to Cursor, and nothing TOOLS does not define", async () => {
-    const { TOOLS } = await import("@/lib/coach/tools");
-    const defined: string[] = TOOLS.map((tool) => tool.name);
+  it("is the tool registry plus MCP-only extras, and nothing else", async () => {
+    const { COACH_TOOL_REGISTRY } = await import("@/lib/coach/tool-registry");
+    const defined: string[] = COACH_TOOL_REGISTRY.map((tool) => tool.name);
     const missing = defined.filter((name) => !COACH_MCP_TOOL_NAMES.has(name));
     expect(
       missing,
-      "Add these tools to COACH_MCP_TOOL_NAMES in src/coach-mcp/tool-policy.ts; " +
-        "a tool only in TOOLS is invisible to every Cursor-backed model",
+      "every registry tool must be reachable from Cursor-backed models",
     ).toEqual([]);
-    const MCP_ONLY = new Set(["view_chat_image"]);
     const stray = [...COACH_MCP_TOOL_NAMES].filter(
-      (name) => !defined.includes(name) && !MCP_ONLY.has(name),
+      (name) => !defined.includes(name) && !MCP_ONLY_TOOL_NAMES.includes(name),
     );
-    expect(stray, "allowlisted names with no TOOLS definition").toEqual([]);
+    expect(stray, "allowlisted names with no registry entry").toEqual([]);
   });
 });
