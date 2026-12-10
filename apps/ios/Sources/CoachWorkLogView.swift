@@ -174,15 +174,20 @@ struct CoachReadLines: View {
     }
 }
 
-/// While a reply runs: the sentence for what has been read, and the step still
-/// running as a line with an ink dot.
+/// While a reply runs. Until the answer starts: the pixel wave and one line
+/// saying what Coach is doing, each new status replacing the last. Once the
+/// answer's words arrive: the "Read …" sentence for what was read, which opens
+/// to one line per call. The status line is set apart from the answer (13 pt,
+/// `ink2`, beside the indicator) so it never reads as the answer's start.
 struct LiveCoachWorkView: View {
     let tools: [LiveToolActivity]
     /// What Coach said before its tools ran, folded out of the answer.
     var notes: [String] = []
+    /// The status line the server is holding back from the answer, if any.
+    var status: String?
+    /// The answer has started streaming.
+    var answering = false
 
-    /// Opened by default is not needed: the sentence is short and the running
-    /// step is always visible. Opening shows one line per finished call.
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -196,70 +201,174 @@ struct LiveCoachWorkView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let sentence {
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
-                } label: {
-                    (Text(sentence) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
-                        .typeRole(.rowNote)
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(sentence)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                if expanded {
-                    CoachReadLines(calls: finished, notes: notes).padding(.vertical, 8)
-                }
+            if answering {
+                if let sentence { readSentence(sentence) }
+            } else {
+                CoachWorkingLine(text: Self.line(status: status, notes: notes, tools: tools), segment: segment)
+                    .accessibilityIdentifier("coach-working")
             }
-            // The step still running, in ink on the text edge, with an 8 pt dot
-            // in the gutter 18 pt to its left, level with the x-height.
-            Text(runningText)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .topLeading) {
-                    WorkingDot()
-                        .offset(x: -18, y: 7)
-                        .accessibilityHidden(true)
-                }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.updatesFrequently)
-            .accessibilityIdentifier("coach-working")
             ForEach(tools.filter { $0.hasFailed }) { tool in
                 if let message = tool.error ?? tool.message, !message.isEmpty {
                     Text(message).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                        .padding(.top, 6)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion ? nil : .snappy, value: tools)
+        .animation(reduceMotion ? nil : .snappy, value: answering)
     }
 
-    private var runningText: String {
-        if let running { return CoachReadSummary.runningText(running.name) }
+    /// Which status the line is showing: a new one comes in as the last
+    /// leaves, while one being written grows in place.
+    private var segment: String {
+        if status != nil { return "status-\(notes.count)" }
+        if let running { return "tool-\(running.id)" }
+        return "idle-\(tools.count)"
+    }
+
+    /// The one line beside the indicator: what Coach is saying it does, else
+    /// the last thing it said while a tool runs, else the step itself.
+    static func line(status: String?, notes: [String], tools: [LiveToolActivity]) -> String {
+        if let status, !status.isEmpty { return status }
+        if let running = tools.last(where: { !$0.isComplete }) {
+            return notes.last ?? CoachReadSummary.runningText(running.name)
+        }
         return tools.isEmpty ? "Thinking…" : "Writing the answer…"
+    }
+
+    private func readSentence(_ sentence: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
+            } label: {
+                (Text(sentence) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(sentence)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("coach-read-sentence")
+            if expanded {
+                CoachReadLines(calls: finished, notes: notes).padding(.vertical, 8)
+            }
+        }
+        .transition(.opacity)
     }
 }
 
-/// The running step's dot. It breathes while Coach works, so a long wait
-/// never looks stalled; with Reduce Motion it is a steady dot.
-private struct WorkingDot: View {
+/// The pixel wave and one status line beside it, 13 pt in `ink2`. A new
+/// status (a new `segment`) rises in as the last one leaves; with Reduce
+/// Motion it cross-fades.
+struct CoachWorkingLine: View {
+    let text: String
+    var segment: String = ""
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dim = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Half the cap height of the 13 pt line, so the glyph sits on its middle.
+    @ScaledMetric(relativeTo: .footnote) private var capMiddle: CGFloat = 4.6
 
     var body: some View {
-        Circle()
-            .fill(Theme.Palette.ink)
-            .frame(width: 8, height: 8)
-            .opacity(dim ? 0.3 : 1)
-            .scaleEffect(dim ? 0.8 : 1)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            CoachPixelWave()
+                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + capMiddle }
+            ZStack(alignment: .leading) {
+                Text(text)
+                    .typeRole(.statusLine)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(segment)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: 8)),
+                        removal: .opacity.combined(with: .offset(y: -8))))
             }
+            .clipped()
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.3), value: segment)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// Coach's working indicator, ported from the web Coach's `CoachActivityMark`
+/// (0ba43c2d): 3 × 3 squares of 4 pt with a 1.5 pt gap, in ink. A wave runs
+/// from the middle-left square to the right corners every 650 ms, each square
+/// delayed (column + |row − 1|) × 90 ms, easing between 16% at 88% size and
+/// 92% at full size (`coach-pixel-wave`). It is on screen only while Coach
+/// works, so it loops only then. With Reduce Motion it is a still glyph: the
+/// wave held at one moment.
+struct CoachPixelWave: View {
+    static let square: CGFloat = 4
+    static let gap: CGFloat = 1.5
+    static let period: Double = 0.65
+    static let step: Double = 0.09
+    /// The moment Reduce Motion holds: the crest on the middle column.
+    static let stillMoment: Double = period / 2 + step
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var start = Date()
+
+    static var side: CGFloat { 3 * square + 2 * gap }
+
+    static func delay(_ index: Int) -> Double {
+        let row = index / 3, column = index % 3
+        return Double(column + abs(row - 1)) * step
+    }
+
+    /// One square's opacity and scale `elapsed` seconds after the wave began.
+    /// Before its delay a square shows the resting 22% at full size, as the
+    /// CSS did before its animation started.
+    static func frame(_ index: Int, at elapsed: Double) -> (opacity: Double, scale: Double) {
+        let t = elapsed - delay(index)
+        guard t >= 0 else { return (0.22, 1) }
+        let progress = t.truncatingRemainder(dividingBy: period) / period
+        let low = (opacity: 0.16, scale: 0.88), high = (opacity: 0.92, scale: 1.0)
+        let (from, to, local) = progress < 0.5 ? (low, high, progress / 0.5) : (high, low, (progress - 0.5) / 0.5)
+        let eased = easeInOut(local)
+        return (from.opacity + (to.opacity - from.opacity) * eased, from.scale + (to.scale - from.scale) * eased)
+    }
+
+    /// CSS `ease-in-out`, cubic-bezier(0.42, 0, 0.58, 1), applied per keyframe.
+    static func easeInOut(_ x: Double) -> Double {
+        let p1 = 0.42, p2 = 0.58
+        func bezier(_ t: Double, _ a: Double, _ b: Double) -> Double {
+            3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t
+        }
+        var lo = 0.0, hi = 1.0, t = x
+        for _ in 0..<24 {
+            t = (lo + hi) / 2
+            if bezier(t, p1, p2) < x { lo = t } else { hi = t }
+        }
+        return bezier(t, 0, 1)
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+            let elapsed = reduceMotion ? Self.stillMoment : context.date.timeIntervalSince(start)
+            VStack(spacing: Self.gap) {
+                ForEach(0..<3, id: \.self) { row in
+                    HStack(spacing: Self.gap) {
+                        ForEach(0..<3, id: \.self) { column in
+                            let frame = Self.frame(row * 3 + column, at: elapsed)
+                            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                .fill(Theme.Palette.ink)
+                                .frame(width: Self.square, height: Self.square)
+                                .scaleEffect(frame.scale)
+                                .opacity(frame.opacity)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: Self.side, height: Self.side)
+        .accessibilityHidden(true)
     }
 }
 
@@ -269,7 +378,13 @@ private struct WorkingDot: View {
         LiveCoachWorkView(tools: [
             LiveToolActivity(name: "query_sleep", stage: nil),
             LiveToolActivity(name: "query_recovery", stage: "reading 30 days")
-        ])
+        ], status: "Pulling this week’s recovery, sleep and strain first.")
+        LiveCoachWorkView(tools: {
+            var sleep = LiveToolActivity(name: "query_sleep", stage: nil)
+            sleep.isComplete = true
+            sleep.rows = 7
+            return [sleep]
+        }(), answering: true)
     }
     .padding()
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

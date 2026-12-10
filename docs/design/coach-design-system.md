@@ -56,6 +56,7 @@ Color rules:
 | Row label | SF Pro semibold 17/22 |
 | Row note | SF Pro 15/20, `ink2` |
 | Chart labels | SF Pro medium 13 |
+| Status line | SF Pro 13/18, `ink2`: Coach's one working line, beside the pixel wave |
 
 Everything scales with Dynamic Type through `relativeTo:`; the hero figure is capped.
 
@@ -163,10 +164,11 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 - **Year.** Sessions this year as the hero, records with dates as rows, and weekly sessions as a `ground` `Landform` with a month ruler.
 - **Coach.**
   - Threads on the left page, with the day as the margin figure. The conversation is on the right.
-  - The reader's question sits in one quiet bubble: regular weight on `ground`, against the trailing edge. A bold question on the left edge read as one of Coach's own headings, and a long transcript as one document. The answer has no surface: regular ink straight on the page.
+  - The reader's question sits in one quiet bubble: regular weight on `ground`, against the trailing edge, with 20 pt continuous corners. It is the one bubble in the app and adds no color: `ground` is one step up the surface ladder on the dark canvas. A bold question on the left edge read as one of Coach's own headings, and a long transcript as one document. The answer has no surface: regular ink straight on the page (2026-12-10).
   - A conversation says which one it is: its title is in the phone's top bar, between Threads and New chat, and on iPhone Duo (bars on the side rail) it is one `ink2` line pinned to the top of the conversation's page, where it stays when the keyboard is up. The line's height is kept from the first question, so the name arriving moves nothing. A new chat shows no title. A transcript held while the next one loads keeps its own name until both change. The Duo's line sits in a band of canvas of its own (6 pt above the name, 12 pt below), as a bar would hold it: nothing of the transcript shows inside the band, and below it lines fade in over about one line, so no passing sentence is read against the name. The name grows with the text size as far as `accessibility1`, as a bar's title does; past that the large content viewer has it. "Hide keyboard" is a bar item only beside the rail; a phone's bar keeps its two buttons so the name stays centred while typing, and there a scroll or VoiceOver's escape puts the keyboard away. Every history opens covered: the transcript being left (or the canvas) stays up until the new one has come to rest at its end, and a conversation's first frame is laid out from what the last one measured (`ChatChrome.last`, `ChatColumn.last`), so no frame is ever drawn off its end. "Thinking…" leaves without a fade the moment the answer's first words take its place.
   - A failed turn carries its reason and Retry only while it is the conversation's last reply. Earlier ones, and one the conversation has since moved on from, are one `ink2` line, "Reply didn't finish".
-  - "Thinking…" gives way to the answer's first words; a line reporting what Coach read stays above them.
+  - While Coach works, one line says what it is doing: the pixel wave (`CoachPixelWave`, see Motion) and, beside it, the current status in the status-line role (13 pt `ink2`): what Coach says it is doing ("Pulling this week’s recovery, sleep and strain first."), else the step running ("Reading sleep…"), else "Thinking…". Each new status replaces the last; nothing stacks. The status is never set like the answer: the server holds text that comes before a tool back from the answer and sends it as `status` (`lib/coach/status-stream.ts`), and the answer starts only once the text is clearly an answer.
+  - When the answer's first words arrive, the wave and the line go, and what Coach read becomes the `ink2` sentence above the answer. Opened, it lists one line per call and then what Coach said while it worked.
   - The transcript fades into the canvas where it meets the top of the page and across the top of the composer's glass, so nothing readable sits behind the title, the placeholder or a draft, and nothing shows again below the composer.
   - A button that already asks the question ("Review with Coach") sends it on the tap; one that offers a starting point ("Ask Coach about this run") leaves a draft.
   - What Coach read is one `ink2` sentence ("Read 30 days of recovery, 7 nights of sleep and 2 workouts") that expands to one line per tool call.
@@ -186,7 +188,7 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 
 ## Motion
 
-There's one moment on first appearance: the landform's ridge draws in and the figure settles. Nothing loops or pulses afterwards, and Reduce Motion is respected: with it on, nothing slides, scales or draws in. A change of state may still cross-fade, and a pressed control may dim. Any `withAnimation`, `.animation` or moving `.transition` reads `accessibilityReduceMotion` and passes `nil` (or an opacity-only transition) when it is on.
+There's one moment on first appearance: the landform's ridge draws in and the figure settles. Nothing loops or pulses afterwards, with one exception: while Coach works, its pixel wave loops (3 × 3 ink squares of 4 pt with a 1.5 pt gap; a wave from the middle-left square to the right corners every 650 ms, each square delayed (column + |row − 1|) × 90 ms, easing between 16% at 88% size and 92% at full size). It is on screen only while Coach works and stops when the answer starts; with Reduce Motion it is a still glyph. Coach's status line rises in as the last one leaves (cross-fades with Reduce Motion) (2026-12-10). Reduce Motion is respected: with it on, nothing slides, scales or draws in. A change of state may still cross-fade, and a pressed control may dim. Any `withAnimation`, `.animation` or moving `.transition` reads `accessibilityReduceMotion` and passes `nil` (or an opacity-only transition) when it is on.
 
 ## Accessibility
 

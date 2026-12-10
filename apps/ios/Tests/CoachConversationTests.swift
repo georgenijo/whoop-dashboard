@@ -197,18 +197,27 @@ final class CoachConversationTests: XCTestCase {
         decoder.dateDecodingStrategy = APIDateDecoding.strategy()
         var streamed = ""
         var finished: String?
+        var statuses: [String] = []
+        var tools = 0
+        var finishedLog: CoachWorkLog?
         for event in FixtureChatReply.events {
             let lines = event.split(separator: "\n").map(String.init)
             let name = try XCTUnwrap(lines.first { $0.hasPrefix("event: ") }).dropFirst("event: ".count)
             let data = try XCTUnwrap(lines.first { $0.hasPrefix("data: ") }).dropFirst("data: ".count)
             switch try ChatService.decodeEvent(String(name), Data(data.utf8), decoder) {
             case .textDelta(let text): streamed += text
-            case .done(let reply, _, _): finished = reply
+            case .status(let text): statuses.append(text)
+            case .toolUseStart: tools += 1
+            case .toolUseEnd: break
+            case .done(let reply, let workLog, _): finished = reply; finishedLog = workLog
             default: XCTFail("unexpected event \(name)")
             }
         }
-        XCTAssertEqual(streamed, FixtureChatReply.answer)
+        XCTAssertEqual(streamed, FixtureChatReply.answer, "status lines are never part of the answer")
         XCTAssertEqual(finished, FixtureChatReply.answer)
+        XCTAssertEqual(statuses.count, 4)
+        XCTAssertEqual(tools, 3)
+        XCTAssertEqual(finishedLog?.tools.count, 3)
 
         let reply = FixtureChatReply()
         XCTAssertNil(reply.thread, "nothing asked yet")

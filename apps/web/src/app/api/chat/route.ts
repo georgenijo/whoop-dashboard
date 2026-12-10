@@ -66,6 +66,7 @@ type ChatSseEvent =
   | "tool_use_end"
   | "tool_progress"
   | "text_delta"
+  | "status"
   | "done"
   | "error";
 
@@ -493,6 +494,7 @@ export async function POST(req: Request) {
               signal,
               selection,
               onTextDelta: (text) => send("text_delta", { text }),
+              onStatus: (text) => send("status", { text }),
               onToolUseStart: ({ id, name, input }) =>
                 send("tool_use_start", { id, name, input }),
               onToolUseEnd: ({ id, name, duration_ms, rows, status, error, response }) =>

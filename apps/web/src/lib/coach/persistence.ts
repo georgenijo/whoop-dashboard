@@ -26,6 +26,7 @@ import { anthropicReasoningConfig, resolveCoachProvider, type CoachModelSelectio
 import { deriveTitleFromText } from "./title";
 import { type ToolDetail, chatLogToolSummaries } from "./tools";
 import { runCoachProviderTurn } from "./provider-runner";
+import { CoachStatusStream } from "./status-stream";
 import { CoachWorkLogCollector } from "./work-log";
 import {
   type CoachRoutingReceipt,
@@ -173,7 +174,15 @@ export async function runAndPersistCoachTurn(
   const accumulator = handle?.accumulator;
   const workLogCollector = new CoachWorkLogCollector();
   const presentationStream = new CoachPresentationStreamFilter();
-  const clientTextDelta = options.onTextDelta;
+  // Text before a tool is a status line, not the answer: it is held and sent
+  // as `status` until it is clearly the answer (see CoachStatusStream).
+  const statusStream =
+    options.onTextDelta && options.onStatus
+      ? new CoachStatusStream({ text: options.onTextDelta, status: options.onStatus })
+      : null;
+  const clientTextDelta = statusStream
+    ? (text: string) => statusStream.push(text)
+    : options.onTextDelta;
   const providerOptions = workLogCollector.wrap({
     ...options,
     onTextDelta: clientTextDelta
@@ -182,6 +191,10 @@ export async function runAndPersistCoachTurn(
           if (visibleText) clientTextDelta(visibleText);
         }
       : undefined,
+    onToolUseStart: (event) => {
+      statusStream?.toolStarted();
+      options.onToolUseStart?.(event);
+    },
   });
 
   // Sanitised failure class for the #444 detector; set only on the error path.
@@ -241,6 +254,7 @@ export async function runAndPersistCoachTurn(
       options: providerOptions,
       accumulator,
     });
+    statusStream?.finish();
     detailState.iterations = result.iterations;
     const durationMs = Date.now() - startMs;
     const workLog = workLogCollector.complete(durationMs, toolDetails);

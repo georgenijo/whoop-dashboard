@@ -35,9 +35,11 @@ function clockLabel(workLog: CoachWorkLog): string | null {
  * ("Read 30 days of recovery, 7 nights of sleep and 2 workouts."), or, for a
  * turn that read nothing, how long it worked.
  */
-function summaryLabel(workLog: CoachWorkLog, phase: string | null): string {
+function summaryLabel(workLog: CoachWorkLog, phase: string | null, status?: string): string {
   const running = [...workLog.tools].reverse().find((tool) => tool.state === "running");
   if (workLog.status === "running") {
+    // What Coach says it is doing replaces the last line, one at a time.
+    if (status) return status;
     return running ? runningText(running.name) : phase ?? "Thinking…";
   }
   const sentence = readSentence(workLog.tools.filter((tool) => tool.state === "complete").map(toCall));
@@ -64,9 +66,12 @@ function partitionTools(tools: CoachToolActivity[]) {
 export default function CoachWorkDisclosure({
   workLog,
   hasVisibleText = false,
+  status,
 }: {
   workLog: CoachWorkLog;
   hasVisibleText?: boolean;
+  /** The live status line (`status` event); shown in place of the phase. */
+  status?: string;
 }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const previousStatus = useRef(workLog.status);
@@ -96,7 +101,7 @@ export default function CoachWorkDisclosure({
 
   const { previous, visible } = partitionTools(workLog.tools);
   const phase = workPhaseLabel(workLog, hasVisibleText);
-  const summary = summaryLabel(workLog, phase);
+  const summary = summaryLabel(workLog, phase, status);
   // The body repeats the phase only when it adds detail to the summary: a
   // running tool's stage ("Fetching 30 days"), not "Thinking…" twice.
   const toolRunning = workLog.tools.some((tool) => tool.state === "running");

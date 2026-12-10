@@ -164,6 +164,8 @@ struct ChatView: View {
         var pendingQuestion: String?
         /// Narration already folded into the live work log.
         var notes: [String] = []
+        /// The status line the server is holding back from the answer.
+        var status: String?
         /// Answer text streaming now.
         var streaming: String?
     }
@@ -207,6 +209,7 @@ struct ChatView: View {
                 text.append(seed.notes.joined(separator: "\n\n"))
                 text.toolStarted()
             }
+            if let status = seed.status { text.setStatus(status) }
             self._streamText = State(initialValue: text)
             self._didLoadInitial = State(initialValue: true)
         }
@@ -799,6 +802,7 @@ struct ChatView: View {
                                 thinking: index == lastTurnIndex && showsThinkingCue,
                                 activeTools: activeTools,
                                 liveNotes: streamText.notes,
+                                liveStatus: streamText.status,
                                 api: api,
                                 cache: attachmentCache,
                                 onAttachmentTap: { selectedAttachment = $0 }
@@ -1566,6 +1570,9 @@ struct ChatView: View {
                 case .textDelta(let delta):
                     appendStreamingDelta(delta)
 
+                case .status(let line):
+                    streamText.setStatus(line)
+
                 case .toolUseStart(let id, let name):
                     foldNarration()
                     activeTools.append(LiveToolActivity(id: id ?? UUID().uuidString, name: name, stage: nil))
@@ -2144,14 +2151,21 @@ private struct ChatTurnView: View {
     var thinking = false
     let activeTools: [LiveToolActivity]
     var liveNotes: [String] = []
+    var liveStatus: String?
     let api: APIClient
     let cache: ChatAttachmentCache
     let onAttachmentTap: (ChatAttachment) -> Void
 
+    /// The answer's first words have arrived.
+    private var answering: Bool {
+        rows.contains { if case .streaming = $0 { return true }; return false }
+    }
+
     private func bubble(_ row: ChatView.ChatRow, _ part: MessageBubble.Part, first: Bool = false) -> MessageBubble {
         MessageBubble(row: row, part: part, first: first,
                       measure: portrait ? ChatTurnLayout.portraitMeasure : nil,
-                      activeTools: activeTools, liveNotes: liveNotes, api: api, cache: cache,
+                      activeTools: activeTools, liveNotes: liveNotes, liveStatus: liveStatus,
+                      answering: answering, api: api, cache: cache,
                       onAttachmentTap: onAttachmentTap)
     }
 
@@ -2179,9 +2193,7 @@ private struct ChatTurnView: View {
     }
 
     private var thinkingCue: some View {
-        Text("Thinking…")
-            .typeRole(.rowNote)
-            .foregroundStyle(Theme.Palette.ink2)
+        CoachWorkingLine(text: "Thinking…")
             .padding(.top, 10)
             .accessibilityLabel("Coach is thinking")
     }
@@ -2231,6 +2243,10 @@ private struct MessageBubble: View {
     var measure: CGFloat?
     let activeTools: [LiveToolActivity]
     var liveNotes: [String] = []
+    /// The one line that says what Coach is doing while it works.
+    var liveStatus: String?
+    /// The answer has started streaming under this turn's work row.
+    var answering = false
     let api: APIClient
     let cache: ChatAttachmentCache
     let onAttachmentTap: (ChatAttachment) -> Void
@@ -2281,7 +2297,9 @@ private struct MessageBubble: View {
                 presentationBlocks: []
             )
         case .typing:
-            if part == .whole || part == .margin { LiveCoachWorkView(tools: activeTools, notes: liveNotes) }
+            if part == .whole || part == .margin {
+                LiveCoachWorkView(tools: activeTools, notes: liveNotes, status: liveStatus, answering: answering)
+            }
         }
     }
 
@@ -2511,8 +2529,9 @@ struct ChatQuestionBubble: View {
             .foregroundStyle(ink)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 15)
+            .padding(.top, 9)
+            .padding(.bottom, 10)
             .background(Theme.Palette.ground, in: shape)
             .contentShape(.contextMenuPreview, shape)
     }

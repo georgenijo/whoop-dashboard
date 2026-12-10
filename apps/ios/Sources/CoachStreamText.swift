@@ -11,12 +11,18 @@ struct CoachStreamText: Equatable {
     private(set) var text = ""
     /// Narration folded out of the answer, one paragraph per note, in order.
     private(set) var notes: [String] = []
+    /// The status line the server is holding back from the answer (`status`
+    /// events): shown on its own line while Coach works, replaced by the next
+    /// one, and never part of the answer.
+    private(set) var status: String?
 
     /// Adds a `text_delta`. The server starts a new paragraph ("\n\n…") when a
     /// segment follows a finished sentence, including the first answer delta
     /// after a tool, so line breaks before the answer's first character are
     /// dropped. Spaces and tabs are kept: they can be an indented code block.
     mutating func append(_ delta: String) {
+        // The answer's words take the status line's place.
+        status = nil
         if text.isEmpty {
             text = String(delta.drop(while: { $0.isNewline }))
         } else {
@@ -27,10 +33,19 @@ struct CoachStreamText: Equatable {
     /// The answer has something to draw (not just indentation so far).
     var hasVisibleText: Bool { text.contains { !$0.isWhitespace } }
 
-    /// A tool started: whatever was said so far was narration.
+    /// A `status` event: the line so far, replacing the last.
+    mutating func setStatus(_ line: String) {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        status = trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// A tool started: whatever was said so far was narration, streamed as
+    /// text (older servers, or a long note) or held as the status line.
     mutating func toolStarted() {
         notes += Self.paragraphs(text)
+        if let status { notes += Self.paragraphs(status) }
         text = ""
+        status = nil
     }
 
     /// Trimmed, non-empty paragraphs separated by blank lines.

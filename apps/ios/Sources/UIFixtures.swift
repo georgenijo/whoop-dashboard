@@ -540,13 +540,26 @@ final class FixtureChatReply: @unchecked Sendable {
             "thread": ["id": Self.threadId, "title": "Today's review"] as [String: Any],
             "messages": [
                 ["id": 9001, "role": "user", "content": question, "created_at": "2026-12-10T08:00:00Z"],
-                ["id": 9002, "role": "assistant", "content": Self.answer, "created_at": "2026-12-10T08:00:20Z"],
+                ["id": 9002, "role": "assistant", "content": Self.answer, "created_at": "2026-12-10T08:00:20Z",
+                 "work_log": Self.workLog],
             ],
         ]
         return (try? JSONSerialization.data(withJSONObject: detail)).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// The reply as server-sent events: the answer in pieces, then `done`.
+    /// What the reply read and said while it worked, as the server stores it.
+    static var workLog: [String: Any] {
+        [
+            "version": 1, "status": "complete", "duration_ms": 6_000,
+            "notes": ["Pulling this week’s recovery, sleep and strain first.", "Reading 7 nights of sleep timing…",
+                      "Checking Dec 6 and Dec 8 against the next mornings…"],
+            "tools": [("fx-recovery", "query_recovery"), ("fx-sleep", "query_sleep"), ("fx-strain", "query_strain")].map { id, name in
+                ["id": id, "name": name, "state": "complete", "status": "ok", "duration_ms": 400, "rows": 7] as [String: Any]
+            },
+        ]
+    }
+
+    /// The reply as server-sent events: what Coach is doing, the answer in pieces, then `done`.
     static var events: [String] {
         func event(_ name: String, _ payload: [String: Any]) -> String {
             let data = (try? JSONSerialization.data(withJSONObject: payload)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
@@ -556,7 +569,22 @@ final class FixtureChatReply: @unchecked Sendable {
         let pieces = stride(from: 0, to: words.count, by: 4).map { start in
             words[start ..< min(start + 4, words.count)].joined(separator: " ") + (start + 4 < words.count ? " " : "")
         }
-        return pieces.map { event("text_delta", ["text": $0]) } + [event("done", ["reply": answer])]
+        // Coach says what it is doing while it reads (each `status` the whole
+        // line so far), then answers.
+        let work: [String] = [
+            event("status", ["text": "Pulling this week’s recovery,"]),
+            event("status", ["text": "Pulling this week’s recovery, sleep and strain first."]),
+            event("tool_use_start", ["id": "fx-recovery", "name": "query_recovery", "input": [String: Any]()]),
+            event("tool_use_end", ["id": "fx-recovery", "name": "query_recovery", "duration_ms": 420, "rows": 7, "status": "ok"]),
+            event("status", ["text": "Reading 7 nights of sleep timing…"]),
+            event("tool_use_start", ["id": "fx-sleep", "name": "query_sleep", "input": [String: Any]()]),
+            event("tool_use_end", ["id": "fx-sleep", "name": "query_sleep", "duration_ms": 380, "rows": 7, "status": "ok"]),
+            event("status", ["text": "Checking Dec 6 and Dec 8 against the next mornings…"]),
+            event("tool_use_start", ["id": "fx-strain", "name": "query_strain", "input": [String: Any]()]),
+            event("tool_use_end", ["id": "fx-strain", "name": "query_strain", "duration_ms": 350, "rows": 7, "status": "ok"]),
+        ]
+        return work + pieces.map { event("text_delta", ["text": $0]) }
+            + [event("done", ["reply": answer, "work_log": workLog])]
     }
 }
 

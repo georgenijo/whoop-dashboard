@@ -93,6 +93,13 @@ export type ComposerMessage = {
   streaming?: boolean;
   status?: ChatMessageStatus;
   workLog?: CoachWorkLog | null;
+  /**
+   * What Coach is saying it does while it works ("Pulling this week's
+   * recovery."), from the stream's `status` event. Never part of the answer:
+   * it is replaced by the next status, folds into the work log's notes when a
+   * tool starts, and goes when the answer's first words arrive.
+   */
+  liveStatus?: string;
   workStartedAt?: number;
   presentationBlocks?: CoachPresentationBlock[];
   attachments?: ComposerAttachment[];
@@ -166,6 +173,7 @@ type ToolProgressEvent = {
 };
 type StreamHandlers = {
   appendText: (text: string) => void;
+  setStatus: (text: string) => void;
   startTool: (event: ToolStartEvent) => void;
   endTool: (event: ToolEndEvent) => void;
   progressTool: (event: ToolProgressEvent) => void;
@@ -209,7 +217,16 @@ function appendAssistantText(
   updateAssistantMessage(setMessages, index, (message) => ({
     ...message,
     content: `${message.content}${text}`,
+    liveStatus: undefined,
   }));
+}
+
+function setAssistantStatus(
+  setMessages: Dispatch<SetStateAction<ComposerMessage[]>>,
+  index: number,
+  text: string,
+) {
+  updateAssistantMessage(setMessages, index, (message) => ({ ...message, liveStatus: text }));
 }
 
 function activeWorkLog(message: ComposerMessage): CoachWorkLog {
@@ -223,8 +240,10 @@ function startAssistantTool(
 ) {
   updateAssistantMessage(setMessages, index, (message) => {
     const workLog = activeWorkLog(message);
-    const note = message.content.trim();
-    const notes = note ? [...workLog.notes, note] : workLog.notes;
+    // What streamed before the tool was narration: a long one the server
+    // already sent as text, and the status line it held back.
+    const notes = [...workLog.notes, message.content.trim(), message.liveStatus?.trim() ?? ""]
+      .filter((note) => note.length > 0);
     const tools = workLog.tools.some((tool) => tool.id === event.id)
       ? workLog.tools
       : [
@@ -242,6 +261,7 @@ function startAssistantTool(
     return {
       ...message,
       content: "",
+      liveStatus: undefined,
       workLog: { ...workLog, notes, tools },
     };
   });
@@ -323,6 +343,7 @@ function finishAssistant(
     ...message,
     content: reply,
     streaming: false,
+    liveStatus: undefined,
     presentationBlocks,
     workLog: authoritativeWorkLog ?? {
       ...activeWorkLog(message),
@@ -684,6 +705,8 @@ async function readChatStream(
     const payload = parseSsePayload(event, data);
     if (event === "text_delta") {
       if (typeof payload.text === "string") handlers.appendText(payload.text);
+    } else if (event === "status") {
+      if (typeof payload.text === "string") handlers.setStatus(payload.text);
     } else if (event === "tool_use_start" && typeof payload.name === "string") {
       handlers.startTool({
         id:
@@ -850,6 +873,8 @@ async function sendChatMessage(params: SendParams) {
     await readChatStream(response, {
       appendText: (text) =>
         appendAssistantText(params.setMessages, assistantIndex, text),
+      setStatus: (text) =>
+        setAssistantStatus(params.setMessages, assistantIndex, text),
       startTool: (event) =>
         startAssistantTool(params.setMessages, assistantIndex, event),
       endTool: (event) =>

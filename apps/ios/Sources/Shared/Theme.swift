@@ -230,6 +230,9 @@ enum Theme {
         case rowNote
         /// SF Pro medium 13.
         case chartLabel
+        /// SF Pro 13 on 18, set in `ink2`: the one status line beside the
+        /// working indicator while Coach works.
+        case statusLine
         /// SF Pro semibold 17: the capsule label.
         case capsule
         /// SF Pro 15: the quiet link under the capsule.
@@ -249,14 +252,14 @@ enum Theme {
             case .heroFigure(let size): return size
             case .rowFigure: return 28
             case .rowUnit, .rowNote, .link, .sectionLabel: return 15
-            case .chartLabel: return 13
+            case .chartLabel, .statusLine: return 13
             }
         }
 
         var weight: Font.Weight {
             switch self {
             case .pageTitle, .weekHeading: return .bold
-            case .heroFigure, .heroCaption, .rowNote, .link, .value: return .regular
+            case .heroFigure, .heroCaption, .rowNote, .link, .value, .statusLine: return .regular
             case .date, .rowFigure, .rowUnit, .chartLabel, .sectionLabel: return .medium
             case .rowLabel, .capsule: return .semibold
             }
@@ -278,6 +281,7 @@ enum Theme {
             case .rowFigure: return 34
             case .weekHeading: return 28
             case .rowNote, .sectionLabel: return 20
+            case .statusLine: return 18
             default: return nil
             }
         }
@@ -288,7 +292,7 @@ enum Theme {
             case .pageTitle, .heroFigure: return .largeTitle
             case .rowFigure: return .title1
             case .weekHeading: return .title2
-            case .chartLabel: return .footnote
+            case .chartLabel, .statusLine: return .footnote
             default: return .body
             }
         }
