@@ -28,6 +28,8 @@ enum DeviceCheckFixtures {
         case "/api/ios/dashboard": return dashboard()
         case "/api/ios/activity": return activity()
         case "/api/plans": return plans()
+        case "/api/me/anthropic-models": return anthropicModels
+        case "/api/me/chatgpt-models": return chatGPTModels
         default:
             if path.hasPrefix("/api/ios/workouts/") {
                 return workout(id: String(path.dropFirst("/api/ios/workouts/".count)))
@@ -35,6 +37,32 @@ enum DeviceCheckFixtures {
             return nil
         }
     }
+
+    // MARK: Models
+
+    /// A ready Anthropic catalog, newest first, with two older versions the
+    /// model sheet folds away; the saved choice is the first, on medium.
+    private static let anthropicModels: String = {
+        func model(_ id: String, _ name: String, _ efforts: [String]) -> String {
+            let list = efforts.map { "\"\($0)\"" }.joined(separator: ",")
+            return #"{"id":"\#(id)","display_name":"\#(name)","thinking":"adaptive","efforts":[\#(list)]}"#
+        }
+        let all = ["off", "low", "medium", "high", "xhigh", "max"]
+        let basic = ["off", "low", "medium", "high"]
+        let models = [
+            model("claude-fable-5-2", "Claude Fable 5.2", all),
+            model("claude-opus-5-5", "Claude Opus 5.5", all),
+            model("claude-sonnet-5-5", "Claude Sonnet 5.5", basic),
+            model("claude-haiku-5-5", "Claude Haiku 5.5", basic),
+            model("claude-opus-4-8", "Claude Opus 4.8", basic),
+            model("claude-sonnet-4-6", "Claude Sonnet 4.6", basic),
+        ]
+        return #"{"status":"ready","models":[\#(models.joined(separator: ","))],"recent_failure":null}"#
+    }()
+
+    private static let chatGPTModels = """
+    {"status":"ready","models":[{"id":"gpt-6.2-sol","display_name":"GPT-6.2-Sol"},{"id":"gpt-6.1-terra","display_name":"GPT-6.1 Terra"}]}
+    """
 
     // MARK: Dates
 

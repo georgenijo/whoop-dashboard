@@ -67,16 +67,51 @@ final class SettingsAndModelSheetTests: XCTestCase {
 
     // MARK: Model sheet
 
-    func testReasoningChipsWrapOnlyWhenTheyPassTheWidth() {
-        let chip = CGSize(width: 80, height: 36)
-        let oneRow = ChipFlow.rows(sizes: [chip, chip, chip], width: 260, spacing: 8)
-        XCTAssertEqual(oneRow.map(\.indices), [[0, 1, 2]])
-        XCTAssertEqual(oneRow.first?.width, 256)
-        let wrapped = ChipFlow.rows(sizes: [chip, chip, chip], width: 200, spacing: 8)
-        XCTAssertEqual(wrapped.map(\.indices), [[0, 1], [2]])
-        // A chip wider than the row still gets a row of its own.
-        XCTAssertEqual(ChipFlow.rows(sizes: [CGSize(width: 300, height: 36)], width: 200, spacing: 8).map(\.indices), [[0]])
-        XCTAssertTrue(ChipFlow.rows(sizes: [], width: 200, spacing: 8).isEmpty)
+    func testReasoningTrackPicksTheNearestStopAndClampsAtTheEnds() {
+        // Six stops on a 338 pt track: stops sit 63.2 pt apart from x = 11.
+        XCTAssertEqual(ReasoningTrack.index(at: 11, width: 338, count: 6), 0)
+        XCTAssertEqual(ReasoningTrack.index(at: 327, width: 338, count: 6), 5)
+        XCTAssertEqual(ReasoningTrack.index(at: 11 + 63.2 * 3, width: 338, count: 6), 3)
+        XCTAssertEqual(ReasoningTrack.index(at: 11 + 63.2 * 2 + 30, width: 338, count: 6), 2)
+        XCTAssertEqual(ReasoningTrack.index(at: 11 + 63.2 * 2 + 33, width: 338, count: 6), 3)
+        XCTAssertEqual(ReasoningTrack.index(at: -50, width: 338, count: 6), 0)
+        XCTAssertEqual(ReasoningTrack.index(at: 900, width: 338, count: 6), 5)
+        XCTAssertEqual(ReasoningTrack.index(at: 200, width: 338, count: 1), 0)
+        XCTAssertEqual(ReasoningTrack.index(at: 200, width: 338, count: 0), 0)
+        XCTAssertEqual(ReasoningTrack.index(at: 300, width: 10, count: 3), 2)
+    }
+
+    func testSearchListsEveryMatchAcrossProvidersInProviderOrder() {
+        func option(_ id: String, _ label: String, _ provider: CoachModelProvider) -> CoachModelOption {
+            CoachModelOption(id: id, label: label, detail: nil, provider: provider)
+        }
+        let options = [
+            option("anthropic:claude-fable-5-2", "Claude Fable 5.2", .anthropic),
+            option("anthropic:claude-sonnet-4-6", "Claude Sonnet 4.6", .anthropic),
+            option("cursor:gpt-5.6-sol", "GPT-5.6 Sol", .cursor),
+            option("chatgpt:gpt-6.2-sol", "GPT-6.2-Sol", .chatGPT),
+            option("cursor:composer-2.5", "Composer 2.5", .cursor),
+            option("anthropic:claude-sonnet-5-5", "Claude Sonnet 5.5", .anthropic),
+        ]
+        func ids(_ query: String) -> [String] { CoachModelSheet.searchResults(options, query: query).map(\.id) }
+        XCTAssertEqual(ids("SOL"), ["cursor:gpt-5.6-sol", "chatgpt:gpt-6.2-sol"])
+        // Older versions are results too; providers in lens order, catalog order within.
+        XCTAssertEqual(ids("sonnet"), ["anthropic:claude-sonnet-4-6", "anthropic:claude-sonnet-5-5"])
+        XCTAssertEqual(ids("5.5"), ["anthropic:claude-sonnet-5-5"])
+        // The id counts as well as the label.
+        XCTAssertEqual(ids("composer-2"), ["cursor:composer-2.5"])
+        XCTAssertEqual(ids("  fable "), ["anthropic:claude-fable-5-2"])
+        XCTAssertTrue(ids("nothing like it").isEmpty)
+        XCTAssertEqual(ids("").count, options.count)
+        XCTAssertEqual(ids("").first, "anthropic:claude-fable-5-2")
+        XCTAssertEqual(ids("").last, "chatgpt:gpt-6.2-sol")
+    }
+
+    func testLensStartsOnTheChosenModelsProviderAndOffersChatGPTOnlyWhenListed() {
+        XCTAssertEqual(CoachModelSheet.lensProvider(chosen: nil, selected: .cursor, showsChatGPT: false), .cursor)
+        XCTAssertEqual(CoachModelSheet.lensProvider(chosen: .anthropic, selected: .cursor, showsChatGPT: false), .anthropic)
+        XCTAssertEqual(CoachModelSheet.lensProvider(chosen: .chatGPT, selected: .cursor, showsChatGPT: true), .chatGPT)
+        XCTAssertEqual(CoachModelSheet.lensProvider(chosen: .chatGPT, selected: .cursor, showsChatGPT: false), .cursor)
     }
 
     func testSheetStatusSaysWhatItIsDoingAndNothingWhenIdle() {

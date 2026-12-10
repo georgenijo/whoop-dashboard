@@ -1138,7 +1138,7 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 
 **Rationale:** George could not find his way around the undivided Settings column, and a rejected Anthropic key and an exhausted Cursor plan were invisible until a send failed. A catalog alone cannot say a plan is out of usage (Cursor still lists its models), so the signal has to come from the last real turn; a later successful turn on the same provider clears it. The 2026-12-08 rule that a loading thread shows only the canvas assumed loads finish quickly; a slow or cancelled load looked the same as a broken thread.
 
-**Status:** active
+**Status:** active, except the model sheet layout ("Now using", provider surfaces, reasoning inline under the chosen model), superseded by 2026-12-09 "The model sheet is a provider lens over one list, with reasoning pinned at the bottom"
 
 **References:** `apps/ios/Sources/SettingsView.swift`, `apps/ios/Sources/CoachModelPicker.swift`, `apps/ios/Sources/CoachModelStore.swift`, `apps/web/src/lib/db/logs.ts`, `docs/design/coach-design-system.md`
 
@@ -1165,3 +1165,15 @@ Also locked: `MAX_CURSOR_WALL_MS` (120s) is documented as a subprocess **reaper*
 **Status:** active
 
 **References:** `apps/web/src/components/page-kit/`, `apps/web/src/components/plans/`, `apps/web/src/styles/coach.css`, `apps/web/src/app/(dashboard)/settings/settings.module.css`
+
+---
+
+## 2026-12-09: The model sheet is a provider lens over one list, with reasoning pinned at the bottom
+
+**Decision:** The iOS model sheet (`CoachModelSheet`, opened from the chat's model button and from Settings) is a `Lens` of provider words (Anthropic, Cursor, ChatGPT when it's set up) over one flat list of that provider's models. The rows are 44 pt with no dividers or surfaces: the maker's mark in one aligned column (blank for a model with no known mark), then the name, which is semibold with a check when chosen. Older versions still fold behind "N older". The lens opens on the chosen model's provider. A working provider says nothing. A broken one carries its symbol on its lens word, and its list opens with the reason and the one-tap fix. "Check providers again" is offered only there. Reasoning is a stepped track (`ReasoningTrack`) pinned to the bottom of the sheet, always for the chosen model. It is named "For <model>" while another provider's list is shown. It saves once, when the finger lifts. A Cursor on/off parameter is a switch in the same place, and a model with no setting gets one quiet line. Searching swaps the lens for one list of every match across providers, older versions included, each naming its provider. "Now using", the status row, the inset-group surfaces and the reasoning chips are gone. The sheet's content inset is the inline title's (16 pt in the sheet, the 24 pt text edge on the folded Duo).
+
+**Rationale:** George found the old sheet "vibe coded": a "Now using" block repeated the selection, providers were headed sections on surfaces with a hairline under every 56 pt row, and the reasoning chips opened under the chosen model and pushed the list down. Choosing among the current Claude models took a full screen, and Cursor and ChatGPT took two more. Of three mockups (lens and track; one list with providers in a margin column; a system menu with no sheet), he chose the lens and track with the margin list's maker marks. Choosing a model and its reasoning now fits on the folded screen with nothing to scroll. The track is custom because the deployment target is iOS 17, before stepped `Slider` ticks.
+
+**Status:** active
+
+**References:** `apps/ios/Sources/CoachModelPicker.swift`, `apps/ios/Sources/ReasoningTrack.swift`, `apps/ios/Sources/Shared/Lens.swift`, `apps/ios/UITests/DeviceChecksUITests.swift` (`testModelSheet`), `docs/design/coach-design-system.md`
