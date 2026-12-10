@@ -26,6 +26,51 @@ final class ActivityPolishTests: XCTestCase {
         XCTAssertEqual(WholeRows.visibleHeight(rest: 300, sunk: 900, full: 600), 600, "Never past the page")
     }
 
+    func testAWindowOverTwoColumnsNeverRestsPartwayDownARow() {
+        // Left column: a two-line heading to 196, a row to 254. Right column:
+        // a heading to 168, rows to 226 and 284.
+        let bottoms: [CGFloat] = [196, 254, 168, 226, 284]
+        let spans: [ClosedRange<CGFloat>] = [120...196, 196...254, 120...168, 168...226, 226...284]
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [196, 168], spans: spans,
+                                            available: 262, rowPitch: 58), 262,
+                       "254 ends the left row but cuts the right one: the window keeps its height and fades")
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: bottoms, headings: [196, 168], spans: spans,
+                                            available: 290, rowPitch: 58), 284)
+        // Rows that end level are a place to rest.
+        XCTAssertEqual(WholeRows.restHeight(rowBottoms: [58, 116, 58, 116], spans: [0...58, 58...116, 0...58, 58...116],
+                                            available: 130, rowPitch: 58), 116)
+    }
+
+    func testAWindowOverAStandingGroundGrowsToItsFloorOnceScrolled() {
+        // Resting on a whole row 44 pt short of the floor; the ground stands.
+        XCTAssertEqual(WholeRows.visibleHeight(rest: 400, sunk: 0, full: 678, scrolled: 0, floor: 444), 400)
+        XCTAssertEqual(WholeRows.visibleHeight(rest: 400, sunk: 0, full: 678, scrolled: 10, floor: 444), 410)
+        XCTAssertEqual(WholeRows.visibleHeight(rest: 400, sunk: 0, full: 678, scrolled: 200, floor: 444), 444,
+                       "No further than the text may reach above the ground")
+        XCTAssertEqual(WholeRows.visibleHeight(rest: 400, sunk: 0, full: 678, scrolled: -30, floor: 444), 400)
+        // A ground that sinks takes the window with it, past the floor.
+        XCTAssertEqual(WholeRows.visibleHeight(rest: 400, sunk: 90, full: 678, scrolled: 30, floor: 444), 490)
+        XCTAssertEqual(WholeRows.visibleHeight(rest: 400, sunk: 278, full: 678, scrolled: 120, floor: 444), 678)
+    }
+
+    func testMarksOnASinkingGroundAreGoneBeforeTheBar() {
+        // A phone's bar: top 791 down an 874 pt frame.
+        var phone = PaneGeometry.resolve(size: CGSize(width: 402, height: 874), band: nil, isRegular: false)
+        phone.bottomBar = 83
+        let barTop = LandformShape.Layout.pane(phone, frame: phone.size).barTop
+        XCTAssertEqual(barTop, 791)
+        XCTAssertEqual(WholeRows.markOpacity(bottom: 700, sunk: 0, barTop: barTop), 1, "At rest")
+        XCTAssertEqual(WholeRows.markOpacity(bottom: 790, sunk: 0, barTop: barTop), 1, "A ground that stands is left alone")
+        XCTAssertEqual(WholeRows.markOpacity(bottom: 700, sunk: 60, barTop: barTop), 1)
+        XCTAssertEqual(WholeRows.markOpacity(bottom: 700, sunk: 87, barTop: barTop), 0.5)
+        XCTAssertEqual(WholeRows.markOpacity(bottom: 700, sunk: 91, barTop: barTop), 0, "Gone as it reaches the glass")
+        XCTAssertEqual(WholeRows.markOpacity(bottom: 700, sunk: 200, barTop: barTop), 0)
+        // With no bar the marks sink with the ground.
+        phone.bottomBar = 0
+        XCTAssertNil(LandformShape.Layout.pane(phone, frame: phone.size).barTop)
+        XCTAssertEqual(WholeRows.markOpacity(bottom: 700, sunk: 200, barTop: nil), 1)
+    }
+
     // MARK: Room under a floating tab bar
 
     func testAPagesLastLineScrollsClearOfATabBar() {
@@ -160,8 +205,17 @@ final class ActivityPolishTests: XCTestCase {
                                     "The ground's foot rises under the labels, so they stay on the fill")
         XCTAssertGreaterThanOrEqual(lifted.band - lifted.floor, LandformShape.Layout.portraitMinimumRelief)
         // A plan's page keeps its figures on its ground the same way.
-        XCTAssertGreaterThan(PlansLayout.detailGroundFloor(portrait), PlansLayout.detailLabelCenter + portrait.groundLift)
-        XCTAssertGreaterThan(PlansLayout.detailGroundBand(portrait), PlansLayout.detailGroundFloor(portrait))
+        // Its figures' foot rests 8 pt above the bar too, not half under its glass.
+        let center = PlansLayout.detailLabelCenter(portrait) + lifted.labelLift
+        XCTAssertEqual(center - PlansLayout.detailLabelHalfHeight, 83 + 8)
+        XCTAssertGreaterThan(PlansLayout.detailGroundFloor(portrait), center + PlansLayout.detailLabelHalfHeight,
+                             "The figures stay on the fill")
+        XCTAssertGreaterThanOrEqual(PlansLayout.detailGroundBand(portrait) - PlansLayout.detailGroundFloor(portrait),
+                                    LandformShape.Layout.portraitMinimumRelief)
+        portrait.bottomBar = 0
+        XCTAssertEqual(PlansLayout.detailLabelCenter(portrait), PlansLayout.detailLabelCenter)
+        XCTAssertEqual(PlansLayout.detailGroundBand(portrait), PlansLayout.groundBand)
+        XCTAssertEqual(PlansLayout.detailGroundFloor(portrait), PlansLayout.detailGroundFloor)
         XCTAssertEqual(PlansLayout.detailGroundBand(folded), PlansLayout.groundBand)
     }
 
@@ -238,6 +292,11 @@ final class ActivityPolishTests: XCTestCase {
         XCTAssertEqual(WholeRows.endMargin(full: 874, rest: 640, sinkLimit: 234, padding: 32, fade: 20, endInset: 83), 83)
         XCTAssertEqual(WholeRows.endMargin(full: 678, rest: 445, sinkLimit: 233, padding: 32, fade: 20, endInset: 0), 0)
         XCTAssertEqual(WholeRows.endMargin(full: 678, rest: 678, sinkLimit: 0, padding: 24, fade: 20, endInset: 0), 0, "No ground")
+        // What the scroll view keeps clear by itself is part of the room over a standing ground.
+        XCTAssertEqual(WholeRows.endMargin(full: 678, rest: 445, sinkLimit: 0, padding: 32, fade: 20, endInset: 0,
+                                           systemInset: 21), 200)
+        XCTAssertEqual(WholeRows.endMargin(full: 874, rest: 640, sinkLimit: 234, padding: 32, fade: 20, endInset: 83,
+                                           systemInset: 83), 83, "A ground that sinks ends as before")
         XCTAssertEqual(WholeRows.endPadding(rowBottoms: [200, 480], contentHeight: 512), 32)
         XCTAssertEqual(WholeRows.endPadding(rowBottoms: [200, 480], contentHeight: 2400), 0, "A lazy log's later rows")
     }

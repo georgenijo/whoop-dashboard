@@ -77,8 +77,10 @@ struct PlanDetailScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.drawsPageTitle) private var drawsPageTitle
     @State private var selected: Int?
-    /// How far landscape's session window is scrolled.
+    /// How far the session window is scrolled.
     @State private var sessionsScrolled: CGFloat = 0
+    /// How far portrait's exercise window is scrolled.
+    @State private var exercisesScrolled: CGFloat = 0
 
     init(plan: WorkoutPlan, recovery: PlanRecovery? = nil, buildOn: PlanBuildContext? = nil, miles: Bool = true,
          pane: PaneGeometry, interactive: Bool = true, initialSelection: Int? = nil,
@@ -166,7 +168,7 @@ struct PlanDetailScreen: View {
             ZStack(alignment: .topLeading) {
                 Landform(shape: shape, fill: fill, averageLabel: nil, startLabel: nil, endLabel: nil,
                          leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound)
-                LandformPointLabels(labels: ground.labels, layout: layout, color: fill.labelColor, centerFromBottom: PlansLayout.detailLabelCenter)
+                LandformPointLabels(labels: ground.labels, layout: layout, color: fill.labelColor, centerFromBottom: PlansLayout.detailLabelCenter(pane))
                 Text(ground.caption)
                     .typeRole(.chartLabel)
                     .foregroundStyle(Theme.Palette.ink2)
@@ -234,8 +236,12 @@ struct PlanDetailScreen: View {
 
     /// Upper page: the title, note and why on the left, the sessions on the
     /// right, spaced to fill the page above the fold band. Lower page: the
-    /// chosen session's head across the top, its exercises in two balanced
-    /// columns under it, and the capsule bottom-aligned under the right one.
+    /// chosen session's head across the top, its exercises two abreast under
+    /// it, and the capsule bottom-aligned under the right column. The
+    /// sessions and the exercises each scroll in a window that rests on a
+    /// whole row (`WholeRowWindow`): a plan of six sessions was cut through
+    /// the fifth's note at the fold band, and a session's second exercise
+    /// through its note above the capsule.
     private var portrait: some View {
         let columns = pane.columns
         let widthOne = columns.map { $0.leading.upperBound - $0.leading.lowerBound } ?? pane.leftWidth / 2
@@ -243,8 +249,8 @@ struct PlanDetailScreen: View {
         let top = pane.contentTop(drawsTitle: drawsPageTitle)
         let upperHeight = max(0, (pane.upperPageBottom ?? 451) - 12 - top)
         let actionsTop = PlansLayout.detailActionsTop(pane, hasGround: ground != nil)
-        let split = PlansLayout.exerciseSplit(current.map { days[$0].exercises } ?? [])
-        let spacing = PlansLayout.sessionSpacing(count: days.count, pane: pane)
+        let rhythm = PlansLayout.sessionRhythm(count: days.count, available: upperHeight, rowHeight: pane.rowMinHeight)
+        let lowerHeight = max(0, actionsTop - 12 - lowerTop)
         return ZStack(alignment: .topLeading) {
             ScrollView {
                 header.frame(width: widthOne, alignment: .topLeading)
@@ -253,31 +259,32 @@ struct PlanDetailScreen: View {
             .frame(width: widthOne, height: upperHeight, alignment: .topLeading)
             .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
             .padding(.top, top)
-            ScrollView {
-                sessionList(spacing: spacing).frame(width: widthOne, alignment: .topLeading)
+            // The rhythm already ends the page on a whole session or on the
+            // next one's name, so the window gives up nothing to rest (pitch 0).
+            WholeRowWindow(height: upperHeight, fullHeight: upperHeight, sinkLimit: 0, rowPitch: 0,
+                           fadesFoot: true, opensUnderTitle: false, scrolled: $sessionsScrolled) {
+                sessionList(spacing: rhythm.spacing, rowHeight: rhythm.row, resting: true)
+                    .padding(.bottom, Theme.Spacing.xl)
+                    .frame(width: widthOne, alignment: .topLeading)
             }
-            .scrollBounceBehavior(.basedOnSize)
             .frame(width: widthOne, height: upperHeight, alignment: .topLeading)
             .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
             .padding(.top, top)
-            ScrollView {
+            WholeRowWindow(height: lowerHeight, fullHeight: lowerHeight, sinkLimit: 0, rowPitch: pane.rowMinHeight,
+                           fadesFoot: true, opensUnderTitle: false, scrolled: $exercisesScrolled) {
                 VStack(alignment: .leading, spacing: 0) {
-                    exerciseHead
-                    HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
-                        PlanExerciseRows(exercises: split.leading)
-                            .frame(width: widthOne, alignment: .topLeading)
-                        if !split.trailing.isEmpty {
-                            PlanExerciseRows(exercises: split.trailing, identifier: "plan-exercises-more")
-                                .frame(width: widthOne, alignment: .topLeading)
-                        }
+                    exerciseHead.reportsRestingBottom(true)
+                    if let index = current {
+                        PlanExerciseLines(exercises: days[index].exercises, columnWidth: widthOne)
+                            .padding(.top, 16)
                     }
-                    .padding(.top, 16)
                 }
-                .padding(.bottom, 24)
+                .padding(.bottom, Theme.Spacing.xl)
                 .frame(width: pane.leftWidth, alignment: .topLeading)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pane.leftWidth, height: max(0, actionsTop - 12 - lowerTop), alignment: .topLeading)
+            // Another session starts from its first exercise.
+            .id(current)
+            .frame(width: pane.leftWidth, height: lowerHeight, alignment: .topLeading)
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.top, lowerTop)
             actions
@@ -288,13 +295,17 @@ struct PlanDetailScreen: View {
     }
 
     /// One column, the capsule pinned 32 pt above the bottom in the same slot
-    /// as every other pose; the page scrolls in a window above it.
+    /// as every other pose; the page scrolls in a window above it that rests
+    /// on a whole session (`WholeRowWindow`), so the top of the next
+    /// session's number never shows as a smudge above the capsule.
     private var folded: some View {
-        ZStack(alignment: .topLeading) {
-            ScrollView {
+        let window = max(0, pane.capsuleTop - 12)
+        return ZStack(alignment: .topLeading) {
+            WholeRowWindow(height: window, fullHeight: window, sinkLimit: 0, rowPitch: pane.rowMinHeight,
+                           fadesFoot: true, scrolled: $sessionsScrolled) {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                    sessionRows.padding(.top, 20)
+                    header.reportsRestingBottom(true)
+                    sessionList(spacing: 0, resting: true).padding(.top, 20)
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
@@ -302,17 +313,7 @@ struct PlanDetailScreen: View {
                 .padding(.bottom, 24)
                 .frame(width: pane.size.width, alignment: .topLeading)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            // A row that does not fit fades out above the capsule instead of
-            // being cut through its figure.
-            .mask {
-                VStack(spacing: 0) {
-                    Rectangle().padding(.top, -WholeRowWindow<EmptyView>.titleBleed)
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Theme.Spacing.lg)
-                }
-            }
-            .frame(width: pane.size.width, height: pane.capsuleTop - 12, alignment: .topLeading)
+            .frame(width: pane.size.width, height: window, alignment: .topLeading)
             actions
                 .frame(width: pane.leftWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
@@ -375,29 +376,29 @@ struct PlanDetailScreen: View {
 
     /// The sessions, `spacing` apart: portrait spreads them over its upper page.
     /// `resting` marks each session's foot as a place a window may rest.
-    private func sessionList(spacing: CGFloat, resting: Bool = false) -> some View {
+    private func sessionList(spacing: CGFloat, rowHeight: CGFloat? = nil, resting: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(days.enumerated()), id: \.offset) { index, day in
-                sessionRow(index, day).reportsRestingBottom(resting)
+                sessionRow(index, day, rowHeight: rowHeight).reportsRestingBottom(resting)
             }
         }
         .accessibilityIdentifier("plan-sessions")
     }
 
     @ViewBuilder
-    private func sessionRow(_ index: Int, _ day: WorkoutPlan.Day) -> some View {
+    private func sessionRow(_ index: Int, _ day: WorkoutPlan.Day, rowHeight: CGFloat? = nil) -> some View {
                 let number = numbers[index]
                 if !PlansPresentation.hasDetails(day) {
                     // A day with nothing to do: a quiet dash where a session's
                     // number goes, so it reads as a day of its own rather than
                     // one more line of the session above, and "Rest" regular in ink2.
                     MarginRow(figure: .value("—"), label: day.name.isEmpty ? "Rest" : day.name,
-                              labelColor: Theme.Palette.ink2, labelWeight: .regular)
+                              labelColor: Theme.Palette.ink2, minHeightOverride: rowHeight, labelWeight: .regular)
                 } else {
                     let row = MarginRow(
                         figure: .value(number.map(String.init) ?? ""),
                         label: day.name, note: note(day),
-                        showsChevron: pane.pose == .folded)
+                        showsChevron: pane.pose == .folded, minHeightOverride: rowHeight)
                     if !interactive {
                         row
                     } else if pane.pose == .folded {
@@ -502,16 +503,9 @@ struct PlanSessionHead: View {
 /// and what does not fit the margin as the note.
 struct PlanExerciseRows: View {
     let exercises: [WorkoutPlan.Exercise]
-    var identifier = "plan-exercises"
 
     init(day: WorkoutPlan.Day) {
         self.exercises = day.exercises
-    }
-
-    /// Some of a session's exercises: one column of two.
-    init(exercises: [WorkoutPlan.Exercise], identifier: String = "plan-exercises") {
-        self.exercises = exercises
-        self.identifier = identifier
     }
 
     var body: some View {
@@ -523,7 +517,33 @@ struct PlanExerciseRows: View {
         }
         // "3 × 40 s" is wider than the pane's column: the session's rows share one that holds it.
         .marginFigures(exercises.map { PlanScheme.row($0).figure })
-        .accessibilityIdentifier(identifier)
+        .accessibilityIdentifier("plan-exercises")
+    }
+}
+
+/// One session's exercises two abreast, for the inner display held portrait:
+/// in order across each line, then down (`PlansLayout.exerciseLines`). The
+/// two of a line share its height, so a window rests under both at once.
+struct PlanExerciseLines: View {
+    let exercises: [WorkoutPlan.Exercise]
+    let columnWidth: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(PlansLayout.exerciseLines(exercises).enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                    ForEach(Array(line.enumerated()), id: \.offset) { _, exercise in
+                        let row = PlanScheme.row(exercise)
+                        MarginRow(figure: row.figure, label: row.label, note: row.note)
+                            .frame(width: columnWidth, alignment: .topLeading)
+                    }
+                }
+                .reportsRestingBottom(true)
+            }
+        }
+        // "3 × 40 s" is wider than the pane's column: the session's rows share one that holds it.
+        .marginFigures(exercises.map { PlanScheme.row($0).figure })
+        .accessibilityIdentifier("plan-exercises")
     }
 }
 

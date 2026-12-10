@@ -113,22 +113,44 @@ enum PlansLayout {
     /// Landscape: the gap between the end of the left header and the first session.
     static let detailLandscapeSessionGap: CGFloat = 32
 
-    /// More than two exercises are split over portrait's two columns, the
-    /// leading one taking the extra.
-    static func exerciseSplit<T>(_ items: [T]) -> (leading: [T], trailing: [T]) {
-        guard items.count > 2 else { return (items, []) }
-        let lead = (items.count + 1) / 2
-        return (Array(items.prefix(lead)), Array(items.dropFirst(lead)))
+    /// Portrait sets a session's exercises two abreast, in order across each
+    /// line and then down. The lower page holds a line or two above the
+    /// capsule, so what waits below the window is the end of the session,
+    /// never the second half of each column.
+    static func exerciseLines<T>(_ items: [T]) -> [[T]] {
+        stride(from: 0, to: items.count, by: 2).map { Array(items[$0..<min($0 + 2, items.count)]) }
     }
 
-    /// Portrait: the space between session rows, so the list fills the upper
-    /// page instead of stopping a third of the way down. 8 pt at least, 28 at most.
-    static func sessionSpacing(count: Int, pane: PaneGeometry) -> CGFloat {
-        guard count > 0 else { return 0 }
-        let available = (pane.upperPageBottom ?? 451) - 24 - pane.titleTop
-        let free = available - CGFloat(count) * pane.rowMinHeight
-        return min(28, max(8, free / CGFloat(count)))
+    /// Portrait: how `count` sessions are set in an upper page with
+    /// `available` points for them, in rows `rowHeight` tall at least.
+    ///
+    /// - When they fit 8 pt apart, they are spread to fill the page instead of
+    ///   stopping a third of the way down: up to 28 pt apart.
+    /// - When they only fit closer, the rows themselves are set closer, down
+    ///   to `compactSessionRow`, so the whole plan is still read at a glance.
+    ///   Under a navigation bar the page is 120 pt shorter than the spec's,
+    ///   and a six-session plan showed four sessions over an empty band.
+    /// - Past that the list scrolls, in rows sized so the page ends a little
+    ///   over halfway down one (`sessionPeek`): its name shows and fades out
+    ///   at the fold, which says there is more. Whole rows ending exactly at
+    ///   the fold looked like the whole plan.
+    static func sessionRhythm(count: Int, available: CGFloat, rowHeight: CGFloat) -> (row: CGFloat, spacing: CGFloat) {
+        guard count > 0, available > 0 else { return (rowHeight, 0) }
+        let rows = CGFloat(count)
+        let gaps = max(1, rows - 1)
+        if rows * rowHeight + (rows - 1) * 8 <= available {
+            return (rowHeight, min(28, (available - rows * rowHeight) / gaps))
+        }
+        if rows * compactSessionRow <= available { return ((available / rows).rounded(.down), 0) }
+        var whole = max(1, (available / rowHeight).rounded(.down))
+        if available / (whole + sessionPeek) < compactSessionRow { whole = max(1, whole - 1) }
+        return ((available / (whole + sessionPeek)).rounded(.down), 0)
     }
+    /// How much of the next session shows at the foot of a list that scrolls.
+    static let sessionPeek: CGFloat = 0.6
+    /// The least a session's row may be tall: a label and its note, and a
+    /// tap target.
+    static let compactSessionRow: CGFloat = 48
 
     /// Portrait's capsule slot on a plan page. It is bottom-aligned, 32 pt
     /// above the pane bottom; a page with ground keeps it above the ridge,
@@ -146,17 +168,34 @@ enum PlansLayout {
     /// A plan page's figures are centered this far above the pane's bottom.
     static let detailLabelCenter: CGFloat = 19.5
 
-    /// The plan page's ground in a pane. Under a bar over the pane's foot
-    /// (the inner display held portrait) its figures are lifted clear of the
-    /// bar, so its foot rises to stay under them and its top by half as much:
-    /// the ridge keeps some relief and the capsule above it most of its room.
-    static func detailGroundBand(_ pane: PaneGeometry) -> CGFloat {
-        groundBand + (pane.pose == .portrait ? pane.groundLift / 2 : 0)
+    /// Whether a bar covers the foot of the plan page's ground (the inner
+    /// display held portrait, under the tab bar).
+    private static func isBarred(_ pane: PaneGeometry) -> Bool { pane.pose == .portrait && pane.groundLift > 0 }
+
+    /// Where the plan page's figures are centered, before the pane's own
+    /// lift (`LandformShape.Layout.labelLift`). Under a bar they take the
+    /// place every ground's foot labels have, so the lift sets their foot
+    /// 8 pt above the bar. Kept at 19.5 they stood half under its glass.
+    static func detailLabelCenter(_ pane: PaneGeometry) -> CGFloat {
+        isBarred(pane) ? LandformShape.Layout.labelTop - detailLabelHalfHeight : detailLabelCenter
+    }
+    /// Half a foot label's line: its top is 45 pt above the frame's bottom
+    /// and its foot 29.
+    static let detailLabelHalfHeight: CGFloat = (LandformShape.Layout.labelTop - PaneGeometry.groundLabelFoot) / 2
+
+    /// The foot of the plan page's ground. Under a bar it rises to stay under
+    /// the lifted figures, so they are read on the fill.
+    static func detailGroundFloor(_ pane: PaneGeometry) -> CGFloat {
+        guard isBarred(pane) else { return detailGroundFloor }
+        return max(detailGroundFloor, LandformShape.Layout.labelTop + pane.groundLift + Theme.Spacing.xs)
     }
 
-    static func detailGroundFloor(_ pane: PaneGeometry) -> CGFloat {
-        guard pane.pose == .portrait, pane.groundLift > 0 else { return detailGroundFloor }
-        return max(detailGroundFloor, detailLabelCenter + pane.groundLift + Theme.Spacing.md)
+    /// The top of the plan page's ground. Under a bar the ridge keeps the
+    /// least relief a portrait ground may have over its raised foot, and the
+    /// capsule above it most of its room.
+    static func detailGroundBand(_ pane: PaneGeometry) -> CGFloat {
+        guard isBarred(pane) else { return groundBand }
+        return max(groundBand, detailGroundFloor(pane) + LandformShape.Layout.portraitMinimumRelief)
     }
 }
 

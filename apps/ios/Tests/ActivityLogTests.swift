@@ -241,6 +241,13 @@ final class ActivityLogTests: XCTestCase {
         let (left, right) = ActivityScreen.splitRows(rows)
         XCTAssertEqual(left.map(\.id), ["a", "b", "c"], "Three rows of one day stay together")
         XCTAssertEqual(right.map(\.id), ["d"])
+        // A week of one session starts on the left.
+        let (only, none) = ActivityScreen.splitRows([row("a", "d1")])
+        XCTAssertEqual(only.map(\.id), ["a"])
+        XCTAssertTrue(none.isEmpty)
+        let (first, second) = ActivityScreen.splitRows([row("a", "d1"), row("b", "d2"), row("c", "d3")])
+        XCTAssertEqual(first.map(\.id), ["a", "b"], "The leading column takes the extra")
+        XCTAssertEqual(second.map(\.id), ["c"])
     }
 
     // MARK: Week headings

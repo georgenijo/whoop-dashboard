@@ -95,7 +95,13 @@ struct PaneGeometry: Equatable, Sendable {
     /// labels sit clear above a bottom bar instead of under its glass. The
     /// labels' foot is normally 29 pt above the pane bottom; over a bar it
     /// rests 8 pt above the bar. The fill still bleeds under the bar.
-    var groundLift: CGFloat { bottomBar > 0 ? max(0, bottomBar + 8 - 29) : 0 }
+    var groundLift: CGFloat {
+        bottomBar > 0 ? max(0, bottomBar + Self.groundBarClearance - Self.groundLabelFoot) : 0
+    }
+    /// A ground's foot labels end this far above the pane's bottom with no bar.
+    static let groundLabelFoot: CGFloat = 29
+    /// A ground's foot labels end this far above a bar over the pane's foot.
+    static let groundBarClearance: CGFloat = 8
 
     /// Room a folded page's scroll content keeps under its last line: the
     /// 32 pt every page keeps, plus the height of a bar floating over the

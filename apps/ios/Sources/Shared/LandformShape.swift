@@ -44,6 +44,13 @@ struct LandformShape: Equatable {
         /// How far the labels along the ground's foot are raised from their
         /// usual place, to clear a bar over the pane's bottom edge.
         var labelLift: CGFloat = 0
+        /// The top of the bar the labels were lifted clear of, down the frame;
+        /// nil with no bar. The lift is the bar's height and the 8 pt kept
+        /// above it, less the 29 pt the labels' foot stands at with no bar
+        /// (`PaneGeometry.groundLift`).
+        var barTop: CGFloat? {
+            labelLift > 0 ? size.height - (labelLift + PaneGeometry.groundLabelFoot - PaneGeometry.groundBarClearance) : nil
+        }
         /// The room between the last reading and where the frame stops short
         /// of the display's edge (the fold band on the inner display): there
         /// the ground's end is finished with a rounded shoulder. 0 where the
