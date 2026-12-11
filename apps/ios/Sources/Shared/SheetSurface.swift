@@ -274,6 +274,10 @@ struct SheetPages<Leading: View, Trailing: View>: View {
     /// The type roles of each page's first line. Side by side, the trailing
     /// page is set so the two lines' capitals start level.
     var firstLines: (leading: Theme.TypeRole, trailing: Theme.TypeRole)?
+    /// Whether a short leading page stays put while the trailing one scrolls.
+    /// A pinned page is drawn over the scroll view and takes no touches, so a
+    /// leading page with controls in it turns this off and scrolls instead.
+    var pinsLeading = true
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
 
@@ -284,7 +288,7 @@ struct SheetPages<Leading: View, Trailing: View>: View {
 
     var body: some View {
         let columns = SheetFold.columns(fold)
-        let pinned = SheetFold.pinsLeading(height: leadingHeight, viewport: viewport)
+        let pinned = pinsLeading && SheetFold.pinsLeading(height: leadingHeight, viewport: viewport)
         let capDrop = firstLines.map { SheetFold.capDrop(leading: $0.leading, trailing: $0.trailing, dynamicTypeSize) } ?? 0
         ScrollView {
             Group {
@@ -314,6 +318,7 @@ struct SheetPages<Leading: View, Trailing: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, SheetFold.top)
             .padding(.bottom, SheetFold.bottom)
+            .environment(\.sheetPagesSideBySide, columns != nil)
         }
         .scrollBounceBehavior(.basedOnSize)
         .overlay(alignment: .topLeading) {
@@ -337,6 +342,13 @@ struct SheetPages<Leading: View, Trailing: View>: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { leadingHeight = $0 }
             .padding(.leading, column.lowerBound)
     }
+}
+
+extension EnvironmentValues {
+    /// True inside a `SheetPages` whose two pages sit side by side (the open
+    /// iPhone Duo), so a page can use the room it has. A sheet's own size
+    /// class stays compact there, so it can't tell.
+    @Entry var sheetPagesSideBySide = false
 }
 
 extension View {
