@@ -103,6 +103,30 @@ final class DemoModeTests: XCTestCase {
         XCTAssertTrue(payload.recoveryTrend.isEmpty)
     }
 
+    /// Today's range in the demo: a month of sleep and strain for every device.
+    func testTheDemoHasAMonthOfSleepAndStrainForTheRange() async throws {
+        startDemo()
+        let sleep = try await SleepService(api: demoAPI()).load(range: .d30)
+        let strain = try await StrainService(api: demoAPI()).load(range: .d30)
+        XCTAssertEqual(sleep.durationTrend.count, 30)
+        XCTAssertEqual(strain.strainTrend.count, 30)
+        XCTAssertEqual(sleep.durationTrend.last?.date, DemoFixtures.today)
+        XCTAssertEqual(strain.strainTrend.last?.date, DemoFixtures.today)
+        XCTAssertTrue(sleep.durationTrend.allSatisfy { (5...10).contains($0.rawHours ?? 0) })
+        XCTAssertTrue(strain.strainTrend.allSatisfy { (3...19).contains($0.raw ?? 0) })
+        let longer = try await SleepService(api: demoAPI()).load(range: .d90)
+        XCTAssertEqual(longer.durationTrend.count, 90)
+    }
+
+    func testChoosingGarminShowsARecoveryScoreCalculatedByCoach() async throws {
+        startDemo()
+        DemoSession.update { $0.choose(ConnectedDevice.garminID) }
+        let payload: DashboardPayload = try await demoAPI().get("/api/ios/dashboard")
+        XCTAssertEqual(payload.recoveryHero.score, 71)
+        XCTAssertEqual(payload.recoveryHero.scoreNote, "Calculated by Coach from Garmin.")
+        XCTAssertFalse(payload.recoveryTrend.isEmpty)
+    }
+
     func testLaterIsRememberedInMemoryOnly() async throws {
         let stored = UserDefaults.standard.bool(forKey: "com.georgenijo.coach.deviceOnboardingSkipped")
         startDemo()

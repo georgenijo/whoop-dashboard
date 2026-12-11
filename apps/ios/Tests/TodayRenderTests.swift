@@ -105,7 +105,8 @@ final class TodayRenderTests: XCTestCase {
 
     private func today(_ pose: Pose, facts: TodayFacts, workouts: [StrainPayload.TodayWorkout]? = nil,
                        trend: [TrendPoint]? = nil, loading: Bool = false, fuel: FuelDay? = nil,
-                       bottomBar: CGFloat = 0, textSize: DynamicTypeSize? = nil) -> some View {
+                       bottomBar: CGFloat = 0, textSize: DynamicTypeSize? = nil, range: TodayRangeData? = nil,
+                       scrubUnit: Int? = nil) -> some View {
         let trend = trend ?? self.trend()
         let calendar = self.calendar
         let now = self.now
@@ -115,7 +116,8 @@ final class TodayRenderTests: XCTestCase {
             TodayScreen(
                 facts: facts, trend: trend, workouts: workouts,
                 analysisTitle: "Last analysis, Dec 3", analysisShortTitle: "Last analysis", loading: loading, now: now, pane: pane,
-                context: TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar), fuel: fuel)
+                context: TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar),
+                scrubUnit: scrubUnit, fuel: fuel, range: range)
                 .environment(\.dynamicTypeSize, textSize ?? .large)
         }
         .ignoresSafeArea(.container, edges: .bottom)
@@ -271,6 +273,79 @@ final class TodayRenderTests: XCTestCase {
                    name: "onescreen-outer-xxxlarge")
         try render(today(outer, facts: facts(), workouts: todaysWorkouts, fuel: fuel, textSize: .accessibility2), pose: outer, dark: false,
                    name: "onescreen-outer-accessibility2")
+    }
+
+    /// A month of sleep and strain as the server sends them: hours in bed that
+    /// dip midweek, and strain that climbs to a hard weekend.
+    private var rangeData: TodayRangeData {
+        let dates = (0..<30).map { ChartDate.key(calendar.date(byAdding: .day, value: $0 - 29, to: now)!) }
+        return TodayRangeData(
+            sleep: dates.enumerated().map { i, date in
+                SleepPayload.DurationPoint(date: date, rawHours: 7.2 + 0.9 * cos(Double(i) / 3.4) + (i % 2 == 0 ? 0.5 : -0.5),
+                                           ma7: nil)
+            },
+            strain: dates.enumerated().map { i, date in
+                TrendPoint(date: date, raw: 10.5 + 4.5 * sin(Double(i) / 2.6 + 1) + (i % 3 == 0 ? 2.5 : -1.5), ma7: nil, ma30: nil)
+            })
+    }
+
+    /// Coach Lab's Today: recovery in front, sleep and strain behind it.
+    func testRenderRange() throws {
+        _ = try outputDirectory()
+        for pose in [land, port, outer] {
+            for dark in [false, true] {
+                try render(today(pose, facts: facts(), workouts: todaysWorkouts, range: rangeData), pose: pose, dark: dark,
+                           name: "range-\(pose.name)\(dark ? "-dark" : "")")
+            }
+        }
+        let high = trend(ending: 92), low = trend(ending: 30)
+        try render(today(outer, facts: facts(score: 92, average: 56), trend: high, range: rangeData), pose: outer,
+                   dark: false, name: "range-outer-high")
+        try render(today(outer, facts: facts(score: 30, average: 60), trend: low, range: rangeData), pose: outer,
+                   dark: true, name: "range-outer-low-dark")
+        // A finger on the ground reads every hill, each in its hue: early in the month, mid-month,
+        // near the trailing edge, and on today (no strain yet).
+        for (unit, dark) in [(3, true), (12, false), (12, true), (16, true), (22, false), (27, true), (29, false)] {
+            try render(today(outer, facts: facts(), range: rangeData, scrubUnit: unit), pose: outer, dark: dark,
+                       name: "range-outer-scrub-\(unit)\(dark ? "-dark" : "")")
+        }
+        for dark in [false, true] {
+            try render(today(land, facts: facts(), workouts: todaysWorkouts, range: rangeData, scrubUnit: 14),
+                       pose: land, dark: dark, name: "range-land-scrub\(dark ? "-dark" : "")")
+            try render(today(port, facts: facts(), workouts: todaysWorkouts, range: rangeData, scrubUnit: 14),
+                       pose: port, dark: dark, name: "range-port-scrub\(dark ? "-dark" : "")")
+            // The other two recovery states: the hills behind must not be taken for either.
+            try render(today(outer, facts: facts(score: 92, average: 56), trend: high, range: rangeData, scrubUnit: 16),
+                       pose: outer, dark: dark, name: "range-outer-scrub-high\(dark ? "-dark" : "")")
+            try render(today(outer, facts: facts(score: 30, average: 60), trend: low, range: rangeData, scrubUnit: 16),
+                       pose: outer, dark: dark, name: "range-outer-scrub-low\(dark ? "-dark" : "")")
+        }
+        // A watch in its first days: no recovery yet, so sleep leads and its row carries the dot.
+        var waiting = facts(score: nil, average: nil)
+        waiting.vitalsHero = true
+        for dark in [false, true] {
+            try render(today(outer, facts: waiting, trend: [], range: rangeData), pose: outer, dark: dark,
+                       name: "range-outer-sleep-leads\(dark ? "-dark" : "")")
+            // Sleep in front takes its own hue under a finger.
+            try render(today(outer, facts: waiting, trend: [], range: rangeData, scrubUnit: 16), pose: outer, dark: dark,
+                       name: "range-outer-sleep-leads-scrub\(dark ? "-dark" : "")")
+        }
+        try render(today(land, facts: waiting, trend: [], range: rangeData), pose: land, dark: false,
+                   name: "range-land-sleep-leads")
+        // The one-screen page at its fullest: Fuel, workouts and a tab bar leave the range its least room.
+        let fuel = try fuelDay()
+        for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
+            try render(today(phone, facts: facts(), workouts: todaysWorkouts, fuel: fuel, bottomBar: 83, range: rangeData),
+                       pose: phone, dark: dark, name: "range-phone\(suffix)")
+            try render(today(phone, facts: facts(), workouts: todaysWorkouts, fuel: fuel, bottomBar: 83, range: rangeData,
+                             scrubUnit: 16), pose: phone, dark: dark, name: "range-phone-scrub\(suffix)")
+            try render(today(outer, facts: facts(), workouts: threeWorkouts, fuel: fuel, range: rangeData, scrubUnit: 16),
+                       pose: outer, dark: dark, name: "range-outer-full-scrub\(suffix)")
+        }
+        // Only sleep behind (strain has not arrived).
+        try render(today(outer, facts: facts(), range: TodayRangeData(sleep: rangeData.sleep)), pose: outer, dark: false,
+                   name: "range-outer-sleep-only")
     }
 
     func testRenderStates() throws {

@@ -459,6 +459,70 @@ extension LandformShape.Layout {
     }
 }
 
+// MARK: A range
+
+extension LandformShape.Layout {
+    /// Where one ridge of a range stands inside this ground. Depth 0 is the
+    /// ridge in front, 1 the one behind it, 2 the farthest. The range keeps
+    /// this ground's own foot and top, so a page laid out against one ridge
+    /// needs no more room for three: the front ridge takes the lower part of
+    /// the relief and each ridge behind stands higher. They overlap because
+    /// each is on its own scale. (The web's `rangeBands`, in the same
+    /// proportions.)
+    func ridge(depth: Int) -> LandformShape.Layout {
+        let relief = band - floor
+        var layout = self
+        switch depth {
+        case ...0:
+            layout.band = floor + relief * 0.55
+        case 1:
+            layout.floor = floor + relief * 0.28
+            layout.band = floor + relief * 0.82
+        default:
+            layout.floor = floor + relief * 0.52
+        }
+        return layout
+    }
+}
+
+extension LandformShape {
+    /// The most ridges a range draws behind the one in front.
+    static let maximumRidgesBehind = 2
+    /// How far a ridge must stand above the ridges in front of it for its name to be set there.
+    static let nameClearance: CGFloat = 12
+    /// The gap between a name's foot and the ridge it names: the same rise
+    /// above the ridge as an average label's above its rule.
+    static let nameGap: CGFloat = Theme.Spacing.xxs
+
+    /// Where a back ridge's name goes: just above the ridge, between the text
+    /// edges, on the span where the ridge stands clearest of the ridges in
+    /// front of it (so the name sits on the ridge it names). Nil when the
+    /// ridge never stands clear, or every clear span runs into a label
+    /// already placed (`taken`).
+    func namePlacement(size: CGSize, nearer: [LandformShape], leading: CGFloat, trailing: CGFloat,
+                       taken: [CGRect] = []) -> CGRect? {
+        var best: (rect: CGRect, clear: CGFloat)?
+        let steps = max(2, Int((size.width / 6).rounded(.up)))
+        var x = leading
+        while x <= trailing - size.width {
+            var crest = CGFloat.infinity, clear = CGFloat.infinity
+            for i in 0...steps {
+                let px = x + size.width * CGFloat(i) / CGFloat(steps)
+                let y = ridgeY(at: px)
+                crest = min(crest, y)
+                for other in nearer { clear = min(clear, other.ridgeY(at: px) - y) }
+            }
+            let rect = CGRect(x: x, y: crest - Self.nameGap - size.height, width: size.width, height: size.height)
+            let free = !taken.contains { $0.insetBy(dx: -Theme.Spacing.xs, dy: -Theme.Spacing.xs).intersects(rect) }
+            if clear >= Self.nameClearance, free, clear > (best?.clear ?? -.infinity) {
+                best = (rect, clear)
+            }
+            x += 6
+        }
+        return best?.rect
+    }
+}
+
 extension LandformShape {
     /// A chart label's size as it is drawn at a text size, for placing it
     /// clear of what it annotates.

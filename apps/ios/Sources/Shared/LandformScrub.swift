@@ -93,6 +93,48 @@ struct LandformReadings: Equatable {
     }
 }
 
+// MARK: A range under a finger
+
+/// How the reading of a scrubbed range is set. Pure.
+enum RangeScrubLayout {
+    /// How the line of every hill's reading is set in the room it has.
+    struct Line: Equatable {
+        /// Whether the series in front is named too ("79% Recovery").
+        var namesFront: Bool
+        var spacing: CGFloat
+        /// The day on a line of its own over the readings, which gives the
+        /// line the width to name every hill.
+        var dayAbove: Bool
+    }
+
+    /// The setting that names the most in the room there is, decided from
+    /// the widest the line can be over the whole window, so it is the same
+    /// on every day. One line that names every hill and ends in the day is
+    /// taken where it fits. Otherwise the day goes above, if the page leaves
+    /// the height (`tall`); with no height, the line gives up the front
+    /// name, then its gaps, to keep the day on it. A width too narrow even
+    /// for that puts the day above all the same.
+    /// - Parameters:
+    ///   - front: width of the series in front: its mark and widest reading.
+    ///   - frontName: width of its name and the gap before it.
+    ///   - behind: width of each hill behind: its mark, widest reading and name.
+    ///   - day: width of the widest day.
+    static func line(front: CGFloat, frontName: CGFloat, behind: [CGFloat], day: CGFloat, width: CGFloat,
+                     tall: Bool) -> Line {
+        func readings(_ named: Bool, _ spacing: CGFloat) -> CGFloat {
+            front + (named ? frontName : 0) + behind.reduce(0) { $0 + spacing + $1 }
+        }
+        func oneLine(_ named: Bool, _ spacing: CGFloat) -> Bool { readings(named, spacing) + spacing + day <= width }
+        let settings: [(Bool, CGFloat)] = [(true, 14), (true, 8), (false, 14), (false, 8)]
+        if oneLine(true, 14) { return Line(namesFront: true, spacing: 14, dayAbove: false) }
+        if !tall, let fits = settings.first(where: { oneLine($0.0, $0.1) }) {
+            return Line(namesFront: fits.0, spacing: fits.1, dayAbove: false)
+        }
+        let fits = settings.first { readings($0.0, $0.1) <= width } ?? (false, 8)
+        return Line(namesFront: fits.0, spacing: fits.1, dayAbove: true)
+    }
+}
+
 /// The decision a touch makes: scrub, or leave it to the page's scrolling.
 /// Held apart from UIKit so both directions can be tested.
 struct LandformScrubTracker: Equatable {

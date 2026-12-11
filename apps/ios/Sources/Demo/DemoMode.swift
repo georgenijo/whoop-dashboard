@@ -89,12 +89,56 @@ enum DemoSession {
 
 /// The in-process server's answers that depend on the demo's state.
 enum DemoFixtures {
-    static func body(for path: String) -> String? {
+    static func body(for path: String, query: [String: String] = [:]) -> String? {
         switch path {
         case "/api/me/devices": return devicesJSON(DemoSession.devices)
         case "/api/ios/dashboard": return dashboardJSON(main: DemoSession.devices.main)
+        case "/api/ios/sleep": return sleepJSON(days: query["range"] == "90d" ? 90 : 30)
+        case "/api/ios/strain": return strainJSON(days: query["range"] == "90d" ? 90 : 30)
         default: return nil
         }
+    }
+
+    /// The dashboard fixture's "today": the demo's series end on it.
+    static let today = "2026-12-07"
+
+    /// `count` day keys ending on `today`, oldest first.
+    static func dayKeys(_ count: Int) -> [String] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = calendar
+        format.timeZone = calendar.timeZone
+        format.dateFormat = "yyyy-MM-dd"
+        guard let end = format.date(from: today) else { return [] }
+        return (0..<count).reversed().compactMap { back in
+            calendar.date(byAdding: .day, value: -back, to: end).map(format.string(from:))
+        }
+    }
+
+    /// A made-up series: `value(i)` for each day, as `{"date", <key>, "ma7"}` points.
+    private static func points(_ count: Int, key: String, _ value: (Int) -> Double) -> String {
+        dayKeys(count).enumerated().map { index, day in
+            #"{"date":"\#(day)","\#(key)":\#(String(format: "%.1f", value(index))),"ma7":null}"#
+        }.joined(separator: ",")
+    }
+
+    /// `GET /api/ios/sleep`: hours in bed a night, for the Sleep page and
+    /// the ridge behind recovery on Today. Fake, like everything in the demo.
+    static func sleepJSON(days: Int) -> String {
+        let hours = points(days, key: "raw_hours") { 7.3 + 0.8 * sin(Double($0) / 3.1) + 0.4 * cos(Double($0) * 1.7) }
+        let performance = points(days, key: "raw") { 82 + 9 * sin(Double($0) / 3.1) + 4 * cos(Double($0) * 1.7) }
+        return #"{"range_label":"\#(days) days","kpi":[],"latest_sleep":null,"duration_trend":[\#(hours)],"performance_trend":[\#(performance)]}"#
+    }
+
+    /// `GET /api/ios/strain`: day strain, for the Strain page and the ridge
+    /// behind sleep on Today.
+    static func strainJSON(days: Int) -> String {
+        let strain = points(days, key: "raw") { min(19, max(3, 10.5 + 4.5 * sin(Double($0) / 2.3 + 1) + 2.5 * cos(Double($0) * 1.3))) }
+        let heartRate = points(days, key: "raw") { 64 + 5 * sin(Double($0) / 2.3 + 1) }
+        let today = #"{"date":"\#(Self.today)","total_kilojoule":null,"total_kcal":null,"avg_hr":null,"max_hr":null,"workout_count":0,"workouts":[]}"#
+        return #"{"range_label":"\#(days) days","kpi":[],"today":\#(today),"strain_trend":[\#(strain)],"avg_hr_trend":[\#(heartRate)]}"#
     }
 
     static func devicesJSON(_ state: DemoDevices) -> String {
@@ -115,17 +159,23 @@ enum DemoFixtures {
     }
 
     /// Whoop (or nothing yet) shows the stock fixture, a recovery score of 71.
-    /// Apple Health supplies HRV and resting heart rate but no recovery score
-    /// or trend, as a real Apple Health main device does.
+    /// Garmin shows the same score with the note the server sends for one
+    /// Coach calculated. Apple Health is a watch in its first days: HRV and
+    /// resting heart rate, and no recovery score or trend until Coach has a
+    /// baseline to calculate one from.
     static func dashboardJSON(main: String?) -> String {
-        guard main == ConnectedDevice.appleHealthID,
+        guard main == ConnectedDevice.appleHealthID || main == ConnectedDevice.garminID,
               let data = UIFixtures.dashboard.data(using: .utf8),
               var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               var hero = root["recovery_hero"] as? [String: Any]
         else { return UIFixtures.dashboard }
-        hero["score"] = NSNull()
+        if main == ConnectedDevice.garminID {
+            hero["score_note"] = "Calculated by Coach from Garmin."
+        } else {
+            hero["score"] = NSNull()
+            root["recovery_trend"] = [Any]()
+        }
         root["recovery_hero"] = hero
-        root["recovery_trend"] = [Any]()
         guard let out = try? JSONSerialization.data(withJSONObject: root),
               let text = String(data: out, encoding: .utf8)
         else { return UIFixtures.dashboard }

@@ -68,6 +68,9 @@ struct MarginRow: View {
     /// A quiet row (an easy session, or something that has not happened yet):
     /// the label is regular weight instead of semibold.
     var quiet = false
+    /// This row's series is the one a ground shows in front (a range whose
+    /// recovery cannot be drawn): the label carries the ground's dot, small.
+    var marked = false
     /// Figure color; ink, or `ink2` for a row about something that has not happened.
     var figureColor: Color = Theme.Palette.ink
     /// Label color; ink everywhere except run rows (`Theme.Palette.runText`).
@@ -177,9 +180,17 @@ struct MarginRow: View {
         let main = Text(label)
             .fontWeight(labelWeight ?? (emphasized ? .bold : (quiet ? .regular : .semibold)))
             .foregroundColor(labelColor)
-        guard let labelSuffix else { return main }
-        return main + Text(" ") + Text(labelSuffix).fontWeight(.regular).foregroundColor(suffixColor)
+        let named = marked ? main + Text("  ") + Self.mark : main
+        guard let labelSuffix else { return named }
+        return named + Text(" ") + Text(labelSuffix).fontWeight(.regular).foregroundColor(suffixColor)
     }
+
+    /// The ground's dot at a row label's size.
+    private static let mark = Text(Image(systemName: "circle.fill"))
+        .font(.system(size: 6))
+        .baselineOffset(3)
+        .foregroundColor(Theme.Palette.ink)
+        .accessibilityLabel("shown on the ground")
 
     @ViewBuilder private var figureView: some View {
         switch figure {

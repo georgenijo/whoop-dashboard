@@ -38,6 +38,12 @@ struct TodayScreen: View {
     var scrubUnit: Int?
     /// Today's Fuel: calories eaten and what's left; nil shows no row.
     var fuel: FuelDay?
+    /// The month of sleep and strain that stands behind recovery on the
+    /// ground (Coach Lab). Nil draws the one recovery landform.
+    var range: TodayRangeData?
+    /// Leaves the ground out while the range is on its way, so it draws in
+    /// once, whole, instead of as one ridge that then re-forms.
+    var holdsGround = false
 
     var onOpen: (MetricKind) -> Void = { _ in }
     var onOpenFuel: () -> Void = {}
@@ -50,6 +56,10 @@ struct TodayScreen: View {
     @State private var foldedContentBottom: CGFloat = 0
     /// Where landscape's rows end, measured: the capsule follows them in a dense pane.
     @State private var rowsBottom: CGFloat = 0
+    /// Where the page's text over the ground ends, down the pane, measured:
+    /// a range's reading is written above the hills' names when that leaves it room.
+    @State private var groundCeiling: CGFloat = 0
+    private static let paneSpace = "todayPane"
 
     private var hero: TodayCopy.Hero { TodayCopy.hero(facts, context: context) }
 
@@ -71,6 +81,14 @@ struct TodayScreen: View {
                        base: pane.figureColumn)
         .environment(\.paneGeometry, pane)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .coordinateSpace(name: Self.paneSpace)
+    }
+
+    /// Notes where this text over the ground ends (`groundCeiling`).
+    private func overGround<Content: View>(_ content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).maxY } action: {
+            groundCeiling = $0
+        }
     }
 
     // MARK: Landform
@@ -78,32 +96,75 @@ struct TodayScreen: View {
     /// The month as ground: bleeds off the leading and bottom edges (and the
     /// trailing edge outside landscape) and stops at the fold band.
     private func landform(size: CGSize, band: CGFloat? = nil) -> some View {
-        let samples = TodayLandform.samples(trend: trend, now: now, calendar: context.calendar)
-        let readings = TodayLandform.readings(trend: trend, now: now, calendar: context.calendar, locale: context.locale)
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
-        var layout = LandformShape.Layout.pane(pane, frame: frame)
-        if let band { layout.band = band }
-        let shape = LandformShape.make(samples: samples, days: TodayLandform.days, average: facts.recoveryAverage,
-                                       layout: layout, sigma: LandformShape.Sigma.month)
+        var whole = LandformShape.Layout.pane(pane, frame: frame)
+        if let band { whole.band = band }
+        let base = whole
+        let ground = self.ground
+        // With no range the series in front is recovery, on the whole band: the one landform as ever.
+        let front = ground?.front ?? recoverySeries
+        // A range has no average line: one line across three hills, each on its own scale, is true of
+        // one of them at most, and nothing on the ground said whose it was.
+        let shape = LandformShape.make(samples: front.samples, days: TodayLandform.days,
+                                       average: ground == nil ? front.average : nil,
+                                       layout: ground == nil ? base : base.ridge(depth: 0),
+                                       sigma: LandformShape.Sigma.month)
+        // Each ridge behind with its readings, so a finger reads every hill it is drawn with.
+        let behind = (ground?.behind ?? []).enumerated().compactMap { index, series in
+            LandformShape.make(samples: series.samples, days: TodayLandform.days, average: nil,
+                               layout: base.ridge(depth: index + 1), sigma: LandformShape.Sigma.month)
+                .map { (ridge: Landform.Ridge(name: series.name, shape: $0, fill: TodayLandform.Ground.fill(behind: index),
+                                              tint: series.id.tint),
+                        readings: series.readings) }
+        }
+        let range = ground.flatMap { ground in
+            behind.isEmpty ? nil : Landform.Scrub.Range(frontName: front.name, frontTint: ground.frontTint(score: facts.score),
+                                                        behind: behind.map(\.readings))
+        }
         return Landform(
-            shape: shape, fill: TodayLandform.fill(score: facts.score),
-            averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context),
+            shape: shape, fill: ground?.frontFill(score: facts.score) ?? TodayLandform.fill(score: facts.score),
+            ridges: behind.map(\.ridge),
+            averageLabel: ground == nil ? front.averageLabel : nil,
             startLabel: TodayCopy.landformStart(now: now, context: context),
-            endLabel: TodayCopy.landformEnd(facts, context: context),
+            endLabel: front.endLabel,
             leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound,
-            scrub: interactive || scrubUnit != nil ? .init(readings: readings, frozenUnit: scrubUnit) : nil)
+            scrub: interactive || scrubUnit != nil
+                ? .init(readings: front.readings, frozenUnit: scrubUnit, range: range) : nil,
+            // Portrait's trailing column runs down to the ground (the capsule and its link).
+            readoutTrailing: pane.pose == .portrait ? pane.columns?.leading.upperBound : nil,
+            readoutCeiling: groundCeiling > 0 ? groundCeiling : nil)
+    }
+
+    private var recoverySeries: TodayLandform.Series {
+        TodayLandform.recovery(trend: trend, facts: facts, now: now, context: context)
+    }
+
+    /// The range, when the page has one: recovery in front, sleep and strain behind it.
+    private var ground: TodayLandform.Ground? {
+        range.flatMap {
+            TodayLandform.ground(recovery: recoverySeries, others: TodayLandform.others($0, now: now, context: context))
+        }
+    }
+
+    /// The row whose series leads the ground when recovery cannot be drawn:
+    /// it carries the ground's dot, so the page names the hill it shows.
+    private var leadingRow: TodayLandform.Series.ID? {
+        ground.flatMap { $0.front.id == .recovery ? nil : $0.front.id }
     }
 
     /// The ground, fixed to the pane bottom: it never scrolls with the rows.
     private var landformLayer: some View { groundLayer(band: nil) }
 
     /// The ground with its ridge-top height overridden (the folded page's).
+    @ViewBuilder
     private func groundLayer(band: CGFloat?) -> some View {
-        GeometryReader { proxy in
-            landform(size: proxy.size, band: band)
+        if !holdsGround {
+            GeometryReader { proxy in
+                landform(size: proxy.size, band: band)
+            }
+            .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+            .allowsHitTesting(false)
         }
-        .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
-        .allowsHitTesting(false)
     }
 
     // MARK: Landscape
@@ -122,10 +183,10 @@ struct TodayScreen: View {
             ZStack(alignment: .topLeading) {
                 landformLayer
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    overGround(VStack(alignment: .leading, spacing: 0) {
                         titleBlock
                         heroBlock.padding(.top, pane.heroTop - (pane.titleTop + pane.titleBlockHeight))
-                    }
+                    })
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.top, pane.titleTop)
                     .padding(.leading, pane.leftPage.lowerBound)
@@ -181,7 +242,7 @@ struct TodayScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.titleTop)
-                overnightRows
+                overGround(overnightRows)
                     .frame(width: widthOne, alignment: .topLeading)
                     .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
                     .padding(.top, lowerTop)
@@ -286,16 +347,17 @@ struct TodayScreen: View {
     /// column is measured; the ground gives up height before it scrolls.
     private var foldedOneScreen: some View {
         let compact = pane.size.height < 700
+        // A range's farthest ridge is named as high above the ridge as an average label stands.
         let ground = Self.foldedGround(
             contentBottom: foldedContentBottom, pane: pane,
-            averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil,
+            averageLabel: self.ground != nil || TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil,
             dynamicTypeSize: dynamicTypeSize)
         let cells = foldedCells
         return ZStack(alignment: .topLeading) {
             groundLayer(band: ground.band)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
+                    overGround(VStack(alignment: .leading, spacing: 0) {
                         titleBlock
                         foldedHero.padding(.top, compact ? Theme.Spacing.sm : Theme.Spacing.xxl)
                         figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
@@ -306,7 +368,7 @@ struct TodayScreen: View {
                     .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                     .padding(.top, pane.titleTop(compact: compact))
                     .frame(width: pane.size.width, alignment: .topLeading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedContentBottom = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedContentBottom = $0 })
                     // Room to scroll the last line clear of the window's edge; none while it all fits.
                     if ground.overflows { Color.clear.frame(height: Theme.Spacing.sm) }
                 }
@@ -630,7 +692,7 @@ struct TodayScreen: View {
 
     private var overnightRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row(TodayCopy.sleepRow(facts, context: context), kind: .sleep)
+            row(TodayCopy.sleepRow(facts, context: context), kind: .sleep, marked: leadingRow == .sleep)
             row(TodayCopy.hrvRow(facts, context: context), kind: .hrv)
             row(TodayCopy.rhrRow(facts, context: context), kind: .rhr)
         }
@@ -638,7 +700,7 @@ struct TodayScreen: View {
 
     private var dayRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row(TodayCopy.strainRow(facts, now: now, context: context), kind: .strain)
+            row(TodayCopy.strainRow(facts, now: now, context: context), kind: .strain, marked: leadingRow == .strain)
             row(TodayCopy.stepsRow(facts, context: context), kind: .steps)
             fuelRow
             workoutRows
@@ -691,8 +753,8 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder
-    private func row(_ row: TodayCopy.Row, kind: MetricKind) -> some View {
-        let view = MarginRow(figure: row.figure, label: row.label, note: loading ? nil : row.note)
+    private func row(_ row: TodayCopy.Row, kind: MetricKind, marked: Bool = false) -> some View {
+        let view = MarginRow(figure: row.figure, label: row.label, note: loading ? nil : row.note, marked: marked)
         if interactive {
             Button { onOpen(kind) } label: { view }
                 .buttonStyle(MarginRowButtonStyle())
