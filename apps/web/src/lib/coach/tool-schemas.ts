@@ -26,6 +26,15 @@ export const SAVE_WORKOUT_PLAN_SCHEMA: Tool["input_schema"] = {
       description:
         "Optional rationale tying the prescription to the user's recovery / HRV trend. Surfaced as a 'Why this prescription' note on the Plans page.",
     },
+    goal: {
+      type: "string",
+      description:
+        "Optional target the plan builds to, in one line with its numbers, e.g. 'Half marathon at 10:00/mi (2:11) in April'. Shown at the top of the plan.",
+    },
+    end_date: {
+      type: "string",
+      description: "Optional race day or last day of the plan, YYYY-MM-DD. The last phase runs to it.",
+    },
     make_active: {
       type: "boolean",
       description:
@@ -78,6 +87,56 @@ export const SAVE_WORKOUT_PLAN_SCHEMA: Tool["input_schema"] = {
           },
         },
         required: ["name", "intensity", "exercises"],
+        additionalProperties: false,
+      },
+    },
+    phases: {
+      type: "array",
+      description:
+        "Optional blocks the plan moves through, in start order, when sessions progress over weeks (base, build, race pace, taper). Use these instead of writing each phase as an exercise. A phase runs from its start_date until the next phase starts; the last runs to end_date.",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Phase name, e.g. 'Base' or 'Race pace'." },
+          start_date: { type: "string", description: "First day of the phase, YYYY-MM-DD." },
+          sessions: {
+            type: "array",
+            description: "How days change in this phase: one entry per day that changes.",
+            items: {
+              type: "object",
+              properties: {
+                day: {
+                  type: "string",
+                  description: "The name of a day in days, copied exactly, e.g. 'Wednesday – Quality'.",
+                },
+                detail: {
+                  type: "string",
+                  description: "That day during this phase, with paces and distances, e.g. '4 × 6 min @ 10:45–11:15/mi, 2 min jog between'.",
+                },
+              },
+              required: ["day", "detail"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["name", "start_date", "sessions"],
+        additionalProperties: false,
+      },
+    },
+    guidelines: {
+      type: "array",
+      description:
+        "Optional standing rules and check-ins that go with the plan, one per entry: weekly volume and cutback weeks, strength, taper, time trials, recovery or HRV rules, sleep.",
+      items: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short name, e.g. 'Weekly miles', 'Taper', '5K time trial'." },
+          detail: {
+            type: "string",
+            description: "What to do, with the numbers, e.g. '18–20 now, up to 25–28 by March. Every 4th week, cut back about 25%.'",
+          },
+        },
+        required: ["title", "detail"],
         additionalProperties: false,
       },
     },

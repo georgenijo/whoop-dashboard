@@ -24,6 +24,8 @@ import type {
   Intensity,
   PlanDay,
   PlanExercise,
+  PlanGuideline,
+  PlanPhase,
   PlanStructure,
   SaveWorkoutPlanInput,
   WorkoutPeriod,
@@ -697,6 +699,99 @@ function validateDay(value: unknown, dayIdx: number): PlanDay {
   };
 }
 
+/** An optional YYYY-MM-DD field: absent when empty, an error when it is not a real date. */
+function optionalPlanDate(value: unknown, field: string): string | undefined {
+  const raw = asTrimmedString(value);
+  if (raw === undefined) return undefined;
+  if (!isValidDate(raw)) {
+    throw new ToolInputError(`${field} must be a real date in YYYY-MM-DD format.`, {
+      code: "invalid_plan_date",
+      field,
+      received: value,
+    });
+  }
+  return raw;
+}
+
+/** A list of { [a]: string, [b]: string } records, every string required. */
+function validatePairs<A extends string, B extends string>(
+  value: unknown,
+  field: string,
+  a: A,
+  b: B,
+): Array<Record<A | B, string>> {
+  if (!Array.isArray(value)) {
+    throw new ToolInputError(`${field} must be an array.`, { code: "invalid_plan_list", field, received: value });
+  }
+  return value.map((item, index) => {
+    const first = isRecord(item) ? asTrimmedString(item[a]) : undefined;
+    const second = isRecord(item) ? asTrimmedString(item[b]) : undefined;
+    if (!first || !second) {
+      throw new ToolInputError(`Each ${field} entry needs a non-empty ${a} and ${b}.`, {
+        code: "invalid_plan_list_entry",
+        field,
+        index,
+      });
+    }
+    return { [a]: first, [b]: second } as Record<A | B, string>;
+  });
+}
+
+/**
+ * Phases in start order, each from a real date. A phase runs until the next
+ * one starts, so two phases starting the same day, or out of order, are an
+ * error the model can correct rather than a timeline the page has to guess.
+ */
+function validatePhases(value: unknown, endDate: string | undefined): PlanPhase[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) {
+    throw new ToolInputError("phases must be an array when provided.", { code: "invalid_phases", received: value });
+  }
+  const phases = value.map((item, index): PlanPhase => {
+    if (!isRecord(item)) {
+      throw new ToolInputError("Each phase must be an object.", { code: "invalid_phase", phase_index: index });
+    }
+    const name = asTrimmedString(item.name);
+    if (!name) {
+      throw new ToolInputError("phase.name is required and must be a non-empty string.", {
+        code: "invalid_phase_name",
+        phase_index: index,
+      });
+    }
+    const start = optionalPlanDate(item.start_date, `phases[${index}].start_date`);
+    if (!start) {
+      throw new ToolInputError("phase.start_date is required (YYYY-MM-DD).", {
+        code: "invalid_phase_start",
+        phase_index: index,
+      });
+    }
+    return { name, start_date: start, sessions: validatePairs(item.sessions, `phases[${index}].sessions`, "day", "detail") };
+  });
+  for (let i = 1; i < phases.length; i++) {
+    if (phases[i].start_date <= phases[i - 1].start_date) {
+      throw new ToolInputError("phases must be in order, each starting after the one before.", {
+        code: "invalid_phase_order",
+        phase_index: i,
+      });
+    }
+  }
+  const last = phases[phases.length - 1];
+  if (last && endDate && endDate < last.start_date) {
+    throw new ToolInputError("end_date must be on or after the last phase's start_date.", {
+      code: "invalid_plan_end",
+      end_date: endDate,
+      last_phase_start: last.start_date,
+    });
+  }
+  return phases.length > 0 ? phases : undefined;
+}
+
+function validateGuidelines(value: unknown): PlanGuideline[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  const guidelines = validatePairs(value, "guidelines", "title", "detail");
+  return guidelines.length > 0 ? guidelines : undefined;
+}
+
 function validateSavePlanInput(input: unknown): SaveWorkoutPlanInput {
   if (!isRecord(input)) {
     throw new ToolInputError("save_workout_plan input must be an object.", {
@@ -719,7 +814,18 @@ function validateSavePlanInput(input: unknown): SaveWorkoutPlanInput {
   }
   const days = input.days.map((d, i) => validateDay(d, i));
   const why = asTrimmedString(input.why);
-  const plan: PlanStructure = { days, ...(why ? { why } : {}) };
+  const goal = asTrimmedString(input.goal);
+  const endDate = optionalPlanDate(input.end_date, "end_date");
+  const phases = validatePhases(input.phases, endDate);
+  const guidelines = validateGuidelines(input.guidelines);
+  const plan: PlanStructure = {
+    days,
+    ...(why ? { why } : {}),
+    ...(goal ? { goal } : {}),
+    ...(endDate ? { end_date: endDate } : {}),
+    ...(phases ? { phases } : {}),
+    ...(guidelines ? { guidelines } : {}),
+  };
 
   if (input.make_active !== undefined && typeof input.make_active !== "boolean") {
     throw new ToolInputError("make_active must be a boolean when provided.", {

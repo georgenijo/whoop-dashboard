@@ -24,9 +24,34 @@ interface PlanDay {
   exercises: PlanExercise[];
 }
 
+// How one day of the weekly template changes during a phase.
+interface PlanPhaseSession {
+  day: string;    // a PlanDay.name, copied exactly ("Wednesday – Quality")
+  detail: string; // "4 × 6 min @ 10:45–11:15/mi, 2 min jog between"
+}
+
+// A block of the plan: from start_date until the next phase starts; the last
+// phase runs to PlanStructure.end_date (open-ended when absent).
+interface PlanPhase {
+  name: string;       // "Base"
+  start_date: string; // YYYY-MM-DD; phases are stored in strictly increasing start order
+  sessions: PlanPhaseSession[];
+}
+
+// A standing rule or check-in that goes with the plan.
+interface PlanGuideline {
+  title: string;  // "Weekly miles"
+  detail: string; // "18–20 now, up to 25–28 by March. Every 4th week, cut back about 25%."
+}
+
 interface PlanStructure {
   days: PlanDay[];
-  why?: string; // Coach's rationale, tied to recovery / HRV trend
+  why?: string;      // Coach's rationale, tied to recovery / HRV trend
+  // Added 2026-12-10 (all OPTIONAL; older plans have none, older clients ignore them):
+  goal?: string;     // "Half marathon at 10:00/mi (2:11) in April"
+  end_date?: string; // YYYY-MM-DD, race day or last day; >= the last phase's start_date
+  phases?: PlanPhase[];
+  guidelines?: PlanGuideline[];
 }
 
 interface WorkoutPlan {
@@ -160,6 +185,8 @@ The Coach calls this to author a plan. Input schema (Anthropic strict tool):
   tag?: string;
   description?: string;
   why?: string;           // becomes plan.why
+  goal?: string;          // becomes plan.goal
+  end_date?: string;      // YYYY-MM-DD, becomes plan.end_date
   make_active?: boolean;  // when true, deactivates the user's other plans
   days: Array<{           // required, >= 1
     name: string;         // required
@@ -171,14 +198,29 @@ The Coach calls this to author a plan. Input schema (Anthropic strict tool):
       note?: string;
     }>;
   }>;
+  phases?: Array<{        // becomes plan.phases; strictly increasing start_date
+    name: string;
+    start_date: string;   // YYYY-MM-DD
+    sessions: Array<{ day: string; detail: string }>;
+  }>;
+  guidelines?: Array<{ title: string; detail: string }>; // becomes plan.guidelines
 }
 ```
+
+An empty `phases` or `guidelines` array is stored as absent. A bad date, phases out
+of order, or an `end_date` before the last phase's start is a `ToolInputError` the
+model can correct.
 
 The tool returns the stored `WorkoutPlan` (same shape as the API rows). On a repeated
 identical submission within the same chat turn it returns the already-saved plan plus
 `{ deduped: true }` instead of inserting a duplicate.
 
 ## Notes
+
+- The web plan page shows every day with its exercises at once (today marked on the
+  active plan, by the weekday a day's name starts with), the goal, where today falls
+  in the phases, each phase's version of the days it changes, and the guidelines.
+  The iOS Plans tab decodes the new fields as unknown keys and does not show them yet.
 
 - `recovery_context` is a snapshot captured at authoring time, not recomputed.
 - The mock's per-plan "recovery fit %" is **decorative** — it is NOT stored. Web derives

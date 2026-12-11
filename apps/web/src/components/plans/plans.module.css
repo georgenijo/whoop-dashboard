@@ -191,6 +191,139 @@
   height: 211px;
 }
 
+/* ---------- A plan ---------- */
+
+/* A plan reads as one document: the whole page scrolls, and the weekly
+   distance ground ends it, instead of standing fixed under a scrolling window
+   that cut the last day and the capsule off mid-line. */
+.detail {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.detail .pages {
+  flex: none;
+  min-height: auto;
+  overflow: visible;
+}
+
+.detail .right {
+  margin-top: 48px;
+}
+
+.detail .rampCaption {
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+
+.goal {
+  max-width: 520px;
+  margin: 20px 0 0;
+  color: var(--ink);
+  font: var(--type-hero-caption);
+}
+
+.goal strong,
+.now strong,
+.dayPhase strong,
+.rule strong {
+  font-weight: 600;
+}
+
+.now {
+  max-width: 520px;
+  margin: 12px 0 0;
+  color: var(--ink-2);
+  font: var(--type-hero-caption);
+}
+
+.now strong {
+  color: var(--ink);
+}
+
+.week {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin-top: 36px;
+}
+
+.day {
+  scroll-margin-top: 24px;
+}
+
+.dayName {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-week-heading);
+}
+
+.dayToday {
+  margin-left: 10px;
+  color: var(--ink-2);
+  font: var(--type-date);
+}
+
+.dayLine {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.dayPhase {
+  max-width: 520px;
+  margin: 8px 0 0;
+  color: var(--ink);
+  font: var(--type-hero-caption);
+}
+
+.dayRows {
+  margin-top: 4px;
+}
+
+.block + .block {
+  margin-top: 40px;
+}
+
+.blockTitle {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-week-heading);
+}
+
+.phase {
+  margin-top: 20px;
+}
+
+.phaseName {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-row-label);
+}
+
+.phaseDone {
+  font-weight: 400;
+}
+
+.phaseState {
+  margin-left: 8px;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.phaseDates {
+  margin: 1px 0 2px;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+
+.rule {
+  max-width: 520px;
+  margin: 12px 0 0;
+  color: var(--ink);
+  font: var(--type-hero-caption);
+}
+
 /* ---------- Two pages ---------- */
 
 @container plans (min-width: 900px) {
@@ -247,5 +380,15 @@
 
   .groundFull {
     height: 274px;
+  }
+
+  /* A plan's right page starts level with its title, under the back link. */
+  .detail .right {
+    margin-top: 0;
+    padding-top: 44px;
+  }
+
+  .detail .pages {
+    pointer-events: auto;
   }
 }

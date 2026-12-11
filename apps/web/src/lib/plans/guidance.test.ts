@@ -4,6 +4,7 @@ import type { PlanDay, WorkoutPlan } from "@/lib/db/plans";
 import {
   buildOnRows,
   buildWeeks,
+  dayLine,
   dayNote,
   exerciseRow,
   guidanceSentence,
@@ -11,6 +12,11 @@ import {
   planBand,
   planLoad,
   planRamp,
+  planTimeline,
+  sessionDayIndex,
+  sessionWeekday,
+  todayDayIndex,
+  weekdayOf,
   plansHero,
   provenance,
   reasonText,
@@ -208,6 +214,11 @@ describe("an exercise's scheme", () => {
   it("splits a short figure from what follows", () => {
     expect(splitScheme("5x5 @ 80%")).toEqual({ figure: "5 × 5", unit: null, rest: "@ 80%" });
     expect(splitScheme("30 min")).toEqual({ figure: "30", unit: "min", rest: null });
+    expect(splitScheme("1 × 3 mi")).toEqual({ figure: "3", unit: "mi", rest: null });
+    expect(splitScheme("1 × 20-30 min")).toEqual({ figure: "20-30", unit: "min", rest: null });
+    expect(splitScheme("1x10, easy")).toEqual({ figure: "10", unit: null, rest: "easy" });
+    expect(splitScheme("1 game")).toEqual({ figure: null, unit: null, rest: "1 game" });
+    expect(splitScheme("1 mi")).toEqual({ figure: "1", unit: "mi", rest: null });
     expect(splitScheme("3x12/leg")).toEqual({ figure: "3 × 12", unit: null, rest: "per leg" });
     expect(splitScheme("3x8-10, slow tempo")).toEqual({ figure: "3 × 8-10", unit: null, rest: "slow tempo" });
   });
@@ -225,5 +236,85 @@ describe("an exercise's scheme", () => {
       note: "@ 80%. Belt on",
     });
     expect(exerciseRow({ name: "Cooldown", scheme: "Easy" })).toEqual({ figure: { value: "" }, label: "Cooldown", note: "Easy" });
+  });
+});
+
+describe("a plan over time", () => {
+  const day = (name: string, intensity: PlanDay["intensity"] = "moderate"): PlanDay => ({
+    name,
+    intensity,
+    exercises: intensity === "rest" ? [] : [{ name: "Run", scheme: "30 min" }],
+  });
+  const WEEK = ["Monday – Rest", "Tuesday – Easy", "Wednesday – Quality", "Thursday – Easy", "Friday – Long Run", "Sat", "Sunday – Soccer"].map(
+    (name) => day(name),
+  );
+  const PHASED = {
+    days: WEEK,
+    end_date: "2027-04-11",
+    phases: [
+      { name: "Base", start_date: "2026-12-14", sessions: [{ day: "Wednesday – Quality", detail: "4 × 6 min" }] },
+      { name: "Build", start_date: "2027-01-11", sessions: [] },
+      { name: "Race pace", start_date: "2027-02-22", sessions: [] },
+    ],
+  };
+
+  it("reads a weekday from the start of a day's name, and nothing else", () => {
+    expect(weekdayOf("Wednesday – Quality")).toBe(3);
+    expect(weekdayOf("Thu Dec 10 – Tempo")).toBe(4);
+    expect(weekdayOf("Tues. easy")).toBe(2);
+    expect(weekdayOf("Sat")).toBe(6);
+    expect(weekdayOf("Sunrise run")).toBeNull();
+    expect(weekdayOf("Push")).toBeNull();
+  });
+
+  it("finds today's day by weekday, and a dated day only on its date", () => {
+    expect(todayDayIndex(WEEK, "2026-12-10")).toBe(3);
+    expect(todayDayIndex(WEEK, "2026-12-12")).toBe(5);
+    const block = [day("Thu Dec 10 – Tempo"), day("Fri Dec 11 – Easy")];
+    expect(todayDayIndex(block, "2026-12-10")).toBe(0);
+    expect(todayDayIndex(block, "2026-12-17")).toBeNull();
+    expect(todayDayIndex([day("Push"), day("Pull")], "2026-12-10")).toBeNull();
+  });
+
+  it("matches a phase session to its day by exact name, or by the one name it starts", () => {
+    expect(sessionDayIndex(WEEK, { day: "wednesday – quality", detail: "" })).toBe(2);
+    expect(sessionDayIndex(WEEK, { day: "Friday", detail: "" })).toBe(4);
+    expect(sessionDayIndex(WEEK, { day: "Easy", detail: "" })).toBeNull();
+    expect(sessionWeekday(WEEK, { day: "Friday", detail: "" })).toBe("Fri");
+    expect(sessionWeekday([day("Push")], { day: "Push", detail: "" })).toBeNull();
+  });
+
+  it("says when a plan starts, where today falls in it, and when it ended", () => {
+    expect(planTimeline({ days: WEEK }, "2026-12-10")).toBeNull();
+
+    const before = planTimeline(PHASED, "2026-12-10")!;
+    expect(before.status).toBe("Starts Monday, Dec 14, with Base.");
+    expect(before.phases.map((p) => p.state)).toEqual(["next", "later", "later"]);
+    expect(before.phases.map((p) => p.dates)).toEqual([
+      "Dec 14 to Jan 10, 4 weeks",
+      "Jan 11 to Feb 21, 6 weeks",
+      "Feb 22 to Apr 11, 7 weeks",
+    ]);
+    expect(planTimeline(PHASED, "2026-11-20")!.status).toBe("Starts Dec 14, with Base.");
+
+    const build = planTimeline(PHASED, "2027-01-20")!;
+    expect(build.status).toBe("Build, week 2 of 6. Race pace starts Feb 22.");
+    expect(build.current?.phase.name).toBe("Build");
+    expect(build.phases.map((p) => p.state)).toEqual(["done", "now", "later"]);
+
+    expect(planTimeline(PHASED, "2027-04-11")!.status).toBe("Race pace, week 7 of 7. Ends Apr 11.");
+    const after = planTimeline(PHASED, "2027-04-12")!;
+    expect(after.status).toBe("Ended Apr 11.");
+    expect(after.current).toBeNull();
+    expect(after.phases.every((p) => p.state === "done")).toBe(true);
+
+    const open = planTimeline({ ...PHASED, end_date: undefined }, "2027-03-01")!;
+    expect(open.status).toBe("Race pace, week 2.");
+    expect(open.phases[2].dates).toBe("From Feb 22");
+  });
+
+  it("says what a day is under its name", () => {
+    expect(dayLine({ ...day("Wed", "hard"), focus: "intervals" }, 2, 5)).toBe("Session 2 of 5. Hard intensity. Intervals.");
+    expect(dayLine(day("Mon", "rest"), null, 5)).toBe("Rest day.");
   });
 });
