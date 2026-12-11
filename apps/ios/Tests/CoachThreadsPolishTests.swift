@@ -299,14 +299,6 @@ final class CoachThreadsPolishTests: XCTestCase {
 
     // MARK: Model sheet
 
-    func testReasoningIsAlwaysCalledReasoningAndItsCaptionNamesTheModel() {
-        XCTAssertEqual(CoachModelSheet.reasoningCaption(model: "Gemini 4 Neon", note: "Thorough"),
-                       "Thorough. Applies to Gemini 4 Neon.")
-        XCTAssertEqual(CoachModelSheet.reasoningCaption(model: "Claude Fable 5.2", note: nil),
-                       "Applies to Claude Fable 5.2.")
-        XCTAssertEqual(CoachModelSheet.reasoningCaption(model: "GPT-5.5", note: ""), "Applies to GPT-5.5.")
-    }
-
     func testTheSheetIsAsTallAsWhatItHolds() {
         var fit = CoachModelSheetLayout.Fit()
         XCTAssertNil(fit.height, "nothing measured yet")
@@ -329,8 +321,13 @@ final class CoachThreadsPolishTests: XCTestCase {
         fit = .init(bar: 56, catalog: 120, foot: 0, aside: 320)
         XCTAssertEqual(fit.height, 376)
 
-        // A catalog long enough to search takes the whole height.
-        XCTAssertEqual(CoachModelSheetLayout.detents(fit: fit, searchable: true), [.large])
+        // A catalog long enough to search opens fitted, with room for the
+        // search field's bar, and can be pulled up; a search under way takes
+        // the whole height.
+        fit = .init(bar: 56, catalog: 300, foot: 140, searchBar: 50)
+        XCTAssertEqual(fit.height, 546)
+        XCTAssertEqual(CoachModelSheetLayout.detents(fit: fit, searchable: true), [.height(546), .large])
+        XCTAssertEqual(CoachModelSheetLayout.detents(fit: fit, searchable: true, searching: true), [.large])
         XCTAssertEqual(CoachModelSheetLayout.detents(fit: fit, searchable: false, pushed: true), [.large],
                        "a provider's page pushed over the models gets the room of a page")
     }

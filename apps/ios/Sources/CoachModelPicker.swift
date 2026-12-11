@@ -174,9 +174,9 @@ private struct ModelLineButtonStyle: ButtonStyle {
 /// Searching swaps the control for one list of every match. Reasoning is
 /// always about the chosen model and always called "Reasoning", with the
 /// chosen level once at the label's row end: the levels are a stepped track
-/// (`ReasoningTrack`) that names nothing under its ends, an on/off Cursor
-/// setting is a switch, and one caption names the model. "Check providers
-/// again" is the sheet's footer.
+/// (`ReasoningTrack`) that names nothing under its ends, and an on/off Cursor
+/// setting is a switch. A model with no setting shows no reasoning at all.
+/// "Check providers again" is the sheet's footer.
 ///
 /// On a compact width the sheet is as tall as its tallest provider's list
 /// and reasoning, so looking at another provider never resizes it; reasoning
@@ -205,6 +205,10 @@ struct CoachModelSheet: View {
     @State private var listHeights: [CoachModelProvider: CGFloat] = [:]
     /// The height under the bar.
     @State private var viewport: CGFloat = 0
+    /// The bottom insets of the page and of the stack around it: what the
+    /// first has over the second is the search field's bar.
+    @State private var contentBottom: CGFloat = 0
+    @State private var stackBottom: CGFloat = 0
     /// The provider page pushed over the models, if any.
     @State private var path: [CoachModelProvider] = []
 
@@ -228,6 +232,7 @@ struct CoachModelSheet: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { fit.bar = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { contentBottom = $0 }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             .sheetSurface()
             .modifier(SearchWhenLong(enabled: isSearchable, text: $search))
@@ -278,6 +283,7 @@ struct CoachModelSheet: View {
         // root would leave it without a hinge to measure. Pushed pages read
         // it from here, so they know the hinge from their first frame.
         .onGeometryChange(for: SheetFold.Measure.self) { SheetFold.measure($0) } action: { fold = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { stackBottom = $0 }
         .environment(\.modelSheetFold, fold)
         // Opening the sheet, from the chat or from Settings, checks the
         // providers again quietly; an answer from the last 30 seconds (the
@@ -295,7 +301,7 @@ struct CoachModelSheet: View {
             if let height = sized.height { _ = decided.propose(height, for: fitKey) }
         }
         .presentationDetents(CoachModelSheetLayout.detents(height: decided.height, searchable: isSearchable,
-                                                           pushed: !path.isEmpty))
+                                                           searching: isSearching, pushed: !path.isEmpty))
         .presentationDragIndicator(.visible)
         .tint(Theme.Palette.ink)
     }
@@ -326,13 +332,6 @@ struct CoachModelSheet: View {
                              showsChatGPT: Bool) -> CoachModelProvider {
         guard let chosen, chosen != .chatGPT || showsChatGPT else { return selected }
         return chosen
-    }
-
-    /// The one line under the reasoning control: what the chosen level
-    /// means, and the model it applies to, whichever provider is listed.
-    static func reasoningCaption(model: String, note: String?) -> String {
-        guard let note, !note.isEmpty else { return "Applies to \(model)." }
-        return "\(note). Applies to \(model)."
     }
 
     private var selection: CoachModelSelection { store.selection }
@@ -384,6 +383,7 @@ struct CoachModelSheet: View {
     /// the listed one's.
     private var sized: CoachModelSheetLayout.Fit {
         var sized = fit
+        sized.searchBar = isSearchable ? max(0, contentBottom - stackBottom) : 0
         sized.slack = CoachModelSheetLayout.slack(heights: listHeights, listed: lensProvider, searching: isSearching)
         return sized
     }
@@ -504,11 +504,13 @@ struct CoachModelSheet: View {
         }
     }
 
-    /// A small spinner while the sheet saves or checks, in a fixed frame:
-    /// progress comes and goes without moving anything.
+    /// A small spinner only while the sheet has nothing to show yet, in a
+    /// fixed frame. Saving a choice and the quiet recheck on open show
+    /// nothing: a spinner flashing by the title on every tap read as a fault.
     private var statusMark: some View {
         ZStack {
-            if let status = Self.status(isSaving: store.isSaving, isLoading: store.isLoading,
+            if !store.hasLoadedSettings,
+               let status = Self.status(isSaving: store.isSaving, isLoading: store.isLoading,
                                         hasLoaded: store.hasLoadedSettings) {
                 ProgressView()
                     .controlSize(.small)
@@ -595,13 +597,9 @@ struct CoachModelSheet: View {
                 Button {
                     showsOlder.insert(provider)
                 } label: {
-                    HStack(spacing: 6) {
-                        Text("\(split.older.count) older").typeRole(.link)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
-                            .accessibilityHidden(true)
-                    }
-                    .foregroundStyle(Theme.Palette.ink2)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.ink2)
                     .padding(.leading, Self.logoSize + Self.logoGap)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -694,7 +692,7 @@ struct CoachModelSheet: View {
     // MARK: Reasoning
 
     /// About the chosen model, whichever provider is listed: the label never
-    /// changes, and the caption names the model.
+    /// changes. Nothing at all for a model without a reasoning setting.
     @ViewBuilder
     private func reasoning(for option: CoachModelOption) -> some View {
         let efforts = selection.supportedEfforts
@@ -705,7 +703,6 @@ struct CoachModelSheet: View {
                 reasoningLevels(stops: efforts.map(\.label), selected: efforts.firstIndex(of: current)) { index in
                     Task { await store.selectEffort(efforts[index], api: api) }
                 }
-                reasoningCaption(model: option.label, note: current.detail)
             } else if let model = selection.cursorModel(for: option),
                       let parameter = model.reasoningParameter, parameter.values.count > 1 {
                 let chosen = selection.cursorParameters(for: model).first { $0.id == parameter.id }?.value
@@ -738,15 +735,6 @@ struct CoachModelSheet: View {
                         }
                     }
                 }
-                reasoningCaption(model: option.label,
-                                 note: chosen.map(CursorReasoningWording.detail) ?? "Model default")
-            } else {
-                reasoningHeader(level: nil)
-                Text("\(option.label) has no reasoning setting.")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -778,15 +766,6 @@ struct CoachModelSheet: View {
                                  commit: @escaping (Int) -> Void) -> some View {
         ReasoningTrack(stops: stops, selected: selected, enabled: store.canChoose, commit: commit)
             .accessibilityIdentifier("coach-reasoning")
-    }
-
-    private func reasoningCaption(model: String, note: String?) -> some View {
-        Text(Self.reasoningCaption(model: model, note: note))
-            .typeRole(.rowNote)
-            .foregroundStyle(Theme.Palette.ink2)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("coach-reasoning-caption")
     }
 
     // MARK: Actions
@@ -939,12 +918,14 @@ enum CoachModelSheetLayout {
         /// one's: room the sheet keeps, under everything, so it is the same
         /// height whichever provider is listed.
         var slack: CGFloat = 0
+        /// The search field's bar at the sheet's foot, when it has one.
+        var searchBar: CGFloat = 0
 
         /// All of it; nil until it has been measured. Two pages are as
         /// tall as the taller one.
         var height: CGFloat? {
             guard bar > 0, catalog > 0 else { return nil }
-            return (bar + max(catalog + slack + foot, aside)).rounded(.up)
+            return (bar + max(catalog + slack + foot, aside) + searchBar).rounded(.up)
         }
     }
 
@@ -960,17 +941,23 @@ enum CoachModelSheetLayout {
     static let estimate: CGFloat = 420
 
     /// The sheet is as tall as its tallest provider's list and reasoning;
-    /// the system caps it at the screen, and the list scrolls from there. A catalog long enough to search takes the
-    /// whole height: its list is the point. So does a provider's page
-    /// pushed over the models, which is a page of its own.
-    static func detents(fit: Fit, searchable: Bool, pushed: Bool = false) -> Set<PresentationDetent> {
-        detents(height: fit.height, searchable: searchable, pushed: pushed)
+    /// the system caps it at the screen, and the list scrolls from there. A
+    /// catalog long enough to search opens at that height too and can be
+    /// pulled up; a search under way takes the whole height, its matches
+    /// being the point. So does a provider's page pushed over the models,
+    /// which is a page of its own.
+    static func detents(fit: Fit, searchable: Bool, searching: Bool = false,
+                        pushed: Bool = false) -> Set<PresentationDetent> {
+        detents(height: fit.height, searchable: searchable, searching: searching, pushed: pushed)
     }
 
     /// The same, from a decided height (`FittedDetent`) rather than the
     /// latest measurement.
-    static func detents(height: CGFloat?, searchable: Bool, pushed: Bool = false) -> Set<PresentationDetent> {
-        searchable || pushed ? [.large] : [.height(height ?? estimate)]
+    static func detents(height: CGFloat?, searchable: Bool, searching: Bool = false,
+                        pushed: Bool = false) -> Set<PresentationDetent> {
+        if pushed || (searchable && searching) { return [.large] }
+        let fitted = PresentationDetent.height(height ?? estimate)
+        return searchable ? [fitted, .large] : [fitted]
     }
 
     /// What the sheet shows, as far as its height goes.
@@ -1317,20 +1304,6 @@ private extension EnvironmentValues {
     var modelSheetFold: SheetFold.Measure {
         get { self[ModelSheetFoldKey.self] }
         set { self[ModelSheetFoldKey.self] = newValue }
-    }
-}
-
-/// What a Cursor reasoning value means, in a few words.
-enum CursorReasoningWording {
-    static func detail(_ value: String) -> String {
-        switch value.lowercased() {
-        case "none", "false", "off": return "No extended reasoning"
-        case "low": return "Fastest"
-        case "medium": return "Balanced"
-        case "high": return "Thorough"
-        case "true", "on": return "Reasons before answering"
-        default: return "Deepest"
-        }
     }
 }
 
