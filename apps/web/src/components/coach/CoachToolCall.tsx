@@ -4,6 +4,20 @@ import ToolResponseBlock from "@/components/logs/ToolResponseBlock";
 import type { CoachToolActivity } from "@/lib/coach/work-log-types";
 import { readLine } from "@/lib/coach/read-summary";
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function shortDate(date: string): string {
+  const month = MONTHS[Number(date.slice(5, 7)) - 1];
+  return month ? `${month} ${Number(date.slice(8, 10))}` : date;
+}
+
+/** "Nov 26 to Dec 10", or a single date when the range is one day. */
+function rangeText(range: { start: string; end: string }): string {
+  return range.start === range.end
+    ? shortDate(range.start)
+    : `${shortDate(range.start)} to ${shortDate(range.end)}`;
+}
+
 export function formatWorkDuration(durationMs: number | null): string {
   if (durationMs == null) return "";
   if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
@@ -47,6 +61,14 @@ export default function CoachToolCall({ tool }: { tool: CoachToolActivity }) {
       ? null
       : [line.figure, line.unit].filter(Boolean).join(" ");
 
+  const digestText = [
+    tool.digest?.range ? rangeText(tool.digest.range) : null,
+    tool.digest?.summary ?? null,
+  ]
+    .filter(Boolean)
+    .join(". ")
+    .replace(/\.\.$/, ".");
+
   return (
     <details className={`coach-tool-call ${running ? "running" : failed ? "error" : "complete"}`}>
       <summary>
@@ -54,6 +76,9 @@ export default function CoachToolCall({ tool }: { tool: CoachToolActivity }) {
           <span className="coach-tool-label">{line.label}</span>
           {count ? <span className="coach-tool-meta">{count}</span> : null}
           {note ? <span className="coach-tool-meta">{note}</span> : null}
+          {digestText ? (
+            <span className="coach-tool-meta coach-tool-digest">{digestText}</span>
+          ) : null}
         </span>
       </summary>
       <div className="coach-tool-detail">

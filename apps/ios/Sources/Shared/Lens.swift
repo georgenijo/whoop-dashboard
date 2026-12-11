@@ -17,13 +17,15 @@ struct Lens<Option: Hashable>: View {
     let title: (Option) -> String
     var mark: (Option) -> LensMark? = { _ in nil }
     var identifier: (Option) -> String? = { _ in nil }
+    /// Between two words.
+    var spacing: CGFloat = Theme.Spacing.lg
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         // One line where the words fit; at larger text they wrap onto a
         // second line at their full size instead of staying small.
-        LensFlow(spacing: Theme.Spacing.lg) {
+        LensFlow(spacing: spacing) {
             ForEach(options, id: \.self) { option in
                 let selected = option == selection
                 let mark = mark(option)

@@ -240,7 +240,7 @@ struct ChatService {
             return .status(d.text)
         case "tool_use_start":
             let d = try decoder.decode(SSEToolUseStart.self, from: payload)
-            return .toolUseStart(id: d.id, name: d.name)
+            return .toolUseStart(id: d.id, name: d.name, range: d.range)
         case "tool_use_end":
             let d = try decoder.decode(SSEToolUseEnd.self, from: payload)
             return .toolUseEnd(
@@ -249,7 +249,8 @@ struct ChatService {
                 status: d.status,
                 rows: d.rows,
                 durationMs: d.durationMs,
-                error: d.error
+                error: d.error,
+                digest: d.digest
             )
         case "tool_progress":
             let d = try decoder.decode(SSEToolProgress.self, from: payload)

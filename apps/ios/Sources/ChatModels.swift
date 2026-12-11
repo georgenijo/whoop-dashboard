@@ -150,6 +150,10 @@ struct CoachToolActivity: Decodable, Identifiable, Hashable {
     let stage: String?
     let stageMessage: String?
     let error: String?
+    /// What the call looked at and found. Optional and lossy: a log from
+    /// before digests, or a digest of a shape this build doesn't know, reads
+    /// as a call with no digest instead of failing the message.
+    let digest: CoachDigest?
 
     enum State: String, Decodable, Hashable {
         case running
@@ -157,9 +161,120 @@ struct CoachToolActivity: Decodable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, state, status, rows, stage, error
+        case id, name, state, status, rows, stage, error, digest
         case durationMs = "duration_ms"
         case stageMessage = "stage_message"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        state = try container.decode(State.self, forKey: .state)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
+        rows = try container.decodeIfPresent(Int.self, forKey: .rows)
+        stage = try container.decodeIfPresent(String.self, forKey: .stage)
+        stageMessage = try container.decodeIfPresent(String.self, forKey: .stageMessage)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        digest = (try? container.decodeIfPresent(CoachDigest.self, forKey: .digest)) ?? nil
+    }
+}
+
+/// The days a lookup covered, as the server sends them ("2026-11-26").
+struct CoachDigestRange: Decodable, Hashable {
+    let start: String?
+    let end: String?
+
+    init(start: String?, end: String?) {
+        self.start = start
+        self.end = end
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        start = (try? container.decodeIfPresent(String.self, forKey: .start)) ?? nil
+        end = (try? container.decodeIfPresent(String.self, forKey: .end)) ?? nil
+    }
+
+    enum CodingKeys: String, CodingKey { case start, end }
+}
+
+/// What one tool call looked at and found, computed by the server from the
+/// full data: the days it covered, one sentence about them, and the series
+/// itself. Every part is optional and none of it may break a message.
+struct CoachDigest: Decodable, Hashable {
+    let range: CoachDigestRange?
+    let summary: String?
+    let series: Series?
+
+    struct Series: Decodable, Hashable {
+        let label: String?
+        let unit: String?
+        let points: [Point]
+
+        init(label: String?, unit: String?, points: [Point]) {
+            self.label = label
+            self.unit = unit
+            self.points = points
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            label = (try? container.decodeIfPresent(String.self, forKey: .label)) ?? nil
+            unit = (try? container.decodeIfPresent(String.self, forKey: .unit)) ?? nil
+            // A point that doesn't read is left out; the rest still draw.
+            let lossy = (try? container.decodeIfPresent([Lossy<Point>].self, forKey: .points)) ?? nil
+            points = (lossy ?? []).compactMap(\.value)
+        }
+
+        enum CodingKeys: String, CodingKey { case label, unit, points }
+    }
+
+    struct Point: Decodable, Hashable, Identifiable {
+        /// "2026-12-06".
+        let date: String
+        let value: Double
+        /// What the day is set against ("of 2,150").
+        let note: String?
+
+        var id: String { date }
+
+        init(date: String, value: Double, note: String? = nil) {
+            self.date = date
+            self.value = value
+            self.note = note
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            date = try container.decode(String.self, forKey: .date)
+            value = try container.decode(Double.self, forKey: .value)
+            note = (try? container.decodeIfPresent(String.self, forKey: .note)) ?? nil
+        }
+
+        enum CodingKeys: String, CodingKey { case date, value, note }
+    }
+
+    init(range: CoachDigestRange? = nil, summary: String? = nil, series: Series? = nil) {
+        self.range = range
+        self.summary = summary
+        self.series = series
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        range = (try? container.decodeIfPresent(CoachDigestRange.self, forKey: .range)) ?? nil
+        summary = (try? container.decodeIfPresent(String.self, forKey: .summary)) ?? nil
+        series = (try? container.decodeIfPresent(Series.self, forKey: .series)) ?? nil
+    }
+
+    enum CodingKeys: String, CodingKey { case range, summary, series }
+
+    /// The series, when it has enough points to draw and list.
+    var chartSeries: Series? {
+        guard let series, series.points.count >= 2 else { return nil }
+        return series
     }
 }
 
@@ -172,6 +287,10 @@ struct LiveToolActivity: Identifiable, Hashable {
     var error: String? = nil
     /// Rows the finished call returned, when the server said.
     var rows: Int? = nil
+    /// The days the call is reading, from `tool_use_start`.
+    var range: CoachDigestRange? = nil
+    /// What it found, from `tool_use_end`.
+    var digest: CoachDigest? = nil
 
     /// A terminal failure may have no error text in the SSE payload.
     var hasFailed: Bool { error != nil || (isComplete && stage == "Failed") }
@@ -224,8 +343,9 @@ enum ChatStreamEvent {
     /// What Coach says it is doing, held back from the answer by the server:
     /// the whole status line so far, replacing the last one.
     case status(String)
-    case toolUseStart(id: String?, name: String)
-    case toolUseEnd(id: String?, name: String, status: String, rows: Int?, durationMs: Int, error: String?)
+    case toolUseStart(id: String?, name: String, range: CoachDigestRange?)
+    case toolUseEnd(id: String?, name: String, status: String, rows: Int?, durationMs: Int, error: String?,
+                    digest: CoachDigest?)
     case toolProgress(id: String?, tool: String, stage: String, message: String?)
     case done(reply: String, workLog: CoachWorkLog?, presentationBlocks: [CoachPresentationBlock])
     case error(kind: String, message: String, origin: String?, reason: String? = nil, provider: String? = nil,
@@ -239,6 +359,16 @@ struct SSETextDelta: Decodable {
 struct SSEToolUseStart: Decodable {
     let id: String?
     let name: String
+    let range: CoachDigestRange?
+
+    enum CodingKeys: String, CodingKey { case id, name, range }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        range = (try? container.decodeIfPresent(CoachDigestRange.self, forKey: .range)) ?? nil
+    }
 }
 
 struct SSEToolUseEnd: Decodable {
@@ -248,10 +378,22 @@ struct SSEToolUseEnd: Decodable {
     let rows: Int?
     let status: String
     let error: String?
+    let digest: CoachDigest?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, rows, status, error
+        case id, name, rows, status, error, digest
         case durationMs = "duration_ms"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        durationMs = try container.decode(Int.self, forKey: .durationMs)
+        rows = try container.decodeIfPresent(Int.self, forKey: .rows)
+        status = try container.decode(String.self, forKey: .status)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        digest = (try? container.decodeIfPresent(CoachDigest.self, forKey: .digest)) ?? nil
     }
 }
 

@@ -477,8 +477,14 @@ enum ScaleFixtures {
     private static func workLog(turn: Int) -> [String: Any] {
         let reads: [(String, Int)] = [("query_recovery", 14), ("query_sleep", 14), ("query_workouts", 9), ("query_strain", 30)]
         let tools = reads.prefix(2 + turn % 3).enumerated().map { index, read -> [String: Any] in
-            ["id": "tool-\(turn)-\(index)", "name": read.0, "state": "complete", "status": "ok",
-             "duration_ms": 180 + index * 40, "rows": read.1]
+            var tool: [String: Any] = ["id": "tool-\(turn)-\(index)", "name": read.0, "state": "complete", "status": "ok",
+                                       "duration_ms": 180 + index * 40, "rows": read.1]
+            // Every other call carries a digest, so a long thread has both kinds of line.
+            if index % 2 == 0, let digest = FixtureChatReply.digests[read.0] {
+                tool["digest"] = digest
+                tool["rows"] = 7
+            }
+            return tool
         }
         return ["version": 1, "status": "complete", "duration_ms": 4_200, "notes": [String](), "tools": tools]
     }

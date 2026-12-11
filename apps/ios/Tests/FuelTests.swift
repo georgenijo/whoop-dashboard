@@ -159,4 +159,23 @@ final class FuelTests: XCTestCase {
                                                   .init(name: "estimate_food", rows: nil, durationMs: 10)]),
                        "Read 1 day of food. Estimated the food.")
     }
+
+    // MARK: Plate spinner
+
+    func testPlateFillsWedgeByWedgeThenEmptiesAndTurns() {
+        let start = FuelPlateSpinner.frame(at: 0)
+        XCTAssertEqual(start.fills.filter { $0 > 0.001 }.count, 0)
+        XCTAssertEqual(start.turn, 0)
+        // Mid-round the earlier wedges are further along than the later ones.
+        let mid = FuelPlateSpinner.frame(at: FuelPlateSpinner.beat * 4)
+        XCTAssertGreaterThan(mid.fills[0], 0.9)
+        XCTAssertEqual(mid.fills[7], 0, accuracy: 0.0001)
+        // Full plate before the rest, faded out by the end of the round.
+        let full = FuelPlateSpinner.frame(at: Double(FuelPlateSpinner.wedges + 1) * FuelPlateSpinner.beat)
+        XCTAssertTrue(full.fills.allSatisfy { $0 > 0.9 })
+        XCTAssertEqual(full.fade, 1)
+        XCTAssertEqual(FuelPlateSpinner.frame(at: FuelPlateSpinner.round - 0.0001).fade, 0, accuracy: 0.01)
+        // The next round starts an eighth of a turn on.
+        XCTAssertEqual(FuelPlateSpinner.frame(at: FuelPlateSpinner.round + 0.001).turn, 1)
+    }
 }

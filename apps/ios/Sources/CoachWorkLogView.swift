@@ -2,7 +2,9 @@ import Foundation
 import SwiftUI
 
 /// What Coach read, as one `ink2` sentence that opens to one line per tool
-/// call ("30 days  Recovery  0.4s"). Nothing about it is boxed or ruled.
+/// call: what it looked at and what it found ("13 days  Strain  Nov 26 to
+/// Dec 10. Averaged 10.3."), then the turn's time once. A call with a series
+/// opens it. Nothing about it is boxed or ruled.
 struct CoachWorkLogView: View {
     let workLog: CoachWorkLog?
     /// The message itself is stored as stopped (`status: aborted`). A turn
@@ -61,7 +63,7 @@ struct CoachWorkLogView: View {
                     CoachReadLines(calls: calls, notes: workLog.notes, errors: workLog.tools.compactMap { tool in
                         guard let error = tool.error, !error.isEmpty else { return nil }
                         return error
-                    })
+                    }, workedFor: CoachReadSummary.workedFor(workLog.durationMs))
                     .padding(.top, 10)
                     .transition(.opacity)
                 }
@@ -76,43 +78,45 @@ struct CoachWorkLogView: View {
     }
 }
 
-/// The opened sentence: one line per tool call with what it returned, capped
-/// with "and N more", then what Coach said while it worked, one paragraph
-/// per sentence group.
+/// The opened sentence: one line per tool call with what it looked at and
+/// found, capped with "and N more", then what Coach said while it worked, one
+/// paragraph per sentence group, then the turn's time.
 ///
-/// Each line is the figure and its unit, the lookup, and its time, in that
-/// order with real gaps between them. It sits on one line when it fits and
-/// stacks the lookup and time under the figure when it does not (a narrow
-/// column or a large text size), so no piece ever runs into the next.
+/// Each line is a `MarginRow`: the count and its unit in the margin ("13
+/// days"), the lookup beside it ("Strain") and under it the days it covered
+/// and the digest's sentence. A call without a count leads with its label,
+/// never a dash. A call with a series is a button that opens its data; the
+/// others show no chevron. At accessibility sizes the row stacks, so no
+/// piece ever runs into the next.
 struct CoachReadLines: View {
     let calls: [CoachReadSummary.Call]
     var notes: [String] = []
     var errors: [String] = []
+    /// The step still running ("Reading strain, Nov 26 to Dec 10…"), live only.
+    var running: String?
+    /// "Worked for 14s", the turn's total, once and last.
+    var workedFor: String?
+
+    @State private var shown: CoachReadSummary.Detail?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let built = CoachReadSummary.lines(calls)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(built.lines.enumerated()), id: \.offset) { _, line in
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        figure(line, wraps: false)
-                        details(line)
-                    }
-                    // Stacked, every piece may wrap and the time gets its own
-                    // line, so nothing is wider than the column at any size.
-                    VStack(alignment: .leading, spacing: 0) {
-                        figure(line, wraps: true)
-                        stackedDetails(line)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(line.spoken)
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(built.lines.enumerated()), id: \.offset) { index, line in
+                lineView(line)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("coach-read-line-\(index)")
             }
             if built.more > 0 {
                 Text("and \(built.more) more")
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
+            }
+            if let running {
+                Text(running).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("coach-read-running")
             }
             ForEach(Array(CoachNarration.paragraphs(notes).enumerated()), id: \.offset) { _, note in
                 Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
@@ -122,55 +126,103 @@ struct CoachReadLines: View {
                 Text(error).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let workedFor {
+                Text(workedFor).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                    .accessibilityIdentifier("coach-worked-for")
+            }
         }
+        .sheet(item: $shown) { CoachReadDataSheet(detail: $0) }
     }
 
-    /// "35 workouts": the figure in rounded tabular digits, its unit beside it.
-    /// On one line it keeps its natural width; stacked, the unit wraps.
     @ViewBuilder
-    private func figure(_ line: CoachReadSummary.Line, wraps: Bool) -> some View {
-        if !line.figure.isEmpty || line.unit != nil {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if !line.figure.isEmpty {
-                    Text(line.figure)
-                        .font(Theme.FontStyle.mono(20))
-                        .foregroundStyle(Theme.Palette.ink)
-                        .fixedSize()
-                }
-                if let unit = line.unit {
-                    Text(unit).typeRole(.rowUnit).foregroundStyle(Theme.Palette.ink2)
-                        .fixedSize(horizontal: !wraps, vertical: true)
-                }
-            }
-            .fixedSize(horizontal: !wraps, vertical: false)
+    private func lineView(_ line: CoachReadSummary.Line) -> some View {
+        if let detail = line.detail {
+            Button { shown = detail } label: { row(line) }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityHint("Shows the data Coach read")
+        } else {
+            row(line)
         }
     }
 
-    /// The lookup over its time, each wrapping in the column.
-    private func stackedDetails(_ line: CoachReadSummary.Line) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let label = line.label {
-                Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let note = line.note {
-                Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder
+    private func row(_ line: CoachReadSummary.Line) -> some View {
+        let notes = line.noteLines
+        Group {
+            if line.figure.isEmpty {
+                leadingLabel(line, notes: notes)
+            } else if dynamicTypeSize.isAccessibilitySize {
+                stacked(line, notes: notes)
+            } else {
+                // A unit that already names the lookup ("35 workouts") leaves
+                // no label; the first line of the note takes its place.
+                let label = line.label ?? notes.first ?? ""
+                let rest = line.label == nil ? Array(notes.dropFirst()) : notes
+                MarginRow(figure: .value(line.figure, unit: line.unit), label: label,
+                          note: rest.isEmpty ? nil : rest.joined(separator: "\n"),
+                          showsChevron: line.detail != nil, minHeightOverride: 0)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.spoken)
     }
 
-    /// The lookup ("Recovery") and its time ("0.4s").
-    private func details(_ line: CoachReadSummary.Line) -> some View {
+    /// At accessibility sizes the figure sits over its words, and every piece
+    /// may wrap, so nothing is wider than the column at any size.
+    private func stacked(_ line: CoachReadSummary.Line, notes: [String]) -> some View {
+        let label = line.label ?? notes.first ?? ""
+        let rest = line.label == nil ? Array(notes.dropFirst()) : notes
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(line.figure).typeRole(.rowFigure).foregroundStyle(Theme.Palette.ink).fixedSize()
+                    if let unit = line.unit {
+                        Text(unit).typeRole(.rowUnit).foregroundStyle(Theme.Palette.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if !label.isEmpty {
+                    Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !rest.isEmpty {
+                    Text(rest.joined(separator: "\n")).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if line.detail != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.ink3)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// A call with no count: the label leads, its note under it.
+    private func leadingLabel(_ line: CoachReadSummary.Line, notes: [String]) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let label = line.label {
-                Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
+            VStack(alignment: .leading, spacing: 1) {
+                if let label = line.label {
+                    Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !notes.isEmpty {
+                    Text(notes.joined(separator: "\n")).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if let note = line.note {
-                Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if line.detail != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.ink3)
+                    .accessibilityHidden(true)
             }
         }
-        .fixedSize()
+        .contentShape(Rectangle())
     }
 }
 
@@ -179,6 +231,11 @@ struct CoachReadLines: View {
 /// answer's words arrive: the "Read …" sentence for what was read, which opens
 /// to one line per call. The status line is set apart from the answer (13 pt,
 /// `ink2`, beside the indicator) so it never reads as the answer's start.
+///
+/// The pixel wave and its line are a button: it opens, right under itself,
+/// the steps so far (each finished call with what it found, the one running,
+/// and what Coach said). If the answer starts while it is open, the "Read …"
+/// sentence takes over and stays open.
 struct LiveCoachWorkView: View {
     let tools: [LiveToolActivity]
     /// What Coach said before its tools ran, folded out of the answer.
@@ -199,13 +256,21 @@ struct LiveCoachWorkView: View {
 
     private var sentence: String? { CoachReadSummary.sentence(finished) }
 
+    private func toggle() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if answering {
                 if let sentence { readSentence(sentence) }
             } else {
-                CoachWorkingLine(text: Self.line(status: status, notes: notes, tools: tools), segment: segment)
+                CoachWorkingLine(text: Self.line(status: status, notes: notes, tools: tools, range: running?.range),
+                                 segment: segment, expanded: expanded, onToggle: toggle)
                     .accessibilityIdentifier("coach-working")
+                if expanded {
+                    steps.padding(.top, 10).transition(.opacity)
+                }
             }
             ForEach(tools.filter { $0.hasFailed }) { tool in
                 if let message = tool.error ?? tool.message, !message.isEmpty {
@@ -216,6 +281,22 @@ struct LiveCoachWorkView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(reduceMotion ? nil : .snappy, value: answering)
+        .sensoryFeedback(.selection, trigger: expanded)
+    }
+
+    /// The steps so far, in the opened sentence's own lines: what finished
+    /// with what it found, the step running, and what Coach said.
+    @ViewBuilder
+    private var steps: some View {
+        if finished.isEmpty && running == nil && notes.isEmpty {
+            Text("Coach hasn’t read anything yet.")
+                .typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                .accessibilityIdentifier("coach-working-steps")
+        } else {
+            CoachReadLines(calls: finished, notes: notes,
+                           running: running.map { CoachReadSummary.runningText($0.name, range: $0.range) })
+                .accessibilityIdentifier("coach-working-steps")
+        }
     }
 
     /// Which status the line is showing: a new one comes in as the last
@@ -228,19 +309,17 @@ struct LiveCoachWorkView: View {
 
     /// The one line beside the indicator: what Coach is saying it does, else
     /// the last thing it said while a tool runs, else the step itself.
-    static func line(status: String?, notes: [String], tools: [LiveToolActivity]) -> String {
+    static func line(status: String?, notes: [String], tools: [LiveToolActivity], range: CoachDigestRange? = nil) -> String {
         if let status, !status.isEmpty { return status }
         if let running = tools.last(where: { !$0.isComplete }) {
-            return notes.last ?? CoachReadSummary.runningText(running.name)
+            return notes.last ?? CoachReadSummary.runningText(running.name, range: range ?? running.range)
         }
         return tools.isEmpty ? "Thinking…" : "Writing the answer…"
     }
 
     private func readSentence(_ sentence: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
-            } label: {
+            Button(action: toggle) {
                 (Text(sentence) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
@@ -251,9 +330,13 @@ struct LiveCoachWorkView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(sentence)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityHint("Shows each lookup Coach made")
             .accessibilityIdentifier("coach-read-sentence")
             if expanded {
-                CoachReadLines(calls: finished, notes: notes).padding(.vertical, 8)
+                CoachReadLines(calls: finished, notes: notes,
+                               running: running.map { CoachReadSummary.runningText($0.name, range: $0.range) })
+                    .padding(.top, 10).padding(.bottom, 8)
+                    .transition(.opacity)
             }
         }
         .transition(.opacity)
@@ -262,10 +345,14 @@ struct LiveCoachWorkView: View {
 
 /// The pixel wave and one status line beside it, 13 pt in `ink2`. A new
 /// status (a new `segment`) rises in as the last one leaves; with Reduce
-/// Motion it cross-fades.
+/// Motion it cross-fades. Given `onToggle`, the whole line is a button that
+/// opens what Coach is doing, with a chevron at its end like the finished
+/// sentence's.
 struct CoachWorkingLine: View {
     let text: String
     var segment: String = ""
+    var expanded = false
+    var onToggle: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -273,6 +360,22 @@ struct CoachWorkingLine: View {
     @ScaledMetric(relativeTo: .footnote) private var capMiddle: CGFloat = 4.6
 
     var body: some View {
+        if let onToggle {
+            Button(action: onToggle) { line.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(text)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityHint("Shows what Coach is doing")
+                .accessibilityAddTraits(.updatesFrequently)
+        } else {
+            line
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+
+    private var line: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             CoachPixelWave()
                 .alignmentGuide(.firstTextBaseline) { $0.height / 2 + capMiddle }
@@ -290,10 +393,13 @@ struct CoachWorkingLine: View {
             }
             .clipped()
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.3), value: segment)
+            if onToggle != nil {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .accessibilityHidden(true)
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
-        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
