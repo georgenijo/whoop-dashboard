@@ -52,6 +52,7 @@ struct TodayScreen: View {
     var onRetry: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Where the folded page's content ends, in pane coordinates: the ground gives up height to it.
     @State private var foldedContentBottom: CGFloat = 0
     /// Where landscape's rows end, measured: the capsule follows them in a dense pane.
@@ -59,6 +60,10 @@ struct TodayScreen: View {
     /// Where the page's text over the ground ends, down the pane, measured:
     /// a range's reading is written above the hills' names when that leaves it room.
     @State private var groundCeiling: CGFloat = 0
+    /// A finger is down on the ground.
+    @State private var scrubbing = false
+    /// Top of the folded page's capsule, down the pane, measured.
+    @State private var foldedActionsTop: CGFloat = 0
     private static let paneSpace = "todayPane"
 
     private var hero: TodayCopy.Hero { TodayCopy.hero(facts, context: context) }
@@ -95,7 +100,7 @@ struct TodayScreen: View {
 
     /// The month as ground: bleeds off the leading and bottom edges (and the
     /// trailing edge outside landscape) and stops at the fold band.
-    private func landform(size: CGSize, band: CGFloat? = nil) -> some View {
+    private func landform(size: CGSize, band: CGFloat? = nil, ceiling: CGFloat? = nil) -> some View {
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
         var whole = LandformShape.Layout.pane(pane, frame: frame)
         if let band { whole.band = band }
@@ -132,7 +137,8 @@ struct TodayScreen: View {
                 ? .init(readings: front.readings, frozenUnit: scrubUnit, range: range) : nil,
             // Portrait's trailing column runs down to the ground (the capsule and its link).
             readoutTrailing: pane.pose == .portrait ? pane.columns?.leading.upperBound : nil,
-            readoutCeiling: groundCeiling > 0 ? groundCeiling : nil)
+            readoutCeiling: ceiling ?? (groundCeiling > 0 ? groundCeiling : nil),
+            onScrubbing: { scrubbing = $0 })
     }
 
     private var recoverySeries: TodayLandform.Series {
@@ -155,12 +161,13 @@ struct TodayScreen: View {
     /// The ground, fixed to the pane bottom: it never scrolls with the rows.
     private var landformLayer: some View { groundLayer(band: nil) }
 
-    /// The ground with its ridge-top height overridden (the folded page's).
+    /// The ground with its ridge-top height overridden, and the lowest the
+    /// page's text reaches over it given (the folded page's).
     @ViewBuilder
-    private func groundLayer(band: CGFloat?) -> some View {
+    private func groundLayer(band: CGFloat?, ceiling: CGFloat? = nil) -> some View {
         if !holdsGround {
             GeometryReader { proxy in
-                landform(size: proxy.size, band: band)
+                landform(size: proxy.size, band: band, ceiling: ceiling)
             }
             .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
             .allowsHitTesting(false)
@@ -311,6 +318,16 @@ struct TodayScreen: View {
         return FoldedGround(band: band, windowBottom: windowBottom, overflows: contentBottom > windowBottom + 0.5)
     }
 
+    /// Whether the folded page's capsule and its link step away while a finger
+    /// is on a range. The reading (the day over every hill's figure) needs
+    /// `clearance` between the column and the ridge; the page keeps only an
+    /// average label's rise there, so on most days it leaves less.
+    static func foldedActionsCede(range: Bool, fit: FoldedGround, contentBottom: CGFloat, pane: PaneGeometry,
+                                  clearance: CGFloat) -> Bool {
+        guard range else { return false }
+        return pane.size.height - fit.band - min(contentBottom, fit.windowBottom) < clearance
+    }
+
     /// The gap between the day rows and the capsule at accessibility sizes.
     private static let foldedActionsGap: CGFloat = 24
     /// Scroll room under the capsule and its link at accessibility sizes: the
@@ -353,22 +370,37 @@ struct TodayScreen: View {
             averageLabel: self.ground != nil || TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil,
             dynamicTypeSize: dynamicTypeSize)
         let cells = foldedCells
+        // Under a finger on a range the capsule and its link step away, as the hills' names do, where
+        // the page leaves the reading less height than it needs: it stands in their room until the
+        // finger lifts.
+        let cedes = Self.foldedActionsCede(range: self.ground != nil, fit: ground, contentBottom: foldedContentBottom,
+                                           pane: pane, clearance: Landform.rangeReadingClearance(dynamicTypeSize))
+        let away = cedes && (scrubbing || scrubUnit != nil)
+        // The lowest the column is drawn over the ground: its end, or the capsule's top when that steps away.
+        let text = cedes && foldedActionsTop > 0 ? foldedActionsTop - Theme.Spacing.lg : foldedContentBottom
+        let ceiling = min(text, ground.windowBottom)
         return ZStack(alignment: .topLeading) {
-            groundLayer(band: ground.band)
+            groundLayer(band: ground.band, ceiling: ceiling > 0 ? ceiling : nil)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    overGround(VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
                         titleBlock
                         foldedHero.padding(.top, compact ? Theme.Spacing.sm : Theme.Spacing.xxl)
                         figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
                         foldedWorkouts.padding(.top, Theme.Spacing.sm)
-                        foldedActions.padding(.top, Theme.Spacing.lg)
+                        foldedActions
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: {
+                                foldedActionsTop = $0
+                            }
+                            .opacity(away ? 0 : 1)
+                            .animation(reduceMotion ? nil : .easeOut(duration: away ? 0.15 : 0.25), value: away)
+                            .padding(.top, Theme.Spacing.lg)
                     }
                     .padding(.leading, pane.leftPage.lowerBound)
                     .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                     .padding(.top, pane.titleTop(compact: compact))
                     .frame(width: pane.size.width, alignment: .topLeading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedContentBottom = $0 })
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedContentBottom = $0 }
                     // Room to scroll the last line clear of the window's edge; none while it all fits.
                     if ground.overflows { Color.clear.frame(height: Theme.Spacing.sm) }
                 }

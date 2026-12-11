@@ -11,7 +11,7 @@ How it differs from the web's range (`2026-12-10-today-ground-is-a-range.md`):
 - Nothing brings another series forward. The rows are links, as on a phone browser, and a finger on the ground reads the series in front.
 - The range stands inside the one landform's own band (`LandformShape.Layout.ridge(depth:)`), so no pose of the page is laid out again and the ground is no taller than before.
 - Only sleep and strain stand behind recovery. HRV, resting heart rate and steps are not drawn.
-- When recovery cannot be drawn (a watch in its first days) sleep leads in a neutral with its own average ("Average 7.4 h"), and its row carries a small dot, as on the web.
+- When recovery cannot be drawn (a watch in its first days) sleep leads in a neutral with its own average ("Average 7.4 h"), and its row carries a small dot, as on the web (the folded page that fits one screen has figures in a grid and no row to carry it).
 - In Dark Mode every neutral ridge carries the landform's 1 pt rim, since the neutrals are nearly the canvas there.
 
 Lab's demo answers the two requests with a made-up month, and its Garmin shows a recovery score with "Calculated by Coach from Garmin.", so the range can be seen for each kind of main device with no account.

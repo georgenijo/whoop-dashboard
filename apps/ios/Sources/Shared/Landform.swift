@@ -124,6 +124,9 @@ struct Landform: View {
     /// frame. A range's reading puts its day on a line of its own when that
     /// leaves it the height. Nil is room.
     var readoutCeiling: CGFloat?
+    /// Told when a finger goes down on the ground and when it lifts, so the
+    /// page can clear the room a range's reading stands in.
+    var onScrubbing: ((Bool) -> Void)?
 
     struct Scrub: Equatable {
         var readings: LandformReadings
@@ -315,6 +318,7 @@ struct Landform: View {
                 if let new { lastShown = new }
                 noteForUITests(new)
             }
+            .onChange(of: active != nil) { _, down in onScrubbing?(down) }
             .modifier(LandformAccessibility(summary: accessibilitySummary))
             .onAppear {
                 if reduceMotion { drawn = true } else { withAnimation(.easeOut(duration: 0.9)) { drawn = true } }
@@ -439,8 +443,7 @@ struct Landform: View {
         let crest = stride(from: max(leadingEdge, 0), through: max(leadingEdge, trailing), by: 10)
             .map { crestY(at: $0, in: shape) }.min() ?? shape.layout.size.height / 2
         let rail = crest - Self.railGap
-        let figure = ceil(Theme.TypeRole.rowFigure.uiFont(pointSize: readingSize).lineHeight)
-        let day = LandformShape.chartLabelSize("0", dynamicTypeSize).height + Self.lineDayGap
+        let (figure, day) = Self.readingHeights(dynamicTypeSize)
         // The day takes a line of its own where the page's text leaves the height for it.
         let room = readoutCeiling.map { rail - $0 - Self.ceilingGap } ?? .infinity
         let line = linePlan(range, behind: behind, width: trailing - leadingEdge, tall: room >= figure + day)
@@ -464,7 +467,24 @@ struct Landform: View {
 
     /// A reading written above a range is the row figure's face at 20 of its
     /// 28 points, so that three of them and their names stand in one line.
-    private var readingSize: CGFloat { Theme.TypeRole.rowFigure.scaledSize(dynamicTypeSize) * 20 / 28 }
+    private var readingSize: CGFloat { Self.readingSize(dynamicTypeSize) }
+
+    private static func readingSize(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        Theme.TypeRole.rowFigure.scaledSize(dynamicTypeSize) * 20 / 28
+    }
+
+    /// Height of the line of readings, and of the day on a line of its own over it.
+    private static func readingHeights(_ dynamicTypeSize: DynamicTypeSize) -> (figure: CGFloat, day: CGFloat) {
+        (ceil(Theme.TypeRole.rowFigure.uiFont(pointSize: readingSize(dynamicTypeSize)).lineHeight),
+         LandformShape.chartLabelSize("0", dynamicTypeSize).height + lineDayGap)
+    }
+
+    /// The height a range's whole reading (the day over every hill's figure)
+    /// needs between the page's text and the highest ridge.
+    static func rangeReadingClearance(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let heights = readingHeights(dynamicTypeSize)
+        return ceilingGap + heights.day + heights.figure + railGap
+    }
 
     private func readingFigure(_ reading: LandformReadings.Reading) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: reading.unitText == "%" ? 1 : 3) {

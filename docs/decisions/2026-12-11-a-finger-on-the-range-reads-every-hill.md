@@ -10,6 +10,7 @@
 - Every hill with a reading that day carries its dot on the hairline (8 pt in a 12 pt canvas ring behind, 14 in 18 in front), and the hairline starts at the highest dot. A hill in front that stands over a ridge there hides its dot as it hides the ridge, and where two ridges meet the dot in front covers the one behind; the reading is in the line all the same.
 - A reading written above a range is the row figure's face at 20 pt instead of 28, so that three of them and their names stand in one line.
 - In portrait the line keeps to the leading column (`readoutTrailing`): the trailing column's capsule and link run down to the ground.
+- **On the folded page that fits one screen** (`2026-12-11-today-fits-one-screen.md`) the column ends an average label's rise over the ridge, which is less height than the day over the line needs. There the capsule and its link step away while a finger is down, as the hills' names do, and come back when it lifts (`TodayScreen.foldedActionsCede`); the reading stands in their room, in full. A page that leaves the height keeps them.
 
 One landform (Coach, and Lab with no sleep or strain to draw) scrubs as before.
 
@@ -17,4 +18,4 @@ One landform (Coach, and Lab with no sleep or strain to draw) scrubs as before.
 
 **Status:** active, a trial in Coach Lab. Revises the scrub in "Today's range is on the iPhone in Coach Lab first" (2026-12-10), where a finger read the series in front alone.
 
-**References:** `apps/ios/Sources/Shared/Landform.swift`, `apps/ios/Sources/Shared/LandformScrub.swift`, `apps/ios/Sources/Shared/Theme.swift`, `apps/ios/Sources/Dashboard/TodayLandform.swift`, `apps/ios/Sources/Dashboard/TodayScreen.swift`, `apps/ios/Tests/TodayRangeTests.swift`, `apps/ios/Tests/TodayRenderTests.swift`, `apps/ios/Tests/ThemeTests.swift`, `docs/design/coach-design-system.md`
+**References:** `apps/ios/Sources/Shared/Landform.swift`, `apps/ios/Sources/Shared/LandformScrub.swift`, `apps/ios/Sources/Shared/Theme.swift`, `apps/ios/Sources/Dashboard/TodayLandform.swift`, `apps/ios/Sources/Dashboard/TodayScreen.swift`, `apps/ios/Tests/TodayRangeTests.swift`, `apps/ios/Tests/TodayOneScreenTests.swift`, `apps/ios/Tests/TodayRenderTests.swift`, `apps/ios/Tests/ThemeTests.swift`, `docs/design/coach-design-system.md`
