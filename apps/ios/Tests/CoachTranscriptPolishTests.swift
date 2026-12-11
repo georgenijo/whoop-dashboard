@@ -171,20 +171,14 @@ final class CoachTranscriptPolishTests: XCTestCase {
 
     // MARK: Work log (#7, #11)
 
-    func testWorkLogLineDropsTheLabelItsUnitAlreadySays() {
-        let lines = CoachReadSummary.lines([
-            .init(name: "query_workouts", rows: 35, durationMs: 38),
+    func testWorkLogLineNamesWhatWasReadWithoutAFigureColumn() {
+        let titles = [
+            CoachReadSummary.Call(name: "query_workouts", rows: 35, durationMs: 38),
             .init(name: "query_recovery", rows: 30, durationMs: 400),
             .init(name: "query_workouts", rows: nil),
             .init(name: "trigger_whoop_sync", rows: nil, durationMs: 1_500),
-        ]).lines
-        XCTAssertEqual(lines[0], .init(figure: "35", unit: "workouts", label: nil, note: nil))
-        XCTAssertEqual(lines[0].spoken, "35 workouts")
-        XCTAssertEqual(lines[1].label, "Recovery")
-        XCTAssertEqual(lines[1].spoken, "30 days, Recovery")
-        XCTAssertEqual(lines[2].label, "Workouts", "without a count the title is the only name")
-        XCTAssertEqual(lines[2].figure, "", "without a count there is no figure, not a dash")
-        XCTAssertEqual(lines[3].spoken, "Syncing Whoop")
+        ].map(CoachReadSummary.toolTitle)
+        XCTAssertEqual(titles, ["Read 35 workouts", "Read 30 days of recovery", "Read workouts", "Synced Whoop"])
     }
 
     func testGluedNarrationFromStoredTurnsIsSeparated() {

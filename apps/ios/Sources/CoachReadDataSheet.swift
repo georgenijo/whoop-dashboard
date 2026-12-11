@@ -5,7 +5,7 @@ import SwiftUI
 /// neutral `Landform` of the series, then the points newest first as quiet
 /// rows with the date as the figure. Nothing is boxed.
 ///
-/// Opened from a line in `CoachReadLines`, finished or live. Every figure is
+/// Opened from a line in `CoachWorkSteps`, finished or live. Every figure is
 /// the server's, computed from the full data; nothing here is estimated.
 struct CoachReadDataSheet: View {
     let detail: CoachReadSummary.Detail

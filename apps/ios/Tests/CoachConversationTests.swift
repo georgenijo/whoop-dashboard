@@ -217,8 +217,8 @@ final class CoachConversationTests: XCTestCase {
         XCTAssertEqual(streamed, FixtureChatReply.answer, "status lines are never part of the answer")
         XCTAssertEqual(finished, FixtureChatReply.answer)
         XCTAssertEqual(statuses.count, 4)
-        XCTAssertEqual(tools, 3)
-        XCTAssertEqual(finishedLog?.tools.count, 3)
+        XCTAssertEqual(tools, 6)
+        XCTAssertEqual(finishedLog?.tools.count, 6)
 
         let reply = FixtureChatReply()
         XCTAssertNil(reply.thread, "nothing asked yet")

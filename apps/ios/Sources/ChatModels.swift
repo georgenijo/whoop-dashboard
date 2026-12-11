@@ -154,6 +154,10 @@ struct CoachToolActivity: Decodable, Identifiable, Hashable {
     /// before digests, or a digest of a shape this build doesn't know, reads
     /// as a call with no digest instead of failing the message.
     let digest: CoachDigest?
+    /// How many of the log's `notes` Coach had said when this call started,
+    /// which puts the notes and the calls back in the order they happened.
+    /// Nil on a log from before it.
+    let notesBefore: Int?
 
     enum State: String, Decodable, Hashable {
         case running
@@ -162,6 +166,7 @@ struct CoachToolActivity: Decodable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, state, status, rows, stage, error, digest
+        case notesBefore = "notes_before"
         case durationMs = "duration_ms"
         case stageMessage = "stage_message"
     }
@@ -178,6 +183,7 @@ struct CoachToolActivity: Decodable, Identifiable, Hashable {
         stageMessage = try container.decodeIfPresent(String.self, forKey: .stageMessage)
         error = try container.decodeIfPresent(String.self, forKey: .error)
         digest = (try? container.decodeIfPresent(CoachDigest.self, forKey: .digest)) ?? nil
+        notesBefore = (try? container.decodeIfPresent(Int.self, forKey: .notesBefore)) ?? nil
     }
 }
 
@@ -291,6 +297,9 @@ struct LiveToolActivity: Identifiable, Hashable {
     var range: CoachDigestRange? = nil
     /// What it found, from `tool_use_end`.
     var digest: CoachDigest? = nil
+    /// How many notes Coach had said when the call started, so the live steps
+    /// read in the order they happened.
+    var notesBefore: Int? = nil
 
     /// A terminal failure may have no error text in the SSE payload.
     var hasFailed: Bool { error != nil || (isComplete && stage == "Failed") }

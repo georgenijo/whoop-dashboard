@@ -182,3 +182,47 @@ describe("collector digest", () => {
     expect(log.tools[0].digest?.summary).toBe("Strain was 12 on Dec 1.");
   });
 });
+
+describe("collector order", () => {
+  it("records how many notes had been said when each tool started", () => {
+    const collector = new CoachWorkLogCollector();
+    const handlers = collector.wrap({});
+    handlers.onTextDelta?.("First I’ll check recovery.");
+    handlers.onToolUseStart?.({ id: "a", name: "query_recovery", input: {} });
+    // Two tools in a row with nothing said between them.
+    handlers.onToolUseStart?.({ id: "b", name: "query_sleep", input: {} });
+    handlers.onTextDelta?.("Now strain.");
+    handlers.onToolUseStart?.({ id: "c", name: "query_strain", input: {} });
+    handlers.onTextDelta?.("Final answer.");
+
+    const log = collector.complete(10, [
+      detail("a"),
+      detail("b", { name: "query_sleep" }),
+      detail("c", { name: "query_strain" }),
+    ]);
+
+    expect(log.notes).toEqual(["First I’ll check recovery.", "Now strain."]);
+    expect(log.tools.map((tool) => tool.notes_before)).toEqual([1, 1, 2]);
+  });
+
+  it("starts at zero when a tool runs before anything is said", () => {
+    const collector = new CoachWorkLogCollector();
+    collector.wrap({}).onToolUseStart?.({ id: "a", name: "query_recovery", input: {} });
+    expect(collector.complete(1, [detail("a")]).tools[0].notes_before).toBe(0);
+  });
+
+  it("accepts logs without notes_before and rejects a bad one", async () => {
+    const { isCoachWorkLog } = await import("./work-log-types");
+    const tool = {
+      id: "a", name: "query_sleep", input: {}, state: "complete",
+      status: "ok", duration_ms: 1, rows: 1,
+    };
+    const log = (t: unknown) => ({
+      version: 1, status: "complete", duration_ms: 1, notes: [], tools: [t],
+    });
+    expect(isCoachWorkLog(log(tool))).toBe(true);
+    expect(isCoachWorkLog(log({ ...tool, notes_before: 2 }))).toBe(true);
+    expect(isCoachWorkLog(log({ ...tool, notes_before: "2" }))).toBe(false);
+    expect(isCoachWorkLog(log({ ...tool, notes_before: -1 }))).toBe(false);
+  });
+});

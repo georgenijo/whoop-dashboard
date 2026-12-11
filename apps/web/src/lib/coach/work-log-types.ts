@@ -15,6 +15,8 @@ export type CoachToolActivity = {
   error?: string;
   response?: unknown;
   digest?: ToolDigest;
+  /** How many `notes` had been said when this tool started. Absent on logs from before it. */
+  notes_before?: number;
 };
 
 export type CoachWorkLog = {
@@ -43,7 +45,11 @@ function isToolActivity(value: unknown): value is CoachToolActivity {
     (value.stage_message === undefined ||
       typeof value.stage_message === "string") &&
     (value.error === undefined || typeof value.error === "string") &&
-    (value.digest === undefined || isRecord(value.digest))
+    (value.digest === undefined || isRecord(value.digest)) &&
+    (value.notes_before === undefined ||
+      (typeof value.notes_before === "number" &&
+        Number.isInteger(value.notes_before) &&
+        value.notes_before >= 0))
   );
 }
 

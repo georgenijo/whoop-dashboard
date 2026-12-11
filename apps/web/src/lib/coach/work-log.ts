@@ -12,6 +12,7 @@ export class CoachWorkLogCollector {
     input: unknown;
     stage?: string;
     stage_message?: string;
+    notes_before: number;
   }> = [];
 
   wrap(options: RunAnthropicOptions): RunAnthropicOptions {
@@ -24,7 +25,10 @@ export class CoachWorkLogCollector {
       onToolUseStart: (event) => {
         this.flushNote();
         if (!this.startedTools.some((tool) => tool.id === event.id)) {
-          this.startedTools.push(event);
+          // The note flushed just above is already in `notes`, so this is how
+          // many notes Coach had said when the tool started: the order the
+          // log is read back in.
+          this.startedTools.push({ ...event, notes_before: this.notes.length });
         }
         options.onToolUseStart?.(event);
       },
@@ -62,6 +66,7 @@ export class CoachWorkLogCollector {
           status: summary.status,
           duration_ms: summary.duration_ms,
           rows: summary.rows,
+          ...(started ? { notes_before: started.notes_before } : {}),
           ...(started?.stage ? { stage: started.stage } : {}),
           ...(started?.stage_message
             ? { stage_message: started.stage_message }
