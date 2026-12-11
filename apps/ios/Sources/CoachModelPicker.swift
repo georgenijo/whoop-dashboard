@@ -172,9 +172,11 @@ private struct ModelLineButtonStyle: ButtonStyle {
 /// provider that can't answer carries a mark on its segment and says why in a
 /// caption under the control, with its fix as an ink text button right there.
 /// Searching swaps the control for one list of every match. Reasoning is
-/// always about the chosen model and always called "Reasoning": up to five
-/// levels are a segmented control, more are one pop-up button, and one
-/// caption names the model. "Check providers again" is the sheet's footer.
+/// always about the chosen model and always called "Reasoning", with the
+/// chosen level once at the label's row end: the levels are a stepped track
+/// (`ReasoningTrack`) that names nothing under its ends, an on/off Cursor
+/// setting is a switch, and one caption names the model. "Check providers
+/// again" is the sheet's footer.
 ///
 /// On a compact width the sheet is as tall as its tallest provider's list
 /// and reasoning, so looking at another provider never resizes it; reasoning
@@ -697,25 +699,18 @@ struct CoachModelSheet: View {
     private func reasoning(for option: CoachModelOption) -> some View {
         let efforts = selection.supportedEfforts
         VStack(alignment: .leading, spacing: 0) {
-            Text("Reasoning")
-                .typeRole(.sectionLabel)
-                .foregroundStyle(Theme.Palette.ink2)
-                .accessibilityAddTraits(.isHeader)
-                .frame(minHeight: 22)
             if option.provider == .anthropic, !efforts.isEmpty {
                 let current = selection.effectiveEffort
-                reasoningLevels(
-                    stops: efforts.map { ReasoningStop(id: $0.rawValue, label: $0.label) },
-                    selected: current.rawValue
-                ) { id in
-                    guard let effort = efforts.first(where: { $0.rawValue == id }) else { return }
-                    Task { await store.selectEffort(effort, api: api) }
+                reasoningHeader(level: current.label)
+                reasoningLevels(stops: efforts.map(\.label), selected: efforts.firstIndex(of: current)) { index in
+                    Task { await store.selectEffort(efforts[index], api: api) }
                 }
                 reasoningCaption(model: option.label, note: current.detail)
             } else if let model = selection.cursorModel(for: option),
                       let parameter = model.reasoningParameter, parameter.values.count > 1 {
                 let chosen = selection.cursorParameters(for: model).first { $0.id == parameter.id }?.value
                 if let boolean = parameter.booleanValues {
+                    reasoningHeader(level: nil)
                     Toggle(isOn: Binding(
                         get: { chosen == boolean.on.value },
                         set: { on in
@@ -734,20 +729,19 @@ struct CoachModelSheet: View {
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("coach-cursor-reasoning-\(model.id)")
                 } else {
-                    reasoningLevels(
-                        stops: parameter.values.map {
-                            ReasoningStop(id: $0.value, label: parameter.displayLabel(for: $0.value))
-                        },
-                        selected: chosen
-                    ) { value in
+                    let values = parameter.values.map(\.value)
+                    reasoningHeader(level: chosen.map { parameter.displayLabel(for: $0) } ?? "Model default")
+                    reasoningLevels(stops: values.map { parameter.displayLabel(for: $0) },
+                                    selected: chosen.flatMap { values.firstIndex(of: $0) }) { index in
                         Task {
-                            await store.selectCursorValue(value, model: model, parameter: parameter, api: api)
+                            await store.selectCursorValue(values[index], model: model, parameter: parameter, api: api)
                         }
                     }
                 }
                 reasoningCaption(model: option.label,
                                  note: chosen.map(CursorReasoningWording.detail) ?? "Model default")
             } else {
+                reasoningHeader(level: nil)
                 Text("\(option.label) has no reasoning setting.")
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
@@ -758,22 +752,32 @@ struct CoachModelSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The levels as one tappable choice. Nothing is chosen while the model
-    /// runs on its own default.
-    private func reasoningLevels(stops: [ReasoningStop], selected: String?,
-                                 commit: @escaping (String) -> Void) -> some View {
-        ChoiceControl(
-            options: stops.map(\.id),
-            selection: Binding(get: { selected ?? "" }, set: { if $0 != selected { commit($0) } }),
-            name: "Reasoning",
-            placeholder: "Model default",
-            title: { id in stops.first { $0.id == id }?.label ?? id },
-            identifier: { "coach-reasoning-\($0.lowercased())" }
-        )
-        .disabled(!store.canChoose)
-        .opacity(store.canChoose ? 1 : 0.5)
-        .padding(.vertical, 6)
-        .accessibilityIdentifier("coach-reasoning")
+    /// "Reasoning", and the chosen level once, at the row's end. The track
+    /// under it names nothing, so the level is never said twice.
+    private func reasoningHeader(level: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Reasoning")
+                .typeRole(.sectionLabel)
+                .foregroundStyle(Theme.Palette.ink2)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if let level {
+                Text(level)
+                    .typeRole(.value)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 22)
+    }
+
+    /// The levels as a stepped track. Nothing is chosen while the model runs
+    /// on its own default.
+    private func reasoningLevels(stops: [String], selected: Int?,
+                                 commit: @escaping (Int) -> Void) -> some View {
+        ReasoningTrack(stops: stops, selected: selected, enabled: store.canChoose, commit: commit)
+            .accessibilityIdentifier("coach-reasoning")
     }
 
     private func reasoningCaption(model: String, note: String?) -> some View {
@@ -885,12 +889,6 @@ struct CoachModelSheetPresentation: ViewModifier {
             content.sheet(isPresented: $isPresented) { CoachModelSheet(store: store) }
         }
     }
-}
-
-/// One level of a model's reasoning: what it is saved as and its name.
-private struct ReasoningStop {
-    let id: String
-    let label: String
 }
 
 /// The provider the model sheet's control shows. Held outside the sheet: one
