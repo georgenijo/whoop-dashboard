@@ -80,6 +80,8 @@ export function useCoachThread(
     stop,
     retry,
     threadLoad,
+    threadLoadFailure,
+    retryThreadLoad,
     progressLabel,
     context,
   } = useChatSend({
@@ -156,6 +158,8 @@ export function useCoachThread(
     stop,
     retry: retryLast,
     threadLoad,
+    threadLoadFailure,
+    retryThreadLoad,
     context,
     handleCreateThread,
     handleSelectThread,

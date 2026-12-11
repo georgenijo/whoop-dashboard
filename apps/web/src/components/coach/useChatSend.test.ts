@@ -520,6 +520,98 @@ describe("useChatSend work logs", () => {
   });
 });
 
+describe("useChatSend conversation load failure", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    router.refresh.mockReset();
+  });
+
+  it("says why a conversation couldn't load", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).startsWith("/api/chat/history?thread_id=2")
+          ? new Response("gone", { status: 404 })
+          : new Response("no", { status: 500 }),
+      ),
+    );
+    const { result, rerender } = renderChat();
+    rerender({ id: 2, messages: emptyMessages });
+    await waitFor(() => expect(result.current.threadLoad).toBe("error"));
+    expect(result.current.threadLoadFailure).toBe("notFound");
+  });
+
+  it("tries again in place, keeping the draft and the queue", async () => {
+    let historyOk = false;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).startsWith("/api/chat/history?thread_id=2")) {
+        return historyOk
+          ? Response.json([
+              { id: 5, role: "user", content: "back again", created_at: "2026-07-30T00:00:00Z", attachments: [] },
+            ])
+          : new Response("down", { status: 503 });
+      }
+      return new Response("no", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result, rerender } = renderChat();
+    rerender({ id: 2, messages: emptyMessages });
+    await waitFor(() => expect(result.current.threadLoad).toBe("error"));
+    expect(result.current.threadLoadFailure).toBe("server");
+    act(() => result.current.setInput("half-written thought"));
+
+    // Still down: the failure stays, its reason refreshed.
+    await act(async () => {
+      await result.current.retryThreadLoad();
+    });
+    expect(result.current.threadLoad).toBe("error");
+
+    historyOk = true;
+    await act(async () => {
+      await result.current.retryThreadLoad();
+    });
+    expect(result.current.threadLoad).toBe("idle");
+    expect(result.current.messages.map((m) => m.content)).toEqual(["back again"]);
+    expect(result.current.input).toBe("half-written thought");
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/chat")).toHaveLength(0);
+  });
+
+  it("drops a retry that finishes after switching away", async () => {
+    const retried = deferred<Response>();
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (String(url).startsWith("/api/chat/history?thread_id=2")) {
+          calls += 1;
+          return calls === 1 ? Promise.resolve(new Response("down", { status: 503 })) : retried.promise;
+        }
+        if (String(url).startsWith("/api/chat/history?thread_id=3")) return Promise.resolve(Response.json([]));
+        return Promise.resolve(new Response("no", { status: 500 }));
+      }),
+    );
+    const { result, rerender } = renderChat();
+    rerender({ id: 2, messages: emptyMessages });
+    await waitFor(() => expect(result.current.threadLoad).toBe("error"));
+
+    let retry!: Promise<void>;
+    act(() => {
+      retry = result.current.retryThreadLoad();
+    });
+    rerender({ id: 3, messages: emptyMessages });
+    await waitFor(() => expect(result.current.threadLoad).toBe("idle"));
+    await act(async () => {
+      retried.resolve(
+        Response.json([
+          { id: 8, role: "user", content: "thread two", created_at: "2026-07-30T00:00:00Z", attachments: [] },
+        ]),
+      );
+      await retry;
+    });
+    expect(result.current.messages).toEqual([]);
+  });
+});
+
 describe("useChatSend image attachments", () => {
   const createObjectUrl = vi.fn<(file: Blob) => string>();
   const revokeObjectUrl = vi.fn<(url: string) => void>();

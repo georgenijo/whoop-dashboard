@@ -144,6 +144,11 @@
   opacity: 0.7;
 }
 
+.capsule[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
 .capsule:focus-visible,
 .inkLink:focus-visible,
 .lensOption:focus-visible {
@@ -327,5 +332,65 @@
 
   .fadesOut {
     transition: opacity 250ms ease-out;
+  }
+}
+
+/* ---------- LoadFailure ---------- */
+
+/* What could not load and what to do, set like a hero caption (a semibold
+   sentence, then a quiet one), then the one way to try again. At most the
+   caption's measure wide. */
+.failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  max-width: 356px;
+}
+
+.failureCaption {
+  color: var(--ink);
+  font: var(--type-hero-caption);
+}
+
+.failureCaption p {
+  margin: 0;
+}
+
+.failureLead {
+  font-weight: 600;
+}
+
+.failureQuiet {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+
+/* A whole page that failed: its title where the loaded page draws it (the
+   screen's insets: 24px, 32px once the pane is 600px wide, 48px and 28px
+   down once it is 900px), the failure 24px under the title block. */
+.failurePage {
+  width: 100%;
+  container-type: inline-size;
+  container-name: failure-page;
+}
+
+.failurePageBody {
+  padding: 22px 24px 24px;
+}
+
+.failurePageBody .failure {
+  margin-top: 24px;
+}
+
+@container failure-page (min-width: 600px) {
+  .failurePageBody {
+    padding-inline: 32px;
+  }
+}
+
+@container failure-page (min-width: 900px) {
+  .failurePageBody {
+    padding: 28px 48px 32px;
   }
 }

@@ -9,13 +9,15 @@ type ActionProps = {
   /** Runs before a link navigates, too. */
   onClick?: (event: MouseEvent<HTMLElement>) => void;
   className?: string;
+  /** A button whose action is running: it stays in place and takes no clicks. */
+  busy?: boolean;
 };
 
 /**
  * The one primary action per screen: 50px tall, fully rounded, filled
  * `--button` with `--button-ink` text. Never a second capsule on a page.
  */
-export function InkCapsule({ title, href, onClick, className }: ActionProps) {
+export function InkCapsule({ title, href, onClick, className, busy = false }: ActionProps) {
   const cls = [styles.capsule, className ?? ""].filter(Boolean).join(" ");
   if (href) {
     return (
@@ -25,7 +27,15 @@ export function InkCapsule({ title, href, onClick, className }: ActionProps) {
     );
   }
   return (
-    <button type="button" className={cls} onClick={onClick}>
+    <button
+      type="button"
+      className={cls}
+      aria-disabled={busy || undefined}
+      aria-busy={busy || undefined}
+      onClick={(event) => {
+        if (!busy) onClick?.(event);
+      }}
+    >
       {title}
     </button>
   );

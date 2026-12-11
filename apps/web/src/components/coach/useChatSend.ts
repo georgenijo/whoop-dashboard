@@ -11,6 +11,7 @@ import {
   type CoachPresentationBlock,
 } from "@/lib/coach/presentation";
 import { useRouter } from "next/navigation";
+import { loadFailureFrom, type LoadFailure } from "@/lib/load-failure";
 import {
   CONNECTION_LOST_MESSAGE,
   CoachRequestError,
@@ -591,25 +592,27 @@ async function refreshPersistedMessages(
  */
 async function loadThread(
   threadId: number,
-): Promise<{ messages: ComposerMessage[]; context: ThreadContext | null } | null> {
+): Promise<{ messages: ComposerMessage[]; context: ThreadContext | null } | { failure: LoadFailure }> {
+  const online = typeof navigator === "undefined" || navigator.onLine !== false;
   try {
     const response = await fetch(
       `/api/chat/history?thread_id=${encodeURIComponent(threadId)}&include=context`,
       { cache: "no-store" },
     );
-    if (!response.ok) return null;
+    if (!response.ok) return { failure: loadFailureFrom(response.status, { online }) };
     const body = (await response.json()) as unknown;
     // A bare array is the pre-#608 body shape; treat it as "no figure".
     if (Array.isArray(body)) {
       return { messages: toComposerMessages(body as ChatMessage[]), context: null };
     }
-    if (!isRecord(body) || !Array.isArray(body.messages)) return null;
+    if (!isRecord(body) || !Array.isArray(body.messages)) return { failure: "server" };
     return {
       messages: toComposerMessages(body.messages as ChatMessage[]),
       context: parseThreadContext(body.context),
     };
   } catch {
-    return null;
+    // No answer at all: offline, or the request never got through.
+    return { failure: loadFailureFrom(null, { online }) };
   }
 }
 
@@ -1085,6 +1088,8 @@ export function useChatSend({
   // appended to (or overwritten by) a transcript that is still loading.
   const threadLoadingRef = useRef(false);
   const [threadLoad, setThreadLoad] = useState<"idle" | "loading" | "error">("idle");
+  // Why the last conversation load failed, for the failure's sentence.
+  const [threadLoadFailure, setThreadLoadFailure] = useState<LoadFailure>("server");
   const retryingRef = useRef(false);
   const messagesRef = useRef(messages);
   const failedTurnRef = useRef<FailedTurn | null>(null);
@@ -1280,17 +1285,40 @@ export function useChatSend({
       // A later switch, or unmount, owns the transcript now.
       if (turnRef.current !== load) return;
       threadLoadingRef.current = false;
-      if (loaded) {
+      if ("messages" in loaded) {
         threadCacheRef.current.set(threadId, loaded.messages);
         contextCacheRef.current.set(threadId, loaded.context);
         setMessages(loaded.messages);
         setContext(loaded.context);
         setThreadLoad("idle");
       } else {
+        setThreadLoadFailure(loaded.failure);
         setThreadLoad(cached ? "idle" : "error");
       }
     });
   }, [initialContext, initialMessages, setInput, setPendingImages, setQueue, threadId]);
+
+  // Try a failed conversation load again from its failure view, keeping the
+  // draft, the photos and the queue. The failure stays up (its button busy)
+  // until this settles; as during any thread load, Send does nothing until
+  // then and the draft stays where it is.
+  const retryThreadLoad = useCallback(async () => {
+    if (threadId === null || threadLoadingRef.current) return;
+    const load = turnRef.current;
+    threadLoadingRef.current = true;
+    const loaded = await loadThread(threadId);
+    if (turnRef.current !== load) return;
+    threadLoadingRef.current = false;
+    if ("messages" in loaded) {
+      threadCacheRef.current.set(threadId, loaded.messages);
+      contextCacheRef.current.set(threadId, loaded.context);
+      setMessages(loaded.messages);
+      setContext(loaded.context);
+      setThreadLoad("idle");
+    } else {
+      setThreadLoadFailure(loaded.failure);
+    }
+  }, [threadId]);
 
   useEffect(
     () => () => {
@@ -1591,6 +1619,8 @@ export function useChatSend({
     retry,
     /** `loading`: fetching a just-selected thread; `error`: that fetch failed. */
     threadLoad,
+    threadLoadFailure,
+    retryThreadLoad,
     /** Context-window figure for the open thread; null hides the meter. */
     context,
     progress: activeMessage?.workLog ?? null,

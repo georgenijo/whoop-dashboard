@@ -8,6 +8,7 @@ import CoachGreeting from "@/components/coach/CoachGreeting";
 import CoachModelPicker from "@/components/coach/CoachModelPicker";
 import MessageList from "@/components/coach/MessageList";
 import ThreadSidebar from "@/components/coach/ThreadSidebar";
+import { LoadFailureView } from "@/components/coach-ds/LoadFailure";
 import {
   type ChatMessage,
   type ThreadContext,
@@ -76,6 +77,8 @@ export default function CoachWorkspace({
     stop,
     retry,
     threadLoad,
+    threadLoadFailure,
+    retryThreadLoad,
     context,
     handleCreateThread,
     handleSelectThread,
@@ -176,10 +179,13 @@ export default function CoachWorkspace({
               // shaped like text and nothing that pulses.
               <div className="coach-empty" role="status" aria-label="Loading conversation" />
             ) : messages.length === 0 && threadLoad !== "idle" ? (
-              <div className="coach-empty" role="status">
-                <p className="coach-empty-copy">
-                  Couldn’t load this conversation. Pick it again to retry.
-                </p>
+              <div className="coach-empty">
+                <LoadFailureView
+                  failure={threadLoadFailure}
+                  subject="this conversation"
+                  missing="This conversation may have been deleted."
+                  onRetry={retryThreadLoad}
+                />
               </div>
             ) : messages.length === 0 ? (
               // A new conversation: Coach's mark and one line, nothing to tap.

@@ -1,23 +1,22 @@
 "use client";
 
 import { Component, type ReactNode } from "react";
+import PageLoadFailure from "@/components/PageLoadFailure";
 import { clog } from "@/lib/clog";
 
-// Issue #389 — React render error boundary. Surfaces a minimal fallback UI
-// and pipes the error + componentStack to client_logs via clog.error so the
-// /logs page picks it up.
+// Issue #389 — React render error boundary. Pipes the error + componentStack
+// to client_logs via clog.error so the /logs page picks it up. A page's own
+// error reaches app/(dashboard)/error.tsx first; this one catches what is
+// left (that boundary failing) and shows the same failure page.
 
 type Props = { children: ReactNode };
-type State = { hasError: boolean; message: string | null };
+type State = { hasError: boolean };
 
 export default class ErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false, message: null };
+  state: State = { hasError: false };
 
-  static getDerivedStateFromError(err: unknown): State {
-    return {
-      hasError: true,
-      message: err instanceof Error ? err.message : String(err),
-    };
+  static getDerivedStateFromError(): State {
+    return { hasError: true };
   }
 
   componentDidCatch(err: unknown, info: { componentStack?: string | null }): void {
@@ -29,33 +28,8 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (!this.state.hasError) return this.props.children;
-    return (
-      <div
-        style={{
-          padding: "32px",
-          color: "#f8fafc",
-          fontFamily: "system-ui, sans-serif",
-        }}
-      >
-        <h2 style={{ marginBottom: "8px" }}>Something broke.</h2>
-        <p style={{ opacity: 0.7, marginBottom: "16px" }}>
-          {this.state.message ?? "An unexpected error occurred."}
-        </p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          style={{
-            padding: "8px 16px",
-            borderRadius: "8px",
-            border: "1px solid #334155",
-            background: "transparent",
-            color: "inherit",
-            cursor: "pointer",
-          }}
-        >
-          Reload
-        </button>
-      </div>
-    );
+    // The page's own failure, as everywhere else; Try Again reloads, since
+    // what failed here is the failure page itself.
+    return <PageLoadFailure onRetry={() => window.location.reload()} />;
   }
 }

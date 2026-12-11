@@ -6,3 +6,6 @@ export type { LensOption } from "./Lens";
 export { default as WeekHeading } from "./WeekHeading";
 export { default as Landform } from "./Landform";
 export type { LandformFill, LandformProps } from "./Landform";
+export { LoadFailurePage, LoadFailureView } from "./LoadFailure";
+export { default as ChoiceControl } from "./ChoiceControl";
+export type { ChoiceOption } from "./ChoiceControl";
