@@ -98,13 +98,24 @@ struct CoachReadLines: View {
     var workedFor: String?
 
     @State private var shown: CoachReadSummary.Detail?
+    @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.paneGeometry) private var pane
 
     var body: some View {
         let built = CoachReadSummary.lines(calls)
+        // One figure column for every line, as wide as the widest figure and
+        // its unit ("124 daily snapshots") need. When even the widest column
+        // a row allows can't hold it, every line stacks its figure over its
+        // words instead, so a long unit never runs into the label.
+        let figures = built.lines.filter { !$0.figure.isEmpty }.map { MarginRow.Figure.value($0.figure, unit: $0.unit) }
+        let widest = figures.map { MarginRow.figureWidth($0, dynamicTypeSize) }.max() ?? 0
+        let column = MarginRow.figureColumn(for: figures, base: pane?.figureColumn ?? 96,
+                                            rowWidth: width > 0 ? width : 320, dynamicTypeSize: dynamicTypeSize)
+        let stacks = dynamicTypeSize.isAccessibilitySize || widest > column
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(built.lines.enumerated()), id: \.offset) { index, line in
-                lineView(line)
+                lineView(line, column: column, stacks: stacks)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("coach-read-line-\(index)")
             }
@@ -131,27 +142,29 @@ struct CoachReadLines: View {
                     .accessibilityIdentifier("coach-worked-for")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sheet(item: $shown) { CoachReadDataSheet(detail: $0) }
     }
 
     @ViewBuilder
-    private func lineView(_ line: CoachReadSummary.Line) -> some View {
+    private func lineView(_ line: CoachReadSummary.Line, column: CGFloat, stacks: Bool) -> some View {
         if let detail = line.detail {
-            Button { shown = detail } label: { row(line) }
+            Button { shown = detail } label: { row(line, column: column, stacks: stacks) }
                 .buttonStyle(MarginRowButtonStyle())
                 .accessibilityHint("Shows the data Coach read")
         } else {
-            row(line)
+            row(line, column: column, stacks: stacks)
         }
     }
 
     @ViewBuilder
-    private func row(_ line: CoachReadSummary.Line) -> some View {
+    private func row(_ line: CoachReadSummary.Line, column: CGFloat, stacks: Bool) -> some View {
         let notes = line.noteLines
         Group {
             if line.figure.isEmpty {
                 leadingLabel(line, notes: notes)
-            } else if dynamicTypeSize.isAccessibilitySize {
+            } else if stacks {
                 stacked(line, notes: notes)
             } else {
                 // A unit that already names the lookup ("35 workouts") leaves
@@ -160,14 +173,15 @@ struct CoachReadLines: View {
                 let rest = line.label == nil ? Array(notes.dropFirst()) : notes
                 MarginRow(figure: .value(line.figure, unit: line.unit), label: label,
                           note: rest.isEmpty ? nil : rest.joined(separator: "\n"),
-                          showsChevron: line.detail != nil, minHeightOverride: 0)
+                          showsChevron: line.detail != nil, figureColumn: column, minHeightOverride: 0)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line.spoken)
     }
 
-    /// At accessibility sizes the figure sits over its words, and every piece
+    /// At accessibility sizes, or when a figure and its unit are too wide for
+    /// the margin, the figure sits over its words, and every piece
     /// may wrap, so nothing is wider than the column at any size.
     private func stacked(_ line: CoachReadSummary.Line, notes: [String]) -> some View {
         let label = line.label ?? notes.first ?? ""
