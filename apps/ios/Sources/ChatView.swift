@@ -136,9 +136,6 @@ struct ChatView: View {
     @State private var column = ChatColumn.last
     /// The conversation's height, composer included.
     @State private var paneHeight: CGFloat = 0
-    /// Where this conversation starts in the window. The fold is a fact of
-    /// the window, so it is found from here, not from this view's own zero.
-    private var columnMinX: CGFloat { column.minX }
     /// Width of the model button in the one-row composer.
     @State private var modelButtonWidth: CGFloat = ChatComposerRules.controlHeight
     /// A message is waiting for a model change to finish saving.
@@ -274,12 +271,6 @@ struct ChatView: View {
     /// The one pair of text edges the conversation, banners and composer share.
     private var insets: CoachInsets { CoachInsets.chat(pane: pane) }
 
-    /// Where the column starts in the width this view was given: after the
-    /// hinge when the list is hidden and the conversation has the whole pane.
-    private var columnStart: CGFloat {
-        ChatLayoutRules.columnStart(hinge: fold.hinge, minX: columnMinX, width: columnWidth)
-    }
-
     /// The conversation's name, once it has one.
     private var visibleTitle: String? {
         ChatTitleRules.visible(current: currentTitle, initial: initialTitle)
@@ -328,7 +319,6 @@ struct ChatView: View {
                 }
                 .padding(.bottom, JumpToLatestButton.gap)
                 // Centered on the column.
-                .padding(.leading, columnStart)
             }
             .modifier(ComposerBar(width: columnWidth) {
                 VStack(spacing: 0) {
@@ -379,7 +369,6 @@ struct ChatView: View {
                 }
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: hasNotice)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsStarters)
-                .padding(.leading, columnStart)
             })
             // Measured outside the bar and from the width offered, never from
             // the bar's own: the bar is given this width, so measuring it
@@ -671,12 +660,11 @@ struct ChatView: View {
         if rows.isEmpty, queue.isEmpty, let loadError {
             loadErrorCard(loadError)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.leading, columnStart)
         } else if rows.isEmpty && queue.isEmpty && threadId != nil && !didLoadInitial {
             if let held = heldRows {
                 heldPage(held)
             } else {
-                loadingCue.padding(.leading, columnStart)
+                loadingCue
             }
         } else if rows.isEmpty && queue.isEmpty {
             // A new conversation is a blank page: Coach's mark and one line,
@@ -688,7 +676,6 @@ struct ChatView: View {
                 .padding(.trailing, insets.trailing)
                 .frame(maxWidth: ChatLayoutRules.readingColumn)
                 .frame(maxWidth: .infinity)
-                .padding(.leading, columnStart)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { contentTopGlobal = $0 }
                 .contentShape(Rectangle())
                 .onTapGesture { isComposerFocused = false }
@@ -809,7 +796,6 @@ struct ChatView: View {
             .environment(\.foldClearance, foldClearance)
             .frame(maxWidth: ChatLayoutRules.readingColumn)
             .frame(maxWidth: .infinity)
-            .padding(.leading, columnStart)
     }
 
     private var transcript: some View {
