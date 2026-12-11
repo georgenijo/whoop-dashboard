@@ -35,6 +35,21 @@ async function deleteThread(id: number): Promise<boolean> {
   return (await fetch(`/api/threads/${id}`, { method: "DELETE" })).ok;
 }
 
+async function renameThread(id: number, title: string): Promise<string | null> {
+  try {
+    const res = await fetch(`/api/threads/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { thread?: { title?: string | null } };
+    return body.thread?.title ?? title;
+  } catch {
+    return null;
+  }
+}
+
 // Thread switches are client-side: the URL changes through the native
 // History API, which Next.js folds into its router (so `useSearchParams`, and
 // Back/Forward, follow along) without fetching a new RSC payload. The messages
@@ -85,6 +100,10 @@ export function useThreadList({
   const searchParams = useSearchParams();
   const urlThreadId = parseThreadParam(searchParams?.get("thread"));
   const [threads, setThreads] = useState(initialThreads);
+  const threadsRef = useRef(threads);
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
   const [threadId, setThreadId] = useState(initialThreadId);
   const creatingRef = useRef(false);
   const activeThread = threads.find((t) => t.id === threadId) ?? null;
@@ -167,6 +186,24 @@ export function useThreadList({
     selectThread(nextThreadId, true);
   }, [onNavigate, refreshThreads, router, selectThread, threadId]);
 
+  // The new title shows at once and goes back if the server refuses it. The
+  // server keeps a title a person chose: a later automatic title never replaces it.
+  const handleRenameThread = useCallback(async (id: number, title: string) => {
+    const previous = threadsRef.current.find((t) => t.id === id)?.title ?? null;
+    const setTitle = (next: string | null) =>
+      setThreads((list) => list.map((t) => (t.id === id ? { ...t, title: next } : t)));
+    setTitle(title);
+    const saved = await renameThread(id, title);
+    if (saved === null) {
+      setTitle(previous);
+      return false;
+    }
+    setTitle(saved);
+    // Cached `/coach` payloads seed the list with the old title.
+    router.refresh();
+    return true;
+  }, [router]);
+
   return {
     threads,
     threadId,
@@ -176,5 +213,6 @@ export function useThreadList({
     handleCreateThread,
     handleSelectThread,
     handleDeleteThread,
+    handleRenameThread,
   };
 }

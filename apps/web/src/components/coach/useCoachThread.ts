@@ -53,6 +53,7 @@ export function useCoachThread(
     handleCreateThread,
     handleSelectThread,
     handleDeleteThread,
+    handleRenameThread,
   } = useThreadList({ initialThreadId, initialThreads, onNavigate: closeMobile });
 
   const {
@@ -146,6 +147,7 @@ export function useCoachThread(
     handleCreateThread,
     handleSelectThread,
     handleDeleteThread,
+    handleRenameThread,
     handleKeyDown,
     badApiKey,
     dismissBadApiKey,

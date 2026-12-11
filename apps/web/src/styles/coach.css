@@ -1,9 +1,11 @@
 /* =========================================================================
    COACH (/coach) ON THE COACH DESIGN SYSTEM
 
-   Threads on the left page as a plain list of titles; the conversation on the
-   right, its scroller the full width of the page (the scrollbar sits on the
-   window edge) and its words in one centered reading column. No bubbles: the question is semibold, the answer
+   Threads on the left page as the iOS list: a search field, New chat, then
+   the conversations under day headings, each a title over a one-line preview.
+   The conversation is on the right, its scroller the full width of the page
+   (the scrollbar sits on the window edge) and its words in one centered
+   reading column. No bubbles: the question is semibold, the answer
    regular. What Coach read is one ink2 sentence that opens to one line per
    tool call. Inline charts are landforms. The composer is one quiet field
    where the capsule would sit.
@@ -58,90 +60,194 @@
   min-height: 0;
   padding: 28px 0 0 var(--pane-inset);
 }
-.coach-threads-head,
-.coach-drawer-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding-right: var(--pane-inset);
-}
-.coach-threads-title {
-  color: var(--ink);
-  font: var(--type-page-title);
-}
-.coach-new-thread {
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink-2);
-  font: var(--type-link);
-  cursor: pointer;
-}
-.coach-new-thread:hover { color: var(--ink); }
-.coach-new-thread:active { opacity: 0.6; }
-
-.coach-thread-list {
+/* The iOS thread list: a search field, "New chat", then the conversations
+   under quiet day headings, each a title over a one-line preview. */
+.coach-thread-pane {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   flex: 1;
   min-height: 0;
-  margin-top: 16px;
-  /* Rows reach 10px past the text edge so a title still lines up with "Coach". */
+  /* Rows reach 10px past the text edge so their words sit on the page's edge. */
   margin-left: -10px;
   padding-right: calc(var(--pane-inset) - 10px);
+}
+/* The search field stays put; New chat and the conversations scroll under it. */
+.coach-thread-list {
+  flex: 1;
+  min-height: 0;
+  margin-top: 6px;
   padding-bottom: 24px;
   overflow-y: auto;
 }
-.coach-thread-row {
-  position: relative;
-  border-radius: 8px;
-}
-.coach-thread-row:hover { background: color-mix(in srgb, var(--ground) 55%, transparent); }
-.coach-thread-row.active { background: var(--ground); }
-.coach-thread-link {
-  display: block;
-  width: 100%;
-  min-height: 36px;
-  padding: 8px 36px 8px 10px;
-  overflow: hidden;
-  border: 0;
-  background: none;
+.coach-thread-search {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 6px 0 14px;
+  border-radius: 22px;
+  background: var(--ground);
   color: var(--ink-2);
-  font: 400 15px/20px var(--font-words);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
 }
-.coach-thread-row:hover .coach-thread-link,
-.coach-thread-row.active .coach-thread-link { color: var(--ink); }
-.coach-thread-delete {
-  position: absolute;
-  top: 2px;
-  right: 2px;
+.coach-thread-search input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: var(--type-value);
+}
+.coach-thread-search input::placeholder { color: var(--ink-2); }
+.coach-thread-search input::-webkit-search-cancel-button { appearance: none; }
+.coach-thread-search:focus-within { outline: 2px solid var(--ink-2); outline-offset: -2px; }
+.coach-thread-search-clear {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   padding: 0;
   border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.coach-thread-search-clear:hover { color: var(--ink); }
+.coach-new-thread {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  font: var(--type-value);
+  text-align: left;
+  cursor: pointer;
+}
+.coach-new-thread svg { color: var(--ink-2); }
+.coach-new-thread:hover { background: color-mix(in srgb, var(--ground) 55%, transparent); }
+.coach-new-thread:active { opacity: 0.6; }
+.coach-thread-section ul { margin: 0; padding: 0; list-style: none; }
+.coach-thread-heading {
+  margin: 18px 10px 4px;
+  color: var(--ink-2);
+  font: 500 13px/18px var(--font-words);
+}
+.coach-thread-none {
+  margin: 16px 10px 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+.coach-thread-row {
+  position: relative;
+  border-radius: 12px;
+}
+.coach-thread-row:hover { background: color-mix(in srgb, var(--ground) 55%, transparent); }
+.coach-thread-row.active { background: var(--ground); }
+.coach-thread-link {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 40px 8px 10px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.coach-thread-title,
+.coach-thread-preview {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coach-thread-title { color: var(--ink); font: var(--type-value); }
+.coach-thread-preview { color: var(--ink-2); font: var(--type-row-note); }
+.coach-thread-more {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
   background: none;
   color: var(--ink-2);
   opacity: 0;
+  transform: translateY(-50%);
   cursor: pointer;
 }
-.coach-thread-row:hover .coach-thread-delete,
-.coach-thread-row.active .coach-thread-delete,
-.coach-thread-delete:focus-visible { opacity: 1; }
-.coach-thread-delete:hover { color: var(--ink); }
+.coach-thread-row:hover .coach-thread-more,
+.coach-thread-row.active .coach-thread-more,
+.coach-thread-row.menu-open .coach-thread-more,
+.coach-thread-more:focus-visible { opacity: 1; }
+.coach-thread-more:hover { color: var(--ink); }
 @media (hover: none) {
-  .coach-thread-delete { opacity: 0.6; }
+  .coach-thread-more { opacity: 0.6; }
+}
+.coach-thread-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% - 6px);
+  right: 4px;
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--ground);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+}
+.coach-thread-row.active .coach-thread-menu { background: var(--canvas); }
+.coach-thread-menu button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--ink);
+  font: var(--type-value);
+  text-align: left;
+  cursor: pointer;
+}
+.coach-thread-menu button:hover,
+.coach-thread-menu button:focus-visible { outline: none; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.coach-thread-link.is-editing { cursor: default; }
+.coach-thread-rename {
+  display: block;
+  width: calc(100% + 12px);
+  height: 26px;
+  margin: -2px -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  outline: 2px solid var(--ink-2);
+  outline-offset: -2px;
+  background: var(--canvas);
+  color: var(--ink);
+  font: var(--type-value);
+}
+.coach-thread-error {
+  margin: 0;
+  padding: 0 10px 8px;
+  color: var(--ink);
+  font: var(--type-row-note);
 }
 .coach-thread-row :is(button, a):focus-visible,
-.coach-thread-delete:focus-visible,
 .coach-new-thread:focus-visible,
 .coach-mobile-threads:focus-visible,
 .coach-starter:focus-visible,
@@ -1297,11 +1403,19 @@
   background: var(--ground);
   color: var(--ink);
 }
-.coach-drawer .coach-threads-title { font-size: 28px; line-height: 34px; }
-.coach-drawer .coach-thread-list { max-height: none; margin-top: 8px; overflow: visible; }
-/* The sheet is already ground, so its rows tint with ink instead. */
+.coach-drawer .coach-thread-pane { flex: none; }
+.coach-drawer .coach-thread-list { flex: none; overflow: visible; }
+/* The sheet is already ground, so its field and rows tint with ink instead. */
+.coach-drawer .coach-thread-search { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.coach-drawer .coach-new-thread:hover,
 .coach-drawer .coach-thread-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .coach-drawer .coach-thread-row.active { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.coach-drawer .coach-thread-menu { background: var(--canvas); }
+.coach-drawer:focus { outline: none; }
+@media (max-width: 768px) {
+  /* The tab bar stays: the sheet rests on it rather than under it. */
+  .coach-drawer { bottom: calc(53px + env(safe-area-inset-bottom)); padding-bottom: 16px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .coach-work-disclosure.running .coach-work-summary-label { background: none; color: var(--ink-2); }

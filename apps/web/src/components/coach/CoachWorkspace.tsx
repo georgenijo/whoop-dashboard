@@ -26,6 +26,8 @@ type CoachWorkspaceProps = {
   initialCoachEffort: CoachEffort;
   initialCursorModelParams: CursorModelParamsByModel;
   suggestionContext?: CoachSuggestionContext;
+  /** The account's time zone, for the thread list's day headings. */
+  timeZone?: string;
 };
 
 function formatCount(n: number): string {
@@ -41,6 +43,7 @@ export default function CoachWorkspace({
   initialCoachEffort,
   initialCursorModelParams,
   suggestionContext,
+  timeZone,
 }: CoachWorkspaceProps) {
   const [modelSaving, setModelSaving] = useState(false);
   const [modelPref, setModelPref] = useState(initialModelPref);
@@ -76,6 +79,7 @@ export default function CoachWorkspace({
     handleCreateThread,
     handleSelectThread,
     handleDeleteThread,
+    handleRenameThread,
     handleKeyDown,
     badApiKey,
     dismissBadApiKey,
@@ -83,6 +87,12 @@ export default function CoachWorkspace({
 
   const threadTitle = activeThread?.title?.trim() || "New chat";
   const threadMeta = activeThread ? formatCount(activeThread.message_count) : "";
+
+  // While a reply is written its row says so, with the question it answers.
+  const lastQuestion = [...messages].reverse().find((m) => m.role === "user");
+  const replying = loading
+    ? { threadId, question: lastQuestion?.content.replace(/\s+/g, " ").trim() || null }
+    : null;
 
   const startersVisible = input.trim() === "" && pendingImages.length === 0;
 
@@ -97,6 +107,9 @@ export default function CoachWorkspace({
           onCreateThread={handleCreateThread}
           onSelectThread={handleSelectThread}
           onDeleteThread={handleDeleteThread}
+          onRenameThread={handleRenameThread}
+          timeZone={timeZone}
+          replying={replying}
         />
 
         <section className="coach-chat">

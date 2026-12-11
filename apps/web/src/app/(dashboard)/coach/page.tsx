@@ -65,9 +65,11 @@ export default async function CoachPage({
     resolveCoachProvider(user.id),
   );
   const initialCoachEffort = resolveCoachEffort(user.id);
-  const initialCursorModelParams =
-    getUserSettings(user.id)?.cursor_model_params ?? {};
+  const settings = getUserSettings(user.id);
+  const initialCursorModelParams = settings?.cursor_model_params ?? {};
   const suggestionContext = getCoachSuggestionContext(user.id);
+  // The same order Today uses: the saved zone, then the account's.
+  const timeZone = settings?.tz ?? settings?.timezone ?? undefined;
 
   return (
     <CoachWorkspace
@@ -79,6 +81,7 @@ export default async function CoachPage({
       initialCoachEffort={initialCoachEffort}
       initialCursorModelParams={initialCursorModelParams}
       suggestionContext={suggestionContext}
+      timeZone={timeZone}
     />
   );
 }
