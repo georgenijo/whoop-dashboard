@@ -77,6 +77,17 @@ final class ThemeTests: XCTestCase {
         }
     }
 
+    func testARangesHuesReadAsMarksOnEverythingTheyAreDrawnOn() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for hue in [Theme.Palette.rangeSleep, Theme.Palette.rangeStrain] {
+                // The mark beside a reading is on the canvas; a ridge's line and its dot are on the neutrals.
+                for surface in [Theme.Palette.canvas, Theme.Palette.ground, Theme.Palette.groundNear, Theme.Palette.groundFar] {
+                    XCTAssertGreaterThanOrEqual(contrast(hue, on: surface, style), 3, "style \(style.rawValue)")
+                }
+            }
+        }
+    }
+
     func testIncreaseContrastStrengthensTextMarksAndGround() {
         func contrast(_ color: Color, on backdrop: Color, _ traits: UITraitCollection) -> Double {
             func rgba(_ color: Color) -> (Double, Double, Double, Double) {

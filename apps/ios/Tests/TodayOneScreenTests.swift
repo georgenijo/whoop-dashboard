@@ -84,6 +84,26 @@ final class TodayOneScreenTests: XCTestCase {
         XCTAssertEqual(ground(519, label: false).band, 667 - 519 - 12, accuracy: 0.01)
     }
 
+    // MARK: A range's reading
+
+    func testTheCapsuleStepsAwayUnderAFingerOnlyWhereARangesReadingLacksRoom() {
+        let clearance = Landform.rangeReadingClearance(.large)
+        // The reading is taller than the room the page keeps over its ridge.
+        XCTAssertGreaterThan(clearance, LandformShape.Layout.averageLabelRise(.large) + TodayScreen.foldedGroundGap)
+        func cedes(_ contentBottom: CGFloat, range: Bool = true) -> Bool {
+            TodayScreen.foldedActionsCede(range: range, fit: ground(contentBottom), contentBottom: contentBottom,
+                                          pane: cover, clearance: clearance)
+        }
+        // A short page leaves the ground whole and the reading its height: nothing moves.
+        XCTAssertFalse(cedes(400))
+        // The ground has given up height to the column, which now ends just over the ridge.
+        XCTAssertTrue(cedes(519))
+        // A column that scrolls ends at its window, as near the ridge.
+        XCTAssertTrue(cedes(600))
+        // One landform's reading is a single line: its page keeps the capsule.
+        XCTAssertFalse(cedes(519, range: false))
+    }
+
     func testAnIPhonePaneLiftsTheBandAndTheMinimumWithIt() {
         var pane = PaneGeometry.resolve(size: CGSize(width: 402, height: 812), isRegular: false)
         pane.bottomBar = 83

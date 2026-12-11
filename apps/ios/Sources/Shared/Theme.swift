@@ -65,6 +65,15 @@ enum Theme {
         /// Neutral landform, the plate under a route map, and a grouped
         /// surface (a Settings group).
         static let ground = adaptive("#EDECE8", "#2B2A28", lightHighContrast: "#D9D7D1", highContrast: "#3F3D3A")
+        /// A range's neutral a step nearer than `ground`, for a series that
+        /// stands in front of other ridges and is not recovery: `ground`
+        /// with 9% `ink`, as the web's `--ground-near`.
+        static let groundNear = adaptive("#DAD9D5", "#3D3C3A", lightHighContrast: "#C8C6C0", highContrast: "#4F4D4A")
+        /// A range's farthest ridge: 55% `ground` on the canvas, as the web's
+        /// `--ground-far`. Opaque, so a rim under it never shows through.
+        static let groundFar = adaptive("#F5F5F2", "#232221", lightHighContrast: "#EAE9E6", highContrast: "#2E2D2B")
+        /// Labels drawn on `groundNear`.
+        static let onGroundNear = ink.opacity(0.74)
         /// What a route plate is made of under its map and charts. Light, it is
         /// `ground`. Dark, it sits a breath above the canvas, so the map
         /// dissolves into the page instead of ending on a gray slab; the
@@ -84,6 +93,15 @@ enum Theme {
         static let onState = Color(hex: "#1C1B19").opacity(0.74)
         /// The dotted average line where it crosses a state fill.
         static let onStateRule = Color(hex: "#1C1B19").opacity(0.42)
+
+        /// A range under a finger: the hues of the sleep hill and the strain
+        /// hill, each on its dot, along its ridge and beside its reading, so
+        /// a reading can be matched to its hill. Only while a finger is
+        /// down: at rest the hills behind are neutral. Marks, never text
+        /// (3:1 or more on the canvas and on the neutrals), and neither is
+        /// near a recovery state fill, which is recovery's own hue there.
+        static let rangeSleep = adaptive("#6B55C2", "#B9A7F5")
+        static let rangeStrain = adaptive("#0E7FAE", "#5CC4EA")
 
         /// Running's identity: the run hill and run row labels.
         static let run = adaptive("#2653D6", "#4468EC")

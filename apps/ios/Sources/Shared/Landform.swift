@@ -21,6 +21,9 @@ struct Landform: View {
         case run
         /// Anything else.
         case ground
+        /// A range's neutrals a step nearer and a step farther than `ground`:
+        /// the series in front when it is not recovery, and the farthest ridge.
+        case near, far
 
         /// The fill for a recovery score: 67 and up, 34 to 66, 33 and under.
         init(recoveryScore score: Double) {
@@ -38,8 +41,14 @@ struct Landform: View {
             case .low: return Theme.Palette.stateLow
             case .run: return Theme.Palette.run
             case .ground: return Theme.Palette.ground
+            case .near: return Theme.Palette.groundNear
+            case .far: return Theme.Palette.groundFar
             }
         }
+
+        /// A neutral is close to the dark canvas (1.2:1 at most), too little
+        /// for its ridge, which is the data, to show: there it carries a rim.
+        var isNeutral: Bool { self == .ground || self == .near || self == .far }
 
         /// Text and rules drawn on the fill. State fills are light in both
         /// appearances, so their labels stay dark.
@@ -47,7 +56,8 @@ struct Landform: View {
             switch self {
             case .high, .moderate, .low: return Theme.Palette.onState
             case .run: return .white.opacity(0.9)
-            case .ground: return Theme.Palette.ink2
+            case .near: return Theme.Palette.onGroundNear
+            case .ground, .far: return Theme.Palette.ink2
             }
         }
 
@@ -55,13 +65,32 @@ struct Landform: View {
             switch self {
             case .high, .moderate, .low: return Theme.Palette.onStateRule
             case .run: return .white.opacity(0.5)
-            case .ground: return Theme.Palette.ink3
+            case .ground, .near, .far: return Theme.Palette.ink3
             }
         }
     }
 
+    /// Another series standing behind the ridge, on its own scale. It carries
+    /// a name and never a number: its heights cannot be read against the
+    /// front ridge's average line. Its fill is a neutral (`ground`, then
+    /// `far`), so the labels above the front ridge read on it as on the canvas.
+    struct Ridge: Equatable {
+        /// Written just above the ridge ("Sleep").
+        var name: String?
+        var shape: LandformShape
+        var fill: Fill
+        /// The hue it takes while a finger is on a range: its dot, the line
+        /// of its ridge and the mark beside its reading. Nil keeps ink.
+        var tint: Color?
+    }
+
     let shape: LandformShape?
     var fill: Fill
+    /// A range: up to two more series behind the ridge, the nearest first,
+    /// each made on a layout that stands higher than the one in front of it
+    /// (`LandformShape.Layout.ridge(depth:)`). Only the front ridge has an
+    /// average line, a dot and readings. Empty draws the one ridge as ever.
+    var ridges: [Ridge] = []
     /// "Average 57": placed above the dotted line.
     var averageLabel: String?
     /// "Nov 8" and "Today".
@@ -87,15 +116,39 @@ struct Landform: View {
     /// Opts the ground into scrubbing: a finger on it shows the reading for
     /// the day (or week) under it, and lifting hides it again.
     var scrub: Scrub?
+    /// A range's reading is written between the leading text edge and here;
+    /// nil is the trailing text edge. Portrait keeps it to its leading
+    /// column, which is the one with room over the ground.
+    var readoutTrailing: CGFloat?
+    /// The lowest the page's own text reaches over the ground, down the
+    /// frame. A range's reading puts its day on a line of its own when that
+    /// leaves it the height. Nil is room.
+    var readoutCeiling: CGFloat?
+    /// Told when a finger goes down on the ground and when it lifts, so the
+    /// page can clear the room a range's reading stands in.
+    var onScrubbing: ((Bool) -> Void)?
 
     struct Scrub: Equatable {
         var readings: LandformReadings
         /// Holds the scrub on this unit with no finger (renders and previews).
         var frozenUnit: Int?
+        /// On a range: the hills behind answer the finger too. Nil reads the
+        /// ridge in front alone, as one landform does.
+        var range: Range?
 
-        init(readings: LandformReadings, frozenUnit: Int? = nil) {
+        struct Range: Equatable {
+            /// The series in front ("Recovery"), for a line that names every hill.
+            var frontName: String
+            /// Its hue under a finger, as `Ridge.tint`: recovery's state color.
+            var frontTint: Color
+            /// The readings of each ridge behind, in `ridges`' order.
+            var behind: [LandformReadings]
+        }
+
+        init(readings: LandformReadings, frozenUnit: Int? = nil, range: Range? = nil) {
             self.readings = readings
             self.frozenUnit = frozenUnit
+            self.range = range
         }
     }
 
@@ -111,34 +164,46 @@ struct Landform: View {
     /// The unit being scrubbed, if any.
     private var active: Int? { scrub.flatMap { $0.frozenUnit ?? live } }
 
+    /// How the hills behind answer a finger; nil on one ridge, which reads alone.
+    private var rangeScrub: Scrub.Range? {
+        let behind = min(ridges.count, LandformShape.maximumRidgesBehind)
+        return scrub?.range.flatMap { behind > 0 && $0.behind.count >= behind ? $0 : nil }
+    }
+
     var body: some View {
         if let shape {
             ZStack(alignment: .topLeading) {
                 let area = shape.areaPath()
-                // A neutral ground is a breath above the dark canvas (1.2:1),
-                // too little for its ridge, which is the data, to show: there
-                // the ridge carries a 1 pt rim in `ink3`. The coloured fills,
-                // and the neutral one on a light page, define their own edge.
-                let rimmed = fill == .ground && colorScheme == .dark
+                let behind = Array(ridges.prefix(LandformShape.maximumRidgesBehind))
+                let range = rangeScrub
+                let scrubbing = active != nil
+                let averageSpot = shape.averageY.flatMap { y in
+                    averageLabel.map { averageLabelSpot($0, lineY: y, in: shape) }
+                }
+                let names = ridgeNames(behind, in: shape, taken: averageSpot.map { [$0.rect] } ?? [])
+                let marks = range.flatMap { range in
+                    (active ?? lastShown).map { scrubMarks(range, unit: $0, behind: behind, in: shape) }
+                }
+                // Under a finger the labels on the ground are away. On a range
+                // every ridge then wears its hue from end to end, so there no
+                // line is left stopping short of a label that is not there.
+                let labelled = !(scrubbing && range != nil)
                 // The rim stops short of a label the ridge runs through,
                 // rather than striking through its letters.
-                let labelGap = shape.averageY.flatMap { y in
-                    averageLabel.map { averageLabelSpot($0, lineY: y, in: shape) }
-                }.flatMap { $0.overlap == .straddling ? $0.rect.insetBy(dx: -Theme.Spacing.xxs, dy: 0) : nil }
+                let labelGap = averageSpot.flatMap {
+                    labelled && $0.overlap == .straddling ? $0.rect.insetBy(dx: -Theme.Spacing.xxs, dy: 0) : nil
+                }
+                // A ridge behind may run through any label set above the ones in front of it.
+                let labelsAbove = (labelled ? (averageSpot.map { [$0.rect] } ?? []) + names.map(\.rect) : [])
+                    .map { $0.insetBy(dx: -Theme.Spacing.xxs, dy: 0) }
                 ZStack {
-                    if rimmed {
-                        area.fill(Theme.Palette.ink3)
-                            .mask {
-                                Rectangle().fill(Color.black)
-                                    .overlay {
-                                        if let labelGap {
-                                            Path(labelGap).fill(Color.black).blendMode(.destinationOut)
-                                        }
-                                    }
-                                    .compositingGroup()
-                            }
+                    ForEach(Array(behind.enumerated().reversed()), id: \.offset) { _, ridge in
+                        layer(ridge.shape.areaPath(), fill: ridge.fill, gaps: labelsAbove,
+                              tint: range == nil ? nil : ridge.tint, lit: scrubbing)
                     }
-                    area.offsetBy(dx: 0, dy: rimmed ? 1 : 0).fill(fill.color)
+                    // In front, a state fill is its own hue; a neutral one (sleep leading) takes its line too.
+                    layer(area, fill: fill, gaps: labelGap.map { [$0] } ?? [],
+                          tint: fill.isNeutral ? range?.frontTint : nil, lit: scrubbing)
                 }
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: drawn ? shape.layout.size.width + 80 : 0)
@@ -161,16 +226,42 @@ struct Landform: View {
                     }
                     .groundMark(bottom: y, barTop: shape.layout.barTop)
                 }
+                ForEach(names, id: \.text) { name in
+                    placedLabel(name.text, color: Theme.Palette.ink2, at: name.rect.minX, top: name.rect.minY,
+                                frame: shape.layout.size)
+                        .opacity(active == nil ? 1 : 0)
+                        .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
+                        .groundMark(bottom: name.rect.maxY, barTop: shape.layout.barTop)
+                }
                 let dot = dotPoint(in: shape)
                 if scrub != nil {
-                    let height = max(0, shape.layout.size.height - dot.y)
+                    // On a range the hairline starts at the highest dot.
+                    let top = scrubbing ? min(dot.y, marks?.top ?? dot.y) : dot.y
+                    let height = max(0, shape.layout.size.height - top)
                     Rectangle()
                         .fill(Theme.Palette.ink2)
                         .frame(width: 1, height: height)
-                        .position(x: dot.x, y: dot.y + height / 2)
+                        .position(x: dot.x, y: top + height / 2)
                         .animation(scrubAnimation(0.1, release: 0.25), value: active)
                         .opacity(active == nil ? 0 : 1)
                         .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
+                }
+                if let marks {
+                    // A dot on every hill that has a reading that day, in the hill's hue.
+                    ForEach(Array(marks.beads.enumerated()), id: \.offset) { index, bead in
+                        if let bead {
+                            ZStack {
+                                Circle().fill(Theme.Palette.canvas).frame(width: Self.beadRing, height: Self.beadRing)
+                                Circle().fill(behind[index].tint ?? Theme.Palette.ink)
+                                    .frame(width: Self.bead, height: Self.bead)
+                            }
+                            .position(bead)
+                            .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                            .opacity(scrubbing ? 1 : 0)
+                            .animation(scrubAnimation(0.15, release: 0.25), value: scrubbing)
+                            .groundMark(bottom: bead.y + Self.beadRing / 2, barTop: shape.layout.barTop)
+                        }
+                    }
                 }
                 if showsDot {
                     Group {
@@ -182,14 +273,28 @@ struct Landform: View {
                             .position(dot)
                             .opacity(drawn ? 1 : 0)
                             .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                        if let range {
+                            // Under a finger it takes its hill's hue, as the dots behind do.
+                            Circle().fill(range.frontTint).frame(width: 14, height: 14)
+                                .position(dot)
+                                .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                                .opacity(scrubbing ? 1 : 0)
+                                .animation(scrubAnimation(0.15, release: 0.25), value: scrubbing)
+                        }
                     }
                     .groundMark(bottom: dot.y + 9, barTop: shape.layout.barTop)
                 }
                 if let scrub, let unit = active ?? lastShown,
                    let reading = scrub.readings.readings.first(where: { $0.unit == unit }) {
-                    scrubReadout(reading, days: scrub.readings.days, in: shape)
-                        .opacity(active == nil ? 0 : 1)
-                        .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
+                    Group {
+                        if let range, let marks {
+                            rangeLine(reading, range: range, marks: marks, behind: behind, in: shape)
+                        } else {
+                            scrubReadout(reading, days: scrub.readings.days, in: shape)
+                        }
+                    }
+                    .opacity(active == nil ? 0 : 1)
+                    .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                 }
                 if let startLabel {
                     label(startLabel, color: fill.labelColor, trailing: false,
@@ -213,11 +318,263 @@ struct Landform: View {
                 if let new { lastShown = new }
                 noteForUITests(new)
             }
+            .onChange(of: active != nil) { _, down in onScrubbing?(down) }
             .modifier(LandformAccessibility(summary: accessibilitySummary))
             .onAppear {
                 if reduceMotion { drawn = true } else { withAnimation(.easeOut(duration: 0.9)) { drawn = true } }
             }
         }
+    }
+
+    // MARK: A range
+
+    /// How much of a ridge's edge takes its hue while a finger is down.
+    private static let litRim: CGFloat = 1.5
+
+    /// One ridge's fill. A neutral on the dark canvas is drawn a point lower
+    /// over the same area in `ink3`, which leaves a 1 pt rim along its ridge;
+    /// the rim stops at `gaps`. The coloured fills, and a neutral on a light
+    /// page, define their own edge. While a finger is down (`lit`) a ridge
+    /// with a `tint` wears it along its edge, in either appearance, so the
+    /// hill can be matched to its reading.
+    private func layer(_ area: Path, fill: Fill, gaps: [CGRect], tint: Color? = nil, lit: Bool = false) -> some View {
+        let rimmed = fill.isNeutral && colorScheme == .dark
+        let top: CGFloat = rimmed ? 1 : 0
+        return ZStack {
+            if rimmed {
+                area.fill(Theme.Palette.ink3).mask { outside(gaps) }
+            }
+            if let tint {
+                area.offsetBy(dx: 0, dy: top - Self.litRim).fill(tint).mask { outside(gaps) }
+                    .opacity(lit ? 1 : 0)
+                    .animation(scrubAnimation(0.15, release: 0.25), value: lit)
+            }
+            area.offsetBy(dx: 0, dy: top).fill(fill.color)
+        }
+    }
+
+    /// Everything but `gaps`: the mask of a line that stops short of a label.
+    private func outside(_ gaps: [CGRect]) -> some View {
+        Rectangle().fill(Color.black)
+            .overlay {
+                ForEach(Array(gaps.enumerated()), id: \.offset) { _, gap in
+                    Path(gap).fill(Color.black).blendMode(.destinationOut)
+                }
+            }
+            .compositingGroup()
+    }
+
+    private struct RidgeName: Equatable {
+        var text: String
+        var rect: CGRect
+    }
+
+    /// Each ridge behind is named where it stands clearest of the ones in
+    /// front of it. The nearest is placed first, and none runs into a label
+    /// already placed (`taken`: the average's).
+    private func ridgeNames(_ behind: [Ridge], in shape: LandformShape, taken: [CGRect]) -> [RidgeName] {
+        var placed = taken
+        var names: [RidgeName] = []
+        for (index, ridge) in behind.enumerated() {
+            guard let name = ridge.name else { continue }
+            let nearer = [shape] + behind.prefix(index).map(\.shape)
+            guard let rect = ridge.shape.namePlacement(
+                size: LandformShape.chartLabelSize(name, dynamicTypeSize), nearer: nearer,
+                leading: leadingEdge, trailing: trailingEdge, taken: placed) else { continue }
+            placed.append(rect)
+            names.append(RidgeName(text: name, rect: rect))
+        }
+        return names
+    }
+
+    /// Y of the highest ridge at `x`: the front one's, or one behind it.
+    private func crestY(at x: CGFloat, in shape: LandformShape) -> CGFloat {
+        ridges.prefix(LandformShape.maximumRidgesBehind).reduce(shape.ridgeY(at: x)) { min($0, $1.shape.ridgeY(at: x)) }
+    }
+
+    // MARK: A range under a finger
+
+    /// The dot on a ridge behind, and the canvas ring around it: smaller than
+    /// the one on the ridge in front (14 in 18). The mark beside a reading is
+    /// the same dot.
+    private static let bead: CGFloat = 8
+    private static let beadRing: CGFloat = 12
+    /// Between a reading's mark and its figure, and its figure and its name.
+    private static let lineMarkGap: CGFloat = 5
+    private static let lineNameGap: CGFloat = 4
+    /// Between the day and the readings under it.
+    private static let lineDayGap: CGFloat = 2
+    /// Between the reading's foot and the highest ridge, and between its
+    /// head and the page's text.
+    private static let railGap: CGFloat = 5
+    private static let ceilingGap: CGFloat = 4
+
+    /// What a finger on a range shows at one unit, and where.
+    private struct ScrubMarks {
+        /// X of the hairline.
+        var x: CGFloat
+        /// The day's reading on each ridge behind; nil on a day it has none.
+        var readings: [LandformReadings.Reading?]
+        /// The dot on each ridge behind, where it has a reading and no hill
+        /// in front stands over it.
+        var beads: [CGPoint?]
+        /// Top of the hairline: the highest dot.
+        var top: CGFloat
+        /// Foot of the reading written above the range.
+        var rail: CGFloat
+        /// How that reading is set between its edges.
+        var line: RangeScrubLayout.Line
+    }
+
+    private func scrubMarks(_ range: Scrub.Range, unit: Int, behind: [Ridge], in shape: LandformShape) -> ScrubMarks {
+        let x = LandformReadings.x(ofUnit: unit, days: scrub?.readings.days ?? 1, layout: shape.layout)
+        let front = shape.ridgeY(at: x)
+        let readings = behind.indices.map { index in range.behind[index].readings.first { $0.unit == unit } }
+        // A hill in front that stands over a ridge there hides its dot, as it hides the ridge.
+        let beads = behind.indices.map { index -> CGPoint? in
+            guard readings[index] != nil else { return nil }
+            let y = behind[index].shape.ridgeY(at: x)
+            let nearer = [shape] + behind.prefix(index).map(\.shape)
+            return nearer.contains { $0.ridgeY(at: x) < y } ? nil : CGPoint(x: x, y: y)
+        }
+        // Just above the highest ridge between its edges, so the reading
+        // covers no hill and keeps one height under a moving finger.
+        let trailing = readoutTrailing ?? trailingEdge
+        let crest = stride(from: max(leadingEdge, 0), through: max(leadingEdge, trailing), by: 10)
+            .map { crestY(at: $0, in: shape) }.min() ?? shape.layout.size.height / 2
+        let rail = crest - Self.railGap
+        let (figure, day) = Self.readingHeights(dynamicTypeSize)
+        // The day takes a line of its own where the page's text leaves the height for it.
+        let room = readoutCeiling.map { rail - $0 - Self.ceilingGap } ?? .infinity
+        let line = linePlan(range, behind: behind, width: trailing - leadingEdge, tall: room >= figure + day)
+        let height = figure + (line.dayAbove ? day : 0)
+        return ScrubMarks(x: x, readings: readings, beads: beads,
+                          top: min(front, beads.compactMap { $0?.y }.min() ?? front),
+                          // With no room up there at all it keeps to the ridge.
+                          rail: room < height ? crest - 2 : rail, line: line)
+    }
+
+    /// How the reading is set between its edges, from the widest it can be
+    /// on any day of the window.
+    private func linePlan(_ range: Scrub.Range, behind: [Ridge], width: CGFloat, tall: Bool) -> RangeScrubLayout.Line {
+        let front = itemWidth(scrub?.readings, name: nil)
+        return RangeScrubLayout.line(
+            front: front, frontName: itemWidth(scrub?.readings, name: range.frontName) - front,
+            behind: behind.indices.map { itemWidth(range.behind[$0], name: behind[$0].name) },
+            day: scrub?.readings.readings.map { LandformShape.chartLabelSize($0.title, dynamicTypeSize).width }.max() ?? 0,
+            width: width, tall: tall)
+    }
+
+    /// A reading written above a range is the row figure's face at 20 of its
+    /// 28 points, so that three of them and their names stand in one line.
+    private var readingSize: CGFloat { Self.readingSize(dynamicTypeSize) }
+
+    private static func readingSize(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        Theme.TypeRole.rowFigure.scaledSize(dynamicTypeSize) * 20 / 28
+    }
+
+    /// Height of the line of readings, and of the day on a line of its own over it.
+    private static func readingHeights(_ dynamicTypeSize: DynamicTypeSize) -> (figure: CGFloat, day: CGFloat) {
+        (ceil(Theme.TypeRole.rowFigure.uiFont(pointSize: readingSize(dynamicTypeSize)).lineHeight),
+         LandformShape.chartLabelSize("0", dynamicTypeSize).height + lineDayGap)
+    }
+
+    /// The height a range's whole reading (the day over every hill's figure)
+    /// needs between the page's text and the highest ridge.
+    static func rangeReadingClearance(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let heights = readingHeights(dynamicTypeSize)
+        return ceilingGap + heights.day + heights.figure + railGap
+    }
+
+    private func readingFigure(_ reading: LandformReadings.Reading) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: reading.unitText == "%" ? 1 : 3) {
+            Text(reading.figure)
+                .font(.system(size: readingSize, weight: .medium, design: .rounded).monospacedDigit())
+                .foregroundStyle(Theme.Palette.ink)
+            if let unit = reading.unitText {
+                Text(unit)
+                    .typeRole(.chartLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
+        }
+    }
+
+    /// Width of the widest reading of a series.
+    private func slot(_ readings: LandformReadings?) -> CGFloat {
+        let font = Theme.TypeRole.rowFigure.uiFont(pointSize: readingSize)
+        return readings?.readings.map { reading -> CGFloat in
+            let figure = ceil((reading.figure as NSString).size(withAttributes: [.font: font]).width)
+            guard let unit = reading.unitText else { return figure }
+            return figure + (unit == "%" ? 1 : 3) + LandformShape.chartLabelSize(unit, dynamicTypeSize).width
+        }.max() ?? 0
+    }
+
+    /// Width a series keeps in the line: its mark, its widest reading and its
+    /// name. A figure that changes under a finger then moves nothing after it.
+    private func itemWidth(_ readings: LandformReadings?, name: String?) -> CGFloat {
+        Self.bead + Self.lineMarkGap + slot(readings)
+            + (name.map { Self.lineNameGap + LandformShape.chartLabelSize($0, dynamicTypeSize).width } ?? 0)
+    }
+
+    /// Every hill's reading for the day, on the leading text edge just above
+    /// the hills: each led by a dot in its hill's hue (the dot that rides
+    /// that hill on the hairline) and followed by its name. The day stands
+    /// over them, or ends the line where one line holds it all.
+    private func rangeLine(_ reading: LandformReadings.Reading, range: Scrub.Range, marks: ScrubMarks,
+                           behind: [Ridge], in shape: LandformShape) -> some View {
+        let size = shape.layout.size
+        let line = marks.line
+        let frontName = line.namesFront ? range.frontName : nil
+        let day = Text(reading.title)
+            .typeRole(.chartLabel)
+            .foregroundStyle(Theme.Palette.ink2)
+            .lineLimit(1)
+            .fixedSize()
+        return VStack(alignment: .leading, spacing: Self.lineDayGap) {
+            if line.dayAbove { day }
+            HStack(alignment: .firstTextBaseline, spacing: line.spacing) {
+                lineItem(reading, tint: range.frontTint, name: frontName,
+                         width: itemWidth(scrub?.readings, name: frontName), leads: true)
+                ForEach(Array(behind.enumerated()), id: \.offset) { index, ridge in
+                    // A hill with no reading that day (today's strain is still being earned) is left out.
+                    if let reading = marks.readings[index] {
+                        lineItem(reading, tint: ridge.tint ?? Theme.Palette.ink, name: ridge.name,
+                                 width: itemWidth(range.behind[index], name: ridge.name), leads: false)
+                    }
+                }
+                if !line.dayAbove { day }
+            }
+            .lineLimit(1)
+            .fixedSize()
+        }
+        .frame(width: max(0, (readoutTrailing ?? trailingEdge) - leadingEdge), alignment: .leading)
+        .contentTransition(.identity)
+        .modifier(LandformReadoutAccessibility(shown: active != nil))
+        .padding(.leading, leadingEdge)
+        .frame(width: size.width, height: max(0, marks.rail), alignment: .bottomLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    /// One hill's reading: its mark, its figure and its name, kept together.
+    /// It stands at the near end of the width its series keeps (`itemWidth`),
+    /// so the slack of a narrow figure falls between two hills, never inside one.
+    private func lineItem(_ reading: LandformReadings.Reading, tint: Color, name: String?, width: CGFloat,
+                          leads: Bool) -> some View {
+        let cap = Theme.TypeRole.rowFigure.uiFont(pointSize: readingSize).capHeight
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Circle().fill(tint).frame(width: Self.bead, height: Self.bead)
+                .padding(.trailing, Self.lineMarkGap)
+                // Level with the middle of the figures.
+                .alignmentGuide(.firstTextBaseline) { _ in (Self.bead + cap) / 2 }
+            readingFigure(reading)
+            if let name {
+                Text(name)
+                    .typeRole(.chartLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.leading, Self.lineNameGap)
+            }
+        }
+        .frame(minWidth: width, alignment: leads ? .leading : .trailing)
     }
 
     // MARK: Scrubbing
@@ -263,7 +620,7 @@ struct Landform: View {
             LandformScrubSurface(
                 // On the fill or a little above the ridge, so a touch on the
                 // page's text over the empty canvas stays the page's.
-                accepts: { point in point.y >= shape.ridgeY(at: point.x) - 16 },
+                accepts: { point in point.y >= crestY(at: point.x, in: shape) - 16 },
                 unitAt: { x in readings.reading(atX: x, layout: shape.layout)?.unit },
                 onChange: { live = $0 })
             .allowsHitTesting(false)
@@ -274,9 +631,9 @@ struct Landform: View {
     /// centered on the finger's unit but kept between the text edges.
     private func scrubReadout(_ reading: LandformReadings.Reading, days: Int, in shape: LandformShape) -> some View {
         let x = LandformReadings.x(ofUnit: reading.unit, days: days, layout: shape.layout)
-        // The ridge's highest point within the readout's reach of the finger.
+        // The highest ridge within the readout's reach of the finger.
         let top = stride(from: x - 110, through: x + 110, by: 10)
-            .map { shape.ridgeY(at: min(max($0, 0), shape.layout.size.width)) }.min() ?? shape.layout.size.height / 2
+            .map { crestY(at: min(max($0, 0), shape.layout.size.width), in: shape) }.min() ?? shape.layout.size.height / 2
         return ScrubReadoutLayout(centerX: x, leading: leadingEdge, trailing: trailingEdge, bottom: top - 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -365,7 +722,9 @@ struct Landform: View {
     }
 
     private var accessibilitySummary: String {
-        [averageLabel, startLabel.map { "from \($0)" }, endLabel.map { "to \($0)" }]
+        let behind = ridges.prefix(LandformShape.maximumRidgesBehind).compactMap { $0.name?.lowercased() }
+        return [averageLabel, startLabel.map { "from \($0)" }, endLabel.map { "to \($0)" },
+                behind.isEmpty ? nil : "with \(behind.formatted(.list(type: .and))) behind"]
             .compactMap { $0 }.joined(separator: ", ")
     }
 }

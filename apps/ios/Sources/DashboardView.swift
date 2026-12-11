@@ -27,6 +27,12 @@ struct DashboardView: View {
     /// Today's Fuel row; nil until it loads, and left out if it never does.
     @State private var fuel: FuelDay?
     @State private var showsFuel = false
+    /// Coach Lab: the month of sleep and strain behind recovery on the ground.
+    /// Nil in Coach, and until it loads.
+    @State private var range: TodayRangeData?
+    /// The first try for the range has ended (or taken too long): until then
+    /// Coach Lab holds the ground back, so it draws in once.
+    @State private var rangeSettled = false
 
     private static let staleInterval: TimeInterval = 300
 
@@ -147,6 +153,8 @@ struct DashboardView: View {
             refreshFailure: interactive ? refreshError : nil,
             now: now, pane: pane, interactive: interactive,
             fuel: fuel,
+            range: range,
+            holdsGround: interactive && TodayLandform.rangeIsOn() && !rangeSettled,
             onOpen: { detail = $0 },
             onOpenFuel: { showsFuel = true },
             // The button says Review, so the question is asked on the tap.
@@ -243,6 +251,10 @@ struct DashboardView: View {
             lastFetched = Date()
             Task { await probeDevices(generation: generation) }
             Task { await loadFuel() }
+            if TodayLandform.rangeIsOn() {
+                Task { await loadRange() }
+                Task { await settleRange(after: Self.rangeWait) }
+            }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
@@ -298,6 +310,33 @@ struct DashboardView: View {
         do {
             fuel = try await FuelService(api: api).day(summary: true)
         } catch {}
+    }
+
+    /// How long Coach Lab holds the ground back for the range before drawing
+    /// what it has.
+    private static let rangeWait: Duration = .seconds(2)
+
+    /// Coach Lab only: the same 30 days of sleep and strain the Sleep and
+    /// Strain pages read, for the ridges behind recovery. A failure keeps the
+    /// range as it was (or the one recovery landform): Today never waits long
+    /// on it or says it failed.
+    @MainActor
+    private func loadRange() async {
+        async let sleep: SleepPayload? = try? SleepService(api: api).load(range: .d30)
+        async let strain: StrainPayload? = try? StrainService(api: api).load(range: .d30)
+        let (nights, days) = await (sleep, strain)
+        if nights != nil || days != nil {
+            range = TodayRangeData(sleep: nights?.durationTrend ?? range?.sleep ?? [],
+                                   strain: days?.strainTrend ?? range?.strain ?? [])
+        }
+        rangeSettled = true
+    }
+
+    @MainActor
+    private func settleRange(after wait: Duration) async {
+        guard !rangeSettled else { return }
+        try? await Task.sleep(for: wait)
+        rangeSettled = true
     }
 
     /// A 404 (Multiple devices off) clears the setup prompt and the vitals
