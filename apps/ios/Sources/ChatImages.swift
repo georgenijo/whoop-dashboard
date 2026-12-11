@@ -383,7 +383,8 @@ struct ChatComposerLayout: Layout {
     private func measure(_ subviews: Subviews, width: CGFloat) -> Pieces {
         let attach = subviews[0].sizeThatFits(.unspecified)
         let model = subviews[2].sizeThatFits(.unspecified)
-        let trailing = subviews[3...].map { $0.sizeThatFits(.unspecified) }
+        // Index each one: slicing `LayoutSubviews` (`subviews[3...]`) traps at runtime.
+        let trailing = (3..<subviews.count).map { subviews[$0].sizeThatFits(.unspecified) }
         let trailingWidth = trailing.reduce(0) { $0 + $1.width }
         let fieldWidth = stacked ? width : max(0, width - attach.width - model.width - trailingWidth)
         let field = subviews[1].sizeThatFits(ProposedViewSize(width: fieldWidth, height: nil))
