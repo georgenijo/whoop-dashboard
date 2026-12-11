@@ -241,13 +241,13 @@ final class LandformScrubRenderTests: XCTestCase {
             Landform(shape: shape, fill: .moderate, averageLabel: nil, startLabel: nil, endLabel: nil,
                      leadingEdge: 32, trailingEdge: 431, scrub: .init(readings: readings))))
 
-        let navigation = UINavigationController(rootViewController: UIViewController())
+        let navigation = UINavigationController()
+        navigation.setViewControllers([UIViewController(), ground], animated: false)
         let window = UIWindow(frame: CGRect(origin: .zero, size: land.window))
         window.rootViewController = navigation
         window.makeKeyAndVisible()
-        navigation.pushViewController(ground, animated: false)
-        ground.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         defer { window.isHidden = true }
 
         let scrub = try XCTUnwrap((window.gestureRecognizers ?? []).compactMap { $0 as? LandformScrubRecognizer }.first)
