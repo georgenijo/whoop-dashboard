@@ -391,6 +391,17 @@ enum ChatFailedTurnRetry {
         }
         return text
     }
+
+    /// An earlier failure's reason in one short clause: the first sentence of
+    /// `displayText`, so "You've reached a ChatGPT plan usage limit." survives
+    /// and the instructions after it (meant for the latest failure) do not.
+    /// Nil when nothing is left to say.
+    static func briefReason(_ content: String) -> String? {
+        let text = displayText(content)
+        guard !text.isEmpty, !text.hasPrefix("This reply didn") else { return nil }
+        guard let end = text.range(of: ". ") else { return text }
+        return String(text[..<end.lowerBound]) + "."
+    }
 }
 
 /// What a stored failed turn's Retry needs from the conversation, handed down
@@ -452,8 +463,15 @@ struct FailedTurnNotice: View {
     /// An earlier failure: what happened, and nothing to act on.
     private var quietLine: some View {
         Label {
-            Text("Reply didn’t finish")
-                .typeRole(.rowNote)
+            Group {
+                if let brief = ChatFailedTurnRetry.briefReason(message.content) {
+                    Text("Reply didn’t finish: \(brief)")
+                } else {
+                    Text("Reply didn’t finish")
+                }
+            }
+            .typeRole(.rowNote)
+            .lineLimit(2)
         } icon: {
             Image(systemName: "exclamationmark.circle")
                 .accessibilityHidden(true)

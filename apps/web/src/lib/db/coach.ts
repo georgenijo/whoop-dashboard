@@ -69,6 +69,8 @@ export type ChatMessage = {
   attachments: ChatAttachment[];
   work_log: CoachWorkLog | null;
   presentation_blocks: CoachPresentationBlock[];
+  /** "<provider>:<model>" that wrote an assistant row; null when unknown. */
+  model: string | null;
 };
 
 export type ChatMessageInsert = {
@@ -432,7 +434,7 @@ export function getChatThreadMessages(userId: number, threadId: number): ChatMes
       const visibleMessage = visibleChatMessageClause("chat_messages");
       const rows = db
         .prepare(
-          `SELECT id, role, content, created_at, status, work_log, presentation_blocks FROM chat_messages WHERE thread_id = ? AND ${visibleMessage} ORDER BY id ASC`
+          `SELECT id, role, content, created_at, status, work_log, presentation_blocks, model FROM chat_messages WHERE thread_id = ? AND ${visibleMessage} ORDER BY id ASC`
         )
         .all(threadId) as {
           id: number;
@@ -442,6 +444,7 @@ export function getChatThreadMessages(userId: number, threadId: number): ChatMes
           status: string | null;
           work_log: string | null;
           presentation_blocks: string | null;
+          model: string | null;
         }[];
       const attachmentMap = new Map<number, ChatAttachment[]>();
       for (const attachment of attachmentRows(db, rows.map((row) => row.id))) {
@@ -465,6 +468,7 @@ export function getChatThreadMessages(userId: number, threadId: number): ChatMes
             return [];
           }
         })(),
+        model: row.role === "assistant" ? row.model ?? null : null,
       }));
       return withoutDuplicatedWorkNotes(messages);
     }) ?? []
@@ -590,7 +594,9 @@ export function getChatThreadConversation(
 export function addChatMessages(
   threadId: number,
   messages: ChatMessageInsert[],
-  status: ChatMessageStatus = "complete"
+  status: ChatMessageStatus = "complete",
+  /** "<provider>:<model>" stamped on the batch's assistant rows. */
+  model: string | null = null,
 ): void {
   if (messages.length === 0) return;
 
@@ -598,7 +604,7 @@ export function addChatMessages(
   if (!db) return;
   try {
     const insert = db.prepare(
-      "INSERT INTO chat_messages (thread_id, role, content, blocks, work_log, presentation_blocks, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO chat_messages (thread_id, role, content, blocks, work_log, presentation_blocks, created_at, status, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
     const threadOwner = db.prepare(
       "SELECT user_id FROM chat_threads WHERE id = ? LIMIT 1"
@@ -635,7 +641,8 @@ export function addChatMessages(
           message.work_log === undefined ? null : JSON.stringify(message.work_log),
           message.presentation_blocks === undefined ? null : JSON.stringify(message.presentation_blocks),
           new Date().toISOString(),
-          idx === lastAssistantIdx ? status : "complete"
+          idx === lastAssistantIdx ? status : "complete",
+          message.role === "assistant" ? model : null,
         );
         const messageId = Number(inserted.lastInsertRowid);
         message.attachments?.forEach((attachment, ordinal) => {

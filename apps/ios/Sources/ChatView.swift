@@ -96,6 +96,9 @@ struct ChatView: View {
     /// send to take over instead of adding its own.
     @State private var placedQuestion: UUID?
     @State private var streamingAssistant: StreamingAssistant?
+    /// The model the turn being sent here runs on, until its reply is stored
+    /// with its own; see `ChatModelHandoff`.
+    @State private var liveModelPref: String?
     /// The live reply's answer text and the narration folded out of it.
     @State private var streamText = CoachStreamText()
     @State private var streamBuffer = ChatStreamBuffer()
@@ -757,7 +760,9 @@ struct ChatView: View {
         ScrollView {
             transcriptColumn(VStack(spacing: 0) {
                 LazyVStack(spacing: 0) {
+                    let handoffs = ChatModelHandoff.changes(Self.turns(held).map(\.rows), live: nil)
                     ForEach(Array(Self.turns(held).enumerated()), id: \.element.id) { index, turn in
+                        handoffDivider(handoffs[index])
                         ChatTurnView(
                             rows: turn.rows,
                             portrait: pane?.pose == .portrait,
@@ -766,7 +771,7 @@ struct ChatView: View {
                             cache: attachmentCache,
                             onAttachmentTap: { _ in }
                         )
-                        .padding(.top, index > 0 ? Self.turnGap : 0)
+                        .padding(.top, Self.gapAbove(turn: index, handoff: handoffs[index] != nil))
                     }
                 }
                 Color.clear
@@ -806,7 +811,9 @@ struct ChatView: View {
                         if rows.isEmpty, let loadError {
                             loadErrorCard(loadError)
                         }
+                        let handoffs = ChatModelHandoff.changes(Self.turns(rows).map(\.rows), live: liveModelPref)
                         ForEach(Array(Self.turns(rows).enumerated()), id: \.element.id) { index, turn in
+                            handoffDivider(handoffs[index])
                             ChatTurnView(
                                 rows: turn.rows,
                                 portrait: pane?.pose == .portrait,
@@ -818,7 +825,7 @@ struct ChatView: View {
                                 cache: attachmentCache,
                                 onAttachmentTap: { selectedAttachment = $0 }
                             )
-                            .padding(.top, index > 0 ? Self.turnGap : 0)
+                            .padding(.top, Self.gapAbove(turn: index, handoff: handoffs[index] != nil))
                             .transition(
                                 .asymmetric(
                                     insertion: .opacity.combined(with: .offset(y: 14)),
@@ -962,6 +969,25 @@ struct ChatView: View {
     private var contentTop: CGFloat? { contentTopGlobal.map { $0 - paneTop } }
 
     private var lastTurnIndex: Int { Self.turns(rows).count - 1 }
+
+    /// Space above a turn: none for the first, the turn gap otherwise, and
+    /// a shorter one under a model handoff divider, which takes the gap above.
+    nonisolated static func gapAbove(turn index: Int, handoff: Bool) -> CGFloat {
+        if handoff { return handoffGap }
+        return index > 0 ? turnGap : 0
+    }
+
+    static let handoffGap: CGFloat = 18
+
+    @ViewBuilder
+    private func handoffDivider(_ change: ChatModelHandoff.Change?) -> some View {
+        if let change {
+            let options = chatModel.selection.options
+            ModelHandoffDivider(from: ChatModelHandoff.option(change.from, in: options),
+                                to: ChatModelHandoff.option(change.to, in: options))
+                .padding(.top, Self.turnGap)
+        }
+    }
 
     /// The reply to the last question is still owed but nothing on screen says
     /// so (no live work row): a quiet "Thinking…" under the question.
@@ -1626,6 +1652,7 @@ struct ChatView: View {
         let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         var attemptResult = ChatSendFlow.Attempt.sent
         isSending = true
+        liveModelPref = expectedModel.modelPref
         sendError = nil
         endRecovery()
         let baselineMessageId = latestPersistedMessageId
@@ -2123,7 +2150,7 @@ struct ChatView: View {
         }
         rows.append(.completed(id: assistantId, message: ChatMessage(
             id: 0, role: .assistant, content: reply, createdAt: .now,
-            workLog: workLog, presentationBlocks: blocks
+            workLog: workLog, presentationBlocks: blocks, model: liveModelPref
         )))
         streamingAssistant = nil
         streamText = CoachStreamText()

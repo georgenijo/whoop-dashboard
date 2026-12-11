@@ -430,7 +430,7 @@ export async function POST(req: Request) {
 
     const abortController = new AbortController();
     const signal = AbortSignal.any([req.signal, abortController.signal]);
-    const turnHandle = createCoachTurnHandle(thread.id);
+    const turnHandle = createCoachTurnHandle(thread.id, currentModelPref);
     const relayAbort = () => {
       turnHandle.flushAborted();
       abortController.abort();

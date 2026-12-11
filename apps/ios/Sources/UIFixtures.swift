@@ -385,22 +385,26 @@ enum UIFixtures {
     """
 
     /// Five turns whose last two answers failed, the shape of a conversation
-    /// that opened blank on the folded display.
+    /// that opened blank on the folded display. Claude answered the first
+    /// three; ChatGPT then ran out of plan usage, and a later try timed out,
+    /// so the transcript marks the move to ChatGPT.
     private static let failedTurnsThread: String = {
         let answer = "Keep the first half **easy** and let the second half come to you. "
-        let failed = "This reply didn't finish. The Coach took too long to answer. Send your message again to retry."
-        let turns: [(String, String, String)] = [
-            ("How should I pace a long run?", String(repeating: answer, count: 8), "complete"),
-            ("What heart rate is easy for me?", String(repeating: answer, count: 4), "complete"),
-            ("And on a hot day?", String(repeating: answer, count: 11), "complete"),
-            ("Should I eat during it?", failed, "error"),
-            ("Try again: should I eat during a 90 minute run?", failed, "error"),
+        let limit = "This reply didn't finish. You've reached a ChatGPT plan usage limit. Check Usage in ChatGPT Settings. Send your message again to retry."
+        let failed = "This reply didn't finish. ChatGPT took too long to answer. Send your message again to retry."
+        let claude = "anthropic:claude-sonnet-5-5", chatGPT = "chatgpt:gpt-6.2-sol"
+        let turns: [(String, String, String, String)] = [
+            ("How should I pace a long run?", String(repeating: answer, count: 8), "complete", claude),
+            ("What heart rate is easy for me?", String(repeating: answer, count: 4), "complete", claude),
+            ("And on a hot day?", String(repeating: answer, count: 11), "complete", claude),
+            ("Should I eat during it?", limit, "error", chatGPT),
+            ("Try again: should I eat during a 90 minute run?", failed, "error", chatGPT),
         ]
         var messages: [String] = []
         for (index, turn) in turns.enumerated() {
             let minute = String(format: "%02d", index * 5)
             messages.append(#"{"id": \#(300 + index * 2), "role": "user", "content": "\#(turn.0)", "created_at": "2026-12-04T17:\#(minute):00Z"}"#)
-            messages.append(#"{"id": \#(301 + index * 2), "role": "assistant", "status": "\#(turn.2)", "content": "\#(turn.1)", "created_at": "2026-12-04T17:\#(minute):30Z"}"#)
+            messages.append(#"{"id": \#(301 + index * 2), "role": "assistant", "status": "\#(turn.2)", "model": "\#(turn.3)", "content": "\#(turn.1)", "created_at": "2026-12-04T17:\#(minute):30Z"}"#)
         }
         return #"{"thread": {"id": 3, "title": "Long run pacing"}, "messages": [\#(messages.joined(separator: ","))]}"#
     }()

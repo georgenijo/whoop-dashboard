@@ -23,7 +23,13 @@ import {
 import { titleModel } from "./model-defaults";
 import { TITLE_SYSTEM_PROMPT } from "./prompts";
 import { localDate, resolveCoachTimeZone } from "./local-time";
-import { anthropicReasoningConfig, resolveCoachProvider, type CoachModelSelection } from "./provider";
+import {
+  anthropicReasoningConfig,
+  modelPrefForSelection,
+  resolveCoachProvider,
+  type CoachModelSelection,
+  type CoachProvider,
+} from "./provider";
 import { deriveTitleFromText } from "./title";
 import { type ToolDetail, chatLogToolSummaries } from "./tools";
 import { runCoachProviderTurn } from "./provider-runner";
@@ -57,7 +63,11 @@ export type CoachTurnHandle = {
   flushAborted: () => void;
 };
 
-export function createCoachTurnHandle(threadId: number): CoachTurnHandle {
+/**
+ * `model` is the "<provider>:<model>" running the turn, stamped on the
+ * stopped turn's assistant rows like on a finished or failed one.
+ */
+export function createCoachTurnHandle(threadId: number, model: string | null = null): CoachTurnHandle {
   const accumulator: ChatMessageInsert[] = [];
   let flushed = false;
   return {
@@ -69,30 +79,49 @@ export function createCoachTurnHandle(threadId: number): CoachTurnHandle {
       if (flushed) return;
       flushed = true;
       if (accumulator.length === 0) return;
-      addChatMessages(threadId, accumulator, "aborted");
+      addChatMessages(threadId, accumulator, "aborted", model);
     },
   };
 }
+
+const PROVIDER_NAMES: Record<CoachProvider, string> = {
+  anthropic: "Claude",
+  cursor: "Cursor",
+  chatgpt: "ChatGPT",
+};
 
 /**
  * Plain-language body of the assistant row stored for a failed turn. It is
  * what history shows on every client, including one whose connection dropped
  * before the SSE `error` event.
  */
-export function failedTurnMessage(classified: ClassifiedChatError): string {
+export function failedTurnMessage(classified: ClassifiedChatError, provider?: CoachProvider): string {
   const actionable =
     classified.kind === "bad_api_key" ||
     classified.kind === "quota_exceeded" ||
     classified.reason === "missing_key" ||
     classified.reason === "provider_reauthorization_required" ||
+    classified.reason === "chatgpt_usage_limit" ||
     classified.reason === "out_of_memory" ||
     classified.reason === "model_unavailable";
+  const who = provider ? PROVIDER_NAMES[provider] : "The model";
+  const busy =
+    classified.reason === "overloaded" ||
+    classified.kind === "overloaded" ||
+    classified.kind === "rate_limited";
+  const unreachable = classified.reason === "network" || classified.kind === "network_error";
+  // Name the provider and what happened in plain words; a raw upstream
+  // message (status codes, JSON) never reaches history.
   const why =
     classified.reason === "timeout"
-      ? "The Coach took too long to answer."
+      ? `${who} took too long to answer.`
       : actionable
         ? classified.message
-        : "Something went wrong on the server.";
+        : busy
+          ? `${who} was busy and couldn't answer.`
+          : unreachable
+            ? `Coach couldn't reach ${who}.`
+            : `${who} couldn't finish this reply.`;
   return `This reply didn't finish. ${why} Send your message again to retry.`;
 }
 
@@ -107,9 +136,10 @@ function persistFailedCoachTurn(
   turn: CoachUserTurn,
   classified: ClassifiedChatError,
   handle: CoachTurnHandle | undefined,
+  selection: CoachModelSelection,
 ): void {
   try {
-    const notice = failedTurnMessage(classified);
+    const notice = failedTurnMessage(classified, selection.provider);
     addChatMessages(
       threadId,
       [
@@ -127,6 +157,7 @@ function persistFailedCoachTurn(
         },
       ],
       "error",
+      modelPrefForSelection(selection),
     );
     // The turn is stored; a later disconnect must not also flush the partial
     // accumulator as an aborted turn.
@@ -274,7 +305,7 @@ export async function runAndPersistCoachTurn(
       }
     }
     const persistenceStartedMs = Date.now();
-    addChatMessages(thread.id, result.messages);
+    addChatMessages(thread.id, result.messages, "complete", modelPrefForSelection(selection));
     detailState.persistence_ms = Date.now() - persistenceStartedMs;
     handle?.markCommitted();
     // Issue #608 — only a completed turn updates the meter; a failed or
@@ -342,7 +373,7 @@ export async function runAndPersistCoachTurn(
     });
     // A user abort keeps its own path (`flushAborted` stores the partial
     // reply); every other failure is stored so history shows it ended.
-    if (failure) persistFailedCoachTurn(thread.id, turn, failure, handle);
+    if (failure) persistFailedCoachTurn(thread.id, turn, failure, handle, selection);
     throw err;
   }
 }
