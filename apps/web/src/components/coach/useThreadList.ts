@@ -11,8 +11,9 @@ export function parseThreadParam(value: string | null | undefined): number | nul
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-export function threadPath(id: number): string {
-  return `/coach?thread=${id}`;
+/** A conversation's address; a blank new chat is bare `/coach`. */
+export function threadPath(id: number | null): string {
+  return id === null ? "/coach" : `/coach?thread=${id}`;
 }
 async function fetchThreads(): Promise<ThreadSummary[]> {
   const res = await fetch("/api/threads", { cache: "no-store" });
@@ -23,12 +24,6 @@ async function refreshThreadState(setThreads: SetThreads): Promise<ThreadSummary
   const data = await fetchThreads();
   setThreads(data);
   return data;
-}
-
-async function createThread(): Promise<number | null> {
-  const res = await fetch("/api/threads", { method: "POST" });
-  if (!res.ok) return null;
-  return ((await res.json()) as { id: number }).id;
 }
 
 async function deleteThread(id: number): Promise<boolean> {
@@ -54,7 +49,7 @@ async function renameThread(id: number, title: string): Promise<string | null> {
 // History API, which Next.js folds into its router (so `useSearchParams`, and
 // Back/Forward, follow along) without fetching a new RSC payload. The messages
 // themselves are loaded by `useChatSend` when `threadId` changes.
-function writeThreadUrl(id: number, replace: boolean) {
+function writeThreadUrl(id: number | null, replace: boolean) {
   const path = threadPath(id);
   if (replace) window.history.replaceState(null, "", path);
   else window.history.pushState(null, "", path);
@@ -95,7 +90,12 @@ export function useThreadList({
   initialThreadId,
   initialThreads,
   onNavigate,
-}: { initialThreadId: number; initialThreads: ThreadSummary[]; onNavigate: () => void }) {
+}: {
+  /** Null opens a blank new chat, as bare `/coach` does. */
+  initialThreadId: number | null;
+  initialThreads: ThreadSummary[];
+  onNavigate: () => void;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlThreadId = parseThreadParam(searchParams?.get("thread"));
@@ -104,35 +104,33 @@ export function useThreadList({
   useEffect(() => {
     threadsRef.current = threads;
   }, [threads]);
-  const [threadId, setThreadId] = useState(initialThreadId);
-  const creatingRef = useRef(false);
+  // Null is a blank new chat: nothing is stored until its first question,
+  // which the chat route answers in a new thread (see `adoptThread`).
+  const [threadId, setThreadId] = useState<number | null>(initialThreadId);
   const activeThread = threads.find((t) => t.id === threadId) ?? null;
 
   // Follow the URL when it changes (Back/Forward, a link to `/coach?thread=N`
-  // while Coach is open, or our own pushState landing). A bare `/coach` is the newest
-  // thread, which is what the server rendered as `initialThreadId`.
+  // while Coach is open, or our own pushState landing). A bare `/coach` is a
+  // blank new chat, as the app opens on one.
   // Adjusting state during render (not in an effect) keeps it to one pass.
-  // The thread a bare `/coach` showed when Coach mounted. Captured once:
-  // later refreshes render the URL's own thread as `initialThreadId`.
-  const [bareThreadId] = useState(initialThreadId);
   const [seenUrlThreadId, setSeenUrlThreadId] = useState(urlThreadId);
   if (seenUrlThreadId !== urlThreadId) {
     setSeenUrlThreadId(urlThreadId);
-    setThreadId(urlThreadId ?? bareThreadId);
+    setThreadId(urlThreadId);
   }
 
-  // `/coach?thread=<missing or foreign id>` renders the newest thread instead
-  // (no redirect); make the address bar say which one.
+  // `/coach?thread=<missing or foreign id>` renders a blank chat instead
+  // (no redirect); make the address bar say so.
   // Mount only: a later `router.refresh()` re-renders the URL's own thread.
   const mountRef = useRef({ requested: urlThreadId, rendered: initialThreadId });
   useEffect(() => {
     const { requested, rendered } = mountRef.current;
-    if (requested !== null && requested !== rendered) writeThreadUrl(rendered, true);
+    if (requested !== rendered) writeThreadUrl(rendered, true);
   }, []);
 
   useEffect(() => watchThreads(setThreads), []);
 
-  const selectThread = useCallback((id: number, replace = false) => {
+  const selectThread = useCallback((id: number | null, replace = false) => {
     // Only `threadId` moves here. `seenUrlThreadId` tracks the URL itself:
     // Next applies the History API update in a later render, and comparing
     // against the URL's previous value (not our selection) is what keeps that
@@ -143,24 +141,21 @@ export function useThreadList({
 
   const refreshThreads = useCallback(() => refreshThreadState(setThreads), []);
 
+  // New chat is a blank page, as in the app. No thread is made until its
+  // first question is sent, so an unused new chat leaves nothing behind.
   const handleCreateThread = useCallback(async () => {
-    if (creatingRef.current) return;
-    creatingRef.current = true;
-    try {
-      const id = await createThread();
-      if (!id) return;
-      onNavigate();
-      selectThread(id);
-      void refreshThreadState(setThreads);
-      // A new thread changes what cached `/coach` payloads render (which
-      // thread a bare `/coach` shows, and each page's sidebar seed), and
-      // `staleTimes.dynamic` would keep serving them. Clear the client router
-      // cache; the live workspace ignores the refreshed props.
-      router.refresh();
-    } finally {
-      creatingRef.current = false;
-    }
-  }, [onNavigate, router, selectThread]);
+    onNavigate();
+    if (threadId !== null) selectThread(null);
+  }, [onNavigate, selectThread, threadId]);
+
+  // The first question of a blank chat was answered in a new thread: it
+  // becomes this conversation, in place (no history entry: Back still leaves
+  // Coach the way it came), and joins the list.
+  const adoptThread = useCallback((id: number) => {
+    setThreadId(id);
+    writeThreadUrl(id, true);
+    void refreshThreadState(setThreads);
+  }, []);
 
   const handleSelectThread = useCallback(
     (id: number) => {
@@ -177,13 +172,10 @@ export function useThreadList({
     // deleted thread from the 30s client router cache.
     router.refresh();
 
-    const nextThreads = await refreshThreads();
+    await refreshThreads();
     onNavigate();
-    if (id !== threadId) return;
-
-    const nextThreadId = nextThreads[0]?.id ?? (await createThread());
-    if (!nextThreadId) return;
-    selectThread(nextThreadId, true);
+    // Deleting the open conversation leaves a blank new chat, as in the app.
+    if (id === threadId) selectThread(null, true);
   }, [onNavigate, refreshThreads, router, selectThread, threadId]);
 
   // The new title shows at once and goes back if the server refuses it. The
@@ -207,12 +199,12 @@ export function useThreadList({
   return {
     threads,
     threadId,
-    setThreadId,
     activeThread,
     refreshThreads,
     handleCreateThread,
     handleSelectThread,
     handleDeleteThread,
     handleRenameThread,
+    adoptThread,
   };
 }

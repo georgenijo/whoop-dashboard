@@ -217,7 +217,7 @@ export default function ChatInput({
             onKeyDown(event);
           }}
           onPaste={handlePaste}
-          placeholder="Ask about your recovery, sleep, strain..."
+          placeholder="Ask Coach"
           rows={1}
           className="coach-input"
         />

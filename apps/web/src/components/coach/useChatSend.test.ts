@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachWorkLog } from "@/lib/coach/work-log-types";
 import { useChatSend, type ChatMessage } from "./useChatSend";
@@ -1547,5 +1548,90 @@ describe("useChatSend context-window figure (issue #608)", () => {
     rerender({ id: 1 });
     // Cached figure paints immediately while the thread revalidates.
     expect(result.current.context).toEqual({ tokens: 5_000, approximate: false });
+  });
+});
+
+describe("useChatSend blank new chat", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    router.refresh.mockReset();
+  });
+
+  // Like `useThreadList`, the adopted id becomes the hook's `threadId`.
+  function renderBlankChat() {
+    return renderHook(() => {
+      const [id, setId] = useState<number | null>(null);
+      const chat = useChatSend({
+        initialMessages: emptyMessages,
+        threadId: id,
+        setThreadId: setId,
+        refreshThreads: vi.fn(async () => []),
+      });
+      return { ...chat, id };
+    });
+  }
+
+  it("sends the first question without a thread and keeps the reply when its new thread is named", async () => {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const response = new Response(
+      new ReadableStream({ start: (c) => void (controller = c) }),
+      { headers: { "x-thread-id": "42" } },
+    );
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => response);
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderBlankChat();
+
+    let sending = Promise.resolve();
+    act(() => {
+      sending = result.current.send("How did I sleep?");
+    });
+    await waitFor(() => expect(result.current.id).toBe(42));
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body).not.toHaveProperty("thread_id");
+    // The same conversation, not a switch: the reply is still being written
+    // and nothing was fetched for the new thread.
+    expect(result.current.loading).toBe(true);
+    expect(result.current.threadLoad).toBe("idle");
+    act(() => result.current.setInput("And my HRV?"));
+
+    controller.enqueue(encoder.encode(sse("delta", { text: "Well, " })));
+    controller.enqueue(encoder.encode(sse("done", { reply: "Well, 7h 40m.", work_log: null })));
+    controller.close();
+    await act(async () => {
+      await sending;
+    });
+
+    expect(result.current.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "How did I sleep?"],
+      ["assistant", "Well, 7h 40m."],
+    ]);
+    expect(result.current.input).toBe("And my HRV?");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts away a conversation for a blank page without loading anything", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const view = renderHook(
+      ({ id }: { id: number | null }) =>
+        useChatSend({
+          initialMessages: [
+            { id: 1, role: "user", content: "Hi", created_at: "2026-12-10 12:00:00", attachments: [] },
+          ],
+          threadId: id,
+          setThreadId: vi.fn(),
+          refreshThreads: vi.fn(async () => []),
+        }),
+      { initialProps: { id: 1 as number | null } },
+    );
+    expect(view.result.current.messages).toHaveLength(1);
+
+    view.rerender({ id: null });
+
+    expect(view.result.current.messages).toEqual([]);
+    expect(view.result.current.threadLoad).toBe("idle");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

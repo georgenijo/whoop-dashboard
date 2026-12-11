@@ -36,6 +36,13 @@ export default function MessageList({
     [],
   );
 
+  // A stored failure says why only while it is the last reply; once a later
+  // failure or an answer follows, it is one quiet line, as in the app.
+  const lastReply = messages.findLastIndex(
+    (message) => message.role === "assistant" && !message.streaming,
+  );
+  const latestFailure = messages[lastReply]?.status === "error" ? lastReply : -1;
+
   return (
     <>
       {messages.map((message, index) => (
@@ -53,6 +60,7 @@ export default function MessageList({
               : undefined
           }
           onAttachmentClick={openLightbox}
+          quietFailure={message.status === "error" && index !== latestFailure}
         />
       ))}
       {lightbox ? (

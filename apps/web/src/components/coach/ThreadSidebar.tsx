@@ -30,7 +30,8 @@ export type ReplyingThread = { threadId: number; question: string | null };
 
 type ThreadSidebarProps = {
   threads: ThreadSummary[];
-  activeThreadId: number;
+  /** Null while a blank new chat is open. */
+  activeThreadId: number | null;
   mobileOpen: boolean;
   onMobileOpenChange: (open: boolean) => void;
   onCreateThread: () => Promise<void>;

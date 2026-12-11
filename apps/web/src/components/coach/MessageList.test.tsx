@@ -99,3 +99,57 @@ describe("optimistic ids", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("MessageList stored failures", () => {
+  const failure = (clientId: string, content: string): ComposerMessage => ({
+    clientId,
+    role: "assistant",
+    content,
+    status: "error",
+  });
+  const answer = (clientId: string, content: string): ComposerMessage => ({
+    clientId,
+    role: "assistant",
+    content,
+    status: "complete",
+  });
+
+  it("says why only while the failure is the last reply; earlier ones are one quiet line", () => {
+    const { container, rerender } = render(
+      <MessageList
+        messages={[
+          user("m:1", "first"),
+          failure("m:2", "The provider timed out."),
+          user("m:3", "again"),
+          failure("m:4", "Your key was rejected."),
+        ]}
+      />,
+    );
+    const quiet = container.querySelectorAll(".coach-failed-quiet");
+    expect(quiet).toHaveLength(1);
+    expect(quiet[0]).toHaveTextContent("Reply didn’t finish");
+    expect(quiet[0]).toHaveAttribute("aria-label", "Reply didn’t finish. The provider timed out.");
+    expect(screen.getByText("Your key was rejected.")).toBeInTheDocument();
+    expect(screen.queryByText("The provider timed out.")).toBeNull();
+
+    // The conversation went on to an answer: the last failure is history too.
+    rerender(
+      <MessageList
+        messages={[
+          user("m:3", "again"),
+          failure("m:4", "Your key was rejected."),
+          user("m:5", "once more"),
+          answer("m:6", "Here it is."),
+        ]}
+      />,
+    );
+    expect(container.querySelectorAll(".coach-failed-quiet")).toHaveLength(1);
+    expect(screen.queryByText("Your key was rejected.")).toBeNull();
+  });
+
+  it("sets a question in a bubble on the trailing edge", () => {
+    const { container } = render(<MessageList messages={[user("m:1", "How did I sleep?")]} />);
+    const bubble = container.querySelector(".coach-question-line .coach-question");
+    expect(bubble).toHaveTextContent("How did I sleep?");
+  });
+});

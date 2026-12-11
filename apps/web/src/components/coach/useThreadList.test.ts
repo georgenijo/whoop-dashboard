@@ -37,7 +37,7 @@ const initialThreads: ThreadSummary[] = [
   },
 ];
 
-function renderThreads(initialThreadId = 1) {
+function renderThreads(initialThreadId: number | null = null) {
   const onNavigate = vi.fn();
   const view = renderHook(() =>
     useThreadList({ initialThreadId, initialThreads, onNavigate }),
@@ -71,6 +71,14 @@ describe("useThreadList", () => {
     replaceState.mockRestore();
   });
 
+  it("opens bare /coach on a blank new chat and leaves its address alone", () => {
+    const { result } = renderThreads();
+
+    expect(result.current.threadId).toBeNull();
+    expect(result.current.activeThread).toBeNull();
+    expect(replaceState).not.toHaveBeenCalled();
+  });
+
   it("selects a thread client-side: URL via the History API, no server navigation", () => {
     const { result, onNavigate } = renderThreads();
 
@@ -102,10 +110,10 @@ describe("useThreadList", () => {
     rerender();
     expect(result.current.threadId).toBe(3);
 
-    // Back to the bare /coach entry: the newest thread the server rendered.
+    // Back to the bare /coach entry: the blank new chat.
     setUrl("/coach");
     rerender();
-    expect(result.current.threadId).toBe(1);
+    expect(result.current.threadId).toBeNull();
 
     // Forward again.
     setUrl("/coach?thread=3");
@@ -122,32 +130,43 @@ describe("useThreadList", () => {
     expect(replaceState).not.toHaveBeenCalled();
   });
 
-  it("corrects the address bar when a deep link fell back to the newest thread", () => {
+  it("opens a blank chat when a deep link's thread is gone, and says so in the address bar", () => {
     setUrl("/coach?thread=99");
-    const { result } = renderThreads(1);
+    const { result } = renderThreads(null);
 
-    expect(result.current.threadId).toBe(1);
-    expect(replaceState).toHaveBeenCalledWith(null, "", "/coach?thread=1");
+    expect(result.current.threadId).toBeNull();
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/coach");
   });
 
-  it("creates a thread and switches to it client-side", async () => {
-    const { result, onNavigate } = renderThreads();
+  it("opens New chat as a blank page without creating a thread", async () => {
+    setUrl("/coach?thread=3");
+    const { result, onNavigate } = renderThreads(3);
 
     await act(async () => {
       await result.current.handleCreateThread();
     });
 
-    expect(fetch).toHaveBeenCalledWith("/api/threads", { method: "POST" });
+    expect(fetch).not.toHaveBeenCalledWith("/api/threads", { method: "POST" });
     expect(onNavigate).toHaveBeenCalledOnce();
-    expect(result.current.threadId).toBe(2);
-    expect(pushState).toHaveBeenCalledWith(null, "", "/coach?thread=2");
-    expect(router.push).not.toHaveBeenCalled();
-    // Cached /coach payloads predate the new thread; the router cache is cleared.
-    expect(router.refresh).toHaveBeenCalledOnce();
+    expect(result.current.threadId).toBeNull();
+    expect(pushState).toHaveBeenCalledWith(null, "", "/coach");
   });
 
-  it("replaces the URL with the next thread when the active one is deleted", async () => {
+  it("adopts the thread a blank chat's first question made, in place", async () => {
     const { result } = renderThreads();
+
+    act(() => result.current.adoptThread(7));
+
+    expect(result.current.threadId).toBe(7);
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/coach?thread=7");
+    expect(pushState).not.toHaveBeenCalled();
+    // The new conversation joins the list.
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/threads", { cache: "no-store" }));
+  });
+
+  it("leaves a blank chat when the open conversation is deleted", async () => {
+    setUrl("/coach?thread=1");
+    const { result } = renderThreads(1);
 
     await act(async () => {
       await result.current.handleDeleteThread(1);
@@ -155,9 +174,21 @@ describe("useThreadList", () => {
 
     expect(fetch).toHaveBeenCalledWith("/api/threads/1", { method: "DELETE" });
     expect(router.refresh).toHaveBeenCalledOnce();
-    await waitFor(() => expect(result.current.threadId).toBe(1));
-    expect(replaceState).toHaveBeenCalledWith(null, "", "/coach?thread=1");
+    await waitFor(() => expect(result.current.threadId).toBeNull());
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/coach");
     expect(pushState).not.toHaveBeenCalled();
+  });
+
+  it("stays on the open conversation when another one is deleted", async () => {
+    setUrl("/coach?thread=1");
+    const { result } = renderThreads(1);
+
+    await act(async () => {
+      await result.current.handleDeleteThread(3);
+    });
+
+    expect(result.current.threadId).toBe(1);
+    expect(replaceState).not.toHaveBeenCalled();
   });
 
   it("leaves the router cache alone when the delete request fails", async () => {

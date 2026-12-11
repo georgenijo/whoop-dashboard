@@ -112,13 +112,18 @@ export type BubbleMessage = Omit<ComposerMessage, "clientId">;
 
 type FailedTurn = { text: string; images: PendingChatImage[] };
 
+/** `syncedThreadRef`'s mark for a blank new chat. */
+const BLANK = "blank";
+
 type UseChatSendParams = {
   initialMessages: ChatMessage[];
   initialContext?: ThreadContext | null;
   modelPref?: string;
   onModelChanged?: (modelPref: string) => void;
-  threadId: number;
-  setThreadId: Dispatch<SetStateAction<number>>;
+  /** Null: a blank new chat, whose first question makes its thread. */
+  threadId: number | null;
+  /** The thread the chat route answered in, when it differs from `threadId`. */
+  setThreadId: (threadId: number) => void;
   refreshThreads: () => Promise<unknown>;
   setBadApiKey?: (value: boolean) => void;
 };
@@ -393,13 +398,14 @@ function stopAssistant(
 
 function applyThreadHeader(
   response: Response,
-  setThreadId: Dispatch<SetStateAction<number>>,
+  currentThreadId: number | null,
+  setThreadId: (threadId: number) => void,
 ): number | null {
   const value = response.headers.get("x-thread-id");
   if (!value) return null;
   const nextThreadId = Number(value);
   if (Number.isInteger(nextThreadId) && nextThreadId > 0) {
-    setThreadId(nextThreadId);
+    if (nextThreadId !== currentThreadId) setThreadId(nextThreadId);
     return nextThreadId;
   }
   return null;
@@ -460,10 +466,12 @@ type StoredTurn =
  * aborted).
  */
 async function storedFailedTurn(
-  threadId: number,
+  threadId: number | null,
   base: ComposerMessage[],
   text: string,
 ): Promise<StoredTurn> {
+  // A blank chat whose first send never heard back has no thread to read.
+  if (threadId === null) return { kind: "absent" };
   const persisted = await refreshPersistedMessages(threadId);
   if (!persisted) return { kind: "unknown" };
   // Fewer stored prompts than we already show means the read can't be trusted
@@ -509,14 +517,14 @@ function markInterrupted(messages: ComposerMessage[]): ComposerMessage[] {
 async function postMessage(
   userMessage: ComposerMessage,
   images: PendingChatImage[],
-  threadId: number,
+  threadId: number | null,
   modelPref: string | undefined,
   signal: AbortSignal,
 ): Promise<Response> {
   if (images.length > 0) {
     const formData = new FormData();
     formData.set("message", userMessage.content);
-    formData.set("thread_id", String(threadId));
+    if (threadId !== null) formData.set("thread_id", String(threadId));
     formData.set("days", "9999");
     if (modelPref) formData.set("expected_model", JSON.stringify({ model_pref: modelPref }));
     for (const image of images) {
@@ -534,7 +542,8 @@ async function postMessage(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       messages: [{ role: userMessage.role, content: userMessage.content }],
-      thread_id: threadId,
+      // Absent for a blank chat: the route answers in a new thread.
+      ...(threadId !== null ? { thread_id: threadId } : {}),
       expected_model: modelPref ? { model_pref: modelPref } : undefined,
       days: 9999,
     }),
@@ -863,7 +872,7 @@ async function sendChatMessage(params: SendParams) {
     if (!isCurrent()) return;
     params.setPreparingImages(false);
     const responseThreadId =
-      applyThreadHeader(response, params.setThreadId) ?? params.threadId;
+      applyThreadHeader(response, params.threadId, params.setThreadId) ?? params.threadId;
     if (!response.ok) throw await responseError(response);
     // The images are on their way to the server now; take them out of the
     // composer (by id, so anything added since stays). Their preview URLs
@@ -882,7 +891,9 @@ async function sendChatMessage(params: SendParams) {
       progressTool: (event) =>
         progressAssistantTool(params.setMessages, assistantIndex, event),
       done: (reply, workLog, presentationBlocks, context) => {
-        if (context && isCurrent()) params.onContext(responseThreadId, context);
+        if (context && isCurrent() && responseThreadId !== null) {
+          params.onContext(responseThreadId, context);
+        }
         finishAssistant(
           params.setMessages,
           assistantIndex,
@@ -898,7 +909,7 @@ async function sendChatMessage(params: SendParams) {
       },
     });
     if (!isCurrent()) return;
-    if (draftImages.length > 0) {
+    if (draftImages.length > 0 && responseThreadId !== null) {
       const persistedMessages = await refreshPersistedMessages(responseThreadId);
       if (!isCurrent()) {
         // Thread switch / unmount: the transcript showing the previews is gone.
@@ -1018,6 +1029,22 @@ export function useChatSend({
   useEffect(() => {
     threadIdRef.current = threadId;
   }, [threadId]);
+  // The thread whose transcript this hook shows; `BLANK` for a new chat and
+  // null before the first sync.
+  const syncedThreadRef = useRef<number | typeof BLANK | null>(null);
+  // A blank chat's first reply names its new thread. That is the same
+  // conversation, not a switch: mark it synced first, so the switch effect
+  // neither resets the composer nor aborts the reply being streamed.
+  const adoptThreadId = useCallback(
+    (id: number) => {
+      if (syncedThreadRef.current === BLANK) {
+        syncedThreadRef.current = id;
+        threadIdRef.current = id;
+      }
+      setThreadId(id);
+    },
+    [setThreadId],
+  );
   const handleContext = useCallback((forThread: number, next: ThreadContext) => {
     contextCacheRef.current.set(forThread, next);
     if (threadIdRef.current === forThread) setContext(next);
@@ -1026,7 +1053,6 @@ export function useChatSend({
   // appended to (or overwritten by) a transcript that is still loading.
   const threadLoadingRef = useRef(false);
   const [threadLoad, setThreadLoad] = useState<"idle" | "loading" | "error">("idle");
-  const syncedThreadRef = useRef<number | null>(null);
   const retryingRef = useRef(false);
   const messagesRef = useRef(messages);
   const failedTurnRef = useRef<FailedTurn | null>(null);
@@ -1125,16 +1151,17 @@ export function useChatSend({
     // turn hands this hook a fresh `initialMessages` for the SAME thread; the
     // local state is already authoritative then, and resetting it would wipe
     // the draft, abort a follow-up turn, and flash the transcript.
-    if (syncedThreadRef.current === threadId) return;
+    const key = threadId ?? BLANK;
+    if (syncedThreadRef.current === key) return;
     const previousThreadId = syncedThreadRef.current;
-    syncedThreadRef.current = threadId;
+    syncedThreadRef.current = key;
     // Remember what the thread we're leaving looked like, so coming back
     // (Back button, sidebar) paints instantly while it revalidates. Skipped
     // mid-turn: that transcript is about to be aborted and is half-built.
-    if (previousThreadId !== null && !abortRef.current) {
+    if (typeof previousThreadId === "number" && !abortRef.current) {
       threadCacheRef.current.set(previousThreadId, messagesRef.current);
     }
-    if (previousThreadId === null) {
+    if (previousThreadId === null && threadId !== null) {
       contextCacheRef.current.set(threadId, initialContext);
     }
     turnRef.current += 1;
@@ -1154,15 +1181,17 @@ export function useChatSend({
     setAttachmentError(null);
     if (inputRef.current) inputRef.current.style.height = "auto";
     if (previousThreadId === null) {
-      // First mount: the server already rendered this thread.
+      // First mount: the server already rendered this thread (or a blank chat).
       setMessages(toComposerMessages(initialMessages));
       return;
     }
-    const cached = threadCacheRef.current.get(threadId);
+    // A new chat is a blank page with nothing to load.
+    const cached = threadId === null ? [] : threadCacheRef.current.get(threadId);
     setMessages(cached ?? []);
-    setContext(contextCacheRef.current.get(threadId) ?? null);
-    threadLoadingRef.current = true;
+    setContext(threadId === null ? null : contextCacheRef.current.get(threadId) ?? null);
+    threadLoadingRef.current = threadId !== null;
     setThreadLoad(cached ? "idle" : "loading");
+    if (threadId === null) return;
     void loadThread(threadId).then((loaded) => {
       // A later switch, or unmount, owns the transcript now.
       if (turnRef.current !== load) return;
@@ -1203,7 +1232,7 @@ export function useChatSend({
         onModelChanged,
         messages,
         threadId,
-        setThreadId,
+        setThreadId: adoptThreadId,
         setMessages,
         setInput,
         setLoading,
@@ -1237,7 +1266,7 @@ export function useChatSend({
       setBadApiKey,
       setInput,
       setPendingImages,
-      setThreadId,
+      adoptThreadId,
       threadId,
     ],
   );
@@ -1320,7 +1349,7 @@ export function useChatSend({
       onModelChanged,
       messages,
       threadId,
-      setThreadId,
+      setThreadId: adoptThreadId,
       setMessages,
       setInput,
       setLoading,
@@ -1354,7 +1383,7 @@ export function useChatSend({
     setBadApiKey,
     setInput,
     setPendingImages,
-    setThreadId,
+    adoptThreadId,
     threadId,
   ]);
 

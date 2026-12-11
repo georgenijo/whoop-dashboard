@@ -2,16 +2,13 @@ import { headers } from "next/headers";
 import CoachWorkspace from "@/components/coach/CoachWorkspace";
 import "@/styles/coach.css";
 import {
-  createChatThread,
   getChatThreadById,
   getChatThreadContext,
   getChatThreadMessages,
   getChatThreads,
-  getLatestChatThread,
   getUserSettings,
 } from "@/lib/db";
 import { requireAuthOrSignin } from "@/lib/auth";
-import { getCoachSuggestionContext } from "@/lib/coach/suggestion-context";
 import {
   modelPrefForSelection,
   resolveCoachProvider,
@@ -37,50 +34,36 @@ export default async function CoachPage({
   const { thread } = await searchParams;
   const requestedThreadId = parseThreadId(thread);
 
-  let activeThread =
-    requestedThreadId != null
-      ? getChatThreadById(user.id, requestedThreadId)
-      : getLatestChatThread(user.id);
+  // Coach opens on a blank new chat, as the app does; `?thread=N` opens that
+  // conversation. A missing or foreign id opens a blank chat too (the client
+  // corrects the address bar). Nothing is created here: the first question of
+  // a new chat makes its thread.
+  const activeThread =
+    requestedThreadId != null ? getChatThreadById(user.id, requestedThreadId) : null;
 
-  if (!activeThread && requestedThreadId != null) {
-    activeThread = getLatestChatThread(user.id);
-  }
-
-  if (!activeThread) {
-    activeThread = createChatThread(user.id);
-  }
-
-  if (!activeThread) {
-    throw new Error("Unable to create or load a chat thread");
-  }
-
-  // No redirect to `/coach?thread=N`: a bare `/coach` renders the newest
-  // thread directly, and a missing/foreign id falls back to it (the client
-  // corrects the address bar). Switching threads after this is client-side,
-  // so there is no `key={thread.id}` remount either.
+  // Switching threads after this is client-side, so there is no
+  // `key={thread.id}` remount.
   const threads = getChatThreads(user.id);
-  const messages = getChatThreadMessages(user.id, activeThread.id);
-  const initialContext = getChatThreadContext(user.id, activeThread.id);
+  const messages = activeThread ? getChatThreadMessages(user.id, activeThread.id) : [];
+  const initialContext = activeThread ? getChatThreadContext(user.id, activeThread.id) : null;
   const initialModelPref = modelPrefForSelection(
     resolveCoachProvider(user.id),
   );
   const initialCoachEffort = resolveCoachEffort(user.id);
   const settings = getUserSettings(user.id);
   const initialCursorModelParams = settings?.cursor_model_params ?? {};
-  const suggestionContext = getCoachSuggestionContext(user.id);
   // The same order Today uses: the saved zone, then the account's.
   const timeZone = settings?.tz ?? settings?.timezone ?? undefined;
 
   return (
     <CoachWorkspace
-      initialThreadId={activeThread.id}
+      initialThreadId={activeThread?.id ?? null}
       initialThreads={threads}
       initialMessages={messages}
       initialContext={initialContext}
       initialModelPref={initialModelPref}
       initialCoachEffort={initialCoachEffort}
       initialCursorModelParams={initialCursorModelParams}
-      suggestionContext={suggestionContext}
       timeZone={timeZone}
     />
   );

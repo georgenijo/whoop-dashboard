@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowDown, PanelLeft, SquarePen } from "lucide-react";
 import BadApiKeyBanner from "@/components/coach/BadApiKeyBanner";
 import ChatInput from "@/components/coach/ChatInput";
+import CoachGreeting from "@/components/coach/CoachGreeting";
 import CoachModelPicker from "@/components/coach/CoachModelPicker";
 import MessageList from "@/components/coach/MessageList";
-import SuggestionChips from "@/components/coach/SuggestionChips";
 import ThreadSidebar from "@/components/coach/ThreadSidebar";
 import {
   type ChatMessage,
@@ -14,25 +15,20 @@ import {
   useCoachThread,
 } from "@/components/coach/useCoachThread";
 import type { CoachEffort } from "@/lib/coach/provider";
-import type { CoachSuggestionContext } from "@/lib/coach/suggestions";
 import type { CursorModelParamsByModel } from "@/lib/coach/cursor-model-params";
 
 type CoachWorkspaceProps = {
-  initialThreadId: number;
+  /** Null opens a blank new chat. */
+  initialThreadId: number | null;
   initialThreads: ThreadSummary[];
   initialMessages: ChatMessage[];
   initialContext?: ThreadContext | null;
   initialModelPref: string;
   initialCoachEffort: CoachEffort;
   initialCursorModelParams: CursorModelParamsByModel;
-  suggestionContext?: CoachSuggestionContext;
-  /** The account's time zone, for the thread list's day headings. */
+  /** The account's time zone, for the day headings and the greeting. */
   timeZone?: string;
 };
-
-function formatCount(n: number): string {
-  return n === 1 ? "1 message" : `${n} messages`;
-}
 
 export default function CoachWorkspace({
   initialThreadId,
@@ -42,7 +38,6 @@ export default function CoachWorkspace({
   initialModelPref,
   initialCoachEffort,
   initialCursorModelParams,
-  suggestionContext,
   timeZone,
 }: CoachWorkspaceProps) {
   const [modelSaving, setModelSaving] = useState(false);
@@ -85,16 +80,21 @@ export default function CoachWorkspace({
     dismissBadApiKey,
   } = useCoachThread(initialThreadId, initialThreads, initialMessages, initialContext, modelPref, setModelPref);
 
-  const threadTitle = activeThread?.title?.trim() || "New chat";
-  const threadMeta = activeThread ? formatCount(activeThread.message_count) : "";
+  // New chat, from the list or the top bar, leaves the caret in the composer.
+  const startNewChat = async () => {
+    await handleCreateThread();
+    inputRef.current?.focus();
+  };
+
+  // A conversation names itself; a new chat shows no title, as in the app.
+  const threadTitle = activeThread?.title?.trim() || null;
 
   // While a reply is written its row says so, with the question it answers.
   const lastQuestion = [...messages].reverse().find((m) => m.role === "user");
-  const replying = loading
-    ? { threadId, question: lastQuestion?.content.replace(/\s+/g, " ").trim() || null }
-    : null;
-
-  const startersVisible = input.trim() === "" && pendingImages.length === 0;
+  const replying =
+    loading && threadId !== null
+      ? { threadId, question: lastQuestion?.content.replace(/\s+/g, " ").trim() || null }
+      : null;
 
   return (
     <div className="coach-page">
@@ -104,7 +104,7 @@ export default function CoachWorkspace({
           activeThreadId={threadId}
           mobileOpen={mobileOpen}
           onMobileOpenChange={setMobileOpen}
-          onCreateThread={handleCreateThread}
+          onCreateThread={startNewChat}
           onSelectThread={handleSelectThread}
           onDeleteThread={handleDeleteThread}
           onRenameThread={handleRenameThread}
@@ -114,16 +114,26 @@ export default function CoachWorkspace({
 
         <section className="coach-chat">
           <div className={`coach-topbar${loading ? " is-live" : ""}`}>
-            <div className="coach-title-block">
-              <h1>{threadTitle}</h1>
-              {threadMeta ? <span className="coach-subtitle">{threadMeta}</span> : null}
-            </div>
             <button
               type="button"
-              className="coach-mobile-threads"
+              className="coach-topbar-action coach-mobile-threads"
+              aria-label="Conversations"
               onClick={() => setMobileOpen(true)}
             >
-              Threads
+              <PanelLeft size={20} strokeWidth={1.8} aria-hidden />
+            </button>
+            {/* A new chat names itself only to screen readers; the heading
+                still holds the middle, so New chat stays on the right. */}
+            <h1 className="coach-title">
+              {threadTitle ?? <span className="sr-only">New chat</span>}
+            </h1>
+            <button
+              type="button"
+              className="coach-topbar-action coach-mobile-new"
+              aria-label="New chat"
+              onClick={() => void startNewChat()}
+            >
+              <SquarePen size={20} strokeWidth={1.8} aria-hidden />
             </button>
           </div>
           {badApiKey ? <BadApiKeyBanner onDismiss={dismissBadApiKey} /> : null}
@@ -143,19 +153,8 @@ export default function CoachWorkspace({
                 </p>
               </div>
             ) : messages.length === 0 ? (
-              <div className="coach-empty">
-                <h2 className="coach-empty-title">Ask Coach</h2>
-                <p className="coach-empty-copy">
-                  Reads your recovery, sleep, workouts and trends before answering.
-                </p>
-                {startersVisible ? (
-                  <SuggestionChips
-                    context={suggestionContext}
-                    disabled={modelSaving}
-                    onSelect={(text) => void send(text)}
-                  />
-                ) : null}
-              </div>
+              // A new conversation: Coach's mark and one line, nothing to tap.
+              <CoachGreeting timeZone={timeZone} />
             ) : (
               <MessageList
                 messages={messages}
@@ -170,9 +169,11 @@ export default function CoachWorkspace({
               <button
                 type="button"
                 className="coach-jump-latest"
+                aria-label="Latest reply"
+                title="Latest reply"
                 onClick={jumpToLatest}
               >
-                Jump to latest
+                <ArrowDown size={18} strokeWidth={2} aria-hidden />
               </button>
             </div>
           ) : null}

@@ -31,7 +31,7 @@ function submitOnEnter(
 }
 
 export function useCoachThread(
-  initialThreadId: number,
+  initialThreadId: number | null,
   initialThreads: ThreadSummary[],
   initialMessages: ChatMessage[],
   initialContext: ThreadContext | null = null,
@@ -47,7 +47,7 @@ export function useCoachThread(
   const {
     threads,
     threadId,
-    setThreadId,
+    adoptThread,
     activeThread,
     refreshThreads,
     handleCreateThread,
@@ -82,7 +82,7 @@ export function useCoachThread(
     modelPref,
     onModelChanged,
     threadId,
-    setThreadId,
+    setThreadId: adoptThread,
     refreshThreads,
     setBadApiKey,
   });
