@@ -105,10 +105,10 @@ describe("Body Battery at wake", () => {
       wellness: parseDailySummaries(fx("daily-summaries.json")),
       bodyBattery: parseBodyBattery(fx("body-battery.json")),
     });
-    expect(days.find((d) => d.date === "2025-03-10")?.recovery_score).toBe(85);
-    expect(days.find((d) => d.date === "2025-03-09")?.recovery_score).toBeNull();
+    expect(days.find((d) => d.date === "2025-03-10")?.body_battery_at_wake).toBe(85);
+    expect(days.find((d) => d.date === "2025-03-09")?.body_battery_at_wake).toBeNull();
     // No sleep, so no "at wake": a day with only wellness never gets a score.
-    expect(days.find((d) => d.date === "2025-03-11")?.recovery_score).toBeNull();
+    expect(days.find((d) => d.date === "2025-03-11")?.body_battery_at_wake).toBeNull();
   });
 });
 
@@ -121,7 +121,7 @@ describe("buildGarminDays", () => {
       bodyBattery: [],
     });
     const d = days.find((x) => x.date === "2025-03-10");
-    expect(d).toMatchObject({ hrv: 55, resting_hr: 58, max_hr: 100, recovery_score: null });
+    expect(d).toMatchObject({ hrv: 55, resting_hr: 58, max_hr: 100, body_battery_at_wake: null });
     expect(d?.sleep?.score).toBe(80);
     expect(days.map((x) => x.date)).toEqual([...days.map((x) => x.date)].sort());
     expect(buildGarminDays({ sleep: [], hrv: [], wellness: [], bodyBattery: [] })).toEqual([]);

@@ -128,6 +128,30 @@ describe("GET /api/ios/dashboard", () => {
     }
   });
 
+  it("notes a recovery score Coach calculated from Garmin", async () => {
+    const d = testDb.db();
+    try {
+      d.prepare("INSERT OR REPLACE INTO user_settings (user_id, primary_device, updated_at) VALUES (1, 'garmin', datetime('now'))").run();
+      d.prepare("INSERT INTO garmin_recovery (user_id, date, recovery_score, hrv, rhr) VALUES (1, '2026-05-10', 58, 52, 54)").run();
+    } finally {
+      d.close();
+    }
+    try {
+      const body = (await (await route.GET(makeIosRequest("/api/ios/dashboard?range=30d"))).json()) as Record<string, unknown>;
+      const hero = body.recovery_hero as Record<string, unknown>;
+      expect(hero.score).toBe(58);
+      expect(hero.score_note).toBe("Calculated by Coach from Garmin.");
+    } finally {
+      const c = testDb.db();
+      try {
+        c.prepare("DELETE FROM garmin_recovery WHERE user_id = 1").run();
+        c.prepare("DELETE FROM user_settings WHERE user_id = 1").run();
+      } finally {
+        c.close();
+      }
+    }
+  });
+
   it("returns 401 when auth rejects", async () => {
     authShouldReject = true;
     const res = await route.GET(makeIosRequest("/api/ios/dashboard?range=30d"));

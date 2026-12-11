@@ -134,10 +134,9 @@ struct DashboardView: View {
         var facts = TodayFacts(payload: payload, now: now)
         facts.vitalsHero = devices != nil
         if devices?.mainDevice == ConnectedDevice.garminID {
-            // Garmin's Body Battery at wake stands in for the score when it has
-            // one (named as such); without one the hero leads with HRV or RHR.
-            facts.vitalsNote = "Garmin gave no Body Battery reading this morning."
-            facts.scoreName = "Body Battery"
+            // Coach calculates a Garmin's recovery score as it does an Apple
+            // Watch's; until it has a baseline the hero leads with HRV or RHR.
+            facts.vitalsNote = "Coach’s recovery score appears after a few days of Garmin data."
         }
         return TodayScreen(
             facts: facts,

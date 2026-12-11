@@ -256,6 +256,12 @@ function goalSentenceLabel(id: string): string | undefined {
  * breakpoint would invalidate the cached prefix every minute. `timeZone` is
  * the user's `user_settings.tz` (falls back to America/New_York).
  */
+/** How Coach calculates its own scores; the same for an Apple Watch and a Garmin. */
+const CALCULATED_SCORES =
+  "Recovery compares HRV and resting heart rate with their own previous 30 days and blends in last night's sleep; " +
+  "strain is the heart-rate load of their workouts plus active calories; sleep need is 8 hours plus debt and yesterday's strain. " +
+  "A score is null for the first few days while their baseline forms: say so, and never estimate a missing score yourself. ";
+
 /**
  * Per-user note for a user whose main device is Apple Health or Garmin. Empty for Whoop
  * (the prompts above already describe Whoop data) and for no main device.
@@ -264,11 +270,12 @@ export function mainDeviceDirective(dailySource: PrimaryDevice | null): string {
   if (dailySource === "garmin") {
     return (
       "This user's main device is a Garmin watch, not a Whoop strap. " +
-      "Their daily recovery, sleep, HRV and resting heart rate tools return Garmin data. " +
-      "Garmin has no strain score: strain is always null, so never quote, estimate or invent it. " +
-      "recovery_score is Garmin's Body Battery at wake (0-100), not a Whoop recovery score, and it is null on days " +
-      "Garmin gave none: name it Body Battery when you quote it, never estimate it, and do not call it Whoop recovery. " +
-      "Sleep stages and duration are real; the sleep performance figure is Garmin's Sleep Score (0-100), and consistency is null. " +
+      "Their daily recovery, sleep, HRV, resting heart rate and strain tools return Garmin data. " +
+      "Garmin has no recovery, strain or sleep performance of Whoop's kind, so recovery_score, strain, sleep performance, " +
+      "sleep need and consistency are calculated by Coach from their Garmin data on Whoop's scales, not by Whoop's algorithm " +
+      "and not by Garmin: they are not Body Battery, Training Readiness or Garmin's Sleep Score. When you quote one, " +
+      "say it is Coach's calculated score (for example \"Coach's recovery estimate is 62%\") and never call it a Whoop or Garmin score. " +
+      CALCULATED_SCORES +
       "HRV is Garmin's overnight average: compare it with this user's own trend, not with Whoop norms. " +
       "Garmin data arrives from Garmin Connect about every half hour. The Whoop part of trigger_whoop_sync does not apply to them, " +
       "but its garmin result shows whether a fresh Garmin pull worked."
@@ -281,9 +288,7 @@ export function mainDeviceDirective(dailySource: PrimaryDevice | null): string {
     "Apple has no scores of its own, so recovery_score, strain, sleep performance, sleep need and consistency are " +
     "calculated by Coach from their Apple Health data on Whoop's scales, not by Whoop's algorithm. When you quote one, " +
     "say it is Coach's calculated score (for example \"Coach's recovery estimate is 62%\") and never call it a Whoop score. " +
-    "Recovery compares HRV and resting heart rate with their own previous 30 days and blends in last night's sleep; " +
-    "strain is the heart-rate load of their workouts plus active calories; sleep need is 8 hours plus debt and yesterday's strain. " +
-    "A score is null for the first few days while their baseline forms: say so, and never estimate a missing score yourself. " +
+    CALCULATED_SCORES +
     "HRV is SDNN, not Whoop's RMSSD: do not compare it with RMSSD figures or Whoop norms, only with this user's own trend. " +
     "Their steps come from Apple Health too: query_steps and query_daily_snapshot read it by default. " +
     "Apple Health is read from the phone, so there is no Whoop sync to trigger for it."

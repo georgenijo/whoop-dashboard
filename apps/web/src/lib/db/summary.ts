@@ -293,8 +293,8 @@ export function getHealthContext(userId: number, days = 30): string {
         "and HRV is SDNN, not Whoop's RMSSD. Judge HRV only against this user's own trend.\n"
       : main === "garmin"
         ? `=== GARMIN DATA (last ${days} days) ===\n` +
-          "Main device is Garmin: there is no strain score (shown n/a). Recovery, when shown, is Garmin's " +
-          "Body Battery at wake (0-100), not a Whoop recovery score, and n/a when Garmin gave none. " +
+          "Main device is Garmin: recovery, strain and sleep scores are Coach's calculations from Garmin data " +
+          "(n/a while the baseline forms), not Whoop scores and not Garmin's Body Battery or Sleep Score. " +
           "HRV is Garmin's overnight average; judge it against this user's own trend.\n"
         : `=== WHOOP DATA (last ${days} days) ===\n`,
   ];

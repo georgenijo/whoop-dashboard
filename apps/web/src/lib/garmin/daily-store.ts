@@ -1,21 +1,28 @@
 import "server-only";
-import { openWrite, type DB } from "@/lib/db/connection";
+import type { DB } from "@/lib/db/connection";
+import { recomputeCoachScores } from "@/lib/scores/coach-scores";
 import type { GarminDayRow } from "./daily";
 
 // Writes of Garmin's daily wellness into the `garmin_*` daily tables (same
 // column shapes as the Whoop ones, see migrateSchema). Every statement binds
-// `user_id`. On the scoped.test.ts allowlist as a domain write helper; reads of
+// `user_id`. Every function takes the caller's write handle: the schema
+// migration imports this module, so it must not import the connection itself. On the scoped.test.ts allowlist as a domain write helper; reads of
 // these tables go through `forDaily()`.
 //
 // Idempotent on replay: the same rows twice leave identical tables. A value a
 // later pull omits keeps the stored one (a rolling window never blanks
 // history); a value it sends wins.
+//
+// The score columns (recovery_score, strain, sleep need, performance,
+// consistency) are never written from Garmin's payloads: Coach calculates them
+// after every write (lib/scores/coach-scores.ts), the same way as for an Apple
+// Watch. Garmin's own Body Battery at wake, Sleep Score and sleep need go in
+// `raw`.
 
 const UPSERT_RECOVERY = `
-  INSERT INTO garmin_recovery (user_id, date, recovery_score, hrv, rhr, raw)
-  VALUES (@user_id, @date, @recovery_score, @hrv, @rhr, @raw)
+  INSERT INTO garmin_recovery (user_id, date, hrv, rhr, raw)
+  VALUES (@user_id, @date, @hrv, @rhr, @raw)
   ON CONFLICT(user_id, date) DO UPDATE SET
-    recovery_score = COALESCE(excluded.recovery_score, recovery_score),
     hrv = COALESCE(excluded.hrv, hrv),
     rhr = COALESCE(excluded.rhr, rhr),
     raw = excluded.raw
@@ -30,21 +37,20 @@ const UPSERT_CYCLE = `
     raw = excluded.raw
 `;
 
+// The calculated columns are left out: the scores are recalculated for this
+// night, in the same transaction, right after it is written.
 const UPSERT_SLEEP = `
   INSERT OR REPLACE INTO garmin_sleep
     (user_id, sleep_id, date, in_bed_ms, light_ms, deep_ms, rem_ms, awake_ms,
-     sleep_need_ms, performance, efficiency, respiratory_rate, disturbances, nap,
-     start_local, end_local, raw)
+     efficiency, respiratory_rate, disturbances, nap, start_local, end_local, raw)
   VALUES
     (@user_id, @sleep_id, @date, @in_bed_ms, @light_ms, @deep_ms, @rem_ms, @awake_ms,
-     @sleep_need_ms, @performance, @efficiency, @respiratory_rate, @disturbances, 0,
-     @start_local, @end_local, @raw)
+     @efficiency, @respiratory_rate, @disturbances, 0, @start_local, @end_local, @raw)
 `;
 
 // Mirrors the Whoop rollup: sleep_hours is light + deep + REM, workouts_count
-// counts every source's workouts for the date. recovery_score is Garmin's
-// Body Battery at wake (or NULL), sleep_performance its Sleep Score, day_strain
-// stays NULL.
+// counts every source's workouts for the date. Recovery, strain and sleep
+// performance are Coach's calculated scores, NULL until they can be calculated.
 const SELECT_SUMMARY = `
   SELECT
     r.recovery_score AS recovery_score,
@@ -55,6 +61,7 @@ const SELECT_SUMMARY = `
     END AS sleep_hours,
     s.efficiency AS sleep_efficiency,
     CAST(ROUND(s.performance) AS INTEGER) AS sleep_performance,
+    c.strain AS day_strain,
     c.max_hr AS max_hr,
     c.avg_hr AS avg_hr,
     c.kilojoule AS kilojoules,
@@ -72,7 +79,7 @@ const UPSERT_SUMMARY = `
     sleep_performance, day_strain, max_hr, avg_hr, kilojoules, workouts_count
   ) VALUES (
     @user_id, @date, @recovery_score, @hrv_ms, @resting_hr, @sleep_hours, @sleep_efficiency,
-    @sleep_performance, NULL, @max_hr, @avg_hr, @kilojoules, @workouts_count
+    @sleep_performance, @day_strain, @max_hr, @avg_hr, @kilojoules, @workouts_count
   )
 `;
 
@@ -82,8 +89,9 @@ function recomputeInDb(db: DB, date: string, userId: number): void {
 }
 
 /**
- * Upsert Garmin day rows for `userId` and recompute their daily summaries, in
- * one transaction. Returns the number of days written.
+ * Upsert Garmin day rows for `userId`, recalculate Coach's scores from the
+ * earliest of them forward and refresh the daily summaries, in one
+ * transaction. Returns the number of days written.
  */
 export function writeGarminDays(db: DB, userId: number, days: GarminDayRow[]): number {
   if (days.length === 0) return 0;
@@ -93,16 +101,16 @@ export function writeGarminDays(db: DB, userId: number, days: GarminDayRow[]): n
   db.transaction(() => {
     for (const d of days) {
       const base = { user_id: userId, date: d.date };
-      if (d.hrv !== null || d.resting_hr !== null || d.recovery_score !== null) {
+      // A day with neither vital has nothing to score, so it gets no row.
+      if (d.hrv !== null || d.resting_hr !== null) {
         recovery.run({
           ...base,
-          recovery_score: d.recovery_score,
           hrv: d.hrv,
           rhr: d.resting_hr,
           raw: JSON.stringify({
             source: "garmin",
             hrv_metric: "rmssd",
-            score_source: d.recovery_score === null ? null : "body_battery_at_wake",
+            body_battery_at_wake: d.body_battery_at_wake,
             stress_avg: d.stress_avg,
             body_battery_min: d.body_battery_min,
             body_battery_max: d.body_battery_max,
@@ -128,8 +136,6 @@ export function writeGarminDays(db: DB, userId: number, days: GarminDayRow[]): n
           deep_ms: n.deep_ms,
           rem_ms: n.rem_ms,
           awake_ms: n.awake_ms,
-          sleep_need_ms: n.sleep_need_ms,
-          performance: n.score,
           efficiency: n.efficiency,
           respiratory_rate: n.respiratory_rate,
           disturbances: n.disturbances,
@@ -139,33 +145,74 @@ export function writeGarminDays(db: DB, userId: number, days: GarminDayRow[]): n
             source: "garmin",
             start: new Date(n.start_ms).toISOString(),
             end: new Date(n.end_ms).toISOString(),
-            performance_source: n.score === null ? null : "garmin_sleep_score",
+            garmin_sleep_score: n.score,
+            garmin_sleep_need_ms: n.sleep_need_ms,
           }),
         });
       }
-      recomputeInDb(db, d.date, userId);
     }
+    // Scores depend on earlier days (baselines, last night's sleep, yesterday's
+    // strain), so recalculate from the earliest written day forward, then roll
+    // every touched day into the summary.
+    const written = days.map((d) => d.date).sort();
+    const touched = new Set([...written, ...recomputeCoachScores(db, userId, written[0], "garmin")]);
+    for (const date of touched) recomputeInDb(db, date, userId);
   })();
   return days.length;
 }
 
 /**
- * Refresh the Garmin daily summary rows that already exist for these dates (a
- * workout landing changes that day's workouts_count). Never creates a row.
+ * A workout landed on these dates: recalculate Coach's Garmin scores from the
+ * earliest (the workout changes that day's strain, and so the next night's
+ * sleep need and the recovery after it), then refresh the Garmin daily summary
+ * rows that already exist. Never creates a summary row.
  */
-export function refreshGarminDailySummaries(dates: Iterable<string>, userId: number): void {
-  const list = [...new Set(dates)];
+export function refreshGarminDailySummaries(db: DB, dates: Iterable<string>, userId: number): void {
+  const list = [...new Set(dates)].sort();
   if (list.length === 0) return;
-  const db = openWrite();
-  if (!db) return;
-  try {
-    const exists = db.prepare("SELECT 1 FROM garmin_daily_summary WHERE date = ? AND user_id = ?");
-    for (const date of list) {
+  const exists = db.prepare("SELECT 1 FROM garmin_daily_summary WHERE date = ? AND user_id = ?");
+  db.transaction(() => {
+    const touched = new Set([...list, ...recomputeCoachScores(db, userId, list[0], "garmin")]);
+    for (const date of touched) {
       if (exists.get(date, userId)) recomputeInDb(db, date, userId);
     }
-  } finally {
-    db.close();
-  }
+  })();
+}
+
+/**
+ * For Garmin days stored before Coach calculated Garmin's scores: those rows
+ * hold Body Battery at wake in `recovery_score` and Garmin's Sleep Score and
+ * sleep need in `performance` and `sleep_need_ms`, marked by `score_source`
+ * and `performance_source` in `raw`. Move Garmin's figures into `raw` under
+ * their own names (dropping the marker, so a second run finds nothing to
+ * move), then calculate every stored day for every user. Run once by the
+ * schema migration, on its handle.
+ */
+export function recalculateStoredGarminScores(db: DB): void {
+  db.transaction(() => {
+    db.exec(`
+      UPDATE garmin_recovery
+         SET raw = json_set(json_remove(raw, '$.score_source'), '$.body_battery_at_wake', recovery_score)
+       WHERE CASE WHEN json_valid(raw) THEN json_type(raw, '$.score_source') END IS NOT NULL;
+      UPDATE garmin_sleep
+         SET raw = json_set(json_remove(raw, '$.performance_source'),
+                            '$.garmin_sleep_score', performance,
+                            '$.garmin_sleep_need_ms', sleep_need_ms)
+       WHERE CASE WHEN json_valid(raw) THEN json_type(raw, '$.performance_source') END IS NOT NULL;
+    `);
+    const users = db
+      .prepare(
+        `SELECT user_id, MIN(d) AS first FROM (
+           SELECT user_id, date AS d FROM garmin_recovery
+           UNION ALL SELECT user_id, date FROM garmin_sleep
+           UNION ALL SELECT user_id, date FROM garmin_cycles
+         ) GROUP BY user_id`,
+      )
+      .all() as { user_id: number; first: string }[];
+    for (const { user_id, first } of users) {
+      for (const date of recomputeCoachScores(db, user_id, first, "garmin")) recomputeInDb(db, date, user_id);
+    }
+  })();
 }
 
 /** Oldest and newest stored Garmin daily dates (any daily table) for the user. */

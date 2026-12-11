@@ -91,24 +91,30 @@ describe("hero", () => {
   });
 
   describe("Garmin as the main device", () => {
-    const garmin = { vitalsHero: true, vitalsNote: "Garmin gave no Body Battery reading this morning.", scoreName: "Body Battery" };
+    const garmin = {
+      vitalsHero: true,
+      vitalsNote: "Coach’s recovery score appears after a few days of Garmin data.",
+      scoreNote: "Calculated by Coach from Garmin.",
+    };
 
-    it("names Body Battery when Garmin gave a score, and never calls it a recovery band", () => {
+    it("reads as recovery, in the same bands as every device, with the note that Coach calculated it", () => {
       const h = hero(facts({ ...garmin, score: 72 }));
-      expect(h).toMatchObject({ figure: "72", lead: "Body Battery 72 at wake.", unit: "", hasReading: true });
-      expect(JSON.stringify(h)).not.toMatch(/recovery\./);
+      expect(h).toMatchObject({ figure: "72", lead: "High recovery.", hasReading: true, note: "Calculated by Coach from Garmin." });
+      expect(h.unit).toBeUndefined();
+      expect(JSON.stringify(h)).not.toContain("Body Battery");
     });
 
-    it("owns up to a fallback Body Battery day", () => {
+    it("owns up to a fallback day", () => {
       const h = hero(facts({ ...garmin, score: 64, isFallback: true, scoreDate: "2026-12-07" }));
       expect(h.lead).toBe("Today’s reading hasn’t arrived.");
-      expect(h.rest).toBe("This is Monday’s Body Battery.");
+      expect(h.rest).toBe("This is Monday’s: moderate recovery.");
+      expect(h.note).toBe("Calculated by Coach from Garmin.");
     });
 
-    it("without a score leads with HRV and says Garmin gave no Body Battery, not that Apple does not score", () => {
+    it("before the baseline has formed leads with HRV and names Garmin, not the Apple Watch", () => {
       const h = hero(facts({ ...garmin, score: null, scoreDate: null }));
       expect(h).toMatchObject({ figure: "48", lead: "HRV 48 ms.", isVitals: true, unit: "ms" });
-      expect(h.rest).toBe("Resting heart rate 58 bpm. Garmin gave no Body Battery reading this morning.");
+      expect(h.rest).toBe("Resting heart rate 58 bpm. Coach’s recovery score appears after a few days of Garmin data.");
       expect(h.rest).not.toContain("Apple");
     });
   });

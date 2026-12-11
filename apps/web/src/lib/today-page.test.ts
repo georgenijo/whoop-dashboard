@@ -176,6 +176,41 @@ describe("loadTodayPage (real DB)", () => {
     expect(loader.loadTodayPage(1, "UTC", "km", NOON).facts.scoreNote).toBeUndefined();
   });
 
+  it("a Garmin user sees Coach's calculated score too, as recovery, with strain on the range", () => {
+    const db = new Database(dbFile);
+    try {
+      db.prepare("INSERT OR IGNORE INTO users (id) VALUES (6)").run();
+      db.prepare(
+        "INSERT INTO user_settings (user_id, primary_device, updated_at) VALUES (6, 'garmin', datetime('now'))",
+      ).run();
+      const recovery = db.prepare(
+        "INSERT INTO garmin_recovery (user_id, date, recovery_score, hrv, rhr) VALUES (6, ?, ?, ?, 55)",
+      );
+      const cycle = db.prepare("INSERT INTO garmin_cycles (user_id, date, strain, kilojoule) VALUES (6, ?, ?, 2000)");
+      const sleep = db.prepare(
+        "INSERT INTO garmin_sleep (user_id, sleep_id, date, in_bed_ms, light_ms, deep_ms, rem_ms, nap) VALUES (6, ?, ?, 27000000, 12000000, 6000000, 6000000, 0)",
+      );
+      for (let i = 0; i < 5; i += 1) {
+        const date = new Date(Date.parse(`${TODAY}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10);
+        recovery.run(date, 58 + i, 50 + i);
+        cycle.run(date, 9 + i);
+        sleep.run(`garmin:${date}`, date);
+      }
+    } finally {
+      db.close();
+    }
+    const garmin = loader.loadTodayPage(6, "UTC", "km", NOON);
+    expect(garmin.facts.score).toBe(58);
+    expect(garmin.facts.scoreNote).toBe("Calculated by Coach from Garmin.");
+    expect(garmin.facts.vitalsNote).toBe("Coach’s recovery score appears after a few days of Garmin data.");
+    // The same three hills as a Whoop: recovery, then sleep and strain behind it.
+    expect(garmin.landform.series.slice(0, 3).map((s) => [s.id, s.name])).toEqual([
+      ["recovery", "Recovery"],
+      ["sleep", "Sleep"],
+      ["strain", "Strain"],
+    ]);
+  });
+
   it("the user's timezone decides what today is", () => {
     // 12:00 UTC on the 9th is already the 10th in Auckland: no reading, no workouts for that day.
     const d = loader.loadTodayPage(1, "Pacific/Auckland", "mi", NOON);

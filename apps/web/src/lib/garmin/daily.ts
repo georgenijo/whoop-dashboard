@@ -6,20 +6,24 @@
 // Mapping (all dates are the user's local calendar day, sleep on its wake day):
 //   sleep   dailySleepSummariesByDate  stage seconds -> light/deep/rem/awake ms;
 //           in_bed_ms = the sleep window; efficiency = asleep / in bed;
-//           sleepScores.overall.value (Garmin's Sleep Score) -> performance;
-//           sleepNeed.actual (minutes) -> sleep_need_ms; averageRespirationValue
-//           -> respiratory_rate; awakeCount -> disturbances.
+//           averageRespirationValue -> respiratory_rate; awakeCount ->
+//           disturbances.
 //   hrv     hrv/daily                  lastNightAvg (overnight average) -> hrv.
 //           Garmin's overnight HRV is the RMSSD average, like Whoop's.
 //   rhr     v2/dailysummaries          heartRate.restingValue -> rhr.
-//   score   bodyBattery reports        the first Body Battery sample at or after
-//           the night's sleep end (within 3 hours) -> recovery_score. That is
-//           Garmin's own readiness-type number, not a Whoop recovery score, and
-//           it is NULL whenever there is no such sample. Training Readiness
-//           answers 404 on the Personal API, so it is not used.
 //   cycles  v2/dailysummaries          calories.burnedActive (kcal) -> kilojoule,
-//           heartRate.maxValue -> max_hr. strain stays NULL: Garmin has no
-//           equivalent and stress is not strain.
+//           heartRate.maxValue -> max_hr.
+//
+// Recovery, strain, sleep need, sleep performance and consistency are not
+// mapped from Garmin: Coach calculates them from the rows above, with the same
+// formulas as for an Apple Watch (lib/scores/coach-scores.ts). Garmin's own
+// figures are kept beside them in `raw`, under their own names, and never
+// stand in for a score:
+//   Sleep Score         sleepScores.overall.value   raw.garmin_sleep_score
+//   sleep need          sleepNeed.actual (minutes)  raw.garmin_sleep_need_ms
+//   Body Battery at wake  the first Body Battery sample at or after the
+//                       night's sleep end, within 3 hours
+//                                                   raw.body_battery_at_wake
 
 export const BODY_BATTERY_WAKE_WINDOW_MS = 3 * 3_600_000;
 const DAY_MS = 86_400_000;
@@ -39,8 +43,9 @@ export type GarminSleepNight = {
   deep_ms: number;
   rem_ms: number;
   awake_ms: number;
+  /** Garmin's own sleep need. Kept in `raw`; Coach calculates the stored need. */
   sleep_need_ms: number | null;
-  /** Garmin's Sleep Score, 0-100. */
+  /** Garmin's Sleep Score, 0-100. Kept in `raw`; it is not sleep performance. */
   score: number | null;
   efficiency: number | null;
   respiratory_rate: number | null;
@@ -72,8 +77,8 @@ export type GarminDayRow = {
   sleep: GarminSleepNight | null;
   hrv: number | null;
   resting_hr: number | null;
-  /** Body Battery at wake, 0-100, or null. Never estimated. */
-  recovery_score: number | null;
+  /** Garmin's Body Battery at wake, 0-100, or null. Kept in `raw`; it is not the recovery score. */
+  body_battery_at_wake: number | null;
   max_hr: number | null;
   active_kj: number | null;
   stress_avg: number | null;
@@ -234,7 +239,7 @@ export function buildGarminDays(input: {
         sleep: null,
         hrv: null,
         resting_hr: null,
-        recovery_score: null,
+        body_battery_at_wake: null,
         max_hr: null,
         active_kj: null,
         stress_avg: null,
@@ -260,7 +265,7 @@ export function buildGarminDays(input: {
   }
   const samples = new Map(input.bodyBattery.map((d) => [d.date, d.samples]));
   for (const r of days.values()) {
-    if (r.sleep) r.recovery_score = bodyBatteryAtWake(samples.get(r.date) ?? [], r.sleep.end_ms);
+    if (r.sleep) r.body_battery_at_wake = bodyBatteryAtWake(samples.get(r.date) ?? [], r.sleep.end_ms);
   }
   return [...days.values()]
     .filter(

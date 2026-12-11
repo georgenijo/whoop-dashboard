@@ -1,6 +1,6 @@
 import "server-only";
 import { openWrite, type DB } from "@/lib/db/connection";
-import { recomputeAppleScores } from "./apple-scores";
+import { recomputeCoachScores } from "@/lib/scores/coach-scores";
 
 // HealthKit daily-metrics ingestion (Apple Watch as a main device). The phone
 // aggregates raw HealthKit samples into one record per local calendar day and
@@ -20,7 +20,7 @@ import { recomputeAppleScores } from "./apple-scores";
 //
 // Apple has no recovery, strain, sleep need, performance or consistency score.
 // Coach calculates its own from these rows after every upload
-// (apple-scores.ts) and stores them in the same columns, labelled on screen as
+// (lib/scores/coach-scores.ts) and stores them in the same columns, labelled on screen as
 // calculated by Coach from Apple Health.
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -213,7 +213,7 @@ const UPSERT_SLEEP = `
 // Mirrors the Whoop rollup (sync.ts / whoop/upsert.ts): sleep_hours is light +
 // deep + REM, the day's workouts_count counts every source's workouts for the
 // date. Recovery, strain and sleep performance are Coach's calculated scores
-// (apple-scores.ts), NULL until they can be calculated.
+// (lib/scores/coach-scores.ts), NULL until they can be calculated.
 const SELECT_SUMMARY = `
   SELECT
     CAST(ROUND(r.recovery_score) AS INTEGER) AS recovery_score,
@@ -266,7 +266,7 @@ export function refreshAppleDailySummaries(dates: Iterable<string>, userId: numb
   try {
     const exists = db.prepare("SELECT 1 FROM apple_daily_summary WHERE date = ? AND user_id = ?");
     db.transaction(() => {
-      const touched = new Set([...list, ...recomputeAppleScores(db, userId, list[0])]);
+      const touched = new Set([...list, ...recomputeCoachScores(db, userId, list[0], "apple_health")]);
       for (const date of touched) {
         if (exists.get(date, userId)) recomputeInDb(db, date, userId);
       }
@@ -357,7 +357,7 @@ export function ingestHealthKitDailyMetrics(
       // strain), so recalculate from the earliest uploaded day forward, then
       // roll every touched day into the summary.
       const earliest = batch.map((d) => d.date).sort()[0];
-      const touched = new Set([...batch.map((d) => d.date), ...recomputeAppleScores(db, userId, earliest)]);
+      const touched = new Set([...batch.map((d) => d.date), ...recomputeCoachScores(db, userId, earliest, "apple_health")]);
       for (const date of touched) recomputeInDb(db, date, userId);
     });
     tx([...valid.values()]);

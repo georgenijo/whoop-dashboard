@@ -208,7 +208,7 @@ const ALLOWLIST_RELATIVE = new Set<string>([
   "src/lib/garmin/daily-store.ts",
   // Coach-calculated Apple Health scores; reads workouts on the ingest write
   // handle, always bound to user_id.
-  "src/lib/healthkit/apple-scores.ts",
+  "src/lib/scores/coach-scores.ts",
   // Garmin Personal API activities: the write helper binds user_id on the
   // caller's write connection; the read module routes through forUser().
   "src/lib/garmin/store.ts",

@@ -1,7 +1,8 @@
 // @vitest-environment node
 //
-// Coach's calculated scores for an Apple Watch main device: the formulas, and
-// a real ingest through the apple_* tables and the daily readers.
+// Coach's calculated scores for an Apple Watch or Garmin main device: the
+// formulas, a real ingest through the apple_* tables and the daily readers,
+// and the same days through the garmin_* tables.
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,9 @@ import { upsertUserSettings } from "@/lib/db/user_settings";
 import { getLatestRecovery, getRecoveryRange } from "@/lib/db/recovery";
 import { getSleepRange } from "@/lib/db/sleep";
 import { getStrainRange } from "@/lib/db/strain";
-import { ingestHealthKitDailyMetrics, refreshAppleDailySummaries } from "./daily-ingest";
+import { ingestHealthKitDailyMetrics, refreshAppleDailySummaries } from "@/lib/healthkit/daily-ingest";
+import { refreshGarminDailySummaries, writeGarminDays } from "@/lib/garmin/daily-store";
+import type { GarminDayRow } from "@/lib/garmin/daily";
 import {
   BASE_SLEEP_NEED_MS,
   dayStrain,
@@ -31,7 +34,7 @@ import {
   sleepPerformance,
   trimp,
   workoutTrimp,
-} from "./apple-scores";
+} from "./coach-scores";
 
 const HOUR = 3_600_000;
 
@@ -116,6 +119,8 @@ describe("formulas", () => {
 
 const ORDERED = 1;
 const SHUFFLED = 2;
+const GARMIN = 3;
+const GARMIN_RUNNER = 4;
 
 /** Ten days: steady HRV ~50 / RHR ~55, then a great day 9 and a poor day 10, a hard run on day 8. */
 function day(n: number, overrides: Record<string, unknown> = {}) {
@@ -146,19 +151,65 @@ function day(n: number, overrides: Record<string, unknown> = {}) {
 }
 const DAYS = Array.from({ length: 10 }, (_, i) => day(i + 1));
 
-function scores(userId: number) {
+function scores(userId: number, device: "apple" | "garmin" = "apple") {
   const db = new Database(dbFile, { readonly: true });
   try {
     return {
-      recovery: db.prepare("SELECT date, recovery_score FROM apple_recovery WHERE user_id = ? ORDER BY date").all(userId),
-      strain: db.prepare("SELECT date, strain FROM apple_cycles WHERE user_id = ? ORDER BY date").all(userId),
+      recovery: db.prepare(`SELECT date, recovery_score FROM ${device}_recovery WHERE user_id = ? ORDER BY date`).all(userId),
+      strain: db.prepare(`SELECT date, strain FROM ${device}_cycles WHERE user_id = ? ORDER BY date`).all(userId),
       sleep: db
-        .prepare("SELECT date, sleep_need_ms, performance, consistency FROM apple_sleep WHERE user_id = ? ORDER BY date")
+        .prepare(`SELECT date, sleep_need_ms, performance, consistency FROM ${device}_sleep WHERE user_id = ? ORDER BY date`)
         .all(userId),
       summary: db
-        .prepare("SELECT date, recovery_score, sleep_performance, day_strain FROM apple_daily_summary WHERE user_id = ? ORDER BY date")
+        .prepare(
+          `SELECT date, recovery_score, sleep_performance, day_strain FROM ${device}_daily_summary WHERE user_id = ? ORDER BY date`,
+        )
         .all(userId),
     };
+  } finally {
+    db.close();
+  }
+}
+
+/** The same day as `day(n)`, as Garmin's payloads map it, with Garmin's own figures alongside. */
+function garminDay(n: number): GarminDayRow {
+  const d = day(n);
+  return {
+    date: d.date,
+    sleep: {
+      date: d.date,
+      start_ms: Date.parse(d.sleep.start),
+      end_ms: Date.parse(d.sleep.end),
+      start_local: d.sleep.start_local,
+      end_local: d.sleep.end_local,
+      in_bed_ms: d.sleep.in_bed_ms,
+      light_ms: d.sleep.light_ms,
+      deep_ms: d.sleep.deep_ms,
+      rem_ms: d.sleep.rem_ms,
+      awake_ms: d.sleep.awake_ms,
+      sleep_need_ms: 7.25 * HOUR,
+      score: 91,
+      efficiency: 90,
+      respiratory_rate: null,
+      disturbances: null,
+    },
+    hrv: d.hrv_sdnn_ms,
+    resting_hr: d.resting_hr,
+    body_battery_at_wake: 88,
+    max_hr: d.max_hr,
+    active_kj: d.active_energy_kcal * 4.184,
+    stress_avg: null,
+    body_battery_min: null,
+    body_battery_max: null,
+    steps: null,
+  };
+}
+
+function write<T>(fn: (db: NonNullable<ReturnType<typeof openWrite>>) => T): T {
+  const db = openWrite();
+  if (!db) throw new Error("no database");
+  try {
+    return fn(db);
   } finally {
     db.close();
   }
@@ -168,7 +219,9 @@ beforeAll(() => {
   openWrite()?.close();
   const db = new Database(dbFile);
   try {
-    for (const u of [ORDERED, SHUFFLED]) db.prepare("INSERT OR IGNORE INTO users (id) VALUES (?)").run(u);
+    for (const u of [ORDERED, SHUFFLED, GARMIN, GARMIN_RUNNER]) {
+      db.prepare("INSERT OR IGNORE INTO users (id) VALUES (?)").run(u);
+    }
   } finally {
     db.close();
   }
@@ -176,7 +229,7 @@ beforeAll(() => {
   // The hard run on day 8 arrives as a HealthKit workout with a heart-rate series.
   const db2 = new Database(dbFile);
   try {
-    for (const u of [ORDERED, SHUFFLED]) {
+    for (const u of [ORDERED, SHUFFLED, GARMIN]) {
       db2.prepare(
         `INSERT INTO workouts (user_id, id, date, sport, duration_sec, avg_hr, max_hr, kilojoule, source, hr_series, raw)
          VALUES (?, ?, '2026-04-08', 'Running', 3600, 160, 186, ?, 'healthkit', ?, '{}')`,
@@ -190,6 +243,13 @@ beforeAll(() => {
   expect(ingestHealthKitDailyMetrics(DAYS, ORDERED).upserted).toBe(10);
   ingestHealthKitDailyMetrics(DAYS.slice(5), SHUFFLED);
   ingestHealthKitDailyMetrics([DAYS[2], DAYS[0], DAYS[4], DAYS[1], DAYS[3]], SHUFFLED);
+  // A Garmin user with the same ten days, the newest chunk first as the backfill writes them.
+  upsertUserSettings({ user_id: GARMIN, primary_device: "garmin" });
+  const garminDays = DAYS.map((_, i) => garminDay(i + 1));
+  write((db) => {
+    writeGarminDays(db, GARMIN, garminDays.slice(5));
+    writeGarminDays(db, GARMIN, garminDays.slice(0, 5));
+  });
 });
 
 afterAll(() => {
@@ -268,5 +328,96 @@ describe("calculated on ingest", () => {
     const needOn = (s: typeof before, d: string) => s.sleep.find((r) => r.date === d)?.sleep_need_ms as number;
     expect(strainOn(after, "2026-04-03")).toBeGreaterThan(strainOn(before, "2026-04-03"));
     expect(needOn(after, "2026-04-04")).toBeGreaterThan(needOn(before, "2026-04-04"));
+  });
+});
+
+describe("a Garmin main device", () => {
+  it("is scored with the same formulas: the same days give the same recovery, strain and sleep as an Apple Watch", () => {
+    expect(scores(GARMIN, "garmin")).toEqual(scores(SHUFFLED));
+  });
+
+  it("never passes Garmin's own figures off as a score", () => {
+    const db = new Database(dbFile, { readonly: true });
+    try {
+      const recovery = db
+        .prepare("SELECT recovery_score, raw FROM garmin_recovery WHERE user_id = ? ORDER BY date")
+        .all(GARMIN) as { recovery_score: number | null; raw: string }[];
+      // Body Battery was 88 every morning; the first four days still have no score.
+      expect(recovery.slice(0, 4).map((r) => r.recovery_score)).toEqual([null, null, null, null]);
+      expect(recovery.every((r) => JSON.parse(r.raw).body_battery_at_wake === 88)).toBe(true);
+      const sleep = db
+        .prepare("SELECT sleep_need_ms, performance, raw FROM garmin_sleep WHERE user_id = ? ORDER BY date")
+        .all(GARMIN) as { sleep_need_ms: number; performance: number; raw: string }[];
+      for (const night of sleep) {
+        // Garmin said 91 and a 7.25 h need; Coach's are asleep over its own need of at least 8 h.
+        expect(night.sleep_need_ms).toBeGreaterThanOrEqual(BASE_SLEEP_NEED_MS);
+        expect(night.performance).toBeLessThanOrEqual(85);
+        expect(JSON.parse(night.raw)).toMatchObject({ garmin_sleep_score: 91, garmin_sleep_need_ms: 7.25 * HOUR });
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("the existing readers serve the scores", () => {
+    expect(getLatestRecovery(GARMIN)?.recovery_score).toBeLessThan(25);
+    expect(getRecoveryRange(GARMIN, "2026-04-09", "2026-04-09")[0]?.recovery_score).toBeGreaterThan(75);
+    expect(getSleepRange(GARMIN, "2026-04-10", "2026-04-10")[0]?.performance).toBeGreaterThan(0);
+    expect(getStrainRange(GARMIN, "2026-04-08", "2026-04-08")[0]?.strain).toBeGreaterThan(14);
+  });
+
+  it("a workout that lands later updates that day's strain and what follows", () => {
+    const before = scores(GARMIN, "garmin") as {
+      strain: { date: string; strain: number }[];
+      sleep: { date: string; sleep_need_ms: number }[];
+      summary: { date: string; day_strain: number }[];
+    };
+    write((db) => {
+      db.prepare(
+        `INSERT INTO workouts (user_id, id, date, sport, duration_sec, avg_hr, max_hr, kilojoule, source, raw)
+         VALUES (?, 'garmin:late', '2026-04-03', 'Cycling', 5400, 165, 180, 0, 'garmin', '{}')`,
+      ).run(GARMIN);
+      refreshGarminDailySummaries(db, ["2026-04-03"], GARMIN);
+    });
+    const after = scores(GARMIN, "garmin") as typeof before;
+    const strainOn = (s: typeof before, d: string) => s.strain.find((r) => r.date === d)?.strain as number;
+    const needOn = (s: typeof before, d: string) => s.sleep.find((r) => r.date === d)?.sleep_need_ms as number;
+    expect(strainOn(after, "2026-04-03")).toBeGreaterThan(strainOn(before, "2026-04-03"));
+    expect(needOn(after, "2026-04-04")).toBeGreaterThan(needOn(before, "2026-04-04"));
+    expect(after.summary.find((r) => r.date === "2026-04-03")?.day_strain).toBe(strainOn(after, "2026-04-03"));
+  });
+
+  it("takes a Garmin activity's calories out of the day's active energy, so a run is not counted twice", () => {
+    const run = { duration_sec: 3600, avg_hr: 160, hr_series: null };
+    write((db) => {
+      // A Garmin-only run: its calories are on garmin_activities, not on the workout row.
+      db.prepare(
+        `INSERT INTO workouts (user_id, id, date, sport, duration_sec, avg_hr, max_hr, source, raw)
+         VALUES (?, 'garmin:77', '2026-04-08', 'Running', ?, ?, 186, 'garmin', '{}')`,
+      ).run(GARMIN_RUNNER, run.duration_sec, run.avg_hr);
+      db.prepare(
+        `INSERT INTO garmin_activities (user_id, activity_id, start_utc, duration_sec, calories, workout_id, synced_at)
+         VALUES (?, '77', '2026-04-08T12:00:00Z', ?, 700, 'garmin:77', '2026-04-08T14:00:00Z')`,
+      ).run(GARMIN_RUNNER, run.duration_sec);
+      writeGarminDays(db, GARMIN_RUNNER, [garminDay(8)]);
+    });
+    const db = new Database(dbFile, { readonly: true });
+    try {
+      const { strain } = db
+        .prepare("SELECT strain FROM garmin_cycles WHERE user_id = ? AND date = '2026-04-08'")
+        .get(GARMIN_RUNNER) as { strain: number };
+      const day8 = garminDay(8);
+      const expected = (kilojoule: number | null) =>
+        dayStrain({
+          activeKcal: 1100,
+          workouts: [{ ...run, kilojoule }],
+          restHr: day8.resting_hr as number,
+          maxHr: day8.max_hr as number,
+        });
+      expect(strain).toBe(expected(700 * 4.184));
+      expect(strain).toBeLessThan(expected(null) as number);
+    } finally {
+      db.close();
+    }
   });
 });

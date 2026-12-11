@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import Database, { type Database as DB } from "better-sqlite3";
 import { MAX_SYSTEM_PROMPT_LENGTH } from "@/lib/coach/prompts";
+import { recalculateStoredGarminScores } from "@/lib/garmin/daily-store";
 
 export type { DB };
 
@@ -1154,7 +1155,7 @@ function migrateSchema(db: DB): void {
     // separate tables (not rows in the Whoop ones) so a Whoop sync never
     // touches Apple data and vice versa. Apple has no recovery, strain or sleep
     // score: Coach calculates its own into those columns
-    // (lib/healthkit/apple-scores.ts). `hrv` holds Apple's SDNN, not Whoop's RMSSD.
+    // (lib/scores/coach-scores.ts). `hrv` holds Apple's SDNN, not Whoop's RMSSD.
     // `date` is the user's local calendar day; sleep is filed on the wake day.
     db.exec(`
       CREATE TABLE IF NOT EXISTS apple_recovery (
@@ -1228,9 +1229,11 @@ function migrateSchema(db: DB): void {
     // shapes as the Whoop and Apple Health tables, so `forDaily()` serves the
     // existing readers by renaming the table. Separate tables so a Whoop or
     // Apple sync never touches Garmin data and vice versa. `hrv` is Garmin's
-    // overnight average (RMSSD). `recovery_score` is Garmin's Body Battery at
-    // wake when the API has it, else NULL (see lib/garmin/daily-sync.ts);
-    // strain is always NULL. `date` is the wake day for sleep and recovery.
+    // overnight average (RMSSD). Garmin has no recovery, strain or sleep
+    // performance of Whoop's kind: Coach calculates its own into those columns
+    // (lib/scores/coach-scores.ts), and Garmin's Body Battery at wake, Sleep
+    // Score and sleep need stay in `raw`. `date` is the wake day for sleep and
+    // recovery.
     db.exec(`
       CREATE TABLE IF NOT EXISTS garmin_recovery (
         user_id INTEGER NOT NULL REFERENCES users(id),
@@ -1381,6 +1384,21 @@ function migrateSchema(db: DB): void {
       CREATE INDEX IF NOT EXISTS idx_food_entries_user_date
         ON food_entries(user_id, date, eaten_at);
     `);
+
+    // Garmin days stored before Coach calculated Garmin's scores carry Body
+    // Battery at wake as `recovery_score` and Garmin's Sleep Score as
+    // `performance`. Recalculate every stored Garmin day once, so a history
+    // never mixes the two kinds of number. This rewrites data, not the schema:
+    // a failure is logged and tried again by the next process, and never stops
+    // the database from opening.
+    if (!db.prepare("SELECT 1 FROM app_settings WHERE key = 'garmin_coach_scores'").get()) {
+      try {
+        recalculateStoredGarminScores(db);
+        db.exec("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('garmin_coach_scores', '1')");
+      } catch (err) {
+        console.error("[openWrite] Garmin score recalculation failed:", err);
+      }
+    }
 
     // Per-tenant change counter for the PR-stats cache (issue #591). PR stats
     // are derived from the recovery and sleep tables only, and any insert,

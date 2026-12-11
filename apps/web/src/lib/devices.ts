@@ -43,12 +43,24 @@ export function canBeMainDevice(id: DeviceId): id is PrimaryDevice {
 }
 
 /**
- * Apple has no recovery, strain or sleep score, so Coach calculates its own
- * (lib/healthkit/apple-scores.ts). Every screen that headlines one for an
- * Apple Health main device shows this note; null for every other device.
+ * Apple and Garmin have no recovery, strain or sleep performance of Whoop's
+ * kind, so Coach calculates its own for both, the same way
+ * (lib/scores/coach-scores.ts). Every screen that headlines one shows the
+ * device's note; null for Whoop, whose scores are its own.
  */
 export const APPLE_SCORE_NOTE = "Calculated by Coach from Apple Health.";
+export const GARMIN_SCORE_NOTE = "Calculated by Coach from Garmin.";
 
 export function scoreNoteFor(device: PrimaryDevice | null | undefined): string | null {
-  return device === "apple_health" ? APPLE_SCORE_NOTE : null;
+  if (device === "apple_health") return APPLE_SCORE_NOTE;
+  return device === "garmin" ? GARMIN_SCORE_NOTE : null;
+}
+
+/**
+ * What the Today hero says while Coach cannot yet calculate a recovery score
+ * (it needs a few days of the device's own readings); null for Whoop.
+ */
+export function baselineNoteFor(device: PrimaryDevice | null | undefined): string | null {
+  if (device === "apple_health") return "Coach’s recovery score appears after a few days of Apple Watch data.";
+  return device === "garmin" ? "Coach’s recovery score appears after a few days of Garmin data." : null;
 }
