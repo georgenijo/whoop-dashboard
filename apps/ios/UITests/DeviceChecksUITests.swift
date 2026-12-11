@@ -461,8 +461,7 @@ final class DeviceChecksUITests: XCTestCase {
             shot(app, "model-sheet-high", pose)
 
             // c. Another provider's list keeps reasoning on the chosen model,
-            // under the same label, names that model in its caption, and
-            // leaves the control under the finger exactly where it was.
+            // under the same label, with no caption under it, and leaves the control under the finger exactly where it was.
             // Reasoning follows straight under the listed provider's rows:
             // a shorter list leaves its spare room at the sheet's end.
             let controlBefore = element("coach-provider-cursor", in: app).frame
@@ -478,8 +477,8 @@ final class DeviceChecksUITests: XCTestCase {
             XCTAssertLessThan(reasoning.frame.minY - lastRow, 80,
                               "a hole between the listed models and reasoning: \(lastRow) \(reasoning.frame)")
             XCTAssertTrue(app.staticTexts["Reasoning"].exists, "the label changed with the provider")
-            let caption = element("coach-reasoning-caption", in: app)
-            XCTAssertTrue(caption.label.contains("Claude Fable 5.2"), "the caption does not name its model: \(caption.label)")
+            XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Applies to'")).firstMatch.exists,
+                           "the reasoning caption is back")
             XCTAssertTrue(element("coach-model-recheck", in: app).exists, "a broken provider offers no recheck")
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, "model-sheet-cursor", pose)
