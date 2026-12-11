@@ -81,7 +81,7 @@ private struct TitleRowActionsView<Extra: View>: View {
 
 /// A title-row button: its whole 44 pt frame takes the touch (a plain button
 /// answers only where its glyph is drawn), and it dims while pressed.
-private struct TitleRowButtonStyle: ButtonStyle {
+struct TitleRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())

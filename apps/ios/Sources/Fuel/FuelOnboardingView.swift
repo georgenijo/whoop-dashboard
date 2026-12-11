@@ -12,6 +12,7 @@ struct FuelOnboardingView: View {
     let onFinish: (FuelProfile?) -> Void
 
     @Environment(\.api) private var api
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var goal: FuelGoal?
     @State private var showsAmount = false
     @State private var showsTraining = false
@@ -26,12 +27,12 @@ struct FuelOnboardingView: View {
 
     var body: some View {
         NavigationStack {
-            page(top: DevicePagesLayout.firstStepTop, title: "Fuel") { goalStep }
-                .toolbar(.hidden, for: .navigationBar)
+            page(top: CoverClosePlacement.firstStepTop(inTitleRow: CoverClosePlacement.inTitleRow(sizeClass: sizeClass)),
+                 title: "Fuel", isFirstStep: true) { goalStep }
                 .navigationDestination(isPresented: $showsAmount) {
-                    page(top: DevicePagesLayout.pushedStepTop, title: "How much") { amountStep }
+                    page(top: DevicePagesLayout.pushedStepTop, title: "How much", isFirstStep: false) { amountStep }
                         .navigationDestination(isPresented: $showsTraining) {
-                            page(top: DevicePagesLayout.pushedStepTop, title: "Training") { trainingStep }
+                            page(top: DevicePagesLayout.pushedStepTop, title: "Training", isFirstStep: false) { trainingStep }
                         }
                 }
         }
@@ -41,7 +42,8 @@ struct FuelOnboardingView: View {
         .onAppear(perform: prefill)
     }
 
-    private func page<Content: View>(top: CGFloat, title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func page<Content: View>(top: CGFloat, title: String, isFirstStep: Bool,
+                                     @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
             content()
                 .padding(.top, top)
@@ -49,6 +51,7 @@ struct FuelOnboardingView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
+        .coverClose(isFirstStep: isFirstStep, identifier: "fuel-onboarding-close", disabled: saving, action: leave)
         .measuresFold()
         .background(Theme.Palette.canvas)
         .modifier(PageDrawnTitle(title: title))
@@ -89,14 +92,17 @@ struct FuelOnboardingView: View {
                 if let message, !showsAmount {
                     KeyFieldNote(text: message, failed: true).padding(.top, 8)
                 }
-                InkLink(title: current == nil ? "Not now" : "Keep my targets", chevron: false) {
-                    if current == nil { FuelOnboardingState.skipped = true }
-                    onFinish(nil)
-                }
+                InkLink(title: current == nil ? "Not now" : "Keep my targets", chevron: false, action: leave)
                 .padding(.top, 20)
                 .accessibilityIdentifier("fuel-onboarding-later")
             }
         }
+    }
+
+    /// Leaves without saving: the close button and the quiet link do the same.
+    private func leave() {
+        if current == nil { FuelOnboardingState.skipped = true }
+        onFinish(nil)
     }
 
     private func choose(_ option: FuelGoal) {

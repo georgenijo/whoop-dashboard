@@ -151,6 +151,7 @@ struct DeviceOnboardingView: View {
     }
 
     @Environment(\.api) private var api
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var working: String?
     @State private var message: String?
@@ -169,12 +170,12 @@ struct DeviceOnboardingView: View {
         // A stack inside the cover, so the Garmin step is a pushed page and
         // leaving it is the system's Back (on iPhone Duo, on the side rail).
         NavigationStack {
-            page(title: "What do you wear?", top: DevicePagesLayout.firstStepTop) { choiceStep }
-                // The first step has nothing to go back to, so its empty bar
-                // gives its room to the page.
-                .toolbar(.hidden, for: .navigationBar)
+            // On a phone the first step has nothing to go back to, so its bar
+            // is hidden and the close button is drawn in the title's row.
+            page(title: "What do you wear?", isFirstStep: true,
+                 top: CoverClosePlacement.firstStepTop(inTitleRow: CoverClosePlacement.inTitleRow(sizeClass: sizeClass))) { choiceStep }
                 .navigationDestination(isPresented: $enteringGarminKey) {
-                    page(title: "Garmin", top: DevicePagesLayout.pushedStepTop) { garminKeyStep }
+                    page(title: "Garmin", isFirstStep: false, top: DevicePagesLayout.pushedStepTop) { garminKeyStep }
                 }
         }
         .tint(Theme.Palette.ink)
@@ -183,7 +184,8 @@ struct DeviceOnboardingView: View {
     }
 
     /// One step: a scrolling page that measures the hinge and draws its own title.
-    private func page<Content: View>(title: String, top: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+    private func page<Content: View>(title: String, isFirstStep: Bool, top: CGFloat,
+                                     @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if mode == .preview {
@@ -200,9 +202,17 @@ struct DeviceOnboardingView: View {
             .padding(.bottom, 32)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .coverClose(isFirstStep: isFirstStep, identifier: "device-onboarding-close",
+                    disabled: working != nil, action: leave)
         .measuresFold()
         .background(Theme.Palette.canvas)
         .modifier(PageDrawnTitle(title: title))
+    }
+
+    /// Leaves for now: the close button and "I’ll do this later" do the same.
+    private func leave() {
+        actions.later()
+        onFinish()
     }
 
     private var garminKeyStep: some View {
@@ -253,10 +263,7 @@ struct DeviceOnboardingView: View {
                     InkCapsule(title: "Continue") { onFinish() }
                         .padding(.top, 20)
                 }
-                InkLink(title: "I’ll do this later", chevron: false) {
-                    actions.later()
-                    onFinish()
-                }
+                InkLink(title: "I’ll do this later", chevron: false, action: leave)
                 .padding(.top, 20)
                 .disabled(working != nil)
                 .accessibilityIdentifier("device-onboarding-later")
