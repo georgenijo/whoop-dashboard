@@ -187,6 +187,9 @@ describe("staticSecurityHeaders", () => {
     expect(h.get("X-Frame-Options")).toBe("DENY");
     expect(h.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
     expect(h.get("Permissions-Policy")).toContain("camera=()");
+    // The microphone is the app's own, for dictation; nothing embedded gets it.
+    expect(h.get("Permissions-Policy")).toContain("microphone=(self)");
+    expect(h.get("Permissions-Policy")).not.toContain("microphone=()");
     expect(h.get("Content-Security-Policy")).toBe(enforcedCsp(false));
   });
 

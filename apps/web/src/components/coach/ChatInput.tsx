@@ -1,6 +1,6 @@
 "use client";
 
-import { ListEnd, Paperclip, Square, X } from "lucide-react";
+import { ListEnd, Mic, Paperclip, Square, X } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -11,7 +11,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import DictationRow from "./DictationRow";
 import type { PendingChatImage } from "./useChatSend";
+import { useDictation } from "./useDictation";
 
 type Props = {
   input: string;
@@ -79,11 +81,36 @@ export default function ChatInput({
   const held = modelChanging || threadLoading || preparingImages;
   const hasDraft = Boolean(input.trim()) || pendingImages.length > 0;
 
+  // Voice input puts its words after the draft, as in the app; the draft's
+  // field grows to fit them and takes the focus back.
+  const dictation = useDictation({
+    read: () => input,
+    write: (text) => {
+      setInput(text);
+      requestAnimationFrame(() => {
+        const field = inputRef.current;
+        if (!field) return;
+        field.style.height = "auto";
+        field.style.height = `${field.scrollHeight}px`;
+        field.focus();
+        field.setSelectionRange(text.length, text.length);
+      });
+    },
+  });
+  const dictating = dictation.active;
+  const wasDictatingRef = useRef(false);
+
   useEffect(() => {
     if (input === "" && inputRef.current) {
       inputRef.current.style.height = "auto";
     }
   }, [input, inputRef]);
+
+  // The row that took the focus is gone once dictation ends: give it back to the draft.
+  useEffect(() => {
+    if (wasDictatingRef.current && !dictating && dictation.phase !== "error") inputRef.current?.focus();
+    wasDictatingRef.current = dictating;
+  }, [dictating, dictation.phase, inputRef]);
 
   const addImageFiles = (files: File[]) => {
     if (files.length > 0) onAddImages(files);
@@ -115,7 +142,13 @@ export default function ChatInput({
   // A model save is optimistic and non-blocking: the textarea stays editable
   // and only sending waits the moment it takes to land, so the next turn
   // runs on the model the user just picked.
-  const statusLabel = preparingImages
+  const statusLabel = dictation.phase === "preparing"
+    ? "Getting dictation ready…"
+    : dictation.phase === "recording"
+      ? "Listening…"
+      : dictation.phase === "transcribing"
+        ? "Transcribing…"
+        : preparingImages
     ? "Preparing images…"
     : finishing
       ? "Saving images…"
@@ -142,6 +175,11 @@ export default function ChatInput({
       }}
       onDrop={handleDrop}
       onKeyDown={(event) => {
+        if (dictating && event.key === "Escape") {
+          event.preventDefault();
+          dictation.cancel();
+          return;
+        }
         // Composer-wide, so it still works when focus sits on Stop itself.
         if (loading && event.key === "Escape") {
           event.preventDefault();
@@ -203,7 +241,34 @@ export default function ChatInput({
           </button>
         </div>
       ) : null}
-      <div className="coach-input-shell">
+      {dictation.error ? (
+        <div className="coach-queue-notice" role="alert">
+          <span>{dictation.error.message}</span>
+          {dictation.error.retry ? (
+            <button type="button" className="coach-message-retry" onClick={dictation.retry}>
+              Try again
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="coach-message-retry"
+            aria-label="Dismiss dictation error"
+            onClick={dictation.dismissError}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+      <div className={`coach-input-shell${dictating ? " is-dictating" : ""}`}>
+        {dictating ? (
+          <DictationRow
+            phase={dictation.phase}
+            levels={dictation.levels}
+            elapsedSeconds={dictation.elapsedSeconds}
+            onCancel={dictation.cancel}
+            onConfirm={dictation.confirm}
+          />
+        ) : null}
         <input
           ref={fileInputRef}
           type="file"
@@ -236,6 +301,7 @@ export default function ChatInput({
           value={input}
           onChange={(e) => {
             setInput(e.target.value);
+            dictation.draftChanged();
             e.target.style.height = "auto";
             e.target.style.height = `${e.target.scrollHeight}px`;
           }}
@@ -254,6 +320,19 @@ export default function ChatInput({
         />
         <div className="coach-input-submit-controls">
           {modelPicker}
+          {dictation.available ? (
+            // Shown only where the browser transcribes on the device.
+            <button
+              type="button"
+              className="coach-dictate"
+              aria-label="Dictate"
+              title="Dictate"
+              onClick={dictation.start}
+              data-track="coach:dictate"
+            >
+              <Mic size={18} strokeWidth={1.9} aria-hidden />
+            </button>
+          ) : null}
           {loading && !hasDraft ? (
             <button
               type="button"
@@ -298,7 +377,9 @@ export default function ChatInput({
       </div>
       <div className="coach-footer">
         <span id="coach-image-limit">
-          {atLimit
+          {dictating
+            ? "Enter to insert, Esc to cancel"
+            : atLimit
             ? "3 image limit reached"
             : replying && hasDraft
               ? "Enter to queue, Shift+Enter for a new line"

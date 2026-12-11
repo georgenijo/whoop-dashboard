@@ -243,7 +243,9 @@ export function staticSecurityHeaders(
         "geolocation=()",
         "gyroscope=()",
         "magnetometer=()",
-        "microphone=()",
+        // The app's own pages only, for on-device dictation in Coach's composer
+        // (docs/decisions/2026-12-10-microphone-for-on-device-dictation.md).
+        "microphone=(self)",
         "payment=()",
         "usb=()",
       ].join(", "),

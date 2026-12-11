@@ -1090,6 +1090,68 @@
 .coach-send:not(:disabled):active { opacity: 0.7; }
 .coach-send:disabled { background: transparent; color: var(--ink-3); cursor: default; }
 
+/* ---------- Dictation ---------- */
+
+.coach-dictate,
+.coach-dictation-cancel {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.coach-dictate:hover,
+.coach-dictation-cancel:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.coach-dictate:active,
+.coach-dictation-cancel:active { opacity: 0.6; }
+/* While dictating the row turns into Cancel, the waveform, the time and the
+   check, as in the app; the draft stays where it was, out of sight. */
+.coach-input-shell.is-dictating {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "dictation";
+}
+.coach-input-shell.is-dictating > :not(.coach-dictation) { display: none; }
+.coach-dictation { grid-area: dictation; display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 36px; }
+/* The last samples as 2px bars 5px apart, newest on the right; the oldest
+   are clipped away on the left when the row is narrow. */
+.coach-dictation-wave {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px;
+  overflow: hidden;
+}
+.coach-dictation-wave > span {
+  flex: none;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+  transition: height 100ms ease-out, opacity 100ms ease-out;
+}
+.coach-dictation-elapsed {
+  flex: none;
+  padding: 0 6px;
+  color: var(--ink-2);
+  font: 500 13px/16px var(--font-words);
+  font-variant-numeric: tabular-nums;
+}
+/* Getting ready and transcribing: the check's circle holds a spinner. */
+.coach-dictation-confirm:disabled { background: var(--button); color: var(--button-ink); }
+.coach-dictation-spinner { animation: coach-spin 900ms linear infinite; }
+.coach-dictate:focus-visible,
+.coach-dictation-cancel:focus-visible,
+.coach-dictation-confirm:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; }
+
 .coach-footer {
   display: flex;
   justify-content: space-between;
@@ -1594,6 +1656,8 @@
   .prose-coach.is-streaming::after,
   .prose-coach.is-streaming > :last-child::after,
   .coach-model-status svg { animation: none; }
+  .coach-dictation-spinner { animation: none; }
+  .coach-dictation-wave > span { transition: none; }
   .coach-context-meter-fill,
   .coach-model-chevron,
   .coach-model-switch-track,
