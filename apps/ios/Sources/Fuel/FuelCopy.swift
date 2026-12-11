@@ -198,7 +198,10 @@ enum FuelCopy {
     // MARK: Today
 
     /// The row on Today: calories eaten and what's left, or the one next step.
-    static func todayRow(_ day: FuelDay, context: TodayCopyContext = .current) -> Row {
+    static func todayRow(_ day: FuelDay, isToday: Bool = true, context: TodayCopyContext = .current) -> Row {
+        if !isToday, day.meals.isEmpty {
+            return Row(id: "fuel", figure: .value("—"), label: "Calories eaten", note: "Nothing logged")
+        }
         guard let target = day.target else {
             let eaten = day.totals.kcal > 0 ? context.number(day.totals.kcal.rounded()) : "—"
             return Row(id: "fuel", figure: .value(eaten), label: "Fuel", note: "Set your targets")
@@ -215,7 +218,12 @@ enum FuelCopy {
     }
 
     /// Today's grid cell: calories eaten, and what is left in a few words.
-    static func caloriesCell(_ day: FuelDay, context: TodayCopyContext = .current) -> TodayCopy.Cell {
+    /// `isToday` false is a day that has passed: with nothing logged it says so
+    /// instead of what the day still asks for.
+    static func caloriesCell(_ day: FuelDay, isToday: Bool = true, context: TodayCopyContext = .current) -> TodayCopy.Cell {
+        if !isToday, day.meals.isEmpty {
+            return TodayCopy.Cell(id: "fuel", figure: .value("—"), label: "Calories", note: "Nothing logged")
+        }
         guard let target = day.target else {
             let eaten = day.totals.kcal > 0 ? context.number(day.totals.kcal.rounded()) : "—"
             return TodayCopy.Cell(id: "fuel", figure: .value(eaten), label: "Calories", note: "Set your targets")
