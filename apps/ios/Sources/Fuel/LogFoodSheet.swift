@@ -75,75 +75,178 @@ struct LogFoodSheet: View {
 
     // MARK: Compose
 
+    /// What you had on the leading page, where there is room to write it;
+    /// the estimate on the trailing page, where it is read as it comes in.
+    /// One column on compact width: the composer, then the estimate.
     private var compose: some View {
-        SheetPages(spacing: 20, firstLines: (.pageTitle, .sectionLabel)) {
-            head(title: "Log food",
-                 caption: "Take a photo, say what you had, or both. Coach looks up the place’s own numbers where it can. Nothing is saved until you check it.")
-        } trailing: {
+        SheetPages(spacing: 20, firstLines: (.pageTitle, .sectionLabel), pinsLeading: false) {
             VStack(alignment: .leading, spacing: 0) {
-                InsetGroup(title: "Photos") { photoRows }
-                InsetGroup(title: "What you had") {
-                    TextField("What you had", text: $note,
-                              prompt: Text("2 hot sliders and half the fries").foregroundStyle(Theme.Palette.ink2),
-                              axis: .vertical)
-                        .lineLimit(2 ... 5)
-                        .typeRole(.value)
-                        .foregroundStyle(Theme.Palette.ink)
-                        .focused($noteFocused)
-                        .padding(.horizontal, InsetGroupMetrics.rowInset)
-                        .padding(.vertical, 14)
-                        .accessibilityIdentifier("fuel-note")
-                }
-                .padding(.top, InsetGroupMetrics.groupGap)
-                mealLens.padding(.top, InsetGroupMetrics.groupGap)
-                status.padding(.top, 16)
-                    .animation(.easeOut(duration: 0.25), value: reading)
+                head(title: "Log food",
+                     caption: "Take a photo, say what you had, or both. Coach looks up the place’s own numbers where it can. Nothing is saved until you check it.")
+                composer.padding(.top, 24)
+                mealLens(inset: 0, spacing: Theme.Spacing.md).padding(.top, 20)
             }
             .disabled(reading)
+        } trailing: {
+            readout
+                .animation(.easeOut(duration: 0.25), value: reading)
         }
+    }
+
+    /// One prompt box: the words, any photos, and the two ways to add one.
+    private var composer: some View {
+        SideBySide { wide in composer(wide: wide) }
+    }
+
+    private func composer(wide isRegular: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("What you had", text: $note,
+                      prompt: Text("2 hot sliders and half the fries").foregroundStyle(Theme.Palette.ink2),
+                      axis: .vertical)
+                .lineLimit(1 ... (isRegular ? 14 : 8))
+                .typeRole(.value)
+                .foregroundStyle(Theme.Palette.ink)
+                .focused($noteFocused)
+                .padding(.horizontal, InsetGroupMetrics.rowInset)
+                .padding(.top, 16)
+                .frame(minHeight: isRegular ? 220 : 110, alignment: .topLeading)
+                .accessibilityIdentifier("fuel-note")
+            if !photos.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(photos) { photo in thumbnail(photo) }
+                    }
+                    .padding(.horizontal, InsetGroupMetrics.rowInset)
+                    .padding(.top, 14)
+                }
+            }
+            HStack(spacing: 4) {
+                if CameraPicker.isAvailable {
+                    Button { showsCamera = true } label: { attachIcon("camera", label: "Take a photo") }
+                        .buttonStyle(.plain)
+                        .disabled(photos.count >= Self.maxPhotos)
+                        .accessibilityIdentifier("fuel-camera")
+                }
+                PhotosPicker(selection: $picks, maxSelectionCount: max(1, Self.maxPhotos - photos.count), matching: .images) {
+                    attachIcon("photo.on.rectangle", label: photos.isEmpty ? "Choose a photo" : "Add another photo")
+                }
+                .buttonStyle(.plain)
+                .disabled(photos.count >= Self.maxPhotos)
+                .accessibilityIdentifier("fuel-library")
+                Spacer(minLength: 8)
+                Text(photos.isEmpty ? "Up to \(Self.maxPhotos) photos" : "\(photos.count) of \(Self.maxPhotos) photos")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink3)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Palette.ground,
+                    in: RoundedRectangle(cornerRadius: InsetGroup<EmptyView, EmptyView>.cornerRadius + 4, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: InsetGroup<EmptyView, EmptyView>.cornerRadius + 4, style: .continuous))
+        .onTapGesture { noteFocused = true }
+    }
+
+    private func attachIcon(_ symbol: String, label: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .regular))
+            .foregroundStyle(Theme.Palette.ink)
+            .frame(width: 44, height: 44)
+            .background(Theme.Palette.raised.opacity(0.6), in: Circle())
+            .contentShape(Circle())
+            .accessibilityLabel(label)
+    }
+
+    /// The estimate's page: an empty plate until it starts, then what it is
+    /// reading, line by line, or why it stopped.
+    private var readout: some View {
+        SideBySide { wide in readout(wide: wide) }
     }
 
     @ViewBuilder
-    private var photoRows: some View {
-        if !photos.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(photos) { photo in thumbnail(photo) }
+    private func readout(wide: Bool) -> some View {
+        if wide {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Estimate")
+                    .typeRole(.sectionLabel)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.horizontal, InsetGroupMetrics.rowInset)
+                    .accessibilityAddTraits(.isHeader)
+                Group {
+                    if reading {
+                        readingPanel.transition(.opacity)
+                    } else {
+                        waitingPanel.transition(.opacity)
+                    }
                 }
-                .padding(InsetGroupMetrics.rowInset)
+                .frame(maxWidth: .infinity, minHeight: 360, alignment: .topLeading)
+                .background(Theme.Palette.ground,
+                            in: RoundedRectangle(cornerRadius: InsetGroup<EmptyView, EmptyView>.cornerRadius + 4, style: .continuous))
+                if let failure {
+                    KeyFieldNote(text: failure, failed: true)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("fuel-sheet-failure")
+                }
             }
-            InsetGroupDivider()
+        } else {
+            status
         }
-        if CameraPicker.isAvailable {
-            Button { showsCamera = true } label: { optionRow("Take a photo", symbol: "camera") }
-                .buttonStyle(MarginRowButtonStyle())
-                .disabled(photos.count >= Self.maxPhotos)
-                .accessibilityIdentifier("fuel-camera")
-            InsetGroupDivider()
-        }
-        PhotosPicker(selection: $picks, maxSelectionCount: max(1, Self.maxPhotos - photos.count), matching: .images) {
-            optionRow(photos.isEmpty ? "Choose a photo" : "Add another photo", symbol: "photo.on.rectangle")
-        }
-        .buttonStyle(MarginRowButtonStyle())
-        .disabled(photos.count >= Self.maxPhotos)
-        .accessibilityIdentifier("fuel-library")
     }
 
-    private func optionRow(_ title: String, symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(Theme.Palette.ink)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            Text(title)
+    /// Before the estimate: an empty plate, and what will land here.
+    private var waitingPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FuelPlateSpinner(size: 64, empty: true)
+            Text(trimmedNote.isEmpty && photos.isEmpty ? "Your estimate lands here." : "Ready when you are.")
                 .typeRole(.value)
                 .foregroundStyle(Theme.Palette.ink)
-            Spacer(minLength: 0)
+                .padding(.top, 20)
+            Text("Each food with its amount and where its numbers came from. You check every item before anything is logged.")
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
         }
-        .padding(.horizontal, InsetGroupMetrics.rowInset)
-        .frame(minHeight: 52)
-        .contentShape(Rectangle())
+        .padding(24)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The estimate at work, with room: a big plate, the line it is on now,
+    /// and the lines it has read ticked off below it.
+    private var readingPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FuelPlateSpinner(size: 64)
+            Text(lines.last ?? "Starting the estimate.")
+                .typeRole(.value)
+                .foregroundStyle(Theme.Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .id(lines.count)
+                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                .padding(.top, 20)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(lines.dropLast().enumerated().reversed()), id: \.offset) { _, line in
+                    Label {
+                        Text(line).fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
+                    }
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .transition(.opacity)
+                }
+            }
+            .padding(.top, 16)
+        }
+        .padding(24)
+        .clipped()
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.82),
+                   value: lines.count)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+        .accessibilityIdentifier("fuel-reading")
     }
 
     private func thumbnail(_ photo: PendingChatImage) -> some View {
@@ -175,15 +278,20 @@ struct LogFoodSheet: View {
         .accessibilityLabel("Meal photo")
     }
 
-    private var mealLens: some View {
+    private var mealLens: some View { mealLens(inset: InsetGroupMetrics.rowInset, spacing: Theme.Spacing.lg) }
+
+    /// Inset to the row text by default; flush with the page, and a little
+    /// tighter, in the composer's column so the four meals fit on one line.
+    private func mealLens(inset: CGFloat, spacing: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Meal")
                 .typeRole(.sectionLabel)
                 .foregroundStyle(Theme.Palette.ink2)
                 .accessibilityAddTraits(.isHeader)
-            Lens(options: FuelMeal.allCases, selection: $meal, title: \.title, identifier: { "fuel-meal-\($0.rawValue)" })
+            Lens(options: FuelMeal.allCases, selection: $meal, title: \.title,
+                 identifier: { "fuel-meal-\($0.rawValue)" }, spacing: spacing)
         }
-        .padding(.horizontal, InsetGroupMetrics.rowInset)
+        .padding(.horizontal, inset)
     }
 
     /// What the estimate is doing, line by line, or why it stopped.
@@ -244,40 +352,70 @@ struct LogFoodSheet: View {
 
     // MARK: Review
 
+    /// Side by side: what you can change (meal, a correction) on the
+    /// leading page, Coach's items on the trailing one. One column: the
+    /// items first, then the correction under them.
     private func review(_ estimate: FuelEstimate) -> some View {
-        SheetPages(spacing: 20, firstLines: (.pageTitle, .sectionLabel)) {
-            head(title: estimate.place ?? "Your meal", caption: FuelCopy.reviewCaption(estimate))
-        } trailing: {
-            VStack(alignment: .leading, spacing: 0) {
-                mealLens
+        SheetPages(spacing: 20, firstLines: (.pageTitle, .sectionLabel), pinsLeading: false) {
+            SideBySide { wide in
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(estimate.items) { item in
-                        FuelItemRow(item: item, quantity: quantity(item.index))
+                    head(title: estimate.place ?? "Your meal", caption: FuelCopy.reviewCaption(estimate))
+                    if wide {
+                        mealLens(inset: 0, spacing: Theme.Spacing.md).padding(.top, 24)
+                        correctionBox.padding(.top, InsetGroupMetrics.groupGap)
                     }
                 }
-                .padding(.top, 12)
-                .accessibilityIdentifier("fuel-review-items")
-                InsetGroup(title: "Anything off?") {
-                    TextField("Anything off?", text: $correction,
-                              prompt: Text("A bigger portion, no sauce").foregroundStyle(Theme.Palette.ink2),
-                              axis: .vertical)
-                        .lineLimit(1 ... 4)
-                        .typeRole(.value)
-                        .foregroundStyle(Theme.Palette.ink)
-                        .padding(.horizontal, InsetGroupMetrics.rowInset)
-                        .padding(.vertical, 14)
-                        .disabled(reading)
-                        .accessibilityIdentifier("fuel-correction")
-                }
-                .padding(.top, InsetGroupMetrics.groupGap)
-                InkLink(title: "Estimate again") { run(correcting: correction) }
-                    .disabled(reading || correction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .padding(.leading, InsetGroupMetrics.rowInset)
-                    .padding(.top, 14)
-                    .accessibilityIdentifier("fuel-estimate-again")
-                status.padding(.top, 16)
-                    .animation(.easeOut(duration: 0.25), value: reading)
             }
+        } trailing: {
+            SideBySide { wide in
+                VStack(alignment: .leading, spacing: 0) {
+                    if wide {
+                        Text("What Coach found")
+                            .typeRole(.sectionLabel)
+                            .foregroundStyle(Theme.Palette.ink2)
+                            .padding(.horizontal, InsetGroupMetrics.rowInset)
+                            .accessibilityAddTraits(.isHeader)
+                    } else {
+                        mealLens
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(estimate.items) { item in
+                            FuelItemRow(item: item, quantity: quantity(item.index))
+                        }
+                    }
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("fuel-review-items")
+                    if !wide {
+                        correctionBox.padding(.top, InsetGroupMetrics.groupGap)
+                    }
+                    status.padding(.top, 16)
+                        .animation(.easeOut(duration: 0.25), value: reading)
+                }
+            }
+        }
+    }
+
+    /// "Anything off?": a correction, and the link that runs the estimate
+    /// again with it.
+    private var correctionBox: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            InsetGroup(title: "Anything off?") {
+                TextField("Anything off?", text: $correction,
+                          prompt: Text("A bigger portion, no sauce").foregroundStyle(Theme.Palette.ink2),
+                          axis: .vertical)
+                    .lineLimit(1 ... 6)
+                    .typeRole(.value)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .padding(.horizontal, InsetGroupMetrics.rowInset)
+                    .padding(.vertical, 14)
+                    .disabled(reading)
+                    .accessibilityIdentifier("fuel-correction")
+            }
+            InkLink(title: "Estimate again") { run(correcting: correction) }
+                .disabled(reading || correction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(.leading, InsetGroupMetrics.rowInset)
+                .padding(.top, 14)
+                .accessibilityIdentifier("fuel-estimate-again")
         }
     }
 
@@ -389,6 +527,15 @@ struct LogFoodSheet: View {
         if case APIError.network = error { return "Couldn’t reach Coach. Check your connection and try again." }
         return "Couldn’t estimate that. Try again."
     }
+}
+
+/// Reads whether the enclosing `SheetPages` sits side by side, which the
+/// sheet itself can't see from outside its pages.
+private struct SideBySide<Content: View>: View {
+    @ViewBuilder var content: (Bool) -> Content
+    @Environment(\.sheetPagesSideBySide) private var wide
+
+    var body: some View { content(wide) }
 }
 
 /// One food in the review: its calories with the amount applied, what it is,

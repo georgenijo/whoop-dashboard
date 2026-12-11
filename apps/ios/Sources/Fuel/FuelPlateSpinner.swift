@@ -10,6 +10,8 @@ import SwiftUI
 /// Motion it is a still plate, five wedges filled.
 struct FuelPlateSpinner: View {
     var size: CGFloat = 30
+    /// An empty plate, still: the estimate hasn't started.
+    var empty = false
 
     static let wedges = 8
     /// One wedge landing.
@@ -44,9 +46,11 @@ struct FuelPlateSpinner: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion || empty)) { context in
             let elapsed = context.date.timeIntervalSince(start)
-            let frame = reduceMotion
+            let frame = empty
+                ? (fills: [Double](repeating: 0, count: Self.wedges), fade: 1.0, turn: 0.0)
+                : reduceMotion
                 ? (fills: (0..<Self.wedges).map { $0 < 5 ? 1.0 : 0 }, fade: 1.0, turn: 0.0)
                 : Self.frame(at: elapsed)
             Canvas { context, canvas in
