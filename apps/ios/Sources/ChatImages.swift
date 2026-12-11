@@ -35,19 +35,6 @@ enum ChatLayoutRules {
     /// centered column, so every edge lines up.
     static let readingColumn: CGFloat = readingMeasure + 2 * PaneGeometry.foldedInset
 
-    /// Where the conversation's column starts inside the view it was given.
-    ///
-    /// The hinge is a fact of the window, so it is compared with where this
-    /// view sits in the window (`minX`), never with the view's own zero.
-    /// Beside the list the view already starts after the fold. Wherever the
-    /// fold falls inside the view (the list hidden, or a list narrower than
-    /// the left page), the column starts where the hinge ends, so nothing
-    /// sits on the crease. A display with no hinge (iPad) has nothing to avoid.
-    static func columnStart(hinge: ClosedRange<CGFloat>?, minX: CGFloat = 0, width: CGFloat) -> CGFloat {
-        guard let hinge, hinge.upperBound > minX, hinge.lowerBound < minX + width else { return 0 }
-        return max(0, min(hinge.upperBound - minX, width))
-    }
-
     /// The most of the conversation's height a notice's sentence may take
     /// above the composer; past it the sentence scrolls inside its card.
     static let noticeShare: CGFloat = 0.3

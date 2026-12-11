@@ -368,35 +368,11 @@ final class CoachPagesTests: XCTestCase {
         XCTAssertEqual(ChatLayoutRules.noticeTextHeight(content: 400, pane: 0), 400, "not measured yet: left alone")
     }
 
-    func testConversationKeepsToTheRightPageWhenItHasTheWholePane() throws {
-        let page = try XCTUnwrap(landscape.rightPage)
-        let hinge: ClosedRange<CGFloat> = 455 ... 495
+    func testConversationIsCenteredInItsPaneNotHeldPastTheFold() {
+        // Like Claude's app: the column and composer centre in the space
+        // beside the list, whatever that space holds of the fold.
         let edges = CoachInsets.chat(pane: landscape)
-        // Beside a list pinned to the fold the column already starts after it.
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 495, width: 372), 0)
-        // Alone it is given the whole pane, so it starts where the hinge ends
-        // and its text is on the right page, exactly as beside the list.
-        let start = ChatLayoutRules.columnStart(hinge: hinge, width: 867)
-        XCTAssertEqual(start, 495)
-        XCTAssertEqual(start + edges.leading, page.lowerBound)
-        XCTAssertLessThanOrEqual(867 - edges.trailing, page.upperBound)
-        // No hinge (folded, iPad, held portrait): nothing to keep clear of.
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: nil, width: 386), 0)
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: nil, width: 1024), 0)
-    }
-
-    func testColumnStartIsMeasuredInTheWindowNotTheViewsOwnSpace() {
-        let hinge: ClosedRange<CGFloat> = 455 ... 495
-        // A list dragged narrower than the left page leaves the fold inside
-        // the conversation: only the rest of the way to the hinge's end is skipped.
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 400, width: 467), 95)
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 300, width: 567), 195)
-        // A list wider than the left page: the fold is behind the list.
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 520, width: 347), 0)
-        // A view that ends before the fold (a narrow column on the left page).
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 0, width: 440), 0)
-        // Never more than the view is wide.
-        XCTAssertEqual(ChatLayoutRules.columnStart(hinge: hinge, minX: 480, width: 10), 10)
+        XCTAssertEqual(edges.leading, edges.trailing)
     }
 
     func testNoticeActionsWrapInsteadOfSqueezing() {
