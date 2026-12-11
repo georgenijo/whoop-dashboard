@@ -16,6 +16,7 @@ struct LogFoodSheet: View {
     static let maxPhotos = 3
 
     @Environment(\.api) private var api
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photos: [PendingChatImage] = []
     @State private var picks: [PhotosPickerItem] = []
     @State private var note = ""
@@ -96,6 +97,7 @@ struct LogFoodSheet: View {
                 .padding(.top, InsetGroupMetrics.groupGap)
                 mealLens.padding(.top, InsetGroupMetrics.groupGap)
                 status.padding(.top, 16)
+                    .animation(.easeOut(duration: 0.25), value: reading)
             }
             .disabled(reading)
         }
@@ -192,26 +194,52 @@ struct LogFoodSheet: View {
                 .accessibilityIdentifier("fuel-sheet-failure")
         }
         if reading {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(lines.dropLast().enumerated()), id: \.offset) { _, line in
+            readingCard
+                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+        }
+    }
+
+    /// The estimate at work: the plate mark beside what it is reading now,
+    /// with the lines it has already read ticked off above.
+    private var readingCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(lines.dropLast().enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.Palette.ink3)
+                        .frame(width: 30)
                     Text(line)
                         .typeRole(.rowNote)
                         .foregroundStyle(Theme.Palette.ink2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(lines.last ?? "Starting the estimate.")
-                        .typeRole(.rowNote)
-                        .foregroundStyle(Theme.Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                .transition(.opacity)
             }
-            .padding(.horizontal, InsetGroupMetrics.rowInset)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.updatesFrequently)
-            .accessibilityIdentifier("fuel-reading")
+            HStack(alignment: .center, spacing: 10) {
+                FuelPlateSpinner(size: 30)
+                Text(lines.last ?? "Starting the estimate.")
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(lines.count)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                            removal: .opacity))
+            }
+            .clipped()
         }
+        .padding(.horizontal, InsetGroupMetrics.rowInset)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Palette.ground,
+                    in: RoundedRectangle(cornerRadius: InsetGroup<EmptyView, EmptyView>.cornerRadius, style: .continuous))
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.82),
+                   value: lines.count)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+        .accessibilityIdentifier("fuel-reading")
     }
 
     // MARK: Review
@@ -248,6 +276,7 @@ struct LogFoodSheet: View {
                     .padding(.top, 14)
                     .accessibilityIdentifier("fuel-estimate-again")
                 status.padding(.top, 16)
+                    .animation(.easeOut(duration: 0.25), value: reading)
             }
         }
     }
