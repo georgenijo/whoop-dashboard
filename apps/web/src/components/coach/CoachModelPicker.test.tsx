@@ -158,32 +158,81 @@ function openPicker() {
   );
 }
 
-async function expectSavedModel(name: string, label: string) {
-  await waitFor(() => {
-    const trigger = screen.getByRole("button", { name });
-    expect(trigger).toHaveTextContent(label);
-    expect(trigger).toBeEnabled();
-  });
+/** Queries in the page in view: the others carry a copy of the foot, out of sight. */
+function listedPage() {
+  return within(document.querySelector<HTMLElement>('.coach-model-page[data-listed="true"]')!);
+}
+
+async function expectSavedModel(name: string) {
+  await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
 }
 
 describe("CoachModelPicker", () => {
-  it("switches to a ChatGPT plan model and back to another provider", async () => {
+  it("shows the chosen model's maker mark on the button, and its name when it has none", async () => {
+    renderPicker();
+    const trigger = screen.getByRole("button", { name: /Coach model:/ });
+    expect(trigger.querySelector('svg[data-logo="claude"]')).not.toBeNull();
+    expect(trigger).not.toHaveTextContent("Sonnet");
+    cleanup();
+
+    renderPicker({ initialModelPref: "cursor:missing-model" });
+    await screen.findByRole("button", { name: "Coach model: missing-model" });
+    expect(screen.getByRole("button", { name: /Coach model:/ })).toHaveTextContent("missing-model");
+  });
+
+  it("lists the chosen model's provider under one provider control, the others laid out out of sight", async () => {
+    renderPicker();
+    openPicker();
+    const control = screen.getByRole("radiogroup", { name: "Provider" });
+    expect(within(control).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Anthropic", "Cursor"]);
+    expect(within(control).getByRole("radio", { name: "Anthropic" })).toHaveAttribute("aria-checked", "true");
+    await screen.findByRole("button", { name: "Select Claude Opus Live" });
+    expect(screen.queryByRole("group", { name: "Cursor models" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Select GPT-5.5 High" })).toBeNull();
+    // Both lists stay in the menu, so it is as tall as the taller one.
+    expect(document.querySelectorAll(".coach-model-page")).toHaveLength(2);
+
+    fireEvent.click(within(control).getByRole("radio", { name: "Cursor" }));
+    expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
+    expect(screen.queryByRole("group", { name: "Anthropic models" })).toBeNull();
+    // Looking at another provider changes nothing.
+    expect(settingsMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("moves between providers with the arrow keys", async () => {
+    renderPicker();
+    openPicker();
+    const anthropic = screen.getByRole("radio", { name: "Anthropic" });
+    const cursor = screen.getByRole("radio", { name: "Cursor" });
+    expect(anthropic).toHaveAttribute("tabindex", "0");
+    expect(cursor).toHaveAttribute("tabindex", "-1");
+    anthropic.focus();
+    fireEvent.keyDown(anthropic, { key: "ArrowRight" });
+    expect(cursor).toHaveFocus();
+    fireEvent.keyDown(cursor, { key: "ArrowRight" });
+    expect(anthropic).toHaveFocus();
+  });
+
+  it("switches to a ChatGPT plan model and back to another provider, with the menu open", async () => {
     chatGPTCatalogMock.mockImplementation(chatGPTResponse);
     renderPicker();
     openPicker();
-    const chatGPT = await screen.findByRole("group", { name: "ChatGPT models" });
-    expect(within(chatGPT).getByText("ChatGPT models use your ChatGPT plan limits.")).toBeVisible();
-    expect(within(chatGPT).queryByRole("button", { name: /Customize/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("radio", { name: "ChatGPT" }));
+    const chatGPT = screen.getByRole("group", { name: "ChatGPT models" });
     fireEvent.click(within(chatGPT).getByRole("button", { name: "Select GPT Plan Live" }));
-    await expectSavedModel("Coach model: GPT Plan Live; ChatGPT plan", "ChatGPT plan");
+    await expectSavedModel("Coach model: GPT Plan Live; ChatGPT plan");
     expect(settingsMock).toHaveBeenLastCalledWith("/api/settings", expect.objectContaining({
       method: "POST",
       body: JSON.stringify({ model_pref: "chatgpt:gpt-plan-live" }),
     }));
+    expect(screen.getByRole("button", { name: "Coach model: GPT Plan Live; ChatGPT plan" })
+      .querySelector('svg[data-logo="openai"]')).not.toBeNull();
+    expect(listedPage().getByText("GPT Plan Live has no reasoning setting.")).toBeVisible();
 
-    openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Select GPT-5.5 High" }));
-    await expectSavedModel("Coach model: GPT-5.5 High; effort medium", "Medium");
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select GPT-5.5 High" }));
+    await expectSavedModel("Coach model: GPT-5.5 High; effort medium");
     expect(settingsMock).toHaveBeenLastCalledWith("/api/settings", expect.objectContaining({
       body: JSON.stringify({ model_pref: "cursor:gpt-5.5-high" }),
     }));
@@ -196,24 +245,38 @@ describe("CoachModelPicker", () => {
     chatGPTCatalogMock.mockImplementation(response);
     renderPicker();
     await act(async () => openPicker());
-    expect(screen.queryByRole("group", { name: "ChatGPT models" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: /ChatGPT/ })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
     expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
   });
 
   it.each([
-    { status: "reauthorization_required", message: "Reconnect ChatGPT in Settings to use your plan in Coach." },
-    { status: "unavailable", message: "ChatGPT models are temporarily unavailable." },
-    { status: "not_configured", message: "Connect ChatGPT in Settings to use your plan’s models." },
-  ])("keeps the saved ChatGPT choice selected when access is $status", async ({ status, message }) => {
+    {
+      status: "reauthorization_required",
+      message: "Reconnect ChatGPT in Settings to use your plan in Coach.",
+      health: "Reconnect",
+      fix: "Reconnect ChatGPT",
+    },
+    { status: "unavailable", message: "ChatGPT models are temporarily unavailable.", health: "Can’t reach", fix: null },
+    { status: "not_configured", message: "ChatGPT isn’t connected.", health: "Not set up", fix: "Connect ChatGPT" },
+  ])("keeps the saved ChatGPT choice selected when access is $status", async ({ status, message, health, fix }) => {
     chatGPTCatalogMock.mockImplementation(() => Response.json({ status, models: [] }));
     renderPicker({ initialModelPref: "chatgpt:gpt-plan-saved" });
     openPicker();
+    expect(await screen.findByRole("radio", { name: `ChatGPT, ${health}` })).toHaveAttribute("aria-checked", "true");
     const chatGPT = screen.getByRole("group", { name: "ChatGPT models" });
-    expect(await within(chatGPT).findByText(message)).toBeVisible();
+    expect(within(chatGPT).getByText(message)).toBeVisible();
+    if (fix) {
+      expect(within(chatGPT).getByRole("link", { name: fix })).toHaveAttribute("href", "/settings#coach-chatgpt");
+    } else {
+      expect(within(chatGPT).queryByRole("link")).toBeNull();
+    }
     const saved = within(chatGPT).getByRole("button", { name: "Select gpt-plan-saved" });
     expect(saved).toHaveAttribute("aria-pressed", "true");
     expect(saved).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Coach model: gpt-plan-saved; ChatGPT unavailable" })).toBeEnabled();
+    const problem = status === "unavailable" ? "" : `; ${health.toLowerCase()}`;
+    expect(screen.getByRole("button", { name: `Coach model: gpt-plan-saved; ChatGPT unavailable${problem}` })).toBeEnabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
     expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
     expect(settingsMock).not.toHaveBeenCalled();
   });
@@ -223,9 +286,13 @@ describe("CoachModelPicker", () => {
     settingsMock.mockImplementation(() => Response.json({ error: "ChatGPT model unavailable" }, { status: 422 }));
     renderPicker();
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Select GPT Plan Live" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("ChatGPT model unavailable. Still using Claude Sonnet 4.6.");
-    await expectSavedModel("Coach model: Claude Sonnet 4.6; effort high", "Sonnet 4.6");
+    fireEvent.click(await screen.findByRole("radio", { name: "ChatGPT" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select GPT Plan Live" }));
+    // Said in the open menu.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("ChatGPT model unavailable. Still using Claude Sonnet 4.6.");
+    expect(alert.closest(".coach-model-menu")).not.toBeNull();
+    await expectSavedModel("Coach model: Claude Sonnet 4.6; effort high");
     expect(router.refresh).not.toHaveBeenCalled();
   });
 
@@ -233,12 +300,14 @@ describe("CoachModelPicker", () => {
     const { onSavingChange } = renderPicker();
     openPicker();
     fireEvent.click(await screen.findByRole("button", { name: "Select Claude Opus Live" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saving…");
     await waitFor(() => expect(settingsMock).toHaveBeenCalledWith("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model_pref: "anthropic:claude-opus-live" }),
     }));
-    await expectSavedModel("Coach model: Claude Opus Live; effort high", "High");
+    await expectSavedModel("Coach model: Claude Opus Live; effort high");
+    expect(screen.getByRole("button", { name: "Select Claude Opus Live" })).toHaveAttribute("aria-pressed", "true");
     expect(onSavingChange).toHaveBeenNthCalledWith(1, true);
     await waitFor(() => expect(onSavingChange).toHaveBeenLastCalledWith(false));
     // The cached /coach payload seeds the picker; a saved choice clears it.
@@ -249,8 +318,13 @@ describe("CoachModelPicker", () => {
     anthropicCatalogMock.mockRejectedValue(new Error("offline"));
     renderPicker();
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Select GPT-5.5 High" }));
-    await expectSavedModel("Coach model: GPT-5.5 High; effort medium", "Medium");
+    expect(await screen.findByText("Couldn’t reach Anthropic to list models. Your key may still work.")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Anthropic, Can’t reach" })).toBeInTheDocument();
+    // Can't reach is no badge: the key may still work.
+    expect(screen.getByRole("button", { name: /Coach model:/ }).querySelector(".coach-model-badge")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select GPT-5.5 High" }));
+    await expectSavedModel("Coach model: GPT-5.5 High; effort medium");
   });
 
   it("keeps Anthropic usable while Cursor is still loading", async () => {
@@ -258,119 +332,203 @@ describe("CoachModelPicker", () => {
     renderPicker();
     openPicker();
     expect(await screen.findByRole("button", { name: "Select Claude Opus Live" })).toBeEnabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Checking providers…");
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
     expect(screen.getByText("Checking Cursor models…")).toBeVisible();
-    expect(screen.getAllByRole("link", { name: "Settings" })).toHaveLength(2);
   });
 
   it("keeps Cursor usable while Anthropic is still loading", async () => {
     anthropicCatalogMock.mockReturnValue(new Promise(() => {}));
     renderPicker();
     openPicker();
-    expect(await screen.findByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
     expect(screen.getByText("Checking Anthropic models…")).toBeVisible();
     expect(screen.getByRole("button", { name: "Select claude-sonnet-4-6" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: /Customize claude-sonnet/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
+    expect(await screen.findByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
   });
 
-  it.each(["not_configured", "invalid_key", "unavailable"])("gates Anthropic when its catalog is %s", async (status) => {
+  it.each([
+    {
+      status: "not_configured",
+      message: "Add an Anthropic API key to use its models.",
+      health: "Not set up",
+      fix: "Add key",
+    },
+    {
+      status: "invalid_key",
+      message: "Anthropic rejected the key. Update it to use Anthropic models.",
+      health: "Key rejected",
+      fix: "Update key",
+    },
+    {
+      status: "unavailable",
+      message: "Couldn’t reach Anthropic to list models. Your key may still work.",
+      health: "Can’t reach",
+      fix: null,
+    },
+  ])("gates Anthropic when its catalog is $status, saying why and how to fix it", async ({ status, message, health, fix }) => {
     anthropicCatalogMock.mockImplementation(() => Response.json({ status, models: [] }));
     renderPicker({ initialModelPref: "anthropic:claude-saved-custom" });
     openPicker();
-    expect(await screen.findByRole("button", { name: "Select GPT-5.5 High" })).toBeEnabled();
+    expect(await screen.findByRole("radio", { name: `Anthropic, ${health}` })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText(message)).toBeVisible();
+    if (fix) expect(screen.getByRole("link", { name: fix })).toHaveAttribute("href", "/settings#coach-byok");
+    else expect(screen.queryByRole("link")).toBeNull();
     const saved = screen.getByRole("button", { name: "Select claude-saved-custom" });
     expect(saved).toBeDisabled();
     expect(saved).toHaveAttribute("aria-pressed", "true");
-    expect(saved).toHaveTextContent("unavailable");
-    expect(screen.queryByRole("button", { name: /Customize claude-saved/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Select Claude Sonnet 4.6" })).not.toBeInTheDocument();
+    // A problem the person must fix is a badge on the button itself.
+    const trigger = screen.getByRole("button", { name: /Coach model:/ });
+    expect(trigger.querySelector(".coach-model-badge") !== null).toBe(fix !== null);
+    expect(trigger).toHaveAccessibleName(`Coach model: claude-saved-custom${fix ? `; ${health.toLowerCase()}` : ""}`);
     fireEvent.click(saved);
     expect(settingsMock).not.toHaveBeenCalled();
   });
 
-  it("shows each provider's error and Settings link in its own section", async () => {
+  it("marks each broken provider on its segment and offers to check them again", async () => {
     anthropicCatalogMock.mockImplementation(() => Response.json({ status: "not_configured", models: [] }));
     cursorCatalogMock.mockImplementation(() => Response.json({ status: "invalid_key", models: [] }));
     renderPicker();
     openPicker();
-    expect(await screen.findByText("Cursor rejected the configured API key. Update it in Settings.")).toBeVisible();
-    expect(screen.getByText("Add an Anthropic API key in Settings to enable models.")).toBeVisible();
-    const links = screen.getAllByRole("link", { name: "Settings" });
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/settings#coach-byok", "/settings#coach-cursor-byok"]);
-    expect(screen.queryByText(/only Claude|Claude is available/)).not.toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "Cursor, Key rejected" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Anthropic, Not set up" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor, Key rejected" }));
+    expect(screen.getByText("Cursor rejected the key. Update it to use Cursor models.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Update key" })).toHaveAttribute("href", "/settings#coach-cursor-byok");
+
+    const anthropicBefore = anthropicCatalogMock.mock.calls.length;
+    const cursorBefore = cursorCatalogMock.mock.calls.length;
+    cursorCatalogMock.mockImplementation(catalogResponse);
+    anthropicCatalogMock.mockImplementation(anthropicResponse);
+    fireEvent.click(screen.getByRole("button", { name: "Check providers again" }));
+    await screen.findByRole("button", { name: "Select GPT-5.5 High" });
+    expect(anthropicCatalogMock.mock.calls.length).toBe(anthropicBefore + 1);
+    expect(cursorCatalogMock.mock.calls.length).toBe(cursorBefore + 1);
+    expect(screen.getByRole("radio", { name: "Cursor" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check providers again" })).toBeNull();
+  });
+
+  it("says a provider is out of usage from its latest turn, and keeps its models choosable", async () => {
+    anthropicCatalogMock.mockImplementation(async () => Response.json({
+      ...(await anthropicResponse().json()),
+      recent_failure: { reason: "quota", at: "2026-12-09T15:00:00.000Z" },
+    }));
+    renderPicker();
+    await screen.findByRole("button", { name: "Coach model: Claude Sonnet 4.6; effort high; out of usage" });
+    openPicker();
+    expect(await screen.findByText("Anthropic credits ran out. Top up the account, or add another key.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Change key" })).toHaveAttribute("href", "/settings#coach-byok");
+    expect(screen.getByRole("button", { name: "Select Claude Opus Live" })).toBeEnabled();
   });
 
   it("keeps a saved Cursor model visible but gated when it is missing", async () => {
     renderPicker({ initialModelPref: "cursor:missing-model" });
     openPicker();
     await screen.findByRole("button", { name: "Select GPT-5.5 High" });
+    expect(screen.getByRole("radio", { name: "Cursor" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "Select missing-model" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Coach model: missing-model" })).toBeInTheDocument();
   });
 
-  it("collapses providers independently and keeps the selected summary visible", async () => {
+  it("shows the newest of each family and folds older versions away, keeping the chosen one", async () => {
+    anthropicCatalogMock.mockImplementation(() => Response.json({ status: "ready", models: [
+      { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", thinking: "adaptive", efforts: ["low", "high"], max_tokens: 1 },
+      { id: "claude-opus-4-8", display_name: "Claude Opus 4.8", thinking: "adaptive", efforts: ["low", "high"], max_tokens: 1 },
+      { id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", thinking: "adaptive", efforts: ["low", "high"], max_tokens: 1 },
+      { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6", thinking: "adaptive", efforts: ["low", "high"], max_tokens: 1 },
+      { id: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5", thinking: "adaptive", efforts: ["low", "high"], max_tokens: 1 },
+    ] }));
     renderPicker();
     openPicker();
-    await screen.findByRole("button", { name: "Select Claude Sonnet 4.6" });
-    const anthropic = screen.getByRole("button", { name: /Anthropic; selected model: Claude Sonnet/ });
-    const cursor = screen.getByRole("button", { name: "Cursor" });
-    fireEvent.click(anthropic);
-    expect(anthropic).toHaveAttribute("aria-expanded", "false");
-    expect(anthropic).toHaveTextContent("Selected: Claude Sonnet 4.6");
-    expect(document.getElementById(anthropic.getAttribute("aria-controls")!)).not.toBeVisible();
-    expect(cursor).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toBeVisible();
-    fireEvent.click(cursor);
-    fireEvent.click(anthropic);
-    expect(anthropic).toHaveAttribute("aria-expanded", "true");
-    expect(cursor).toHaveAttribute("aria-expanded", "false");
+    await screen.findByRole("button", { name: "Select Claude Opus 5.5" });
+    const anthropic = screen.getByRole("group", { name: "Anthropic models" });
+    expect(within(anthropic).getAllByRole("button", { name: /^Select / }).map((row) => row.getAttribute("aria-label")))
+      .toEqual(["Select Claude Opus 5.5", "Select Claude Sonnet 5.5", "Select Claude Sonnet 4.6"]);
+    const older = within(anthropic).getByRole("button", { name: "Show 2 older Anthropic models" });
+    expect(older).toHaveTextContent("2 older");
+    fireEvent.click(older);
+    expect(within(anthropic).getByRole("button", { name: "Select Claude Opus 4.8" })).toBeEnabled();
+    expect(within(anthropic).getByRole("button", { name: "Select Claude Sonnet 4.5" })).toBeEnabled();
+
+    // Closed, the menu folds them again.
+    fireEvent.keyDown(document, { key: "Escape" });
+    openPicker();
+    await screen.findByRole("button", { name: "Select Claude Opus 5.5" });
+    expect(screen.queryByRole("button", { name: "Select Claude Opus 4.8" })).toBeNull();
   });
 
-  it("searches collapsed groups and restores collapse state when cleared", async () => {
+  it("finds a model across providers once the catalog is long", async () => {
+    cursorCatalogMock.mockImplementation(() => Response.json({ status: "ready", models: Array.from({ length: 10 }, (_, index) => ({
+      id: `composer-${index}`, display_name: `Composer ${index}`, description: null, parameters: [], variants: [],
+    })) }));
     renderPicker();
     openPicker();
-    await screen.findByRole("button", { name: "Select GPT-5.5 High" });
-    const anthropic = screen.getByRole("button", { name: /Anthropic; selected model:/ });
-    const cursor = screen.getByRole("button", { name: "Cursor" });
-    fireEvent.click(anthropic);
-    fireEvent.click(cursor);
-    const search = screen.getByRole("searchbox", { name: "Search models" });
-    fireEvent.change(search, { target: { value: "high" } });
-    expect(screen.getByRole("button", { name: "Select GPT-5.5 High" })).toBeVisible();
-    expect(cursor).toHaveAttribute("aria-expanded", "true");
-    expect(screen.queryByRole("button", { name: "Select Claude Sonnet 4.6" })).not.toBeInTheDocument();
-    fireEvent.change(search, { target: { value: "Claude" } });
-    expect(screen.getByRole("button", { name: "Select Claude Sonnet 4.6" })).toBeVisible();
-    fireEvent.change(search, { target: { value: "" } });
-    expect(anthropic).toHaveAttribute("aria-expanded", "false");
-    expect(cursor).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "Select GPT-5.5 High" })).not.toBeInTheDocument();
+    const search = await screen.findByRole("searchbox", { name: "Find a model" });
+    fireEvent.change(search, { target: { value: "o" } });
+    // One list of every match, each naming its provider; no provider control.
+    expect(screen.queryByRole("radiogroup", { name: "Provider" })).toBeNull();
+    // The lists stay laid out out of sight, so the menu keeps its height under the typing.
+    expect(document.querySelectorAll('.coach-model-page[data-listed="false"]')).toHaveLength(2);
+    const results = screen.getByRole("group", { name: "Matching models" });
+    const opus = within(results).getByRole("button", { name: "Select Claude Opus Live" });
+    expect(opus).toHaveTextContent("Anthropic");
+    expect(within(results).getByRole("button", { name: "Select Composer 3" })).toHaveTextContent("Cursor");
+    expect(within(results).getByRole("button", { name: "Select Composer 3" })
+      .querySelector('svg[data-logo="cursor"]')).not.toBeNull();
     fireEvent.change(search, { target: { value: "nothing here" } });
-    expect(screen.getByText("No models match “nothing here”")).toBeVisible();
+    expect(screen.getByText("No models match “nothing here”.")).toBeVisible();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.getByRole("radiogroup", { name: "Provider" })).toBeInTheDocument();
   });
 
-  it("filters effort metadata and displays effective effort for an unsupported preference", async () => {
+  it("has no search for a short catalog", async () => {
+    renderPicker();
+    openPicker();
+    await screen.findByRole("button", { name: "Select Claude Opus Live" });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("sets the chosen model's reasoning under the list, filtering levels it doesn't support", async () => {
     renderPicker({ initialCoachEffort: "max" });
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Customize Claude Sonnet 4.6" }));
+    await screen.findByRole("button", { name: "Select Claude Opus Live" });
+    const reasoning = screen.getByRole("radiogroup", { name: "Reasoning" });
+    expect(within(reasoning).getAllByRole("radio").map((radio) => radio.textContent))
+      .toEqual(["None", "Low", "Medium", "High"]);
+    expect(within(reasoning).getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
+    expect(listedPage().getByText("Thorough. Applies to Claude Sonnet 4.6.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Coach model: Claude Sonnet 4.6; effort high" })).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: /Max/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: /Extra high/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /High/ })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("radio", { name: /None/ }));
+    fireEvent.click(within(reasoning).getByRole("radio", { name: "None" }));
     await waitFor(() => expect(settingsMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({ body: JSON.stringify({ coach_effort: "off" }) })));
-    await expectSavedModel("Coach model: Claude Sonnet 4.6; effort off", "None");
+    await expectSavedModel("Coach model: Claude Sonnet 4.6; effort off");
+    expect(listedPage().getByText("No extended reasoning. Applies to Claude Sonnet 4.6.")).toBeVisible();
   });
 
-  it("supports catalog-backed Extra high effort", async () => {
-    renderPicker({ initialModelPref: "anthropic:claude-opus-live" });
+  it("keeps reasoning about the chosen model while another provider is listed", async () => {
+    renderPicker();
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Customize Claude Opus Live" }));
-    fireEvent.click(screen.getByRole("radio", { name: /Extra high/ }));
-    const savingTrigger = screen.getByRole("button", { name: "Coach model: Claude Opus Live; effort xhigh" });
-    expect(savingTrigger).toHaveTextContent("Saving…");
-    expect(savingTrigger).toBeDisabled();
+    await screen.findByRole("button", { name: "Select Claude Opus Live" });
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
+    expect(listedPage().getByText("Thorough. Applies to Claude Sonnet 4.6.")).toBeVisible();
+  });
+
+  it("offers more than five levels as one pop-up", async () => {
+    anthropicCatalogMock.mockImplementation(() => Response.json({ status: "ready", models: [{
+      id: "claude-opus-5-5", display_name: "Claude Opus 5.5", thinking: "adaptive",
+      efforts: ["off", "low", "medium", "high", "xhigh", "max"], max_tokens: 128000,
+    }] }));
+    renderPicker({ initialModelPref: "anthropic:claude-opus-5-5" });
+    openPicker();
+    const levels = await screen.findByRole("combobox", { name: "Reasoning" });
+    expect(levels).toHaveValue("high");
+    expect(within(levels).getAllByRole("option").map((option) => option.textContent))
+      .toEqual(["None", "Low", "Medium", "High", "Extra high", "Max"]);
+    fireEvent.change(levels, { target: { value: "xhigh" } });
+    expect(screen.getByRole("button", { name: "Coach model: Claude Opus 5.5; effort xhigh" })).toBeDisabled();
     await waitFor(() => expect(settingsMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({ body: JSON.stringify({ coach_effort: "xhigh" }) })));
-    await expectSavedModel("Coach model: Claude Opus Live; effort xhigh", "Extra high");
+    await expectSavedModel("Coach model: Claude Opus 5.5; effort xhigh");
+    expect(listedPage().getByText("More thorough. Applies to Claude Opus 5.5.")).toBeVisible();
   });
 
   it("hides None for Sonnet 5.5 and displays a supported effort for saved off", async () => {
@@ -380,45 +538,45 @@ describe("CoachModelPicker", () => {
     }] }));
     renderPicker({ initialModelPref: "anthropic:claude-sonnet-5-5", initialCoachEffort: "off" });
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Customize Claude Sonnet 5.5" }));
-    expect(screen.queryByRole("radio", { name: /None/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /^High/ })).toHaveAttribute("aria-checked", "true");
+    const reasoning = await screen.findByRole("radiogroup", { name: "Reasoning" });
+    expect(within(reasoning).queryByRole("radio", { name: "None" })).not.toBeInTheDocument();
+    expect(within(reasoning).getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "Coach model: Claude Sonnet 5.5; effort high" })).toBeInTheDocument();
   });
 
-  it("hides reasoning customization for models without thinking", async () => {
+  it("says a model without thinking has no reasoning setting", async () => {
     renderPicker({ initialModelPref: "anthropic:claude-legacy" });
     openPicker();
-    expect(await screen.findByRole("button", { name: "Select Claude Legacy" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Customize Claude Legacy" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Coach model: Claude Legacy; effort off" })).toHaveTextContent("None");
+    await waitFor(() => expect(listedPage().getByText("Claude Legacy has no reasoning setting.")).toBeVisible());
+    expect(screen.queryByRole("radiogroup", { name: "Reasoning" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Coach model: Claude Legacy; effort off" })).toBeInTheDocument();
   });
 
   it("uses supported legacy thinking profiles", async () => {
     renderPicker({ initialModelPref: "anthropic:claude-thinking" });
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Customize Claude Thinking" }));
-    expect(screen.getAllByRole("radio")).toHaveLength(3);
-    expect(screen.queryByRole("radio", { name: /Low/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: /Medium/ }));
+    const reasoning = await screen.findByRole("radiogroup", { name: "Reasoning" });
+    expect(within(reasoning).getAllByRole("radio")).toHaveLength(3);
+    expect(within(reasoning).queryByRole("radio", { name: "Low" })).not.toBeInTheDocument();
+    fireEvent.click(within(reasoning).getByRole("radio", { name: "Medium" }));
     await waitFor(() => expect(settingsMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({ body: JSON.stringify({ coach_effort: "medium" }) })));
-    await expectSavedModel("Coach model: Claude Thinking; effort medium", "Medium");
+    await expectSavedModel("Coach model: Claude Thinking; effort medium");
   });
 
   it("refreshes both catalogs on reopen after an external key change", async () => {
     renderPicker();
     openPicker();
-    await screen.findByRole("button", { name: "Customize Claude Sonnet 4.6" });
+    await screen.findByRole("button", { name: "Select Claude Opus Live" });
     const requestsBefore = anthropicCatalogMock.mock.calls.length;
     const cursorRequestsBefore = cursorCatalogMock.mock.calls.length;
     fireEvent.keyDown(document, { key: "Escape" });
     anthropicCatalogMock.mockImplementation(() => Response.json({ status: "not_configured", models: [] }));
     openPicker();
-    await screen.findByText("Add an Anthropic API key in Settings to enable models.");
+    await screen.findByText("Add an Anthropic API key to use its models.");
     expect(anthropicCatalogMock.mock.calls.length).toBe(requestsBefore + 1);
     expect(cursorCatalogMock.mock.calls.length).toBe(cursorRequestsBefore + 1);
     expect(screen.getByRole("button", { name: "Select claude-sonnet-4-6" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Customize Claude Sonnet 4.6" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "Reasoning" })).toBeNull();
   });
 
   it("rolls back selection and reports save failures", async () => {
@@ -431,45 +589,52 @@ describe("CoachModelPicker", () => {
     );
     expect(screen.getByRole("button", { name: "Coach model: Claude Sonnet 4.6; effort high" })).toBeInTheDocument();
     expect(router.refresh).not.toHaveBeenCalled();
+    // Closed, the notice stays by the button.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Catalog changed; try again.");
   });
 
   it("persists Cursor effort independently", async () => {
     renderPicker({ initialModelPref: "cursor:gpt-5.5-high" });
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Customize GPT-5.5 High" }));
-    fireEvent.click(screen.getByRole("radio", { name: /High/ }));
+    const reasoning = await screen.findByRole("radiogroup", { name: "Reasoning" });
+    expect(listedPage().getByText("Balanced. Applies to GPT-5.5 High.")).toBeVisible();
+    fireEvent.click(within(reasoning).getByRole("radio", { name: "High" }));
     await waitFor(() => expect(settingsMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({ body: JSON.stringify({ cursor_model_params: { model_id: "gpt-5.5-high", params: [{ id: "effort", value: "high" }] } }) })));
-    await expectSavedModel("Coach model: GPT-5.5 High; effort high", "High");
+    await expectSavedModel("Coach model: GPT-5.5 High; effort high");
+    expect(listedPage().getByText("Thorough. Applies to GPT-5.5 High.")).toBeVisible();
   });
 
   it("renders boolean Cursor reasoning as a switch", async () => {
     cursorCatalogMock.mockImplementation(booleanReasoningCatalogResponse);
     renderPicker({ initialModelPref: "cursor:claude-opus-5" });
     openPicker();
-    fireEvent.click(await screen.findByRole("button", { name: "Customize Opus 5" }));
-    const reasoning = screen.getByRole("switch", { name: "Reasoning" });
+    const reasoning = await screen.findByRole("switch", { name: "Reason before answering" });
     expect(reasoning).toHaveAttribute("aria-checked", "true");
+    expect(listedPage().getByText("Reasons before answering. Applies to Opus 5.")).toBeVisible();
     fireEvent.click(reasoning);
     await waitFor(() => expect(settingsMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({ body: JSON.stringify({ cursor_model_params: { model_id: "claude-opus-5", params: [{ id: "thinking", value: "false" }] } }) })));
-    await expectSavedModel("Coach model: Opus 5; reasoning off", "Reasoning off");
+    await expectSavedModel("Coach model: Opus 5; reasoning off");
+    expect(listedPage().getByText("No extended reasoning. Applies to Opus 5.")).toBeVisible();
   });
 
-  it("restores keyboard focus after customization and Escape", async () => {
+  it("closes with Escape back to the button, and opens again on the chosen model's provider", async () => {
     renderPicker();
     openPicker();
-    const customize = await screen.findByRole("button", { name: "Customize Claude Sonnet 4.6" });
-    expect(customize.querySelector(".lucide-chevron-right")).not.toBeNull();
-    fireEvent.click(customize);
-    const back = screen.getByRole("button", { name: "Back to models" });
-    expect(back.querySelector(".lucide-chevron-left")).not.toBeNull();
-    expect(back).toHaveFocus();
-    fireEvent.click(back);
-    expect(screen.getByRole("button", { name: "Customize Claude Sonnet 4.6" })).toHaveFocus();
-    fireEvent.click(screen.getByRole("button", { name: "Customize Claude Sonnet 4.6" }));
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByRole("button", { name: "Customize Claude Sonnet 4.6" })).toHaveFocus();
+    await screen.findByRole("button", { name: "Select Claude Opus Live" });
+    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.getByRole("button", { name: /Coach model:/ })).toHaveFocus();
+    expect(screen.queryByRole("region", { name: "Choose a model" })).not.toBeInTheDocument();
+    openPicker();
+    expect(screen.getByRole("radio", { name: "Anthropic" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("closes on a press outside it", async () => {
+    renderPicker();
+    openPicker();
+    await screen.findByRole("button", { name: "Select Claude Opus Live" });
+    fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("region", { name: "Choose a model" })).not.toBeInTheDocument();
   });
 
@@ -526,12 +691,6 @@ describe("CoachModelPicker", () => {
     expect(
       control?.style.getPropertyValue("--coach-model-mobile-max-height"),
     ).toBe("278px");
-    expect(
-      control?.style.getPropertyValue("--coach-model-mobile-max-width"),
-    ).toBe("812px");
-    expect(control?.style.getPropertyValue("--coach-model-mobile-right")).toBe(
-      "24px",
-    );
     expect(control?.style.getPropertyValue("--coach-model-mobile-bottom")).toBe(
       "100px",
     );

@@ -3,15 +3,25 @@
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   KeyRound,
   LoaderCircle,
-  MessageSquare,
   Search,
+  TriangleAlert,
+  WifiOff,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import type { CoachEffort } from "@/lib/coach/provider";
 import {
   cursorBooleanParameterValues,
@@ -27,25 +37,43 @@ import {
   type AnthropicModelOption,
 } from "@/lib/coach/anthropic-model-options";
 import { contextWindowFor } from "@/lib/coach/context-window";
+import {
+  modelLogo,
+  splitModelFamilies,
+  type ModelLogoKind,
+  type ModelProviderName,
+} from "@/lib/coach/model-logo";
+import {
+  HEALTH_TITLE,
+  chatGPTHealth,
+  healthAction,
+  healthDetail,
+  healthIsProblem,
+  parseTurnFailure,
+  providerHealth,
+  type CatalogStatus,
+  type ProviderHealth,
+  type ProviderTurnFailure,
+} from "@/lib/coach/provider-health";
 import CoachContextMeter from "@/components/coach/CoachContextMeter";
+import ModelLogo from "@/components/coach/ModelLogo";
 import type { ThreadContext } from "@/components/coach/useChatSend";
 import {
-  CHATGPT_MODEL_STATUS_COPY,
   INITIAL_CHATGPT_CATALOG,
   fetchChatGPTModelCatalog,
   showChatGPTProvider,
 } from "./chatgpt-model-catalog";
 
-type ModelCatalogStatus =
-  "loading" | "ready" | "not_configured" | "invalid_key" | "unavailable";
+type Provider = ModelProviderName;
 
 type ModelOption = {
   value: string;
   label: string;
-  provider: "Anthropic" | "Cursor" | "ChatGPT";
+  provider: Provider;
   cursorModel?: CursorModelOption;
   anthropicModel?: AnthropicModelOption;
   available: boolean;
+  logo: ModelLogoKind | null;
 };
 
 type Props = {
@@ -60,38 +88,68 @@ type Props = {
   context?: ThreadContext | null;
 };
 
-const EFFORT_OPTIONS: Array<{
-  value: CoachEffort;
-  label: string;
-  description: string;
-}> = [
-  { value: "off", label: "None", description: "No extended reasoning" },
-  { value: "low", label: "Low", description: "Fastest" },
-  { value: "medium", label: "Medium", description: "Balanced" },
-  { value: "high", label: "High", description: "Thorough" },
-  { value: "xhigh", label: "Extra high", description: "More thorough" },
-  { value: "max", label: "Max", description: "Deepest" },
-];
+const PROVIDERS: readonly Provider[] = ["Anthropic", "Cursor", "ChatGPT"];
 
-function catalogCopy(provider: string, status: ModelCatalogStatus): string {
-  switch (status) {
-    case "loading": return `Checking ${provider} models…`;
-    case "ready": return `${provider} models are ready.`;
-    case "not_configured": return `Add ${provider === "Anthropic" ? "an" : "a"} ${provider} API key in Settings to enable models.`;
-    case "invalid_key": return `${provider} rejected the configured API key. Update it in Settings.`;
-    case "unavailable": return `${provider} model discovery is temporarily unavailable. Try opening this menu again.`;
+/** A catalog this long gets a search field, as in the app. */
+export const MODEL_SEARCH_THRESHOLD = 12;
+
+/** Up to this many reasoning levels are segments; more are one pop-up. */
+const SEGMENT_LIMIT = 5;
+
+const EFFORT_ORDER: readonly CoachEffort[] = ["off", "low", "medium", "high", "xhigh", "max"];
+
+const EFFORTS: Record<CoachEffort, { label: string; detail: string }> = {
+  off: { label: "None", detail: "No extended reasoning" },
+  low: { label: "Low", detail: "Fastest" },
+  medium: { label: "Medium", detail: "Balanced" },
+  high: { label: "High", detail: "Thorough" },
+  xhigh: { label: "Extra high", detail: "More thorough" },
+  max: { label: "Max", detail: "Deepest" },
+};
+
+const SETTINGS_HREF: Record<Provider, string> = {
+  Anthropic: "/settings#coach-byok",
+  Cursor: "/settings#coach-cursor-byok",
+  ChatGPT: "/settings#coach-chatgpt",
+};
+
+/** What a Cursor reasoning value means (`CursorReasoningWording`). */
+export function cursorReasoningDetail(value: string): string {
+  switch (value.toLowerCase()) {
+    case "none":
+    case "false":
+    case "off": return "No extended reasoning";
+    case "low": return "Fastest";
+    case "medium": return "Balanced";
+    case "high": return "Thorough";
+    case "true":
+    case "on": return "Reasons before answering";
+    default: return "Deepest";
   }
 }
 
-function canCustomize(option: ModelOption): boolean {
-  if (!option.available) return false;
-  if (option.anthropicModel) {
-    return option.anthropicModel.thinking !== "none" &&
-      option.anthropicModel.efforts.length > 1;
-  }
-  return ((option.cursorModel?.parameters ?? []).find(isCursorReasoningParameter)?.values.length ?? 0) > 1;
+/** The one line under the reasoning control: what the level means, and the model it applies to. */
+export function reasoningCaption(model: string, note: string | null): string {
+  return note ? `${note}. Applies to ${model}.` : `Applies to ${model}.`;
 }
 
+/** The part of a saved preference after its provider. */
+function modelId(value: string): string {
+  return value.slice(value.indexOf(":") + 1);
+}
+
+/**
+ * Choosing Coach's model, from the composer, as the app's model sheet does.
+ *
+ * The button is the model's maker's mark (its name when it has none) with a
+ * badge when its provider can't answer. The menu is one segmented control of
+ * providers over a flat list of the chosen provider's models, the newest of
+ * each family first and older versions folded away. A provider that can't
+ * answer carries a mark on its segment and says why under the control, with
+ * its fix as a link. Searching swaps the control for one list of every match.
+ * Reasoning is always about the chosen model, under the list; "Check providers
+ * again" is the menu's foot.
+ */
 export default function CoachModelPicker({
   initialModelPref,
   modelPref: controlledModelPref,
@@ -106,35 +164,26 @@ export default function CoachModelPicker({
   const menuId = useId();
   const controlRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const lastCustomizedModelPrefRef = useRef<string | null>(null);
-  const customizationBackRef = useRef<HTMLButtonElement>(null);
-  const restoreCustomizationFocusRef = useRef(false);
   const [localModelPref, setLocalModelPref] = useState(initialModelPref);
   const modelPref = controlledModelPref ?? localModelPref;
   const setModelPref = onModelPrefChange ?? setLocalModelPref;
   const [coachEffort, setCoachEffort] = useState(initialCoachEffort);
-  const [cursorModelParams, setCursorModelParams] = useState(
-    initialCursorModelParams,
-  );
+  const [cursorModelParams, setCursorModelParams] = useState(initialCursorModelParams);
   const [cursorModels, setCursorModels] = useState<CursorModelOption[]>([]);
-  const [catalogStatus, setCatalogStatus] =
-    useState<ModelCatalogStatus>("loading");
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>("loading");
+  const [cursorFailure, setCursorFailure] = useState<ProviderTurnFailure>(null);
   const [anthropicModels, setAnthropicModels] = useState<AnthropicModelOption[]>([]);
-  const [anthropicStatus, setAnthropicStatus] = useState<ModelCatalogStatus>("loading");
+  const [anthropicStatus, setAnthropicStatus] = useState<CatalogStatus>("loading");
+  const [anthropicFailure, setAnthropicFailure] = useState<ProviderTurnFailure>(null);
   const [chatGPTCatalog, setChatGPTCatalog] = useState(INITIAL_CHATGPT_CATALOG);
   const catalogControllerRef = useRef<AbortController | null>(null);
-  const [collapsedProviders, setCollapsedProviders] = useState({
-    Anthropic: false,
-    Cursor: false,
-    ChatGPT: false,
-  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [customizingModelPref, setCustomizingModelPref] = useState<
-    string | null
-  >(null);
+  /** The provider whose models are listed; null follows the chosen model's. */
+  const [lens, setLens] = useState<Provider | null>(null);
+  const [showsOlder, setShowsOlder] = useState<ReadonlySet<Provider>>(() => new Set());
 
   const refreshCatalogs = useCallback(() => {
     catalogControllerRef.current?.abort();
@@ -148,16 +197,20 @@ export default function CoachModelPicker({
         const response = await fetch(`/api/me/${provider}-models`, { signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json() as {
-          status: Exclude<ModelCatalogStatus, "loading">;
+          status: Exclude<CatalogStatus, "loading">;
           models: AnthropicModelOption[] | CursorModelOption[];
+          recent_failure?: unknown;
         };
         if (controller.signal.aborted) return;
+        const failure = parseTurnFailure(data.recent_failure);
         if (provider === "anthropic") {
           setAnthropicModels(data.models as AnthropicModelOption[]);
           setAnthropicStatus(data.status);
+          setAnthropicFailure(failure);
         } else {
           setCursorModels(data.models as CursorModelOption[]);
           setCatalogStatus(data.status);
+          setCursorFailure(failure);
         }
       } catch {
         if (controller.signal.aborted) return;
@@ -191,62 +244,66 @@ export default function CoachModelPicker({
   }, [refreshCatalogs]);
 
   const options = useMemo<ModelOption[]>(() => {
+    const option = (value: string, label: string, provider: Provider, extra: Partial<ModelOption>, available: boolean): ModelOption => ({
+      value,
+      label,
+      provider,
+      available,
+      logo: modelLogo({ label, id: modelId(value), provider }),
+      ...extra,
+    });
     const discovered: ModelOption[] = [
-      ...anthropicModels.map((model) => ({
-        value: `anthropic:${model.id}`,
-        label: model.display_name,
-        provider: "Anthropic" as const,
-        anthropicModel: model,
-        available: anthropicStatus === "ready",
-      })),
-      ...cursorModels.map((model) => ({
-        value: `cursor:${model.id}`,
-        label: model.display_name,
-        provider: "Cursor" as const,
-        cursorModel: model,
-        available: catalogStatus === "ready",
-      })),
-      ...chatGPTCatalog.models.map((model) => ({
-        value: `chatgpt:${model.id}`,
-        label: model.display_name,
-        provider: "ChatGPT" as const,
-        available: chatGPTCatalog.status === "ready",
-      })),
+      ...anthropicModels.map((model) =>
+        option(`anthropic:${model.id}`, model.display_name, "Anthropic", { anthropicModel: model }, anthropicStatus === "ready")),
+      ...cursorModels.map((model) =>
+        option(`cursor:${model.id}`, model.display_name, "Cursor", { cursorModel: model }, catalogStatus === "ready")),
+      ...chatGPTCatalog.models.map((model) =>
+        option(`chatgpt:${model.id}`, model.display_name, "ChatGPT", {}, chatGPTCatalog.status === "ready")),
     ];
-    if (!discovered.some((option) => option.value === modelPref)) {
-      discovered.push({
-        value: modelPref,
-        label: modelPref.replace(/^(anthropic|cursor|chatgpt):/, ""),
-        provider: modelPref.startsWith("chatgpt:") ? "ChatGPT"
-          : modelPref.startsWith("cursor:") ? "Cursor" : "Anthropic",
-        available: false,
-      });
+    if (!discovered.some((candidate) => candidate.value === modelPref)) {
+      const provider: Provider = modelPref.startsWith("chatgpt:") ? "ChatGPT"
+        : modelPref.startsWith("cursor:") ? "Cursor" : "Anthropic";
+      discovered.push(option(modelPref, modelPref.replace(/^(anthropic|cursor|chatgpt):/, ""), provider, {}, false));
     }
     return discovered;
   }, [anthropicModels, anthropicStatus, cursorModels, catalogStatus, chatGPTCatalog, modelPref]);
 
   const selectedOption = options.find((option) => option.value === modelPref)!;
   const showChatGPT = showChatGPTProvider(chatGPTCatalog.status, modelPref);
-  const providers = {
-    Anthropic: {
-      status: anthropicStatus,
-      copy: catalogCopy("Anthropic", anthropicStatus),
-      count: anthropicModels.length,
-      settingsHref: "/settings#coach-byok",
-    },
-    Cursor: {
-      status: catalogStatus,
-      copy: catalogCopy("Cursor", catalogStatus),
-      count: cursorModels.length,
-      settingsHref: "/settings#coach-cursor-byok",
-    },
-    ChatGPT: {
-      status: chatGPTCatalog.status,
-      copy: CHATGPT_MODEL_STATUS_COPY[chatGPTCatalog.status],
-      count: chatGPTCatalog.models.length,
-      settingsHref: null,
-    },
+  const providers = useMemo(
+    () => PROVIDERS.filter((provider) => provider !== "ChatGPT" || showChatGPT),
+    [showChatGPT],
+  );
+  const health: Record<Provider, ProviderHealth | null> = {
+    Anthropic: providerHealth(anthropicStatus, anthropicFailure),
+    Cursor: providerHealth(catalogStatus, cursorFailure),
+    ChatGPT: chatGPTHealth(chatGPTCatalog.status),
   };
+  /** Models each provider's catalog lists, without a saved model it no longer does. */
+  const listedCount: Record<Provider, number> = {
+    Anthropic: anthropicModels.length,
+    Cursor: cursorModels.length,
+    ChatGPT: chatGPTCatalog.models.length,
+  };
+  const lensProvider = lens && providers.includes(lens) ? lens : selectedOption.provider;
+  const selectedHealth = health[selectedOption.provider];
+  const problem = healthIsProblem(selectedHealth) ? selectedHealth : null;
+  const loadingCatalogs = anthropicStatus === "loading" || catalogStatus === "loading" ||
+    chatGPTCatalog.status === "loading";
+  const status = saving ? "Saving…" : loadingCatalogs ? "Checking providers…" : null;
+  const needsRecheck = providers.some((provider) => health[provider] !== null && health[provider] !== "ready");
+
+  const searchable = options.length > MODEL_SEARCH_THRESHOLD;
+  const trimmedQuery = query.trim();
+  const searching = searchable && trimmedQuery !== "";
+  const results = useMemo(() => {
+    if (!searching) return [];
+    const needle = trimmedQuery.toLowerCase();
+    const matches = options.filter((option) =>
+      option.label.toLowerCase().includes(needle) || modelId(option.value).toLowerCase().includes(needle));
+    return providers.flatMap((provider) => matches.filter((option) => option.provider === provider));
+  }, [options, providers, searching, trimmedQuery]);
+
   const selectedChatGPT = selectedOption.provider === "ChatGPT";
   const chatGPTTriggerDetail = selectedChatGPT
     ? !selectedOption.available && chatGPTCatalog.status !== "loading" ? "ChatGPT unavailable" : "ChatGPT plan"
@@ -254,66 +311,44 @@ export default function CoachModelPicker({
   const selectedAnthropicEffort = selectedOption.anthropicModel
     ? effectiveAnthropicEffort(selectedOption.anthropicModel, coachEffort)
     : null;
-  const filteredOptions = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return options;
-    return options.filter((option) =>
-      [option.label, option.provider, option.value]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized),
-    );
-  }, [options, query]);
-  const selectedCursorReasoning = (
-    selectedOption.cursorModel?.parameters ?? []
-  ).find(isCursorReasoningParameter);
+  const selectedCursorReasoning = (selectedOption.cursorModel?.parameters ?? []).find(isCursorReasoningParameter);
   const selectedCursorBooleanValues = selectedCursorReasoning
     ? cursorBooleanParameterValues(selectedCursorReasoning)
     : null;
-  const selectedCursorParameterValue =
-    selectedOption.cursorModel && selectedCursorReasoning
-      ? cursorModelParametersFor(
-          cursorModelParams,
-          selectedOption.cursorModel,
-        ).find((parameter) => parameter.id === selectedCursorReasoning.id)
-          ?.value
-      : undefined;
-  const selectedCursorReasoningLabel =
-    selectedCursorReasoning && selectedCursorParameterValue
-      ? cursorReasoningValueLabel(
-          selectedCursorReasoning,
-          selectedCursorParameterValue,
-        )
-      : undefined;
+  const selectedCursorParameterValue = selectedOption.cursorModel && selectedCursorReasoning
+    ? cursorModelParametersFor(cursorModelParams, selectedOption.cursorModel)
+      .find((parameter) => parameter.id === selectedCursorReasoning.id)?.value
+    : undefined;
+  const selectedCursorReasoningLabel = selectedCursorReasoning && selectedCursorParameterValue
+    ? cursorReasoningValueLabel(selectedCursorReasoning, selectedCursorParameterValue)
+    : undefined;
   const triggerDetail = selectedAnthropicEffort
-    ? EFFORT_OPTIONS.find((option) => option.value === selectedAnthropicEffort)?.label
-    : selectedCursorReasoningLabel ?? chatGPTTriggerDetail;
+    ? `; effort ${selectedAnthropicEffort}`
+    : selectedCursorParameterValue
+      ? selectedCursorBooleanValues
+        ? `; ${selectedCursorReasoningLabel?.toLowerCase()}`
+        : `; effort ${selectedCursorParameterValue}`
+      : chatGPTTriggerDetail ? `; ${chatGPTTriggerDetail}` : "";
+  const triggerName = selectedChatGPT ? selectedOption.label : selectedOption.label.replace(/^Claude /, "");
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    setQuery("");
+    // Closed, the menu starts from the chosen model's provider next time.
+    setLens(null);
+    setShowsOlder(new Set());
+    if (restoreFocus) triggerRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!open) return;
 
     function handlePointerDown(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !controlRef.current?.contains(event.target)
-      ) {
-        restoreCustomizationFocusRef.current = false;
-        setOpen(false);
-        setQuery("");
-        setCustomizingModelPref(null);
-      }
+      if (event.target instanceof Node && !controlRef.current?.contains(event.target)) closeMenu();
     }
 
     function handleKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (customizingModelPref) {
-        restoreCustomizationFocusRef.current = true;
-        setCustomizingModelPref(null);
-        return;
-      }
-      setOpen(false);
-      setQuery("");
-      triggerRef.current?.focus();
+      if (event.key === "Escape") closeMenu(true);
     }
 
     document.addEventListener("pointerdown", handlePointerDown);
@@ -322,29 +357,7 @@ export default function CoachModelPicker({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [customizingModelPref, open]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    if (customizingModelPref) {
-      customizationBackRef.current?.focus();
-      return;
-    }
-
-    if (restoreCustomizationFocusRef.current) {
-      restoreCustomizationFocusRef.current = false;
-      const target = Array.from(
-        controlRef.current?.querySelectorAll<HTMLButtonElement>(
-          ".coach-model-customize",
-        ) ?? [],
-      ).find(
-        (button) =>
-          button.dataset.modelPref === lastCustomizedModelPrefRef.current,
-      );
-      target?.focus();
-    }
-  }, [customizingModelPref, open]);
+  }, [closeMenu, open]);
 
   useEffect(() => {
     const control = controlRef.current;
@@ -354,47 +367,20 @@ export default function CoachModelPicker({
     const updateMobilePlacement = () => {
       const viewport = window.visualViewport;
       const viewportTop = viewport?.offsetTop ?? 0;
-      const viewportLeft = viewport?.offsetLeft ?? 0;
       const viewportHeight = viewport?.height ?? window.innerHeight;
-      const viewportWidth = viewport?.width ?? window.innerWidth;
       const viewportBottom = viewportTop + viewportHeight;
-      const viewportRight = viewportLeft + viewportWidth;
       const triggerRect = trigger.getBoundingClientRect();
+      // Above the whole message box, so the menu never covers what is being typed.
+      const anchorTop = trigger.closest(".coach-input-shell")?.getBoundingClientRect().top ?? triggerRect.top;
       const panelBottom = Math.max(
         viewportTop + 108,
-        Math.min(triggerRect.top - 10, viewportBottom - 12),
+        Math.min(anchorTop - 10, viewportBottom - 12),
       );
-      const availableHeight = Math.max(
-        96,
-        Math.floor(panelBottom - viewportTop - 12),
-      );
-      const rightInset = Math.max(
-        16,
-        Math.floor(
-          window.innerWidth - Math.min(triggerRect.right, viewportRight - 16),
-        ),
-      );
-      const bottomInset = Math.max(
-        12,
-        Math.floor(window.innerHeight - panelBottom),
-      );
+      const availableHeight = Math.max(96, Math.floor(panelBottom - viewportTop - 12));
+      const bottomInset = Math.max(12, Math.floor(window.innerHeight - panelBottom));
 
-      control.style.setProperty(
-        "--coach-model-mobile-max-height",
-        `${availableHeight}px`,
-      );
-      control.style.setProperty(
-        "--coach-model-mobile-max-width",
-        `${Math.max(1, Math.floor(viewportWidth - 32))}px`,
-      );
-      control.style.setProperty(
-        "--coach-model-mobile-right",
-        `${rightInset}px`,
-      );
-      control.style.setProperty(
-        "--coach-model-mobile-bottom",
-        `${bottomInset}px`,
-      );
+      control.style.setProperty("--coach-model-mobile-max-height", `${availableHeight}px`);
+      control.style.setProperty("--coach-model-mobile-bottom", `${bottomInset}px`);
     };
 
     updateMobilePlacement();
@@ -403,50 +389,12 @@ export default function CoachModelPicker({
     window.visualViewport?.addEventListener("scroll", updateMobilePlacement);
     return () => {
       window.removeEventListener("resize", updateMobilePlacement);
-      window.visualViewport?.removeEventListener(
-        "resize",
-        updateMobilePlacement,
-      );
-      window.visualViewport?.removeEventListener(
-        "scroll",
-        updateMobilePlacement,
-      );
+      window.visualViewport?.removeEventListener("resize", updateMobilePlacement);
+      window.visualViewport?.removeEventListener("scroll", updateMobilePlacement);
       control.style.removeProperty("--coach-model-mobile-max-height");
-      control.style.removeProperty("--coach-model-mobile-max-width");
-      control.style.removeProperty("--coach-model-mobile-right");
       control.style.removeProperty("--coach-model-mobile-bottom");
     };
   }, [open]);
-
-  const customizingOption =
-    options.find((option) => option.value === customizingModelPref) ?? null;
-  const customizable = customizingOption && canCustomize(customizingOption);
-  const customizingCursorReasoning =
-    (customizingOption?.cursorModel?.parameters ?? []).find(
-      isCursorReasoningParameter,
-    ) ?? null;
-  const customizingCursorBooleanValues = customizingCursorReasoning
-    ? cursorBooleanParameterValues(customizingCursorReasoning)
-    : null;
-  const customizingCursorSelectedValue =
-    customizingOption?.cursorModel && customizingCursorReasoning
-      ? cursorModelParametersFor(
-          cursorModelParams,
-          customizingOption.cursorModel,
-        ).find((parameter) => parameter.id === customizingCursorReasoning.id)
-          ?.value
-      : undefined;
-  const customizingCursorReasoningEnabled = Boolean(
-    customizingCursorBooleanValues &&
-    customizingCursorSelectedValue === customizingCursorBooleanValues.on.value,
-  );
-
-  function closeMenu() {
-    restoreCustomizationFocusRef.current = false;
-    setOpen(false);
-    setQuery("");
-    setCustomizingModelPref(null);
-  }
 
   async function saveModelPref(nextModelPref: string) {
     if (nextModelPref === modelPref || saving) return;
@@ -454,8 +402,8 @@ export default function CoachModelPicker({
 
     const previousModelPref = modelPref;
     const previousLabel = selectedOption.label;
-    // Optimistic: the trigger shows the new model immediately and the
-    // composer stays usable; a failed save rolls back with a notice below.
+    // Optimistic: the mark shows the new model immediately and the composer
+    // stays usable; a failed save rolls back with a notice.
     setModelPref(nextModelPref);
     setSaving(true);
     setError(null);
@@ -472,9 +420,7 @@ export default function CoachModelPicker({
         error?: string;
       } | null;
       if (!response.ok) {
-        throw new Error(
-          data?.error || `Couldn't switch models (HTTP ${response.status}).`,
-        );
+        throw new Error(data?.error || `Couldn't switch models (HTTP ${response.status}).`);
       }
       setModelPref(data?.model_pref || nextModelPref);
       // The /coach payload seeds this picker, and `staleTimes.dynamic` caches
@@ -483,10 +429,8 @@ export default function CoachModelPicker({
     } catch (saveError) {
       setModelPref(previousModelPref);
       setError(
-        `${(saveError instanceof Error
-          ? saveError.message
-          : "Couldn't switch models."
-        ).replace(/[^.!?]$/, "$&.")} Still using ${previousLabel}.`,
+        `${(saveError instanceof Error ? saveError.message : "Couldn't switch models.")
+          .replace(/[^.!?]$/, "$&.")} Still using ${previousLabel}.`,
       );
     } finally {
       setSaving(false);
@@ -514,21 +458,14 @@ export default function CoachModelPicker({
         error?: string;
       } | null;
       if (!response.ok) {
-        throw new Error(
-          data?.error || `Couldn't change effort (HTTP ${response.status}).`,
-        );
+        throw new Error(data?.error || `Couldn't change effort (HTTP ${response.status}).`);
       }
       setCoachEffort(data?.coach_effort || nextEffort);
-      // The /coach payload seeds this picker, and `staleTimes.dynamic` caches
-      // it for 30s; clear it so navigating away and back shows the saved value.
+      // See saveModelPref: the cached /coach payload seeds this picker.
       router.refresh();
     } catch (saveError) {
       setCoachEffort(previousEffort);
-      setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "Couldn't change effort.",
-      );
+      setError(saveError instanceof Error ? saveError.message : "Couldn't change effort.");
     } finally {
       setSaving(false);
       onSavingChange(false);
@@ -547,10 +484,7 @@ export default function CoachModelPicker({
       ...currentParams.filter((candidate) => candidate.id !== parameter.id),
       { id: parameter.id, value: nextValue },
     ];
-    setCursorModelParams({
-      ...cursorModelParams,
-      [model.id]: nextParams,
-    });
+    setCursorModelParams({ ...cursorModelParams, [model.id]: nextParams });
     setSaving(true);
     setError(null);
     onSavingChange(true);
@@ -559,44 +493,217 @@ export default function CoachModelPicker({
       const response = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cursor_model_params: {
-            model_id: model.id,
-            params: nextParams,
-          },
-        }),
+        body: JSON.stringify({ cursor_model_params: { model_id: model.id, params: nextParams } }),
       });
       const data = (await response.json().catch(() => null)) as {
         cursor_model_params?: CursorModelParamsByModel;
         error?: string;
       } | null;
       if (!response.ok) {
-        throw new Error(
-          data?.error ||
-            `Couldn't change Cursor reasoning (HTTP ${response.status}).`,
-        );
+        throw new Error(data?.error || `Couldn't change Cursor reasoning (HTTP ${response.status}).`);
       }
-      setCursorModelParams(
-        data?.cursor_model_params ?? {
-          ...cursorModelParams,
-          [model.id]: nextParams,
-        },
-      );
-      // The /coach payload seeds this picker, and `staleTimes.dynamic` caches
-      // it for 30s; clear it so navigating away and back shows the saved value.
+      setCursorModelParams(data?.cursor_model_params ?? { ...cursorModelParams, [model.id]: nextParams });
+      // See saveModelPref: the cached /coach payload seeds this picker.
       router.refresh();
     } catch (saveError) {
       setCursorModelParams(previousParams);
-      setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "Couldn't change Cursor reasoning.",
-      );
+      setError(saveError instanceof Error ? saveError.message : "Couldn't change Cursor reasoning.");
     } finally {
       setSaving(false);
       onSavingChange(false);
     }
   }
+
+  /** A provider's mark beside its name when it can't answer: on its segment, and in a search result. */
+  function brokenMark(provider: Provider): Mark | null {
+    const state = health[provider];
+    if (!state || state === "ready") return null;
+    const icon = state === "notConfigured" ? <KeyRound size={12} strokeWidth={2.2} aria-hidden />
+      : state === "unavailable" ? <WifiOff size={12} strokeWidth={2.2} aria-hidden />
+        : <TriangleAlert size={12} strokeWidth={2.2} aria-hidden />;
+    const danger = state === "outOfUsage" || state === "keyRejected" || state === "reauthorizationRequired";
+    return { icon, danger, text: HEALTH_TITLE[state] };
+  }
+
+  function modelRow(option: ModelOption, showsProvider = false) {
+    const selected = option.value === modelPref;
+    const providerMark = showsProvider ? brokenMark(option.provider) : null;
+    return (
+      <button
+        key={option.value}
+        type="button"
+        className={`coach-model-row${selected ? " is-selected" : ""}`}
+        aria-pressed={selected}
+        aria-label={`Select ${option.label}`}
+        // Saving holds the choice without dropping keyboard focus.
+        aria-disabled={saving || undefined}
+        disabled={!option.available}
+        title={option.available ? modelId(option.value) : option.provider === "ChatGPT"
+          ? "This ChatGPT model is unavailable."
+          : "Model is unverified or unavailable. Check provider access in Settings."}
+        onClick={() => void saveModelPref(option.value)}
+      >
+        <span className="coach-model-row-mark" aria-hidden>
+          {option.logo ? <ModelLogo kind={option.logo} /> : null}
+        </span>
+        <span className="coach-model-row-name">{option.label}</span>
+        {showsProvider ? (
+          <span className="coach-model-row-provider">
+            {option.provider}
+            {providerMark ? <MarkGlyph mark={providerMark} /> : null}
+          </span>
+        ) : null}
+        <Check className="coach-model-row-check" size={15} strokeWidth={2.4} aria-hidden />
+      </button>
+    );
+  }
+
+  /** What one provider lists: why it can't answer and its fix, if it can't, then its models. */
+  function providerPage(provider: Provider) {
+    const listed = !searching && provider === lensProvider;
+    const state = health[provider];
+    const broken = state !== null && state !== "ready";
+    const action = broken ? healthAction(state, provider) : null;
+    const all = options.filter((option) => option.provider === provider);
+    const split = showsOlder.has(provider)
+      ? { latest: all, older: [] as ModelOption[] }
+      : splitModelFamilies(all, modelPref);
+    return (
+      <div
+        key={provider}
+        className="coach-model-page"
+        role="group"
+        aria-label={`${provider} models`}
+        // The other providers' lists stay laid out, out of sight, so the menu
+        // is as tall as the tallest and choosing a provider never moves the control.
+        aria-hidden={!listed || undefined}
+        inert={!listed}
+        data-listed={listed}
+      >
+        {broken ? <p className="coach-model-provider-note">{healthDetail(state, provider)}</p> : null}
+        {action ? (
+          <Link className="coach-model-provider-fix" href={SETTINGS_HREF[provider]}>
+            {action}
+            <ChevronRight size={14} strokeWidth={2.2} aria-hidden />
+          </Link>
+        ) : null}
+        {state === null && listedCount[provider] === 0 ? (
+          <p className="coach-model-provider-note is-quiet">Checking {provider} models…</p>
+        ) : null}
+        {split.latest.map((option) => modelRow(option))}
+        {split.older.length > 0 ? (
+          <button
+            type="button"
+            className="coach-model-older"
+            aria-label={`Show ${split.older.length} older ${provider} models`}
+            onClick={() => setShowsOlder((previous) => new Set(previous).add(provider))}
+          >
+            {split.older.length} older
+            <ChevronDown size={13} strokeWidth={2.2} aria-hidden />
+          </button>
+        ) : null}
+        {state === "ready" && listedCount[provider] === 0 ? (
+          <p className="coach-model-provider-note is-quiet">No models listed.</p>
+        ) : null}
+        {foot()}
+      </div>
+    );
+  }
+
+  /** About the chosen model, whichever provider is listed: the label never changes, and the caption names the model. */
+  function reasoning() {
+    const option = selectedOption;
+    let control: ReactNode = null;
+    let caption: string;
+    const anthropic = option.anthropicModel;
+    const cursorReasoning = (option.cursorModel?.parameters ?? []).find(isCursorReasoningParameter);
+    if (anthropic && anthropic.thinking !== "none" && anthropic.efforts.length > 1) {
+      const current = effectiveAnthropicEffort(anthropic, coachEffort);
+      control = (
+        <ReasoningLevels
+          stops={EFFORT_ORDER.filter((effort) => anthropic.efforts.includes(effort))
+            .map((effort) => ({ value: effort, label: EFFORTS[effort].label }))}
+          selected={current}
+          busy={saving}
+          onSelect={(value) => void saveCoachEffort(value as CoachEffort)}
+        />
+      );
+      caption = reasoningCaption(option.label, EFFORTS[current].detail);
+    } else if (option.cursorModel && cursorReasoning && cursorReasoning.values.length > 1) {
+      const model = option.cursorModel;
+      const chosen = cursorModelParametersFor(cursorModelParams, model)
+        .find((parameter) => parameter.id === cursorReasoning.id)?.value;
+      const boolean = cursorBooleanParameterValues(cursorReasoning);
+      if (boolean) {
+        const on = chosen === boolean.on.value;
+        control = (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-disabled={saving || undefined}
+            className="coach-model-switch"
+            data-checked={on}
+            onClick={() => {
+              if (!saving) void saveCursorParameter(model, cursorReasoning, on ? boolean.off.value : boolean.on.value);
+            }}
+          >
+            <span>Reason before answering</span>
+            <span className="coach-model-switch-track" aria-hidden><span /></span>
+          </button>
+        );
+      } else {
+        control = (
+          <ReasoningLevels
+            stops={cursorReasoning.values.map((value) => ({
+              value: value.value,
+              label: cursorReasoningValueLabel(cursorReasoning, value.value),
+            }))}
+            selected={chosen ?? null}
+            busy={saving}
+            onSelect={(value) => void saveCursorParameter(model, cursorReasoning, value)}
+          />
+        );
+      }
+      caption = reasoningCaption(option.label, chosen ? cursorReasoningDetail(chosen) : "Model default");
+    } else {
+      caption = `${option.label} has no reasoning setting.`;
+    }
+    return (
+      <div className="coach-model-reasoning">
+        <h3 className="coach-model-section-label">Reasoning</h3>
+        {control}
+        <p className="coach-model-caption">{caption}</p>
+      </div>
+    );
+  }
+
+  /**
+   * Reasoning and the recheck, straight under the listed models, so a short
+   * list leaves no hole in the middle of the menu. Every page carries it (the
+   * unlisted ones out of sight), so each page is as tall as its list plus the
+   * foot and the tallest sets the menu's height. When the list has to scroll,
+   * the foot holds at the bottom.
+   */
+  function foot() {
+    return (
+      <div className="coach-model-foot">
+        {reasoning()}
+        {needsRecheck ? (
+          <button
+            type="button"
+            className="coach-model-recheck"
+            disabled={loadingCatalogs || saving}
+            onClick={refreshCatalogs}
+          >
+            Check providers again
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  const errorNotice = error ? <p className="coach-model-error" role="alert">{error}</p> : null;
 
   return (
     <div className="coach-model-control" ref={controlRef}>
@@ -604,31 +711,20 @@ export default function CoachModelPicker({
         <CoachContextMeter
           tokens={context.tokens}
           approximate={context.approximate}
-          window={contextWindowFor(
-            modelPref,
-            selectedOption.anthropicModel?.max_input_tokens,
-          )}
+          window={contextWindowFor(modelPref, selectedOption.anthropicModel?.max_input_tokens)}
         />
       ) : null}
       <button
         ref={triggerRef}
         type="button"
-        className={`coach-model-trigger ${
-          selectedOption.provider === "Cursor" ? "is-cursor" : ""
-        }`}
-        aria-label={`Coach model: ${selectedOption.label}${
-          selectedAnthropicEffort
-            ? `; effort ${selectedAnthropicEffort}`
-            : selectedCursorParameterValue
-              ? selectedCursorBooleanValues
-                ? `; ${selectedCursorReasoningLabel?.toLowerCase()}`
-                : `; effort ${selectedCursorParameterValue}`
-              : chatGPTTriggerDetail ? `; ${chatGPTTriggerDetail}` : ""
+        className="coach-model-trigger"
+        aria-label={`Coach model: ${selectedOption.label}${triggerDetail}${
+          problem ? `; ${HEALTH_TITLE[problem].toLowerCase()}` : ""
         }`}
         aria-controls={menuId}
         aria-expanded={open}
         disabled={disabled || saving}
-        title={error ?? providers[selectedOption.provider].copy}
+        title={error ?? selectedOption.label}
         onClick={() => {
           if (open) closeMenu();
           else {
@@ -637,321 +733,168 @@ export default function CoachModelPicker({
           }
         }}
       >
-        <span className="coach-model-trigger-name">
-          {selectedChatGPT ? selectedOption.label : selectedOption.label.replace(/^Claude /, "")}
-        </span>
-        {triggerDetail ? (
-          <span className="coach-model-trigger-effort">
-            {saving ? "Saving…" : triggerDetail}
+        <span className={`coach-model-mark${problem ? " has-problem" : ""}`}>
+          <span className="coach-model-mark-face">
+            {selectedOption.logo ? (
+              <ModelLogo kind={selectedOption.logo} />
+            ) : (
+              <span className="coach-model-trigger-name">{triggerName}</span>
+            )}
           </span>
-        ) : null}
-        <ChevronDown
-          className="coach-model-chevron"
-          size={13}
-          strokeWidth={1.8}
-          aria-hidden
-        />
+          {problem ? <span className="coach-model-badge" aria-hidden /> : null}
+        </span>
+        <ChevronDown className="coach-model-chevron" size={13} strokeWidth={2.2} aria-hidden />
       </button>
 
       {open ? (
-        <div
-          className="coach-model-menu"
-          id={menuId}
-          role="region"
-          aria-label={
-            customizingOption
-              ? `${customizingOption.label} customization`
-              : "Choose a model"
-          }
-        >
-          {customizingOption && customizable ? (
-            <>
-              <div className="coach-model-customization-heading">
-                <button
-                  ref={customizationBackRef}
-                  type="button"
-                  onClick={() => {
-                    restoreCustomizationFocusRef.current = true;
-                    setCustomizingModelPref(null);
-                  }}
-                  aria-label="Back to models"
-                >
-                  <ChevronLeft size={16} strokeWidth={1.8} aria-hidden />
-                </button>
-                <span>
-                  <small>Model settings</small>
-                  <strong>{customizingOption.label}</strong>
-                </span>
-              </div>
-              <div className="coach-effort-section">
-                <div className="coach-effort-heading">
-                  <span>Reasoning</span>
-                  <small>For the next reply</small>
-                </div>
-                <div
-                  className="coach-effort-options"
-                  role={
-                    customizingCursorBooleanValues ? undefined : "radiogroup"
-                  }
-                  aria-label={
-                    customizingCursorBooleanValues
-                      ? undefined
-                      : "Thinking effort"
-                  }
-                >
-                  {customizingOption.provider === "Cursor" &&
-                  customizingOption.cursorModel &&
-                  customizingCursorReasoning &&
-                  customizingCursorBooleanValues ? (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-label="Reasoning"
-                      aria-checked={customizingCursorReasoningEnabled}
-                      className={
-                        customizingCursorReasoningEnabled ? "is-selected" : ""
-                      }
-                      disabled={saving}
-                      onClick={() =>
-                        void saveCursorParameter(
-                          customizingOption.cursorModel!,
-                          customizingCursorReasoning,
-                          customizingCursorReasoningEnabled
-                            ? customizingCursorBooleanValues.off.value
-                            : customizingCursorBooleanValues.on.value,
-                        )
-                      }
-                    >
-                      <span>
-                        <strong>Reasoning</strong>
-                        <small>
-                          {customizingCursorReasoningEnabled
-                            ? "On"
-                            : "Off"}
-                        </small>
-                      </span>
-                      {customizingCursorReasoningEnabled ? (
-                        <Check size={14} strokeWidth={2.2} aria-hidden />
-                      ) : null}
-                    </button>
-                  ) : (
-                    (customizingOption.provider === "Anthropic"
-                      ? EFFORT_OPTIONS.filter((option) =>
-                          customizingOption.anthropicModel?.efforts.includes(option.value),
-                        ).map((option) => ({
-                          value: option.value,
-                          label: option.label,
-                          description: option.description,
-                          selected: effectiveAnthropicEffort(customizingOption.anthropicModel!, coachEffort) === option.value,
-                        }))
-                      : (customizingCursorReasoning?.values ?? []).map(
-                          (option) => {
-                            const selected = cursorModelParametersFor(
-                              cursorModelParams,
-                              customizingOption.cursorModel!,
-                            ).some(
-                              (parameter) =>
-                                parameter.id ===
-                                  customizingCursorReasoning?.id &&
-                                parameter.value === option.value,
-                            );
-                            return {
-                              value: option.value,
-                              label: option.display_name ?? option.value,
-                              description:
-                                option.value === "none" ||
-                                option.value === "false"
-                                  ? "Off"
-                                  : option.value === "low"
-                                    ? "Fastest"
-                                    : option.value === "medium"
-                                      ? "Balanced"
-                                      : option.value === "high"
-                                        ? "Thorough"
-                                        : "Deepest",
-                              selected,
-                            };
-                          },
-                        )
-                    ).map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={option.selected}
-                        className={option.selected ? "is-selected" : ""}
-                        disabled={saving}
-                        onClick={() => {
-                          if (customizingOption.provider === "Anthropic") {
-                            void saveCoachEffort(option.value as CoachEffort);
-                          } else if (
-                            customizingOption.cursorModel &&
-                            customizingCursorReasoning
-                          ) {
-                            void saveCursorParameter(
-                              customizingOption.cursorModel,
-                              customizingCursorReasoning,
-                              option.value,
-                            );
-                          }
-                        }}
-                      >
-                        <span>
-                          <strong>{option.label}</strong>
-                          <small>{option.description}</small>
-                        </span>
-                        {option.selected ? (
-                          <Check size={14} strokeWidth={2.2} aria-hidden />
-                        ) : null}
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="coach-model-menu-heading">
-                <span>Models</span>
-                <label className="coach-model-search">
-                  <Search size={14} strokeWidth={1.8} aria-hidden />
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Search models"
-                    aria-label="Search models"
-                    autoComplete="off"
-                  />
-                </label>
-              </div>
-              <div
-                className="coach-model-options"
-                role="group"
-                aria-label="Coach models"
-              >
-                {(["Anthropic", "Cursor", "ChatGPT"] as const).map((provider) => {
-                  if (provider === "ChatGPT" && !showChatGPT) return null;
-                  const providerOptions = filteredOptions.filter(
-                    (option) => option.provider === provider,
-                  );
-                  const { status, copy, count, settingsHref } = providers[provider];
-                  const expanded = Boolean(query.trim()) || !collapsedProviders[provider];
-                  const sectionId = `${menuId}-${provider}`;
-
-                  return (
-                    <div
-                      className="coach-model-option-group"
-                      role="group"
-                      aria-label={`${provider} models`}
-                      key={provider}
-                    >
-                      <button
-                        type="button"
-                        className="coach-model-option-group-label"
-                        aria-expanded={expanded}
-                        aria-label={`${provider}${selectedOption.provider === provider ? `; selected model: ${selectedOption.label}` : ""}`}
-                        aria-controls={sectionId}
-                        onClick={() => setCollapsedProviders((previous) => ({ ...previous, [provider]: !previous[provider] }))}
-                      >
-                        {expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
-                        <span>{provider}</span>
-                        {selectedOption.provider === provider ? (
-                          <small>Selected: {selectedOption.label}</small>
-                        ) : null}
-                      </button>
-                      <div id={sectionId} hidden={!expanded}>
-                        <div className="coach-model-option-group-rows">
-                          {providerOptions.map((option) => {
-                            const selected = option.value === modelPref;
-                            return (
-                              <div
-                                key={option.value}
-                                className={`coach-model-option ${
-                                  selected ? "is-selected" : ""
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  aria-pressed={selected}
-                                  aria-label={`Select ${option.label}`}
-                                  className="coach-model-option-select"
-                                  disabled={!option.available || saving}
-                                  title={option.available ? undefined : provider === "ChatGPT"
-                                    ? "This ChatGPT model is unavailable."
-                                    : "Model is unverified or unavailable. Check provider access in Settings."}
-                                  onClick={() => {
-                                    closeMenu();
-                                    void saveModelPref(option.value);
-                                  }}
-                                >
-                                  <strong>{option.label}{!option.available ? " (unavailable)" : ""}</strong>
-                                  <span
-                                    className="coach-model-option-check"
-                                    aria-hidden
-                                  >
-                                    {selected ? (
-                                      <Check size={14} strokeWidth={2.2} />
-                                    ) : null}
-                                  </span>
-                                </button>
-                                {canCustomize(option) ? (
-                                  <button
-                                    type="button"
-                                    className="coach-model-customize"
-                                    data-model-pref={option.value}
-                                    aria-label={`Customize ${option.label}`}
-                                    aria-expanded={false}
-                                    onClick={() => {
-                                      lastCustomizedModelPrefRef.current =
-                                        option.value;
-                                      restoreCustomizationFocusRef.current =
-                                        false;
-                                      setCustomizingModelPref(option.value);
-                                    }}
-                                  >
-                                    <ChevronRight
-                                      size={15}
-                                      strokeWidth={1.8}
-                                      aria-hidden
-                                    />
-                                  </button>
-                                ) : null}
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <div className={`coach-model-catalog-state is-${status}`}>
-                          <span className="coach-model-catalog-icon" aria-hidden>
-                            {status === "loading" ? <LoaderCircle size={15} />
-                              : provider === "ChatGPT" ? <MessageSquare size={15} /> : <KeyRound size={15} />}
-                          </span>
-                          <span role="status">
-                            <small>{copy}</small>
-                            {status === "ready" && count === 0 ? <small>No models available.</small> : null}
-                          </span>
-                          {settingsHref ? <a href={settingsHref}>Settings</a> : null}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-                {filteredOptions.length === 0 ? (
-                  <div className="coach-model-empty" role="status">
-                    No models match “{query.trim()}”
-                  </div>
+        <div className="coach-model-menu" id={menuId} role="region" aria-label="Choose a model">
+          <div className="coach-model-menu-heading">
+            <h2 className="coach-model-menu-title">Model</h2>
+            <span className="coach-model-status" role="status">
+              {status ? (
+                <>
+                  <LoaderCircle size={15} strokeWidth={2} aria-hidden />
+                  <span className="sr-only">{status}</span>
+                </>
+              ) : null}
+            </span>
+          </div>
+          {errorNotice}
+          {searchable ? (
+            <label className="coach-model-search">
+              <Search size={14} strokeWidth={1.8} aria-hidden />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Find a model"
+                aria-label="Find a model"
+                autoComplete="off"
+              />
+            </label>
+          ) : null}
+          {/* The control and every page stay laid out while searching, so the
+              menu keeps its height and the field never moves under the typing;
+              the matches take the control's place and the list's. */}
+          <div className="coach-model-pages">
+            <div className="coach-model-providers" aria-hidden={searching || undefined} inert={searching} data-hidden={searching}>
+              <ChoiceControl
+                name="Provider"
+                options={providers.map((provider) => ({ value: provider, label: provider, mark: brokenMark(provider) }))}
+                selected={lensProvider}
+                onSelect={(provider) => setLens(provider)}
+              />
+            </div>
+            {providers.map(providerPage)}
+            {searching ? (
+              <div className="coach-model-page is-search" role="group" aria-label="Matching models" data-listed>
+                {results.map((option) => modelRow(option, true))}
+                {results.length === 0 ? (
+                  <p className="coach-model-provider-note is-quiet" role="status">
+                    No models match “{trimmedQuery}”.
+                  </p>
                 ) : null}
+                {foot()}
               </div>
-            </>
-          )}
+            ) : null}
+          </div>
         </div>
-      ) : null}
-
-      {error ? (
-        <span className="coach-model-error" role="alert">
-          {error}
-        </span>
-      ) : null}
+      ) : errorNotice}
     </div>
+  );
+}
+
+type Mark = { icon: ReactNode; danger: boolean; text: string };
+
+function MarkGlyph({ mark }: { mark: Mark }) {
+  return <span className={`coach-model-health-mark${mark.danger ? " is-danger" : ""}`}>{mark.icon}</span>;
+}
+
+/**
+ * A few fixed choices as one segmented control, the app's `ChoiceControl`:
+ * a quiet track, the chosen segment in semibold ink on a thumb. Arrow keys
+ * move between segments; Enter or Space chooses.
+ */
+function ChoiceControl<T extends string>({
+  name,
+  options,
+  selected,
+  onSelect,
+  busy = false,
+  className,
+}: {
+  name: string;
+  options: { value: T; label: string; mark?: Mark | null }[];
+  selected: T | null;
+  onSelect: (value: T) => void;
+  busy?: boolean;
+  className?: string;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const focusIndex = Math.max(0, options.findIndex((option) => option.value === selected));
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
+      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    refs.current[(index + step + options.length) % options.length]?.focus();
+  }
+
+  return (
+    <div className={`coach-segmented${className ? ` ${className}` : ""}`} role="radiogroup" aria-label={name}>
+      {options.map((option, index) => {
+        const checked = option.value === selected;
+        return (
+          <button
+            key={option.value}
+            ref={(node) => { refs.current[index] = node; }}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            aria-disabled={busy || undefined}
+            aria-label={option.mark ? `${option.label}, ${option.mark.text}` : undefined}
+            tabIndex={index === focusIndex ? 0 : -1}
+            className="coach-segment"
+            onClick={() => { if (!busy && !checked) onSelect(option.value); }}
+            onKeyDown={(event) => onKeyDown(event, index)}
+          >
+            <span className="coach-segment-label" data-label={option.label}>{option.label}</span>
+            {option.mark ? <MarkGlyph mark={option.mark} /> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Reasoning levels: up to five as segments, more as one pop-up on the same track. Nothing is chosen while the model runs on its default. */
+function ReasoningLevels({
+  stops,
+  selected,
+  busy,
+  onSelect,
+}: {
+  stops: { value: string; label: string }[];
+  selected: string | null;
+  busy: boolean;
+  onSelect: (value: string) => void;
+}) {
+  if (stops.length <= SEGMENT_LIMIT) {
+    return <ChoiceControl name="Reasoning" options={stops} selected={selected} busy={busy} onSelect={onSelect} />;
+  }
+  return (
+    <span className="coach-segmented coach-model-levels-popup">
+      <select
+        aria-label="Reasoning"
+        value={selected ?? ""}
+        aria-disabled={busy || undefined}
+        onChange={(event) => { if (!busy) onSelect(event.target.value); }}
+      >
+        {selected === null ? <option value="" disabled>Model default</option> : null}
+        {stops.map((stop) => <option key={stop.value} value={stop.value}>{stop.label}</option>)}
+      </select>
+      <ChevronDown size={13} strokeWidth={2.2} aria-hidden />
+    </span>
   );
 }

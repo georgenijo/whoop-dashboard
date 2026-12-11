@@ -31,6 +31,11 @@
   /* A sheet's page. Light, the canvas (the dimming behind gives the depth);
      dark, the canvas one step forward, as the app's `SheetSurface` lifts it. */
   --sheet-surface: #ffffff;
+  /* A segmented control's track and the thumb under its chosen segment. */
+  --segment-track: rgb(28 27 25 / 0.06);
+  --segment-thumb: #ffffff;
+  /* Something is wrong and the person must act (a rejected key). Marks only. */
+  --danger: #a43838;
 
   /* Recovery state fills. Fill only; never text. */
   --state-high: #a4dc80; /* 67 and up */
@@ -112,6 +117,9 @@
     --separator: rgb(245 243 240 / 0.14);
     --plate: #201f1d;
     --sheet-surface: #242322;
+  --segment-track: rgb(245 243 240 / 0.08);
+  --segment-thumb: rgb(245 243 240 / 0.18);
+  --danger: #f2a09a;
     --ground: #2b2a28;
     --raised: #373533;
     --run: #4468ec;
@@ -135,6 +143,9 @@
   --separator: rgb(245 243 240 / 0.14);
   --plate: #201f1d;
   --sheet-surface: #242322;
+  --segment-track: rgb(245 243 240 / 0.08);
+  --segment-thumb: rgb(245 243 240 / 0.18);
+  --danger: #f2a09a;
   --ground: #2b2a28;
   --raised: #373533;
   --run: #4468ec;

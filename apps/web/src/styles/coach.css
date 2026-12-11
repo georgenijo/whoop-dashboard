@@ -1150,66 +1150,99 @@
   .coach-context-meter-limit { display: none; }
 }
 
+/* The model button: the model's maker's mark (its name when it has none) and
+   a chevron. It keeps its ink while a reply runs, as in the app: it must stay
+   readable, and only a press dims it. */
 .coach-model-trigger {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  gap: 5px;
+  min-width: 44px;
   min-height: 36px;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;
   background: none;
   color: var(--ink-2);
-  font: 500 15px/20px var(--font-words);
+  font: 500 13px/18px var(--font-words);
   cursor: pointer;
 }
 .coach-model-trigger:hover:not(:disabled),
 .coach-model-trigger[aria-expanded="true"] { color: var(--ink); }
+.coach-model-trigger:active:not(:disabled) { opacity: 0.6; }
 .coach-model-trigger:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; }
-.coach-model-trigger:disabled { opacity: 0.55; cursor: default; }
-.coach-model-trigger-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.coach-model-trigger-effort { color: var(--ink-2); font-weight: 400; white-space: nowrap; }
-.coach-model-chevron { flex: 0 0 auto; transition: transform 150ms; }
+.coach-model-trigger:disabled { cursor: default; }
+.coach-model-trigger-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coach-model-chevron { flex: 0 0 auto; color: var(--ink-3); transition: transform 150ms; }
 .coach-model-trigger[aria-expanded="true"] .coach-model-chevron { transform: rotate(180deg); }
+.coach-model-mark { position: relative; display: inline-flex; min-width: 0; }
+.coach-model-mark-face { display: inline-flex; align-items: center; min-width: 0; }
+.coach-model-logo { display: block; flex: none; color: var(--ink); }
+/* A provider that can't answer: a badge in a notch cut out of the mark's
+   corner, so the surface shows between the two. */
+.coach-model-mark.has-problem .coach-model-mark-face {
+  -webkit-mask-image: radial-gradient(circle 5.5px at calc(100% - 1.5px) 1.5px, transparent 5.5px, #000 5.5px);
+  mask-image: radial-gradient(circle 5.5px at calc(100% - 1.5px) 1.5px, transparent 5.5px, #000 5.5px);
+}
+.coach-model-badge {
+  position: absolute;
+  top: -2.5px;
+  right: -2.5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
 .coach-model-error {
   position: absolute;
   bottom: calc(100% + 6px);
   right: 0;
+  margin: 0;
   color: var(--ink);
   font: var(--type-chart-label);
   white-space: nowrap;
 }
 
-/* The menu is the one floating surface: it sits on `ground`, with no edge or shadow. */
+/* The menu is the one floating surface: it sits on `ground`, with no edge or
+   shadow. Providers are one segmented control over a flat list; reasoning,
+   about the chosen model, is its foot. */
 .coach-model-menu {
   position: absolute;
   z-index: 30;
   bottom: calc(100% + 10px);
   right: 0;
-  width: min(320px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(600px, calc(100dvh - 160px));
   overflow: hidden;
   border-radius: 14px;
   background: var(--ground);
   color: var(--ink);
 }
 .coach-model-menu-heading {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
+  flex: none;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px 16px 4px;
 }
-.coach-model-menu-heading > span { color: var(--ink); font: var(--type-row-label); }
+.coach-model-menu-title { margin: 0; color: var(--ink); font: var(--type-row-label); }
+.coach-model-status { display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--ink-2); }
+.coach-model-status svg { animation: coach-spin 900ms linear infinite; }
+@keyframes coach-spin { to { transform: rotate(360deg); } }
+.coach-model-menu .coach-model-error { position: static; flex: none; padding: 4px 16px; white-space: normal; }
 .coach-model-search {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   min-width: 0;
   height: 34px;
+  margin: 6px 16px 2px;
   padding: 0 10px;
   border-radius: 10px;
-  background: var(--canvas);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink-2);
 }
 .coach-model-search:focus-within { outline: 2px solid var(--ink-2); }
@@ -1223,39 +1256,48 @@
   font: 400 15px/20px var(--font-words);
 }
 .coach-model-search input::placeholder { color: var(--ink-2); }
-.coach-model-options {
-  max-height: 340px;
+
+/* Every provider's page (its list, then the foot) sits in one cell, the
+   unlisted ones out of sight: the area is as tall as the tallest, so the
+   control above never moves, and a shorter list leaves its spare at the end. */
+.coach-model-pages {
+  display: grid;
+  flex: 0 1 auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  max-height: 520px;
+}
+.coach-model-providers { grid-area: 1 / 1; padding: 10px 16px 6px; }
+.coach-model-providers[data-hidden="true"] { visibility: hidden; }
+.coach-model-page {
+  grid-area: 2 / 1;
+  min-height: 0;
+  padding: 0 8px;
   overflow-y: auto;
-  padding: 0 6px 6px;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-.coach-model-option-group + .coach-model-option-group { margin-top: 4px; }
-.coach-model-option-group-label {
-  display: flex;
+.coach-model-page[data-listed="false"] { visibility: hidden; }
+.coach-model-page.is-search { grid-row: 1 / 3; }
+.coach-model-provider-note { margin: 4px 8px 10px; color: var(--ink); font: var(--type-row-note); }
+.coach-model-provider-note:has(+ .coach-model-provider-fix) { margin-bottom: 0; }
+.coach-model-provider-note.is-quiet { display: flex; align-items: center; min-height: 44px; margin: 0 8px; color: var(--ink-2); }
+.coach-model-provider-fix {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 6px;
-  border: 0;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 8px;
   border-radius: 8px;
-  background: none;
-  color: var(--ink-2);
-  font: var(--type-chart-label);
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
+  color: var(--ink);
+  font: var(--type-row-label);
+  text-decoration: none;
 }
-.coach-model-option-group-label small { margin-left: auto; color: var(--ink-2); font-weight: 400; }
-.coach-model-option-group-rows { display: grid; gap: 1px; }
-.coach-model-option { display: flex; align-items: stretch; border-radius: 8px; }
-.coach-model-option-select {
+.coach-model-row {
   display: flex;
-  flex: 1;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+  gap: 12px;
+  width: 100%;
   min-height: 44px;
   padding: 0 8px;
   border: 0;
@@ -1266,100 +1308,160 @@
   text-align: left;
   cursor: pointer;
 }
-.coach-model-option-select strong { font-weight: 400; overflow-wrap: anywhere; }
-.coach-model-option.is-selected .coach-model-option-select strong { font-weight: 600; }
-.coach-model-option-select:disabled { color: var(--ink-2); cursor: default; }
-.coach-model-option-select:hover:not(:disabled),
-.coach-model-customize:hover,
-.coach-model-option-group-label:hover,
-.coach-effort-options button:hover:not(:disabled) { background: var(--canvas); }
-.coach-model-option-check { display: grid; place-items: center; width: 16px; color: var(--ink); }
-.coach-model-customize {
-  display: grid;
-  place-items: center;
-  width: 36px;
+.coach-model-row-mark { display: grid; flex: none; place-items: center; width: 20px; height: 20px; }
+.coach-model-row-name {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.coach-model-row.is-selected .coach-model-row-name { font-weight: 600; }
+.coach-model-row:disabled { color: var(--ink-2); cursor: default; }
+.coach-model-row[aria-disabled="true"] { cursor: progress; }
+.coach-model-row-provider { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--ink-2); font: 400 15px/20px var(--font-words); }
+.coach-model-row-check { flex: none; color: var(--ink); opacity: 0; }
+/* Opacity, not visibility: a visible child would show through an unlisted page. */
+.coach-model-row.is-selected .coach-model-row-check { opacity: 1; }
+.coach-model-older {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px 0 40px; /* the names' edge, after the mark column */
   border: 0;
   border-radius: 8px;
   background: none;
   color: var(--ink-2);
+  font: var(--type-link);
   cursor: pointer;
 }
-.coach-model-option-group-label:focus-visible,
-.coach-model-option-select:focus-visible,
-.coach-model-customize:focus-visible,
-.coach-model-customization-heading button:focus-visible,
-.coach-effort-options button:focus-visible,
-.coach-model-catalog-state a:focus-visible {
-  outline: 2px solid var(--ink-2);
-  outline-offset: -2px;
-}
-.coach-model-empty,
-.coach-model-catalog-state {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 8px;
-  color: var(--ink-2);
-  font: var(--type-chart-label);
-}
-.coach-model-catalog-state > span:nth-child(2) { display: grid; flex: 1; min-width: 0; }
-.coach-model-catalog-state small { font: var(--type-chart-label); }
-.coach-model-catalog-state strong { color: var(--ink); font-weight: 600; }
-.coach-model-catalog-state a { color: var(--ink); font-weight: 600; text-decoration: none; }
-.coach-model-catalog-icon { display: inline-grid; place-items: center; align-self: center; }
-.coach-model-catalog-state.is-loading .coach-model-catalog-icon svg { animation: coach-spin 900ms linear infinite; }
-@keyframes coach-spin { to { transform: rotate(360deg); } }
+.coach-model-row:hover:not(:disabled),
+.coach-model-older:hover,
+.coach-model-provider-fix:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.coach-model-health-mark { display: inline-grid; place-items: center; color: var(--ink-2); }
+.coach-model-health-mark.is-danger { color: var(--danger); }
 
-.coach-model-customization-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+/* Follows the list; held at the bottom only while the list scrolls. */
+.coach-model-foot {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -8px;
+  padding: 8px 16px 14px;
+  background: var(--ground);
 }
-.coach-model-customization-heading button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
+.coach-model-section-label { display: flex; align-items: center; min-height: 22px; margin: 0; color: var(--ink-2); font: var(--type-section-label); }
+.coach-model-reasoning .coach-segmented { margin: 6px 0; }
+.coach-model-caption { margin: 0; color: var(--ink-2); font: var(--type-row-note); }
+.coach-model-recheck {
+  min-height: 44px;
+  margin-top: 8px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
   background: none;
-  color: var(--ink-2);
+  color: var(--ink);
+  font: 600 15px/20px var(--font-words);
   cursor: pointer;
 }
-.coach-model-customization-heading > span { display: grid; min-width: 0; }
-.coach-model-customization-heading small { color: var(--ink-2); font: var(--type-chart-label); }
-.coach-model-customization-heading strong { color: var(--ink); font: var(--type-row-label); }
-.coach-effort-section { padding: 0 6px 8px; }
-.coach-effort-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 2px 6px 6px;
-}
-.coach-effort-heading span { color: var(--ink); font: var(--type-row-label); }
-.coach-effort-heading small { color: var(--ink-2); font: var(--type-chart-label); }
-.coach-effort-options { display: grid; gap: 1px; }
-.coach-effort-options button {
+.coach-model-recheck:disabled { color: var(--ink-2); cursor: default; }
+.coach-model-switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  width: 100%;
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
   background: none;
   color: var(--ink);
+  font: var(--type-value);
   text-align: left;
   cursor: pointer;
 }
-.coach-effort-options button > span { display: grid; }
-.coach-effort-options strong { font: var(--type-value); font-weight: 400; }
-.coach-effort-options button.is-selected strong { font-weight: 600; }
-.coach-effort-options small { color: var(--ink-2); font: var(--type-chart-label); }
-.coach-effort-options button:disabled { color: var(--ink-2); cursor: default; }
+.coach-model-switch-track {
+  position: relative;
+  flex: none;
+  width: 51px;
+  height: 31px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  transition: background 160ms;
+}
+.coach-model-switch-track > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: var(--canvas);
+  transition: transform 160ms ease-out;
+}
+.coach-model-switch[data-checked="true"] .coach-model-switch-track { background: var(--ink); }
+.coach-model-switch[data-checked="true"] .coach-model-switch-track > span { transform: translateX(20px); }
+
+/* The app's segmented control: a quiet track, the chosen segment in semibold
+   ink on a thumb. Segments share the width, each at least as wide as its name
+   set bold, so choosing one never moves the others. */
+.coach-segmented {
+  display: grid;
+  grid-auto-columns: minmax(max-content, 1fr);
+  grid-auto-flow: column;
+  min-height: 32px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--segment-track);
+}
+.coach-segment {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-2);
+  font: 400 13px/16px var(--font-words);
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* 44px to the finger, the track drawn at 32. */
+.coach-segment::before { content: ""; position: absolute; inset: -9px 0; }
+.coach-segment[aria-checked="true"] { background: var(--segment-thumb); color: var(--ink); font-weight: 600; cursor: default; }
+.coach-segment[aria-disabled="true"] { cursor: progress; }
+.coach-segment-label { display: inline-grid; }
+.coach-segment-label::after { content: attr(data-label); height: 0; overflow: hidden; font-weight: 600; visibility: hidden; }
+.coach-model-levels-popup { position: relative; display: flex; align-items: center; }
+.coach-model-levels-popup select {
+  width: 100%;
+  min-height: 26px;
+  padding: 0 30px 0 10px;
+  border: 0;
+  border-radius: 7px;
+  appearance: none;
+  background: var(--segment-thumb);
+  color: var(--ink);
+  font: 600 13px/16px var(--font-words);
+  cursor: pointer;
+}
+.coach-model-levels-popup svg { position: absolute; right: 13px; color: var(--ink-2); pointer-events: none; }
+.coach-model-row:focus-visible,
+.coach-model-older:focus-visible,
+.coach-model-provider-fix:focus-visible,
+.coach-model-switch:focus-visible,
+.coach-model-recheck:focus-visible,
+.coach-segment:focus-visible,
+.coach-model-levels-popup select:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: -2px;
+}
 
 /* ---------- Lightbox ---------- */
 
@@ -1434,27 +1536,19 @@
     border-radius: 22px;
     padding: 6px 7px 6px 10px;
   }
+  /* A phone's menu is the width of the screen inside its gutters, as the
+     app's sheet is, above the message box. */
   .coach-model-menu {
     position: fixed;
-    right: var(--coach-model-mobile-right, 16px);
+    right: 16px;
     bottom: var(--coach-model-mobile-bottom, calc(132px + env(safe-area-inset-bottom)));
-    display: flex;
-    flex-direction: column;
-    width: min(320px, var(--coach-model-mobile-max-width, calc(100vw - 32px)));
+    left: 16px;
+    width: auto;
     max-height: var(--coach-model-mobile-max-height, calc(100dvh - 156px - env(safe-area-inset-top)));
     overscroll-behavior: contain;
   }
-  .coach-model-menu-heading,
-  .coach-model-customization-heading { flex: 0 0 auto; }
-  .coach-model-options,
-  .coach-effort-section {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
+  .coach-model-pages { flex: 1 1 auto; max-height: none; }
+  .coach-model-page { -webkit-overflow-scrolling: touch; }
   .coach-model-menu button { touch-action: manipulation; }
   .coach-image-lightbox { padding: 54px 12px; }
   .coach-lightbox-image { max-width: calc(100vw - 24px); max-height: calc(100dvh - 108px); }
@@ -1499,8 +1593,10 @@
   .coach-work-disclosure.running .coach-work-summary-label,
   .prose-coach.is-streaming::after,
   .prose-coach.is-streaming > :last-child::after,
-  .coach-model-catalog-state.is-loading .coach-model-catalog-icon svg { animation: none; }
+  .coach-model-status svg { animation: none; }
   .coach-context-meter-fill,
   .coach-model-chevron,
+  .coach-model-switch-track,
+  .coach-model-switch-track > span,
   .coach-rich-details > summary > svg { transition: none; }
 }
