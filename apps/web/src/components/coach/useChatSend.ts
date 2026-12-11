@@ -11,6 +11,7 @@ import {
   type CoachPresentationBlock,
 } from "@/lib/coach/presentation";
 import { useRouter } from "next/navigation";
+import type { ToolDigest } from "@/lib/coach/tool-digest";
 import {
   CONNECTION_LOST_MESSAGE,
   CoachRequestError,
@@ -164,6 +165,7 @@ type ToolEndEvent = {
   status: "ok" | "error";
   error?: string;
   response?: unknown;
+  digest?: ToolDigest;
 };
 type ToolProgressEvent = {
   id?: string;
@@ -306,6 +308,7 @@ function endAssistantTool(
       rows: event.rows,
       ...(event.error ? { error: event.error } : {}),
       ...(event.response === undefined ? {} : { response: event.response }),
+      ...(event.digest ? { digest: event.digest } : {}),
     };
     if (toolIndex >= 0) tools[toolIndex] = completed;
     else tools.push(completed);
@@ -729,6 +732,9 @@ async function readChatStream(
         status: payload.status === "error" ? "error" : "ok",
         ...(typeof payload.error === "string" ? { error: payload.error } : {}),
         ...(Object.hasOwn(payload, "response") ? { response: payload.response } : {}),
+        ...(payload.digest && typeof payload.digest === "object"
+          ? { digest: payload.digest as ToolDigest }
+          : {}),
       });
     } else if (
       event === "tool_progress" &&

@@ -28,6 +28,7 @@ import {
   normalizeImageFiles,
 } from "@/lib/coach/images";
 import type { CoachUserTurn } from "@/lib/coach/image-types";
+import { digestTool, toolRange } from "@/lib/coach/tool-digest";
 import {
   type ExpectedModel,
   parseExpectedModel,
@@ -480,6 +481,7 @@ export async function POST(req: Request) {
           if (Date.now() - lastActivityMs >= HEARTBEAT_IDLE_MS) sendHeartbeat();
         }, HEARTBEAT_CHECK_MS);
 
+        const toolInputs = new Map<string, unknown>();
         try {
           const { reply, workLog, presentationBlocks, context } = await runAndPersistCoachTurn(
             user.id,
@@ -495,9 +497,19 @@ export async function POST(req: Request) {
               selection,
               onTextDelta: (text) => send("text_delta", { text }),
               onStatus: (text) => send("status", { text }),
-              onToolUseStart: ({ id, name, input }) =>
-                send("tool_use_start", { id, name, input }),
-              onToolUseEnd: ({ id, name, duration_ms, rows, status, error, response }) =>
+              onToolUseStart: ({ id, name, input }) => {
+                toolInputs.set(id, input);
+                const range = toolRange(input);
+                send("tool_use_start", { id, name, input, ...(range ? { range } : {}) });
+              },
+              onToolUseEnd: ({ id, name, duration_ms, rows, status, error, response, digest }) => {
+                // Prefer the digest the producer computed from the full result;
+                // `response` here may be the 12k-truncated capture.
+                const finalDigest =
+                  status === "ok"
+                    ? (digest ?? digestTool(name, toolInputs.get(id), response))
+                    : null;
+                toolInputs.delete(id);
                 send("tool_use_end", {
                   id,
                   name,
@@ -506,7 +518,9 @@ export async function POST(req: Request) {
                   status,
                   ...(error ? { error } : {}),
                   ...(response === undefined ? {} : { response }),
-                }),
+                  ...(finalDigest ? { digest: finalDigest } : {}),
+                });
+              },
               onToolProgress: ({ id, tool, stage, message }) =>
                 send("tool_progress", {
                   id,

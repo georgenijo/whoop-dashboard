@@ -178,12 +178,13 @@ final class CoachTranscriptPolishTests: XCTestCase {
             .init(name: "query_workouts", rows: nil),
             .init(name: "trigger_whoop_sync", rows: nil, durationMs: 1_500),
         ]).lines
-        XCTAssertEqual(lines[0], .init(figure: "35", unit: "workouts", label: nil, note: "38ms"))
-        XCTAssertEqual(lines[0].spoken, "35 workouts, 38ms")
+        XCTAssertEqual(lines[0], .init(figure: "35", unit: "workouts", label: nil, note: nil))
+        XCTAssertEqual(lines[0].spoken, "35 workouts")
         XCTAssertEqual(lines[1].label, "Recovery")
-        XCTAssertEqual(lines[1].spoken, "30 days, Recovery, 400ms")
+        XCTAssertEqual(lines[1].spoken, "30 days, Recovery")
         XCTAssertEqual(lines[2].label, "Workouts", "without a count the title is the only name")
-        XCTAssertEqual(lines[3].spoken, "Syncing Whoop, 1.5s")
+        XCTAssertEqual(lines[2].figure, "", "without a count there is no figure, not a dash")
+        XCTAssertEqual(lines[3].spoken, "Syncing Whoop")
     }
 
     func testGluedNarrationFromStoredTurnsIsSeparated() {

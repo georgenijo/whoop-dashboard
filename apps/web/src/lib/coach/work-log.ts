@@ -70,6 +70,7 @@ export class CoachWorkLogCollector {
           ...(summary.response === undefined
             ? {}
             : { response: summary.response }),
+          ...("digest" in summary && summary.digest ? { digest: summary.digest } : {}),
         },
       ];
     });

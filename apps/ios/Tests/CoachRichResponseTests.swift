@@ -103,8 +103,8 @@ final class CoachRichResponseTests: XCTestCase {
         let decoder = JSONDecoder()
         let first = try ChatService.decodeEvent("tool_use_start", Data(#"{"id":"call-a","name":"query_sleep"}"#.utf8), decoder)
         let second = try ChatService.decodeEvent("tool_use_start", Data(#"{"id":"call-b","name":"query_sleep"}"#.utf8), decoder)
-        guard case .toolUseStart(let firstID, let firstName)? = first,
-              case .toolUseStart(let secondID, let secondName)? = second else {
+        guard case .toolUseStart(let firstID, let firstName, _)? = first,
+              case .toolUseStart(let secondID, let secondName, _)? = second else {
             return XCTFail("Expected tool start events")
         }
         XCTAssertEqual(firstName, secondName)
