@@ -548,15 +548,24 @@ struct FuelItemRow: View {
         var shown = item
         shown.quantity = quantity
         let removed = quantity == 0
-        return HStack(alignment: .center, spacing: 12) {
-            MarginRow(figure: .value(TodayCopyContext.current.number(shown.total.kcal.rounded())),
-                      label: item.name, note: FuelCopy.reviewNote(shown), quiet: removed,
-                      figureColor: removed ? Theme.Palette.ink3 : Theme.Palette.ink,
-                      labelColor: removed ? Theme.Palette.ink2 : Theme.Palette.ink)
-            Stepper(item.name, value: $quantity, in: 0 ... max(10, item.quantity * 4), step: max(0.25, item.step))
-                .labelsHidden()
-                .accessibilityValue(FuelCopy.amount(quantity, unit: item.unit) ?? (removed ? "Removed" : "1"))
-                .accessibilityIdentifier("fuel-item-\(item.index)-stepper")
+        let row = MarginRow(figure: .value(TodayCopyContext.current.number(shown.total.kcal.rounded())),
+                            label: item.name, note: FuelCopy.reviewNote(shown), quiet: removed,
+                            figureColor: removed ? Theme.Palette.ink3 : Theme.Palette.ink,
+                            labelColor: removed ? Theme.Palette.ink2 : Theme.Palette.ink)
+        let stepper = Stepper(item.name, value: $quantity, in: 0 ... max(10, item.quantity * 4), step: max(0.25, item.step))
+            .labelsHidden()
+            .accessibilityValue(FuelCopy.amount(quantity, unit: item.unit) ?? (removed ? "Removed" : "1"))
+            .accessibilityIdentifier("fuel-item-\(item.index)-stepper")
+        // Beside the words when they fit on their lines; under them, at the
+        // trailing edge, in a narrow column so the name isn't squeezed to a
+        // word a line.
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) { row; stepper }
+            VStack(alignment: .trailing, spacing: 6) {
+                row
+                stepper
+            }
+            .padding(.bottom, 10)
         }
         .accessibilityIdentifier("fuel-item-\(item.index)")
     }
