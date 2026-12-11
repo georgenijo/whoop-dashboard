@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// A saved plan. Landscape: the sessions on the left page, 32 pt under the
-/// plan's why, and the chosen session's exercises on the right, its head level
-/// with "Why this plan" at y 116. Portrait: the sessions in the upper page, the
-/// exercises in two columns in the lower. Folded: the sessions, each opening
-/// its own page, and the capsule pinned to the bottom.
+/// A saved plan. Landscape: the week on the left page, 32 pt under the
+/// plan's why, and the chosen day's exercises on the right, its head level
+/// with the why at y 116. Portrait: the week in the upper page, the exercises
+/// in two columns in the lower. Folded and on a phone: one scrolling page,
+/// the week as one line a day, each day opening its own page, and the
+/// capsule after the last day instead of pinned over the page's foot.
 struct PlanDetailView: View {
     let plan: WorkoutPlan
     /// Today's recovery, for the sentence under the title. Optional: the
@@ -70,8 +71,10 @@ struct PlanDetailScreen: View {
     var miles = true
     let pane: PaneGeometry
     var interactive = true
-    /// The session shown on the right page at first; the first session by default.
+    /// The day shown on the right page at first; today's, else the first session.
     var initialSelection: Int?
+    /// When "today" is, for marking today's day on the plan being followed.
+    var now: Date = Date()
     var onOpenGuide: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -83,7 +86,7 @@ struct PlanDetailScreen: View {
     @State private var exercisesScrolled: CGFloat = 0
 
     init(plan: WorkoutPlan, recovery: PlanRecovery? = nil, buildOn: PlanBuildContext? = nil, miles: Bool = true,
-         pane: PaneGeometry, interactive: Bool = true, initialSelection: Int? = nil,
+         pane: PaneGeometry, interactive: Bool = true, initialSelection: Int? = nil, now: Date = Date(),
          onOpenGuide: @escaping () -> Void = {}) {
         self.plan = plan
         self.recovery = recovery
@@ -92,15 +95,24 @@ struct PlanDetailScreen: View {
         self.pane = pane
         self.interactive = interactive
         self.initialSelection = initialSelection
+        self.now = now
         self.onOpenGuide = onOpenGuide
         _selected = State(initialValue: initialSelection)
     }
 
     private var days: [WorkoutPlan.Day] { plan.plan.days }
-    private var numbers: [Int?] { PlansPresentation.sessionNumbers(days) }
+    private var today: Int? { PlansPresentation.todayIndex(plan, now: now) }
     private var current: Int? {
         if let selected, days.indices.contains(selected) { return selected }
+        if let today, PlansPresentation.hasDetails(days[today]) { return today }
         return days.firstIndex(where: PlansPresentation.isSession) ?? days.firstIndex(where: PlansPresentation.hasDetails)
+    }
+    /// The week's margin: each day's weekday, "Today" on today's, or none
+    /// at all when the plan's days are not named for weekdays.
+    private var margins: [String?] {
+        days.indices.map { index in
+            index == today ? "Today" : PlansPresentation.dayTitle(days[index].name).shortWeekday
+        }
     }
     private var ramp: PlanRamp.Built? { PlanRamp.build(plan: plan, buildOn: buildOn, miles: miles) }
     private var effort: PlanEffort.Built? { PlanEffort.build(plan: plan) }
@@ -111,13 +123,13 @@ struct PlanDetailScreen: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if pinsActions, pane.pose != .folded { landformLayer }
-            if !pinsActions {
-                flowing
+            if !pinsActions || pane.pose == .folded {
+                document
             } else {
                 switch pane.pose {
                 case .landscape: landscape
                 case .portrait: portrait
-                case .folded: folded
+                case .folded: document
                 }
             }
         }
@@ -294,44 +306,21 @@ struct PlanDetailScreen: View {
         }
     }
 
-    /// One column, the capsule pinned 32 pt above the bottom in the same slot
-    /// as every other pose; the page scrolls in a window above it that rests
-    /// on a whole session (`WholeRowWindow`), so the top of the next
-    /// session's number never shows as a smudge above the capsule.
-    private var folded: some View {
-        let window = max(0, pane.capsuleTop - 12)
-        return ZStack(alignment: .topLeading) {
-            WholeRowWindow(height: window, fullHeight: window, sinkLimit: 0, rowPitch: pane.rowMinHeight,
-                           fadesFoot: true, scrolled: $sessionsScrolled) {
-                VStack(alignment: .leading, spacing: 0) {
-                    header.reportsRestingBottom(true)
-                    sessionList(spacing: 0, resting: true).padding(.top, 20)
-                }
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
-                .padding(.bottom, 24)
-                .frame(width: pane.size.width, alignment: .topLeading)
-            }
-            .frame(width: pane.size.width, height: window, alignment: .topLeading)
-            actions
-                .frame(width: pane.leftWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.top, pane.capsuleTop)
-        }
-    }
-
-    /// The accessibility-size fallback: one scroll, in order.
-    private var flowing: some View {
+    /// One column (folded, a phone, and every pose at accessibility text
+    /// sizes): one scroll that uses the whole height. The week is one line a
+    /// day, and the capsule follows the last day. Pinned, it held an empty
+    /// band over the page's foot that cut the week off at Friday.
+    private var document: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                sessionRows.padding(.top, 24)
+                sessionList(spacing: 0, rowHeight: pinsActions ? Self.documentRow : nil)
+                    .padding(.top, Theme.Spacing.md)
                 if pane.pose != .folded {
-                    exerciseHead.padding(.top, 24)
-                    exerciseRows.padding(.top, 16)
+                    exerciseHead.padding(.top, Theme.Spacing.xl)
+                    exerciseRows.padding(.top, Theme.Spacing.md)
                 }
-                actions.padding(.top, 24)
+                actions.padding(.top, Theme.Spacing.xl)
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
@@ -341,6 +330,10 @@ struct PlanDetailScreen: View {
         }
         .scrollBounceBehavior(.basedOnSize)
     }
+
+    /// A day's row in one column: one line, so a week of seven fits a
+    /// folded display with the plan's head above it.
+    static let documentRow: CGFloat = 48
 
     // MARK: Pieces
 
@@ -364,72 +357,48 @@ struct PlanDetailScreen: View {
         .frame(maxWidth: pane.pose == .landscape ? 372 : .infinity, alignment: .leading)
     }
 
-    private func note(_ day: WorkoutPlan.Day) -> String? {
-        var parts: [String] = []
-        if PlansPresentation.hasDetails(day) { parts.append(day.intensity.label) }
-        // "Moderate, aerobic base": one sentence-case line, not Title Case.
-        if let focus = day.focus, !focus.isEmpty { parts.append(parts.isEmpty ? PlanScheme.sentenceStart(focus) : PlanScheme.midSentence(focus)) }
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
-    }
-
-    private var sessionRows: some View { sessionList(spacing: 0) }
-
-    /// The sessions, `spacing` apart: portrait spreads them over its upper page.
-    /// `resting` marks each session's foot as a place a window may rest.
+    /// The week, `spacing` apart: portrait spreads it over its upper page.
+    /// `resting` marks each day's foot as a place a window may rest.
     private func sessionList(spacing: CGFloat, rowHeight: CGFloat? = nil, resting: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: spacing) {
+        let margins = self.margins
+        let column = PlanDayRow.marginColumn(margins.compactMap { $0 }, dynamicTypeSize)
+        return VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(days.enumerated()), id: \.offset) { index, day in
-                sessionRow(index, day, rowHeight: rowHeight).reportsRestingBottom(resting)
+                sessionRow(index, day, margin: margins[index], column: column, rowHeight: rowHeight)
+                    .reportsRestingBottom(resting)
             }
         }
         .accessibilityIdentifier("plan-sessions")
     }
 
     @ViewBuilder
-    private func sessionRow(_ index: Int, _ day: WorkoutPlan.Day, rowHeight: CGFloat? = nil) -> some View {
-                let number = numbers[index]
-                if !PlansPresentation.hasDetails(day) {
-                    // A day with nothing to do: a quiet dash where a session's
-                    // number goes, so it reads as a day of its own rather than
-                    // one more line of the session above, and "Rest" regular in ink2.
-                    MarginRow(figure: .value("—"), label: day.name.isEmpty ? "Rest" : day.name,
-                              labelColor: Theme.Palette.ink2, minHeightOverride: rowHeight, labelWeight: .regular)
-                } else {
-                    let row = MarginRow(
-                        figure: .value(number.map(String.init) ?? ""),
-                        label: day.name, note: note(day),
-                        showsChevron: pane.pose == .folded, minHeightOverride: rowHeight)
-                    if !interactive {
-                        row
-                    } else if pane.pose == .folded {
-                        NavigationLink {
-                            PlanSessionPage(plan: plan, index: index, number: number) { selected = index }
-                        } label: { row }
-                            .buttonStyle(MarginRowButtonStyle())
-                    } else {
-                        Button { selected = index } label: { row.overlay(alignment: .topLeading) { here(index) } }
-                            .buttonStyle(MarginRowButtonStyle())
-                            .accessibilityAddTraits(index == current ? .isSelected : [])
-                            .accessibilityHint("Shows the exercises")
-                    }
-                }
-    }
-
-    /// The dot in the margin beside the session on the right page.
-    @ViewBuilder
-    private func here(_ index: Int) -> some View {
-        if index == current {
-            Circle().fill(Theme.Palette.ink).frame(width: 8, height: 8)
-                .offset(x: -18, y: 16)
-                .accessibilityHidden(true)
+    private func sessionRow(_ index: Int, _ day: WorkoutPlan.Day, margin: String?, column: CGFloat?,
+                            rowHeight: CGFloat?) -> some View {
+        let opens = PlansPresentation.hasDetails(day)
+        let row = PlanDayRow(day: day, margin: margin, marginColumn: column, isToday: index == today,
+                             showsChevron: opens && pane.pose == .folded,
+                             marked: opens && pane.pose != .folded && index == current,
+                             minHeight: rowHeight ?? pane.rowMinHeight)
+        if !interactive || !opens {
+            row
+        } else if pane.pose == .folded {
+            NavigationLink {
+                PlanSessionPage(plan: plan, index: index) { selected = index }
+            } label: { row }
+                .buttonStyle(MarginRowButtonStyle())
+        } else {
+            Button { selected = index } label: { row }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityAddTraits(index == current ? .isSelected : [])
+                .accessibilityHint("Shows the exercises")
         }
     }
 
-    /// The chosen session's name and what it is, as the head of the right page.
+    /// The chosen day's name and what it is, as the head of the right page.
     @ViewBuilder
     private var exerciseHead: some View {
         if let index = current {
-            PlanSessionHead(day: days[index], number: numbers[index], sessions: PlansPresentation.sessionCount(plan))
+            PlanSessionHead(day: days[index])
         }
     }
 
@@ -453,106 +422,242 @@ struct PlanDetailScreen: View {
     }
 }
 
-/// "Why this plan." in semibold, then the reason, in the hero caption's voice.
+/// Why the plan is what it is: one quiet paragraph under the title, in the
+/// note's voice, so the week below is what the page leads with.
 struct PlanWhy: View {
     let text: String
 
     var body: some View {
-        (Text("Why this plan. ").fontWeight(.semibold) + Text(text))
-            .typeRole(.heroCaption)
-            .foregroundStyle(Theme.Palette.ink)
+        Text(text)
+            .typeRole(.rowNote)
+            .foregroundStyle(Theme.Palette.ink2)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// A session's name, and what it is: "Session 2 of 4. Hard intensity."
+/// One day of a plan's week, on one line: its weekday in a narrow margin
+/// ("Tue", or "Today" on the plan being followed), its name, and its effort
+/// as a quiet word at the end ("Hard") when the name doesn't already say it.
+/// A rest day is regular `ink2`. No numbers: a day is found by its weekday.
+struct PlanDayRow: View {
+    let day: WorkoutPlan.Day
+    /// "Tue", "Today", or nil for a day not named for a weekday.
+    var margin: String?
+    /// The week's margin width; nil when no day has a weekday, and the
+    /// names start on the text edge.
+    var marginColumn: CGFloat?
+    var isToday = false
+    var showsChevron = false
+    /// The day whose exercises the other page shows: a dot in the page margin.
+    var marked = false
+    var minHeight: CGFloat = 48
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Clear space after the widest weekday in the margin.
+    static let marginGutter: CGFloat = 12
+
+    /// The margin a week shares: as wide as its widest entry ("Today", "Wed")
+    /// at the text size in use, or nil when no day has one.
+    static func marginColumn(_ margins: [String], _ dynamicTypeSize: DynamicTypeSize) -> CGFloat? {
+        guard !margins.isEmpty else { return nil }
+        let font = UIFont.systemFont(ofSize: Theme.TypeRole.rowNote.scaledSize(dynamicTypeSize), weight: .semibold)
+        let widest = margins.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return ceil(widest) + marginGutter
+    }
+
+    private var rest: Bool { !PlansPresentation.isSession(day) }
+
+    var body: some View {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.xxs))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 0))
+        let effort = PlansPresentation.dayEffort(day)
+        layout {
+            if let marginColumn {
+                Text(margin ?? " ")
+                    .fontWeight(isToday ? .semibold : .medium)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(isToday ? Theme.Palette.ink : Theme.Palette.ink2)
+                    .lineLimit(1)
+                    .frame(width: stacked ? nil : marginColumn, alignment: .leading)
+                    .overlay(alignment: .leading) { dot }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.xs) {
+                Text(PlansPresentation.dayLabel(day))
+                    .fontWeight(rest ? .regular : .semibold)
+                    .typeRole(.rowLabel)
+                    .foregroundStyle(rest ? Theme.Palette.ink2 : Theme.Palette.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .leading) { if marginColumn == nil { dot } }
+                if let effort {
+                    Text(effort)
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: MarginRow.scaled(13, dynamicTypeSize), weight: .semibold))
+                        .foregroundStyle(Theme.Palette.ink3)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(.vertical, stacked ? Theme.Spacing.sm : 0)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    /// The dot sits in the page margin, 18 pt before the text edge.
+    @ViewBuilder private var dot: some View {
+        if marked {
+            Circle().fill(Theme.Palette.ink).frame(width: 8, height: 8)
+                .offset(x: -18)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// "Today, Tuesday, Easy + Strength" or "Wednesday, Quality, hard".
+    private var spoken: String {
+        var parts: [String] = []
+        if isToday { parts.append("Today") }
+        if let weekday = PlansPresentation.dayTitle(day.name).weekday { parts.append(weekday) }
+        parts.append(PlansPresentation.dayLabel(day))
+        if let effort = PlansPresentation.dayEffort(day) { parts.append(effort.lowercased()) }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A day's name, and what it is: "Quality" over "Wednesday, hard effort".
 struct PlanSessionHead: View {
     let day: WorkoutPlan.Day
-    let number: Int?
-    let sessions: Int
     var showsName = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showsName {
-                Text(day.name)
+                Text(PlansPresentation.dayLabel(day))
                     .typeRole(.heroCaption)
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.Palette.ink)
                     .accessibilityAddTraits(.isHeader)
             }
-            Text(Self.summary(day: day, number: number, sessions: sessions))
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
-                .padding(.vertical, 1.5)
-                .fixedSize(horizontal: false, vertical: true)
+            if let subtitle = PlansPresentation.daySubtitle(day) {
+                Text(subtitle)
+                    .typeRole(showsName ? .rowNote : .date)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .padding(.vertical, showsName ? 1.5 : 0)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .accessibilityElement(children: .combine)
     }
+}
 
-    /// "Session 2 of 4. Hard intensity." or, for a day that is not a session, "Reduced intensity."
-    static func summary(day: WorkoutPlan.Day, number: Int?, sessions: Int) -> String {
-        var sentences: [String] = []
-        if let number { sentences.append("Session \(number) of \(sessions).") }
-        sentences.append("\(day.intensity.label) intensity.")
-        return sentences.joined(separator: " ")
+/// One exercise, across the whole column: the name with its amount at the
+/// end of the line ("Easy run … 3 mi"), or on a line of its own when it is
+/// long, then what the name's colon held back and the note, quiet. No
+/// margin figure, so the words keep the measure.
+struct PlanExerciseItem: View {
+    let exercise: WorkoutPlan.Exercise
+    /// A rest day's optional work: the name in regular weight.
+    var quiet = false
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let parts = PlansPresentation.exerciseParts(exercise)
+        let trails = parts.amountTrails && !dynamicTypeSize.isAccessibilitySize
+        VStack(alignment: .leading, spacing: 2) {
+            if let amount = parts.amount, trails {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
+                    label(parts.label).frame(maxWidth: .infinity, alignment: .leading)
+                    amountText(amount, size: 17).fixedSize()
+                }
+            } else {
+                label(parts.label)
+                if let amount = parts.amount {
+                    amountText(amount, size: 15).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let detail = parts.detail { note(detail) }
+            if let text = parts.note { note(text) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .fontWeight(quiet ? .regular : .semibold)
+            .typeRole(.rowLabel)
+            .foregroundStyle(Theme.Palette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func amountText(_ text: String, size: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: MarginRow.scaled(size, dynamicTypeSize), weight: .medium, design: .rounded)
+                .monospacedDigit())
+            .foregroundStyle(Theme.Palette.ink)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .typeRole(.rowNote)
+            .foregroundStyle(Theme.Palette.ink2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// One session's exercises: sets and reps in the margin, the name beside it,
-/// and what does not fit the margin as the note.
+/// One day's exercises, 20 pt apart.
 struct PlanExerciseRows: View {
-    let exercises: [WorkoutPlan.Exercise]
-
-    init(day: WorkoutPlan.Day) {
-        self.exercises = day.exercises
-    }
+    let day: WorkoutPlan.Day
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(exercises.enumerated()), id: \.offset) { _, exercise in
-                let row = PlanScheme.row(exercise)
-                MarginRow(figure: row.figure, label: row.label, note: row.note)
+        VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+            ForEach(Array(day.exercises.enumerated()), id: \.offset) { _, exercise in
+                PlanExerciseItem(exercise: exercise, quiet: !PlansPresentation.isSession(day))
             }
         }
-        // "3 × 40 s" is wider than the pane's column: the session's rows share one that holds it.
-        .marginFigures(exercises.map { PlanScheme.row($0).figure })
         .accessibilityIdentifier("plan-exercises")
     }
 }
 
-/// One session's exercises two abreast, for the inner display held portrait:
+/// One day's exercises two abreast, for the inner display held portrait:
 /// in order across each line, then down (`PlansLayout.exerciseLines`). The
 /// two of a line share its height, so a window rests under both at once.
 struct PlanExerciseLines: View {
     let exercises: [WorkoutPlan.Exercise]
     let columnWidth: CGFloat
+    var quiet = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
             ForEach(Array(PlansLayout.exerciseLines(exercises).enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
                     ForEach(Array(line.enumerated()), id: \.offset) { _, exercise in
-                        let row = PlanScheme.row(exercise)
-                        MarginRow(figure: row.figure, label: row.label, note: row.note)
+                        PlanExerciseItem(exercise: exercise, quiet: quiet)
                             .frame(width: columnWidth, alignment: .topLeading)
                     }
                 }
                 .reportsRestingBottom(true)
             }
         }
-        // "3 × 40 s" is wider than the pane's column: the session's rows share one that holds it.
-        .marginFigures(exercises.map { PlanScheme.row($0).figure })
         .accessibilityIdentifier("plan-exercises")
     }
 }
 
-/// The folded display's page for one session: its name once, as the title.
+/// The folded display's page for one day: its name once, as the title.
 struct PlanSessionPage: View {
     let plan: WorkoutPlan
     let index: Int
-    let number: Int?
-    /// Called as the page hands its session back to the plan's page.
+    /// Called as the page hands its day back to the plan's page.
     var onUnfold: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
@@ -561,10 +666,10 @@ struct PlanSessionPage: View {
         let day = plan.plan.days[index]
         PaneReader { pane in
             TitledPane(pane: pane) { pane in
-                PlanSessionScreen(plan: plan, day: day, number: number, pane: pane)
+                PlanSessionScreen(plan: plan, day: day, pane: pane)
             }
             // This page exists only for one column. Opened out, the plan's
-            // page shows a session beside its rows, so the session goes back
+            // page shows a day beside its week, so the day goes back
             // there, chosen, instead of standing in one column beside an
             // empty page.
             .onChange(of: pane.pose == .folded) { _, folded in
@@ -576,54 +681,40 @@ struct PlanSessionPage: View {
             }
         }
         .background(Theme.Palette.canvas)
-        .pageTitle(day.name)
+        .pageTitle(PlansPresentation.dayLabel(day))
     }
 }
 
-/// One session's exercises in a window above the capsule, which is pinned in
-/// the same slot as every other page's (clear of an iPhone's tab bar) instead
-/// of floating after the last row.
+/// One day's exercises and then the capsule, in one scroll over the whole
+/// height. The capsule follows the last exercise: pinned to the page's
+/// foot, it left the middle of a two-exercise day empty.
 struct PlanSessionScreen: View {
     let plan: WorkoutPlan
     let day: WorkoutPlan.Day
-    let number: Int?
     let pane: PaneGeometry
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.drawsPageTitle) private var drawsPageTitle
 
     private var contentTop: CGFloat { pane.contentTop(drawsTitle: drawsPageTitle) }
 
     var body: some View {
-        // At accessibility text sizes nothing is pinned: the capsule follows the last row.
-        let pins = !dynamicTypeSize.isAccessibilitySize
-        ZStack(alignment: .topLeading) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    PageTitleText(day.name)
-                        .fixedSize(horizontal: false, vertical: true)
-                    PlanSessionHead(day: day, number: number, sessions: PlansPresentation.sessionCount(plan),
-                                    showsName: false)
-                        .padding(.top, 1)
-                    PlanExerciseRows(day: day).padding(.top, 20)
-                    if !pins { capsule.padding(.top, Theme.Spacing.xl) }
-                }
-                // The column is the page's text width, then moved onto its edge.
-                .frame(width: pane.leftWidth, alignment: .topLeading)
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.top, contentTop)
-                .padding(.bottom, pins ? Theme.Spacing.md : pane.scrollEndInset)
-                .frame(width: pane.size.width, alignment: .topLeading)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                PageTitleText(PlansPresentation.dayLabel(day))
+                    .fixedSize(horizontal: false, vertical: true)
+                PlanSessionHead(day: day, showsName: false)
+                    .padding(.top, 1)
+                PlanExerciseRows(day: day).padding(.top, Theme.Spacing.xl)
+                capsule.padding(.top, Theme.Spacing.xxl)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pane.size.width, height: pins ? pane.capsuleTop - 12 : pane.size.height, alignment: .topLeading)
-            if pins {
-                capsule
-                    .frame(width: pane.leftWidth, alignment: .topLeading)
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.top, pane.capsuleTop)
-            }
+            // The column is the page's text width, then moved onto its edge.
+            .frame(width: pane.leftWidth, alignment: .topLeading)
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.top, contentTop)
+            .padding(.bottom, pane.scrollEndInset)
+            .frame(width: pane.size.width, alignment: .topLeading)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
