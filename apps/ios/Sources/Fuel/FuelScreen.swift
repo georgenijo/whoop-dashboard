@@ -26,6 +26,9 @@ struct FuelScreen: View {
     var interactive = true
     var context = TodayCopyContext.current
     var logged: FuelLoggedNote?
+    /// The day's own stepping controls and its date line; nil draws Fuel as it
+    /// was (today, no controls: previews and renders).
+    var days: FuelDays?
     var onLog: () -> Void = {}
     var onTargets: () -> Void = {}
     var onUndo: () -> Void = {}
@@ -63,8 +66,12 @@ struct FuelScreen: View {
         .marginFigures(figures, rowWidth: pane.pose == .portrait ? columnWidth : pane.rightWidth ?? pane.leftWidth,
                        base: pane.figureColumn)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .dayCapsule(days?.navigation, pane: pane)
         .accessibilityIdentifier("fuel-page")
     }
+
+    /// What changes with the day slides and cross-fades under the title.
+    private var slideKey: String { days?.selected?.key ?? "today" }
 
     private var figures: [MarginRow.Figure] {
         macros.map(\.figure) + day.meals.flatMap(\.entries).map { FuelCopy.entryRow($0, context: context).figure }
@@ -148,6 +155,7 @@ struct FuelScreen: View {
                     heroCaption.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(width: pane.leftWidth, alignment: .leading)
+                .daySlide(key: slideKey, travel: days?.travel ?? 0)
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.top, top)
@@ -222,9 +230,16 @@ struct FuelScreen: View {
 
     // MARK: Pieces
 
+    /// The line under the title, on every day: "Thursday, December 10".
+    private var dateLine: String {
+        let today = CalendarDay.today(now, timeZone: context.calendar.timeZone)
+        let shown = days?.selected ?? (isToday ? today : CalendarDay(key: day.date)) ?? today
+        return DayTitle.fullDate(shown, today: today, locale: context.locale)
+    }
+
     private var titleBlock: some View {
-        PageTitleView(title: "Fuel", subtitle: isToday ? TodayScreen.dateText(now, locale: context.locale,
-                                                                              calendar: context.calendar) : nil)
+        PageTitleView(title: "Fuel", subtitle: dateLine)
+            .dayFade(slideKey)
     }
 
     private var heroBlock: some View {
@@ -232,6 +247,7 @@ struct FuelScreen: View {
             heroFigure
             heroCaption.frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 356, alignment: .leading)
         }
+        .daySlide(key: slideKey, travel: days?.travel ?? 0)
     }
 
     private var heroFigure: some View {
@@ -249,12 +265,17 @@ struct FuelScreen: View {
                 MarginRow(figure: row.figure, label: row.label, note: row.note)
             }
         }
+        .daySlide(key: slideKey, travel: days?.travel ?? 0)
         .accessibilityIdentifier("fuel-macros")
     }
 
     /// The day's meals, newest first: a quiet heading, then each food.
-    @ViewBuilder
     private var meals: some View {
+        mealList.daySlide(key: slideKey, travel: days?.travel ?? 0)
+    }
+
+    @ViewBuilder
+    private var mealList: some View {
         if day.meals.isEmpty {
             Text(isToday ? "Meals you log show here." : "No meals this day.")
                 .typeRole(.rowNote)
@@ -306,13 +327,28 @@ struct FuelScreen: View {
                     .accessibilityLabel("Undo")
                     .accessibilityValue(logged.line)
                     .accessibilityIdentifier("fuel-undo")
+            } else if !isToday, let days {
+                // A link that goes back carries no chevron.
+                InkLink(title: "Back to today", chevron: false, action: days.onToday)
+                    .accessibilityIdentifier("fuel-back-to-today")
             } else {
                 InkLink(title: day.profile == nil ? "Set your targets" : "Change targets", action: onTargets)
                     .accessibilityIdentifier("fuel-targets")
             }
         }
         .allowsHitTesting(interactive)
+        .daySlide(key: slideKey, travel: days?.travel ?? 0)
     }
+}
+
+/// What Fuel needs to step through days: the day on screen, the way the last
+/// step went, and the capsule's actions.
+struct FuelDays {
+    /// The day on screen; nil is today.
+    var selected: CalendarDay?
+    var travel = 0
+    var navigation = DayNavigation(identifierPrefix: "fuel")
+    var onToday: () -> Void = {}
 }
 
 /// Remembers that the person put off the first-run questions, so the page
@@ -326,9 +362,14 @@ enum FuelOnboardingState {
     }
 }
 
-/// Loads today's Fuel and draws it; the log sheet and the first-run questions
-/// open from here.
+/// Loads a day of Fuel and draws it: today's, or the day it was opened on. It
+/// holds its own selected day, steps through days with the same capsule as
+/// Today, and logs to the day on screen; the log sheet and the first-run
+/// questions open from here.
 struct FuelView: View {
+    /// The day to open on; nil is today.
+    var day: CalendarDay?
+
     @Environment(\.api) private var api
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: Phase = .loading
@@ -338,6 +379,17 @@ struct FuelView: View {
     @State private var logged: FuelLoggedNote?
     @State private var actionFailure: String?
     @State private var now = Date()
+    /// The day on screen; nil is today.
+    @State private var selectedDay: CalendarDay?
+    /// Where the controls have sent the page; `selectedDay` follows a frame later (see Today).
+    @State private var wantedDay: CalendarDay?
+    @State private var travel = 0
+    @State private var stepTask: Task<Void, Never>?
+    @State private var started = false
+    /// Days already fetched, by `yyyy-MM-dd`.
+    @State private var kept: [String: FuelDay] = [:]
+    @State private var dayCalendar: DayCalendarPayload?
+    @State private var showsPicker = false
 
     enum Phase {
         case loading
@@ -345,9 +397,24 @@ struct FuelView: View {
         case failed(LoadFailure)
     }
 
-    private var day: FuelDay? {
+    private var loadedDay: FuelDay? {
         if case .loaded(let day) = phase { return day }
         return nil
+    }
+
+    private var today: CalendarDay { CalendarDay.today(now) }
+
+    /// The day the page names: its own, or today.
+    private var current: CalendarDay { selectedDay ?? today }
+
+    private var days: FuelDays {
+        FuelDays(
+            selected: selectedDay, travel: travel,
+            navigation: DayNavigation(
+                canGoBack: DayStepping.canGoBack(from: wantedDay ?? today, first: dayCalendar?.firstDay),
+                canGoForward: wantedDay != nil, identifierPrefix: "fuel",
+                onPrevious: { goBack() }, onPick: { openPicker() }, onNext: { goForward() }),
+            onToday: { go(to: today) })
     }
 
     var body: some View {
@@ -355,32 +422,52 @@ struct FuelView: View {
             Group {
                 switch phase {
                 case .loading:
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .loaded(let day):
+                    loadingPage(pane: pane)
+                case .loaded(let loaded):
                     TitledPane(pane: pane) {
-                        FuelScreen(day: day, pane: $0, now: now, logged: logged,
+                        FuelScreen(day: loaded, pane: $0, now: now, isToday: selectedDay == nil, logged: logged,
+                                   days: days,
                                    onLog: { logging = true },
                                    onTargets: { settingTargets = true },
                                    onUndo: { Task { await undo() } },
                                    onDelete: { entry in Task { await delete(entry) } })
                     }
                 case .failed(let failure):
-                    LoadFailurePage(title: "Fuel", failure: failure, subject: "your food log", pane: pane) {
+                    LoadFailurePage(title: "Fuel", subtitle: DayTitle.fullDate(current, today: today),
+                                    failure: failure, subject: "your food log", pane: pane,
+                                    titleReserve: DayCapsule.width + DayTitleLayout.gap) {
                         await load(retrying: true)
                     }
+                    .dayCapsule(days.navigation, pane: pane)
                 }
             }
         }
         .background(Theme.Palette.canvas)
-        .pageTitle("Fuel")
+        // The page draws its title everywhere: it shares the row with the day capsule.
+        .drawnPageTitle("Fuel")
         .trackScreen("fuel", tab: "today")
-        .task { await load() }
+        .task {
+            guard !started else { return }
+            started = true
+            selectedDay = DayStepping.selection(day ?? today, today: today)
+            wantedDay = selectedDay
+            await load()
+            Task { await loadCalendar() }
+        }
         .refreshable { await load(retrying: true) }
+        .sensoryFeedback(.selection, trigger: selectedDay)
+        .sheet(isPresented: $showsPicker) {
+            DayPickerSheet(calendar: dayCalendar, selected: wantedDay, today: today,
+                           onPick: { go(to: $0) }, onToday: { go(to: today) })
+                .task { if dayCalendar == nil { await loadCalendar() } }
+        }
         .sheet(isPresented: $logging) {
-            LogFoodSheet(date: day?.date) { result, estimate, meal in
+            // Logs to the day on screen.
+            LogFoodSheet(date: selectedDay?.key ?? loadedDay?.date) { result, estimate, meal in
                 logging = false
                 logged = FuelLoggedNote(line: FuelCopy.loggedLine(items: result.ids.count, meal: meal),
                                         estimateId: estimate.estimateId)
+                kept[current.key] = result.day
                 withAnimation(reduceMotion ? nil : .snappy) { phase = .loaded(result.day) }
                 NotificationCenter.default.post(name: .coachFuelDidChange, object: nil)
                 AccessibilityNotification.Announcement(logged?.line ?? "Logged").post()
@@ -390,9 +477,10 @@ struct FuelView: View {
             .environment(\.api, api)
         }
         .fullScreenCover(isPresented: $settingTargets) {
-            FuelOnboardingView(current: day?.profile) { saved in
+            FuelOnboardingView(current: loadedDay?.profile) { saved in
                 settingTargets = false
                 if saved != nil {
+                    kept = [:]
                     Task { await load(retrying: true) }
                     NotificationCenter.default.post(name: .coachFuelDidChange, object: nil)
                 }
@@ -404,24 +492,101 @@ struct FuelView: View {
         }
     }
 
+    /// The day's title and the capsule, and nothing under them yet: no spinner.
+    private func loadingPage(pane: PaneGeometry) -> some View {
+        TitledPane(pane: pane) { pane in
+            VStack(alignment: .leading, spacing: 0) {
+                PageTitleView(title: "Fuel", subtitle: DayTitle.fullDate(current, today: today))
+                    .dayFade(current.key)
+            }
+            .frame(width: pane.leftWidth, alignment: .leading)
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.top, pane.contentTop(drawsTitle: true))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .dayCapsule(days.navigation, pane: pane)
+            .environment(\.paneGeometry, pane)
+        }
+        .accessibilityIdentifier("fuel-page")
+    }
+
+    // MARK: Days
+
+    // Fuel is pushed, so a drag across it is the back swipe: days step by the capsule only.
+
+    private func goBack() {
+        guard let before = DayStepping.previous(of: wantedDay ?? today, first: dayCalendar?.firstDay) else { return }
+        go(to: before, travel: -1)
+    }
+
+    private func goForward() {
+        guard let wantedDay, let after = DayStepping.next(of: wantedDay, today: today) else { return }
+        go(to: after, travel: 1)
+    }
+
+    private func openPicker() {
+        showsPicker = true
+        Task { await loadCalendar() }
+    }
+
+    /// Goes to `day`; the direction is set a frame before the day (see Today).
+    private func go(to target: CalendarDay, travel direction: Int? = nil) {
+        let next = DayStepping.selection(target, today: today)
+        guard next != wantedDay else { return }
+        let from = wantedDay ?? today
+        wantedDay = next
+        travel = direction ?? (target < from ? -1 : 1)
+        stepTask?.cancel()
+        stepTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !Task.isCancelled else { return }
+            logged = nil
+            let key = (next ?? today).key
+            withAnimation(.easeInOut(duration: 0.28)) {
+                selectedDay = next
+                phase = kept[key].map { Phase.loaded($0) } ?? Phase.loading
+            }
+            await load()
+        }
+    }
+
+    @MainActor
+    private func loadCalendar() async {
+        do { dayCalendar = try await DayService(api: api).calendar() } catch {}
+    }
+
+    /// The service's answer for a day: today is asked for with no date.
+    private func fetch(_ day: CalendarDay?) async throws -> FuelDay {
+        try await FuelService(api: api).day(date: day?.key)
+    }
+
     @MainActor
     private func load(retrying: Bool = false) async {
         generation += 1
         let mine = generation
-        if !retrying, day == nil { phase = .loading }
+        let target = selectedDay
+        if !retrying, loadedDay == nil { phase = .loading }
         do {
-            let loaded = try await FuelService(api: api).day()
+            let loaded = try await fetch(target)
             guard mine == generation else { return }
             now = Date()
-            phase = .loaded(loaded)
+            kept[(target ?? today).key] = loaded
+            withAnimation(reduceMotion ? nil : .snappy) { phase = .loaded(loaded) }
             // The first time Fuel opens it asks its few questions, once.
-            if loaded.profile == nil, !FuelOnboardingState.skipped, !settingTargets {
+            if target == nil, loaded.profile == nil, !FuelOnboardingState.skipped, !settingTargets {
                 settingTargets = true
             }
+            await prefetchBefore(target ?? today)
         } catch {
             guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error) else { return }
-            if day == nil { phase = .failed(LoadFailure(error)) }
+            if loadedDay == nil { phase = .failed(LoadFailure(error)) }
         }
+    }
+
+    /// The day before the one on screen, fetched out of sight so stepping back is quick.
+    @MainActor
+    private func prefetchBefore(_ day: CalendarDay) async {
+        guard let before = DayStepping.previous(of: day, first: dayCalendar?.firstDay), kept[before.key] == nil else { return }
+        if let loaded = try? await fetch(before) { kept[before.key] = loaded }
     }
 
     @MainActor
@@ -430,6 +595,7 @@ struct FuelView: View {
         do {
             let undone = try await FuelService(api: api).undo(estimateId: note.estimateId)
             logged = nil
+            kept[current.key] = undone.day
             phase = .loaded(undone.day)
             NotificationCenter.default.post(name: .coachFuelDidChange, object: nil)
             AccessibilityNotification.Announcement("Removed").post()

@@ -69,14 +69,19 @@ private struct PageBarsProbe: View {
 /// only when that is true; `PageTitleText` does both.
 struct PageTitle: ViewModifier {
     let title: String
+    /// The page draws its title wherever it is, because it shares the title's
+    /// row with controls of its own (Fuel's day capsule).
+    var alwaysDrawn = false
     @State private var onSideRail = PageBars.shared.onSideRail
+
+    private var draws: Bool { alwaysDrawn || onSideRail }
 
     func body(content: Content) -> some View {
         content
-            .environment(\.drawsPageTitle, onSideRail)
+            .environment(\.drawsPageTitle, draws)
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(onSideRail ? .inline : .large)
-            .modifier(RemovesBarTitle(removes: onSideRail))
+            .navigationBarTitleDisplayMode(draws ? .inline : .large)
+            .modifier(RemovesBarTitle(removes: draws))
             .background { PageBarsProbe { onSideRail = $0 } }
     }
 }
@@ -102,6 +107,12 @@ extension View {
     /// `\.drawsPageTitle`).
     func pageTitle(_ title: String) -> some View {
         modifier(PageTitle(title: title))
+    }
+
+    /// A page that draws its own title in every pose, to share the title's
+    /// row with its own controls. The bar keeps Back and no title.
+    func drawnPageTitle(_ title: String) -> some View {
+        modifier(PageTitle(title: title, alwaysDrawn: true))
     }
 
     /// Put on a tab's stack root, so the first page pushed from it already

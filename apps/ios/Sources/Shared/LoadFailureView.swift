@@ -206,6 +206,9 @@ struct LoadFailurePage<Accessory: View>: View {
     /// The page's own sentence when the thing does not exist.
     var missing: String?
     let pane: PaneGeometry
+    /// Room the title leaves at its trailing end for controls drawn in its row
+    /// (Today's day capsule); the title scales down to stay clear of them.
+    var titleReserve: CGFloat = 0
     let retry: () async -> Void
     /// What sits under the title on the loaded page and still works without
     /// its data (a history page's range lens).
@@ -222,7 +225,7 @@ struct LoadFailurePage<Accessory: View>: View {
     /// The page without its scroll view.
     var column: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageTitleView(title: title, subtitle: subtitle, accessory: accessory)
+            PageTitleView(title: title, subtitle: subtitle, trailingReserve: titleReserve, accessory: accessory)
             LoadFailureView(failure: failure, subject: subject, missing: missing, retry: retry)
                 .padding(.top, Theme.Spacing.xl)
         }
@@ -244,9 +247,9 @@ struct LoadFailurePage<Accessory: View>: View {
 
 extension LoadFailurePage where Accessory == EmptyView {
     init(title: String, subtitle: String? = nil, failure: LoadFailure, subject: String, missing: String? = nil,
-         pane: PaneGeometry, retry: @escaping () async -> Void) {
+         pane: PaneGeometry, titleReserve: CGFloat = 0, retry: @escaping () async -> Void) {
         self.init(title: title, subtitle: subtitle, failure: failure, subject: subject, missing: missing, pane: pane,
-                  retry: retry) {
+                  titleReserve: titleReserve, retry: retry) {
             EmptyView()
         }
     }

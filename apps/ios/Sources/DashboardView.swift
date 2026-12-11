@@ -34,7 +34,41 @@ struct DashboardView: View {
     /// Coach Lab holds the ground back, so it draws in once.
     @State private var rangeSettled = false
 
+    /// The day Fuel opens on: the one Today was showing when Calories was tapped.
+    @State private var fuelStart: CalendarDay?
+
+    // MARK: Past days
+
+    /// The day on screen; nil is today, and stays today when midnight passes.
+    @State private var selectedDay: CalendarDay?
+    /// Where the buttons and the swipe have sent the page. `selectedDay`
+    /// follows a frame later, so the content leaving already knows which way
+    /// it is going.
+    @State private var wantedDay: CalendarDay?
+    /// Which way the last step went: -1 back, +1 forward.
+    @State private var travel = 0
+    @State private var stepTask: Task<Void, Never>?
+    /// Past days already fetched, by `yyyy-MM-dd`; kept for the life of the page.
+    @State private var entries: [String: DayEntry] = [:]
+    @State private var dayLoading: Set<String> = []
+    @State private var dayFailures: [String: LoadFailure] = [:]
+    /// Every day with a recovery score: the calendar, and where the first day is.
+    @State private var dayCalendar: DayCalendarPayload?
+    @State private var showsPicker = false
+    /// The ground of the last older day shown, held while the next one loads.
+    @State private var heldGround: GroundBasis?
+
     private static let staleInterval: TimeInterval = 300
+
+    /// What the ground draws for the day on screen.
+    struct GroundBasis: Equatable {
+        var trend: [TrendPoint]
+        /// The window's last day; nil is today.
+        var end: Date?
+        var average: Double?
+        /// The day's place in the window; nil keeps the dot on the last reading.
+        var mark: Int?
+    }
 
     enum Phase {
         case loading
@@ -53,28 +87,36 @@ struct DashboardView: View {
             .background(Theme.Palette.canvas)
             .tabActions { showsSettings.wrappedValue = true }
             .trackScreen("today", tab: "today")
-            .refreshable { await load(showSpinner: false) }
+            .refreshable { await refresh() }
             .sheet(item: $analysis) { insight in
                 InsightFullSheet(insight: insight, historical: !insight.isCurrent)
+            }
+            .sheet(isPresented: $showsPicker) {
+                DayPickerSheet(calendar: dayCalendar, selected: wantedDay, today: today,
+                               onPick: { go(to: $0) }, onToday: { go(to: today) })
+                    .task { if dayCalendar == nil { await loadCalendar() } }
             }
             .settingsDestination(isPresented: showsSettings, tab: "today", onSignOut: onSignOut)
             .navigationDestination(item: $detail) { href in
                 MetricHistoryView(kind: href)
             }
             .navigationDestination(isPresented: $showsFuel) {
-                FuelView()
+                FuelView(day: fuelStart)
             }
         }
         .task { await loadIfNeeded() }
         .task(id: pollKey) { await pollWhileWriting() }
         .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in
             Task { await load(showSpinner: false) }
+            Task { await reloadSelectedDay() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachDevicesDidChange)) { _ in
             Task { await load(showSpinner: false) }
+            Task { await reloadSelectedDay() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .coachFuelDidChange)) { _ in
             Task { await loadFuel() }
+            Task { await reloadSelectedDay() }
         }
         .fullScreenCover(isPresented: $showsDeviceOnboarding) {
             DeviceOnboardingView {
@@ -84,12 +126,16 @@ struct DashboardView: View {
             .environment(\.api, api)
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            // Today stays today, and a past day stays on its date: only what
+            // they are called ("Yesterday" becomes "Sunday") follows the clock.
             now = Date()
             Task { await load(showSpinner: false) }
+            Task { await loadCalendar() }
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
             now = Date()
+            Task { await reloadSelectedDay(ifStale: true) }
             guard !isLoading else { return }
             if briefIsWriting { Task { await load(showSpinner: false) }; return }
             if let last = lastFetched, Date().timeIntervalSince(last) < Self.staleInterval {
@@ -117,7 +163,10 @@ struct DashboardView: View {
                 case .loaded(let payload):
                     if DevicesPresentation.needsSetupPrompt(devices) {
                         setupPrompt(pane: pane)
+                    } else if let day = selectedDay, entries[day.key] == nil, let failure = dayFailures[day.key] {
+                        dayFailurePage(day, failure: failure, pane: pane)
                     } else {
+                        // One screen for today and every other day, so the ground stays mounted.
                         screen(payload, pane: pane, interactive: true)
                     }
                 case .error(let failure):
@@ -144,27 +193,207 @@ struct DashboardView: View {
             // Watch's; until it has a baseline the hero leads with HRV or RHR.
             facts.vitalsNote = "Coach’s recovery score appears after a few days of Garmin data."
         }
+        let todayAverage = facts.recoveryAverage
+        let past = selectedDay.map { pastDay($0, today: payload, todayAverage: todayAverage) }
         return TodayScreen(
-            facts: facts,
-            trend: payload.recoveryTrend,
-            workouts: workouts,
+            facts: past?.facts ?? facts,
+            trend: past?.ground.trend ?? payload.recoveryTrend,
+            workouts: past?.workouts ?? workouts,
             analysisTitle: Self.analysisTitle(payload.aiInsight),
             analysisShortTitle: Self.analysisTitle(payload.aiInsight, short: true),
             refreshFailure: interactive ? refreshError : nil,
-            now: now, pane: pane, interactive: interactive,
-            fuel: fuel,
+            loading: past?.loading ?? false,
+            now: now, pane: pane, interactive: interactive && !(past?.loading ?? false),
+            fuel: past != nil ? past?.fuel : fuel,
             range: range,
             holdsGround: interactive && TodayLandform.rangeIsOn() && !rangeSettled,
+            days: todayDays(past: past),
             onOpen: { detail = $0 },
-            onOpenFuel: { showsFuel = true },
+            onOpenFuel: { fuelStart = selectedDay; showsFuel = true },
             // The button says Review, so the question is asked on the tap.
             onReview: {
-                NotificationCenter.default.post(name: .coachComposeRequested, object: brief.prompt,
+                NotificationCenter.default.post(name: .coachComposeRequested,
+                                                object: selectedDay.map { TodayCopy.pastDayPrompt($0, today: today) } ?? brief.prompt,
                                                 userInfo: CoachComposeRequest.sendsOnOpen)
             },
             onOpenAnalysis: { analysis = payload.aiInsight },
             onRetry: { Task { await load(showSpinner: false) } })
         .sensoryFeedback(.selection, trigger: detail)
+        .sensoryFeedback(.selection, trigger: selectedDay)
+    }
+
+    // MARK: Past days
+
+    private var today: CalendarDay { CalendarDay.today(now) }
+
+    /// What the page shows for a day before today.
+    private struct PastDay {
+        var facts: TodayFacts
+        var workouts: [StrainPayload.TodayWorkout]?
+        var fuel: FuelDay?
+        var ground: GroundBasis
+        /// The figures are still on their way: quiet dashes.
+        var loading: Bool
+        /// The score to colour the ground by while they are.
+        var fillScore: Double?
+    }
+
+    /// The date as a moment at noon on the device's calendar, for the ground's window.
+    private func moment(_ day: CalendarDay) -> Date? {
+        TodayCopyContext.current.calendar.date(from: DateComponents(year: day.year, month: day.month, day: day.day, hour: 12))
+    }
+
+    private func pastDay(_ day: CalendarDay, today payload: DashboardPayload, todayAverage: Double?) -> PastDay {
+        let ago = day.days(until: today)
+        let entry = entries[day.key]
+        let inWindow = ago <= TodayLandform.days - 1
+        var ground: GroundBasis
+        if inWindow {
+            // Inside the 30 days ending today the ground is today's, and only the dot moves.
+            ground = GroundBasis(trend: payload.recoveryTrend, end: nil, average: todayAverage,
+                                 mark: TodayLandform.days - 1 - ago)
+        } else if let entry {
+            ground = GroundBasis(trend: entry.payload.recoveryTrend, end: moment(day),
+                                 average: entry.payload.averages?.recovery30d, mark: TodayLandform.days - 1)
+        } else {
+            // Waiting on an older day: the ground of the last one stays under it.
+            ground = heldGround ?? GroundBasis(trend: payload.recoveryTrend, end: nil, average: todayAverage, mark: nil)
+        }
+        guard let entry else {
+            return PastDay(facts: TodayFacts(), workouts: nil, fuel: nil, ground: ground, loading: true,
+                           fillScore: dayCalendar?.scores[day.key])
+        }
+        return PastDay(facts: TodayFacts(day: entry.payload), workouts: entry.payload.workouts, fuel: entry.fuel,
+                       ground: ground, loading: false, fillScore: nil)
+    }
+
+    private func todayDays(past: PastDay?) -> TodayDays {
+        let lines = DayTitle.lines(for: selectedDay ?? today, today: today)
+        let wanted = wantedDay
+        return TodayDays(
+            selected: selectedDay, today: today, lines: lines, travel: travel,
+            groundEnd: past?.ground.end, groundAverage: past?.ground.average,
+            markUnit: past?.ground.mark, fillScore: past?.fillScore,
+            navigation: DayNavigation(
+                canGoBack: DayStepping.canGoBack(from: wanted ?? today, first: dayCalendar?.firstDay),
+                canGoForward: wanted != nil, identifierPrefix: "today",
+                onPrevious: { goBack() }, onPick: { openPicker() }, onNext: { goForward() }),
+            onToday: { go(to: today) },
+            onSwipe: { $0 < 0 ? goBack() : goForward() })
+    }
+
+    /// A past day that could not be fetched, under its own title and the
+    /// capsule, so a failure never strands the page on a day with no way out.
+    private func dayFailurePage(_ day: CalendarDay, failure: LoadFailure, pane: PaneGeometry) -> some View {
+        DayFailurePage(lines: DayTitle.lines(for: day, today: today), failure: failure, pane: pane,
+                       navigation: todayDays(past: nil).navigation) {
+            // The failure stays up, its button busy, until this returns.
+            await loadDay(day, force: true)
+        }
+    }
+
+    /// Steps to the day before; off at the first day with any data.
+    private func goBack() {
+        guard let before = DayStepping.previous(of: wantedDay ?? today, first: dayCalendar?.firstDay) else { return }
+        go(to: before, travel: -1)
+    }
+
+    private func goForward() {
+        guard let wantedDay, let after = DayStepping.next(of: wantedDay, today: today) else { return }
+        go(to: after, travel: 1)
+    }
+
+    private func openPicker() {
+        showsPicker = true
+        Task { await loadCalendar() }
+    }
+
+    /// Goes to `day` (today ends up as no selection at all). The direction
+    /// is set first and the day a frame later, so the content leaving already
+    /// knows which way it is going.
+    private func go(to day: CalendarDay, travel direction: Int? = nil) {
+        let target = DayStepping.selection(day, today: today)
+        guard target != wantedDay else { return }
+        let from = wantedDay ?? today
+        wantedDay = target
+        travel = direction ?? (day < from ? -1 : 1)
+        stepTask?.cancel()
+        stepTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.28)) { selectedDay = target }
+            if let target { await loadDay(target) }
+        }
+    }
+
+    /// Pull to refresh reloads the day on screen.
+    @MainActor
+    private func refresh() async {
+        if let day = selectedDay {
+            await loadDay(day, force: true)
+        } else {
+            await load(showSpinner: false)
+        }
+    }
+
+    @MainActor
+    private func reloadSelectedDay(ifStale: Bool = false) async {
+        if !ifStale { invalidateDays() }
+        guard let day = selectedDay else { return }
+        if ifStale, let entry = entries[day.key], !entry.isStale(now: Date(), after: Self.staleInterval) { return }
+        await loadDay(day, force: true)
+    }
+
+    /// What was fetched may have changed (a sync, a meal logged): every kept
+    /// day is shown as it is and fetched again when it is next on screen.
+    private func invalidateDays() {
+        for key in entries.keys { entries[key]?.fetchedAt = .distantPast }
+    }
+
+    /// Fetches a day (and that day's Fuel), then the day before it, so
+    /// stepping back is instant. A day on screen that has no figures yet shows
+    /// quiet dashes meanwhile; one already kept is shown and refreshed.
+    @MainActor
+    private func loadDay(_ day: CalendarDay, force: Bool = false, prefetch: Bool = false) async {
+        let key = day.key
+        if let entry = entries[key], !force, !entry.isStale(now: Date(), after: Self.staleInterval) {
+            if !prefetch { await prefetchBefore(day) }
+            return
+        }
+        guard !dayLoading.contains(key) else { return }
+        dayLoading.insert(key)
+        if !prefetch { dayFailures[key] = nil }
+        defer { dayLoading.remove(key) }
+        do {
+            async let loaded = DayService(api: api).load(date: day)
+            async let fuel: FuelDay? = try? await FuelService(api: api).day(date: key, summary: true)
+            let payload = try await loaded
+            let eaten = await fuel
+            let entry = DayEntry(payload: payload, fuel: eaten, fetchedAt: Date())
+            if day.days(until: today) > TodayLandform.days - 1 {
+                heldGround = GroundBasis(trend: payload.recoveryTrend, end: moment(day),
+                                         average: payload.averages?.recovery30d, mark: TodayLandform.days - 1)
+            }
+            withAnimation(reduceMotion ? nil : .snappy) { entries[key] = entry }
+            if !prefetch { await prefetchBefore(day) }
+        } catch where APIError.isCancellation(error) || Task.isCancelled {
+            return
+        } catch {
+            // Only a day the page has nothing for says so; a failed refresh or prefetch is quiet.
+            if !prefetch, entries[key] == nil { dayFailures[key] = LoadFailure(error, canBeMissing: false) }
+        }
+    }
+
+    /// The day before `day`, fetched out of sight.
+    @MainActor
+    private func prefetchBefore(_ day: CalendarDay) async {
+        guard let before = DayStepping.previous(of: day, first: dayCalendar?.firstDay) else { return }
+        await loadDay(before, prefetch: true)
+    }
+
+    @MainActor
+    private func loadCalendar() async {
+        do { dayCalendar = try await DayService(api: api).calendar() } catch {}
     }
 
     /// "Today's analysis", or "Last analysis, Dec 3". Nil without a written analysis.
@@ -255,6 +484,7 @@ struct DashboardView: View {
                 Task { await loadRange() }
                 Task { await settleRange(after: Self.rangeWait) }
             }
+            if !polling { Task { await loadCalendar() } }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
             // Abandoned, not failed: keep whatever is on screen and say nothing.
@@ -350,6 +580,24 @@ struct DashboardView: View {
         } catch {}
     }
 
+}
+
+/// A past day that could not be fetched: its own title and the failure, with
+/// the day capsule still in the title's row.
+private struct DayFailurePage: View {
+    let lines: DayTitle.Lines
+    let failure: LoadFailure
+    let pane: PaneGeometry
+    let navigation: DayNavigation
+    let retry: () async -> Void
+    @Environment(\.titleRowActions) private var titleRowActions
+
+    var body: some View {
+        LoadFailurePage(title: lines.title, subtitle: lines.dateLine, failure: failure,
+                        subject: "that day’s readings", pane: pane,
+                        titleReserve: DayTitleLayout.reserve(settingsInRow: titleRowActions != nil), retry: retry)
+            .dayCapsule(navigation, pane: pane)
+    }
 }
 
 #Preview {

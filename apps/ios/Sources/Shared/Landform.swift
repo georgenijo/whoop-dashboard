@@ -202,8 +202,10 @@ struct Landform: View {
                               tint: range == nil ? nil : ridge.tint, lit: scrubbing)
                     }
                     // In front, a state fill is its own hue; a neutral one (sleep leading) takes its line too.
+                    // A selected day of another colour turns the ground to it.
                     layer(area, fill: fill, gaps: labelGap.map { [$0] } ?? [],
                           tint: fill.isNeutral ? range?.frontTint : nil, lit: scrubbing)
+                        .animation(.easeInOut(duration: 0.35), value: fill)
                 }
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: drawn ? shape.layout.size.width + 80 : 0)
@@ -264,25 +266,14 @@ struct Landform: View {
                     }
                 }
                 if showsDot {
-                    Group {
-                        Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18)
-                            .position(dot)
-                            .opacity(drawn ? 1 : 0)
-                            .animation(scrubAnimation(0.1, release: 0.25), value: active)
-                        Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14)
-                            .position(dot)
-                            .opacity(drawn ? 1 : 0)
-                            .animation(scrubAnimation(0.1, release: 0.25), value: active)
-                        if let range {
-                            // Under a finger it takes its hill's hue, as the dots behind do.
-                            Circle().fill(range.frontTint).frame(width: 14, height: 14)
-                                .position(dot)
-                                .animation(scrubAnimation(0.1, release: 0.25), value: active)
-                                .opacity(scrubbing ? 1 : 0)
-                                .animation(scrubAnimation(0.15, release: 0.25), value: scrubbing)
-                        }
-                    }
-                    .groundMark(bottom: dot.y + 9, barTop: shape.layout.barTop)
+                    // Its x is what animates, so a change of day carries the dot
+                    // along the ridge; with Reduce Motion it jumps. Under a finger on
+                    // a range it takes its hill's hue, as the dots behind do.
+                    RidgeDot(x: dot.x, shape: shape, tint: range?.frontTint, tinted: scrubbing)
+                        .opacity(drawn ? 1 : 0)
+                        .animation(scrubAnimation(0.1, release: 0.25), value: active)
+                        .animation(scrubAnimation(0.15, release: 0.25), value: scrubbing)
+                        .transaction { if reduceMotion { $0.animation = nil } }
                 }
                 if let scrub, let unit = active ?? lastShown,
                    let reading = scrub.readings.readings.first(where: { $0.unit == unit }) {
@@ -726,6 +717,36 @@ struct Landform: View {
         return [averageLabel, startLabel.map { "from \($0)" }, endLabel.map { "to \($0)" },
                 behind.isEmpty ? nil : "with \(behind.formatted(.list(type: .and))) behind"]
             .compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// The ink dot with its canvas ring, standing on the ridge at `x`. Animating
+/// `x` moves the dot along the ridge, not across it, because the height is
+/// read from the ridge at every frame.
+private struct RidgeDot: View, Animatable {
+    var x: CGFloat
+    let shape: LandformShape
+    /// The hue a range's front hill gives it while a finger is down.
+    var tint: Color?
+    var tinted = false
+
+    var animatableData: CGFloat {
+        get { x }
+        set { x = newValue }
+    }
+
+    var body: some View {
+        let point = CGPoint(x: x, y: shape.ridgeY(at: x))
+        ZStack(alignment: .topLeading) {
+            Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18).position(point)
+            Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14).position(point)
+            if let tint {
+                Circle().fill(tint).frame(width: 14, height: 14).position(point)
+                    .opacity(tinted ? 1 : 0)
+            }
+        }
+        .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
+        .groundMark(bottom: point.y + 9, barTop: shape.layout.barTop)
     }
 }
 

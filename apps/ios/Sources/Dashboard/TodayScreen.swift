@@ -44,6 +44,8 @@ struct TodayScreen: View {
     /// Leaves the ground out while the range is on its way, so it draws in
     /// once, whole, instead of as one ridge that then re-forms.
     var holdsGround = false
+    /// Which day is on screen and how to move between days; nil is Today with no controls.
+    var days: TodayDays?
 
     var onOpen: (MetricKind) -> Void = { _ in }
     var onOpenFuel: () -> Void = {}
@@ -53,6 +55,8 @@ struct TodayScreen: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Set when a phone draws the Settings capsule in the title's row, which the day capsule sits beside.
+    @Environment(\.titleRowActions) private var titleRowActions
     /// Where the folded page's content ends, in pane coordinates: the ground gives up height to it.
     @State private var foldedContentBottom: CGFloat = 0
     /// Where landscape's rows end, measured: the capsule follows them in a dense pane.
@@ -87,6 +91,8 @@ struct TodayScreen: View {
         .environment(\.paneGeometry, pane)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .coordinateSpace(name: Self.paneSpace)
+        .dayCapsule(days?.navigation, pane: pane)
+        .simultaneousGesture(daySwipe)
     }
 
     /// Notes where this text over the ground ends (`groundCeiling`).
@@ -96,24 +102,83 @@ struct TodayScreen: View {
         }
     }
 
+    // MARK: Days
+
+    private var isPast: Bool { days?.isPast == true }
+
+    /// A drag across the page steps a day. It never starts on the ground,
+    /// where a sideways drag is the ground's scrub (a hold, or a drag that
+    /// begins there), so reading the ground never changes the day.
+    private var daySwipe: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { value in
+                guard let days, let step = DaySwipe.step(translation: value.translation),
+                      !startsOnGround(value.startLocation) else { return }
+                days.onSwipe(step)
+            }
+    }
+
+    /// Whether a touch down at `point` (the page's own coordinates) is on the
+    /// ground or just above its ridge, where a scrub may begin.
+    private func startsOnGround(_ point: CGPoint) -> Bool {
+        guard pinsActions, let shape = groundShape(size: pane.size, band: foldedGroundBand) else { return false }
+        let width = pane.pose == .landscape ? pane.bleedTrailing : pane.size.width
+        return point.x <= width && point.y >= shape.ridgeY(at: point.x) - 16
+    }
+
+    /// The folded one-screen page's ridge height, which depends on how tall its content is.
+    private var foldedGroundBand: CGFloat? {
+        guard pane.pose == .folded, pinsActions else { return nil }
+        return Self.foldedGround(contentBottom: foldedContentBottom, pane: pane,
+                                 averageLabel: landformAverageLabel != nil, dynamicTypeSize: dynamicTypeSize).band
+    }
+
+    /// The ground's average: the day's own when Today is showing another one.
+    private var landformAverage: Double? { days?.groundAverage ?? facts.recoveryAverage }
+    private var landformAverageLabel: String? { TodayCopy.averageLabel(landformAverage, context: context) }
+
+    /// Where the ground's window ends: today, or the day an older page is on.
+    private var groundEnd: Date { days?.groundEnd ?? now }
+
     // MARK: Landform
 
-    /// The month as ground: bleeds off the leading and bottom edges (and the
-    /// trailing edge outside landscape) and stops at the fold band.
-    private func landform(size: CGSize, band: CGFloat? = nil, ceiling: CGFloat? = nil) -> some View {
+    /// "Today", or the weekday of the latest reading, or the date an older window ends on.
+    private var landformEndLabel: String {
+        if let end = days?.groundEnd { return context.monthDay(end) }
+        return TodayCopy.landformEnd(facts, context: context)
+    }
+
+    /// The layout of the ground in a frame of `size`, its ridge-top at `band` when given.
+    private func groundLayout(size: CGSize, band: CGFloat? = nil) -> LandformShape.Layout {
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
         var whole = LandformShape.Layout.pane(pane, frame: frame)
         if let band { whole.band = band }
-        let base = whole
+        return whole
+    }
+
+    /// The ridge in front: the one recovery landform, or the range's front hill.
+    private func groundShape(size: CGSize, band: CGFloat? = nil) -> LandformShape? {
+        let base = groundLayout(size: size, band: band)
         let ground = self.ground
         // With no range the series in front is recovery, on the whole band: the one landform as ever.
         let front = ground?.front ?? recoverySeries
         // A range has no average line: one line across three hills, each on its own scale, is true of
         // one of them at most, and nothing on the ground said whose it was.
-        let shape = LandformShape.make(samples: front.samples, days: TodayLandform.days,
-                                       average: ground == nil ? front.average : nil,
-                                       layout: ground == nil ? base : base.ridge(depth: 0),
-                                       sigma: LandformShape.Sigma.month)
+        return LandformShape.make(samples: front.samples, days: TodayLandform.days,
+                                  average: ground == nil ? front.average : nil,
+                                  layout: ground == nil ? base : base.ridge(depth: 0),
+                                  sigma: LandformShape.Sigma.month)
+    }
+
+    /// The month as ground: bleeds off the leading and bottom edges (and the
+    /// trailing edge outside landscape) and stops at the fold band.
+    private func landform(size: CGSize, band: CGFloat? = nil, ceiling: CGFloat? = nil) -> some View {
+        let base = groundLayout(size: size, band: band)
+        let ground = self.ground
+        let front = ground?.front ?? recoverySeries
+        let shape = groundShape(size: size, band: band)
+        // The day on screen colours the ground: the page's own score.
+        let score = days?.fillScore ?? facts.score
         // Each ridge behind with its readings, so a finger reads every hill it is drawn with.
         let behind = (ground?.behind ?? []).enumerated().compactMap { index, series in
             LandformShape.make(samples: series.samples, days: TodayLandform.days, average: nil,
@@ -123,16 +188,18 @@ struct TodayScreen: View {
                         readings: series.readings) }
         }
         let range = ground.flatMap { ground in
-            behind.isEmpty ? nil : Landform.Scrub.Range(frontName: front.name, frontTint: ground.frontTint(score: facts.score),
+            behind.isEmpty ? nil : Landform.Scrub.Range(frontName: front.name, frontTint: ground.frontTint(score: score),
                                                         behind: behind.map(\.readings))
         }
         return Landform(
-            shape: shape, fill: ground?.frontFill(score: facts.score) ?? TodayLandform.fill(score: facts.score),
+            shape: shape, fill: ground?.frontFill(score: score) ?? TodayLandform.fill(score: score),
             ridges: behind.map(\.ridge),
             averageLabel: ground == nil ? front.averageLabel : nil,
-            startLabel: TodayCopy.landformStart(now: now, context: context),
+            startLabel: TodayCopy.landformStart(now: groundEnd, context: context),
             endLabel: front.endLabel,
             leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound,
+            // The selected day's dot stands on its day of the window; the scrub readout is not shown for it.
+            mark: days?.markUnit.map { Landform.Mark(unit: $0, days: TodayLandform.days) },
             scrub: interactive || scrubUnit != nil
                 ? .init(readings: front.readings, frozenUnit: scrubUnit, range: range) : nil,
             // Portrait's trailing column runs down to the ground (the capsule and its link).
@@ -141,13 +208,20 @@ struct TodayScreen: View {
             onScrubbing: { scrubbing = $0 })
     }
 
+    /// Recovery in front, on the window the page is on: today's, or the one an older day ends.
     private var recoverySeries: TodayLandform.Series {
-        TodayLandform.recovery(trend: trend, facts: facts, now: now, context: context)
+        var series = TodayLandform.recovery(trend: trend, facts: facts, now: groundEnd, context: context)
+        series.average = landformAverage
+        series.averageLabel = landformAverageLabel
+        series.endLabel = landformEndLabel
+        return series
     }
 
-    /// The range, when the page has one: recovery in front, sleep and strain behind it.
+    /// The range, when the page has one: recovery in front, sleep and strain behind it. An older day's
+    /// window has no sleep or strain loaded, so it draws recovery alone.
     private var ground: TodayLandform.Ground? {
-        range.flatMap {
+        guard days?.groundEnd == nil else { return nil }
+        return range.flatMap {
             TodayLandform.ground(recovery: recoverySeries, others: TodayLandform.others($0, now: now, context: context))
         }
     }
@@ -245,6 +319,7 @@ struct TodayScreen: View {
                         heroFigure.frame(width: widthOne, alignment: .leading)
                         heroCaption.frame(width: widthOne, alignment: .leading)
                     }
+                    .daySlide(days)
                     .padding(.top, PaneGeometry.portraitHeroTop - (pane.titleTop + pane.titleBlockHeight))
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
@@ -367,7 +442,7 @@ struct TodayScreen: View {
         // A range's farthest ridge is named as high above the ridge as an average label stands.
         let ground = Self.foldedGround(
             contentBottom: foldedContentBottom, pane: pane,
-            averageLabel: self.ground != nil || TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil,
+            averageLabel: self.ground != nil || landformAverageLabel != nil,
             dynamicTypeSize: dynamicTypeSize)
         let cells = foldedCells
         // Under a finger on a range the capsule and its link step away, as the hills' names do, where
@@ -385,16 +460,19 @@ struct TodayScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         titleBlock
-                        foldedHero.padding(.top, compact ? Theme.Spacing.sm : Theme.Spacing.xxl)
-                        figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
-                        foldedWorkouts.padding(.top, Theme.Spacing.sm)
-                        foldedActions
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: {
-                                foldedActionsTop = $0
-                            }
-                            .opacity(away ? 0 : 1)
-                            .animation(reduceMotion ? nil : .easeOut(duration: away ? 0.15 : 0.25), value: away)
-                            .padding(.top, Theme.Spacing.lg)
+                        VStack(alignment: .leading, spacing: 0) {
+                            foldedHero.padding(.top, compact ? Theme.Spacing.sm : Theme.Spacing.xxl)
+                            figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
+                            foldedWorkouts.padding(.top, Theme.Spacing.sm)
+                            foldedActions
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: {
+                                    foldedActionsTop = $0
+                                }
+                                .opacity(away ? 0 : 1)
+                                .animation(reduceMotion ? nil : .easeOut(duration: away ? 0.15 : 0.25), value: away)
+                                .padding(.top, Theme.Spacing.lg)
+                        }
+                        .daySlide(days)
                     }
                     .padding(.leading, pane.leftPage.lowerBound)
                     .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
@@ -471,7 +549,12 @@ struct TodayScreen: View {
             GridCell(cell: TodayCopy.stepsCell(facts, context: context), identifier: "today-cell-steps") { onOpen(.steps) },
         ]
         if let fuel {
-            cells.append(GridCell(cell: FuelCopy.caloriesCell(fuel, context: context), identifier: "today-fuel", action: onOpenFuel))
+            cells.append(GridCell(cell: FuelCopy.caloriesCell(fuel, isToday: !isPast, context: context),
+                                  identifier: "today-fuel", action: onOpenFuel))
+        } else if loading, days != nil {
+            // A day on its way keeps the cell's place, so the grid does not grow when its Fuel arrives.
+            cells.append(GridCell(cell: .init(id: "fuel", figure: .value("—"), label: "Calories", note: nil),
+                                  identifier: "today-fuel", action: onOpenFuel))
         }
         return cells
     }
@@ -586,10 +669,13 @@ struct TodayScreen: View {
         .allowsHitTesting(interactive)
     }
 
-    /// The quiet link; a short title is still spoken in full.
+    /// The quiet link; a short title is still spoken in full. On a past day it
+    /// is the way back to today.
     @ViewBuilder
     private func foldedLink(_ title: String?, spokenTitle: String? = nil) -> some View {
-        if analysisTitle != nil, let title {
+        if let days, days.isPast {
+            backToToday(days)
+        } else if analysisTitle != nil, let title {
             InkLink(title: title, action: onOpenAnalysis)
                 .accessibilityLabel(spokenTitle ?? title)
                 .accessibilityIdentifier("today-last-analysis")
@@ -600,13 +686,26 @@ struct TodayScreen: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text("Today")
-                .typeRole(.pageTitle)
-                .foregroundStyle(Theme.Palette.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(dateText)
-                .typeRole(.date)
-                .foregroundStyle(Theme.Palette.ink2)
+            if let days {
+                // Shares its row with the day capsule (and a phone's Settings
+                // capsule), so it scales down to fit and never wraps.
+                DayTitleText(lines: days.lines,
+                             available: pane.leftWidth - DayTitleLayout.reserve(settingsInRow: titleRowActions != nil))
+                    .dayFade(days.lines.title)
+                Text(days.lines.dateLine)
+                    .typeRole(.date)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .accessibilityIdentifier("today-date-line")
+                    .dayFade(days.lines.title)
+            } else {
+                Text("Today")
+                    .typeRole(.pageTitle)
+                    .foregroundStyle(Theme.Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(dateText)
+                    .typeRole(.date)
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
             if let refreshFailure {
                 InkLink(title: refreshFailure.refreshLine, chevron: false, action: onRetry)
                     .accessibilityHint("Refreshes today’s readings")
@@ -636,6 +735,7 @@ struct TodayScreen: View {
             // A large text size takes the page's whole measure.
             heroCaption.frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 356, alignment: .leading)
         }
+        .daySlide(days)
     }
 
     /// The recovery figure at the spec's full size: the glyphs are never
@@ -719,7 +819,7 @@ struct TodayScreen: View {
          TodayCopy.rhrRow(facts, context: context), TodayCopy.strainRow(facts, now: now, context: context),
          TodayCopy.stepsRow(facts, context: context)].map(\.figure)
             + (workouts ?? []).map { TodayCopy.workoutRow($0, context: context).row.figure }
-            + (fuel.map { [FuelCopy.todayRow($0, context: context).figure] } ?? [])
+            + (fuel.map { [FuelCopy.todayRow($0, isToday: !isPast, context: context).figure] } ?? [])
     }
 
     private var overnightRows: some View {
@@ -728,6 +828,7 @@ struct TodayScreen: View {
             row(TodayCopy.hrvRow(facts, context: context), kind: .hrv)
             row(TodayCopy.rhrRow(facts, context: context), kind: .rhr)
         }
+        .daySlide(days)
     }
 
     private var dayRows: some View {
@@ -737,13 +838,14 @@ struct TodayScreen: View {
             fuelRow
             workoutRows
         }
+        .daySlide(days)
     }
 
     /// What has been eaten against the day's target; it opens Fuel.
     @ViewBuilder
     private var fuelRow: some View {
         if let fuel {
-            let built = FuelCopy.todayRow(fuel, context: context)
+            let built = FuelCopy.todayRow(fuel, isToday: !isPast, context: context)
             let view = MarginRow(figure: built.figure, label: built.label, note: loading ? nil : built.note)
             if interactive {
                 Button(action: onOpenFuel) { view }
@@ -761,7 +863,7 @@ struct TodayScreen: View {
             if workouts.isEmpty {
                 // Said once, on the text edge, after a gap: not a note in the
                 // label column, where it would read as a Steps note.
-                Text("No workouts yet today")
+                Text(isPast ? "No workouts" : "No workouts yet today")
                     .typeRole(.rowNote)
                     .foregroundStyle(Theme.Palette.ink2)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -795,17 +897,27 @@ struct TodayScreen: View {
         }
     }
 
-    /// The one primary action, and at most one quiet link under it, in `ink2`.
+    /// The one primary action, and at most one quiet link under it, in `ink2`:
+    /// the last analysis, or on a past day the way back to today.
     private var actions: some View {
         VStack(alignment: .leading, spacing: 14) {
             InkCapsule(title: "Review with Coach", action: onReview)
                 .accessibilityIdentifier("today-review-with-coach")
-            if let analysisTitle {
+            if let days, days.isPast {
+                backToToday(days)
+            } else if let analysisTitle {
                 InkLink(title: analysisTitle, action: onOpenAnalysis)
                     .accessibilityIdentifier("today-last-analysis")
             }
         }
         .allowsHitTesting(interactive)
+        .daySlide(days)
+    }
+
+    /// A link that goes back carries no chevron.
+    private func backToToday(_ days: TodayDays) -> some View {
+        InkLink(title: "Back to today", chevron: false, action: days.onToday)
+            .accessibilityIdentifier("today-back-to-today")
     }
 }
 
