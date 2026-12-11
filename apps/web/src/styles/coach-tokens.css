@@ -22,6 +22,11 @@
   --ink-2: #6d6a66; /* 5.3:1 on white */
   --ink-3: rgb(28 27 25 / 0.3); /* non-text marks: dotted average lines, rulers */
   --ground: #edece8; /* neutral landform */
+  /* A range: the neutral a step nearer and a step farther, for the ridges
+     standing in front of and behind it. Derived, so both follow the scheme. */
+  --ground-near: color-mix(in srgb, var(--ground) 91%, var(--ink));
+  --ground-far: color-mix(in srgb, var(--ground) 55%, var(--canvas));
+  --on-ground-near: color-mix(in srgb, var(--ink) 74%, transparent); /* labels drawn on the near neutral */
 
   /* Recovery state fills. Fill only; never text. */
   --state-high: #a4dc80; /* 67 and up */

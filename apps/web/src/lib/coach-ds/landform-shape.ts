@@ -383,3 +383,62 @@ export function averageLabelPlacement(
   }
   return { x: leading, overlap: "straddling" };
 }
+
+// MARK: A range
+
+/**
+ * Where one ridge of a range stands in a frame of `height`. Depth 0 is the
+ * ridge in front, 1 the one behind it, 2 the farthest. Each stands higher than
+ * the one before it, so the ridges read as one behind another; they overlap
+ * because each is on its own scale. The front keeps at least 58px of ground so
+ * the start and end labels always sit on its fill.
+ */
+export function rangeBands(height: number, depth: number): { band: number; floor: number } {
+  if (depth <= 0) return { band: Math.round(height * 0.58), floor: Math.max(58, Math.round(height * 0.21)) };
+  if (depth === 1) return { band: Math.round(height * 0.76), floor: Math.round(height * 0.4) };
+  return { band: Math.round(height * 0.88), floor: Math.round(height * 0.56) };
+}
+
+export type Box = { x: number; top: number; width: number; height: number };
+
+const boxesMeet = (a: Box, b: Box, pad: number) =>
+  a.x < b.x + b.width + pad && b.x < a.x + a.width + pad && a.top < b.top + b.height + pad && b.top < a.top + a.height + pad;
+
+/** How far a ridge must stand above the ridges in front of it for its name to be set there. */
+const NAME_CLEARANCE = 12;
+/** The gap between a name's foot and the ridge it names. */
+const NAME_GAP = 6;
+
+/**
+ * Where a back ridge's name goes: just above the ridge, between the text edges,
+ * at the span where the ridge stands clearest of the ridges in front of it (so
+ * the name sits on the ridge it names). Null when the ridge is hidden, has no
+ * room above it, or every span runs into a label already placed.
+ */
+export function ridgeNamePlacement(
+  shape: LandformShape,
+  nearer: readonly LandformShape[],
+  width: number,
+  height: number,
+  leading: number,
+  trailing: number,
+  taken: readonly Box[] = [],
+): Box | null {
+  let best: { box: Box; clear: number } | null = null;
+  const steps = Math.max(2, Math.ceil(width / 6));
+  for (let x = leading; x <= trailing - width; x += 6) {
+    let crest = Infinity;
+    let clear = Infinity;
+    for (let i = 0; i <= steps; i++) {
+      const px = x + (width * i) / steps;
+      const y = ridgeY(shape, px);
+      crest = Math.min(crest, y);
+      for (const n of nearer) clear = Math.min(clear, ridgeY(n, px) - y);
+    }
+    const box: Box = { x, top: crest - NAME_GAP - height, width, height };
+    if (box.top < 2 || clear < NAME_CLEARANCE) continue;
+    if (taken.some((t) => boxesMeet(box, t, 8))) continue;
+    if (best === null || clear > best.clear) best = { box, clear };
+  }
+  return best?.box ?? null;
+}

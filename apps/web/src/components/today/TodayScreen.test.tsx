@@ -1,7 +1,7 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { TodayFacts } from "@/lib/coach-ds/today-copy";
-import { landformReadings, landformSamples } from "@/lib/coach-ds/today-copy";
+import type { GroundSeries, TodayFacts } from "@/lib/coach-ds/today-copy";
+import { groundSeries, landformReadings, landformSamples } from "@/lib/coach-ds/today-copy";
 import type { TodayPageData } from "@/lib/today-page";
 import TodayScreen, { TodayFallback } from "./TodayScreen";
 import { insetFor } from "./TodayGround";
@@ -40,14 +40,24 @@ const TREND = Array.from({ length: 12 }, (_, i) => {
   return { date: day.toISOString().slice(0, 10), recovery_score: 40 + i * 3 };
 });
 
-function data(over: Partial<Omit<TodayPageData, "facts">> & { facts?: Partial<TodayFacts> } = {}): TodayPageData {
+/** The same twelve days as a row's series on the ground. */
+const rowSeries = (id: GroundSeries["id"], name: string): GroundSeries =>
+  groundSeries({ id, name, points: TREND.map((t, i) => ({ date: t.date, value: 5 + i })), today: TODAY, unit: null });
+
+function ground(ids: GroundSeries["id"][] = ["recovery", "sleep", "strain", "hrv", "rhr", "steps"]): TodayPageData["landform"] {
   const samples = landformSamples(TREND, TODAY);
+  const readings = landformReadings(samples, TODAY);
+  const recovery: GroundSeries = { id: "recovery", name: "Recovery", samples, readings, average: 61, averageLabel: "Average 61", endLabel: "Today" };
+  return { samples, readings, series: ids.map((id) => (id === "recovery" ? recovery : rowSeries(id, id))) };
+}
+
+function data(over: Partial<Omit<TodayPageData, "facts">> & { facts?: Partial<TodayFacts> } = {}): TodayPageData {
   return {
     today: TODAY,
     tz: "UTC",
     distanceUnit: "km",
     context: { distanceUnit: "km", tz: "UTC" },
-    landform: { samples, readings: landformReadings(samples, TODAY) },
+    landform: ground(),
     workouts: [],
     ...over,
     facts: { ...FACTS, ...over.facts },
@@ -116,7 +126,7 @@ describe("TodayScreen", () => {
         stepsToday: null,
         stepsYesterday: null,
       },
-      landform: { samples: [], readings: { days: 30, readings: [] } },
+      landform: { samples: [], readings: { days: 30, readings: [] }, series: [] },
     });
     const { container } = render(<TodayScreen data={empty} />);
     expect(screen.queryByRole("link", { name: /Recovery, \d+ percent/ })).toBeNull();
@@ -222,5 +232,56 @@ describe("TodayScreen on an Apple Health main device", () => {
     expect(screen.getByRole("link", { name: /Choose your device/ }).getAttribute("href")).toBe("/settings#devices");
     expect(screen.queryByTestId("hero-caption")).toBeNull();
     expect(screen.queryByText("No workouts yet today")).toBeNull();
+  });
+});
+
+describe("TodayScreen range", () => {
+  const groundOf = (container: HTMLElement) => container.querySelector("[data-front]");
+  const row = (container: HTMLElement, series: string) => container.querySelector(`[data-series='${series}']`) as HTMLElement;
+
+  it("stands recovery in front, and marks no row for it: the hero is recovery's", () => {
+    const { container } = render(<TodayScreen data={data()} />);
+    expect(groundOf(container)?.getAttribute("data-front")).toBe("recovery");
+    expect(screen.queryByTestId("row-mark")).toBeNull();
+  });
+
+  it("brings a row's series forward while a mouse is on the row, and puts recovery back when it leaves the rows", () => {
+    const { container } = render(<TodayScreen data={data()} />);
+    fireEvent.pointerEnter(row(container, "hrv"), { pointerType: "mouse" });
+    expect(groundOf(container)?.getAttribute("data-front")).toBe("hrv");
+    expect(within(row(container, "hrv")).getByTestId("row-mark")).toBeTruthy();
+    expect(screen.getAllByTestId("row-mark")).toHaveLength(1);
+    fireEvent.pointerEnter(row(container, "strain"), { pointerType: "mouse" });
+    expect(groundOf(container)?.getAttribute("data-front")).toBe("strain");
+    fireEvent.pointerLeave(row(container, "strain").parentElement as HTMLElement, { pointerType: "mouse" });
+    expect(groundOf(container)?.getAttribute("data-front")).toBe("recovery");
+    expect(screen.queryByTestId("row-mark")).toBeNull();
+  });
+
+  it("leaves the ground alone under a finger: on a phone a row is only a link", () => {
+    const { container } = render(<TodayScreen data={data()} />);
+    fireEvent.pointerEnter(row(container, "sleep"), { pointerType: "touch" });
+    expect(groundOf(container)?.getAttribute("data-front")).toBe("recovery");
+  });
+
+  it("keeps every row a link whatever stands in front", () => {
+    const { container } = render(<TodayScreen data={data()} />);
+    fireEvent.pointerEnter(row(container, "sleep"), { pointerType: "mouse" });
+    expect(within(row(container, "sleep")).getByRole("link").getAttribute("href")).toBe("/history/sleep");
+  });
+
+  it("a row with no series on the ground changes nothing", () => {
+    const { container } = render(<TodayScreen data={data({ landform: ground(["recovery", "sleep"]) })} />);
+    fireEvent.pointerEnter(row(container, "strain"), { pointerType: "mouse" });
+    expect(groundOf(container)?.getAttribute("data-front")).toBe("recovery");
+    expect(screen.queryByTestId("row-mark")).toBeNull();
+  });
+
+  it("with no recovery to draw, the first series that can be drawn leads and its row is marked", () => {
+    const { container } = render(
+      <TodayScreen data={data({ facts: { score: null, scoreDate: null }, landform: ground(["sleep", "hrv"]) })} />,
+    );
+    expect(groundOf(container)?.getAttribute("data-front")).toBe("sleep");
+    expect(within(row(container, "sleep")).getByTestId("row-mark")).toBeTruthy();
   });
 });

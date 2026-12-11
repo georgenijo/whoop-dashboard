@@ -66,4 +66,12 @@ describe("MarginRow", () => {
     rerender(<MarginRow figure={{ date: "Dec 3" }} label="Thread" />);
     expect(container.firstElementChild).not.toHaveAttribute("aria-current");
   });
+
+  it("marks the row whose series stands in front on the ground, for the eye only", () => {
+    const { rerender } = render(<MarginRow figure={{ value: "48", unit: "ms" }} label="Heart rate variability" />);
+    expect(screen.queryByTestId("row-mark")).toBeNull();
+    rerender(<MarginRow figure={{ value: "48", unit: "ms" }} label="Heart rate variability" marked />);
+    expect(screen.getByTestId("row-mark").getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByText("Heart rate variability")).toBeTruthy();
+  });
 });

@@ -3,11 +3,9 @@ import type { ReactNode } from "react";
 import { InkCapsule } from "@/components/coach-ds/InkCapsule";
 import MarginRow from "@/components/coach-ds/MarginRow";
 import {
-  averageLabel,
   dateLine,
   hero as heroCopy,
   hrvRow,
-  landformEnd,
   landformStart,
   recoveryFill,
   rhrRow,
@@ -19,19 +17,22 @@ import {
 } from "@/lib/coach-ds/today-copy";
 import type { TodayPageData } from "@/lib/today-page";
 import TodayGround from "./TodayGround";
+import { RangeRow, RangeRows, TodayRange } from "./TodayRange";
 import styles from "./today.module.css";
 
+/** A row that owns a series on the ground: `row.id` names it. */
 function Row({ row, href }: { row: TodayRow; href: string }) {
-  return <MarginRow figure={row.figure} label={row.label} note={row.note} href={href} />;
+  return <RangeRow series={row.id} figure={row.figure} label={row.label} note={row.note} href={href} />;
 }
 
 /**
  * Today, drawn from plain values. The one focal point is the recovery figure;
- * the rest is `MarginRow`s, one `InkCapsule` and the month as a landform.
+ * the rest is `MarginRow`s, one `InkCapsule` and the month as a range of
+ * landforms: recovery in front, sleep and strain behind it.
  *
  * Two pages when the page is wide (hero and caption on the left, rows and the
- * capsule on the right, the ground under the left page), one column when it is
- * not (the rows scroll above a fixed ground).
+ * capsule on the right, the ground under both), one column when it is not
+ * (the rows scroll above a fixed ground).
  */
 export default function TodayScreen({
   data,
@@ -73,94 +74,88 @@ export default function TodayScreen({
   }
 
   return (
-    <div className={`ds-today ${styles.today}`} data-testid="today">
-      <div className={styles.pages}>
-        <section className={styles.left} aria-label="Recovery">
-          <h1 className={styles.title}>Today</h1>
-          <p className={styles.date}>{dateLine(data.today)}</p>
-          {nudge}
+    <TodayRange series={landform.series}>
+      <div className={`ds-today ${styles.today}`} data-testid="today">
+        <div className={styles.pages}>
+          <section className={styles.left} aria-label="Recovery">
+            <h1 className={styles.title}>Today</h1>
+            <p className={styles.date}>{dateLine(data.today)}</p>
+            {nudge}
 
-          <div className={styles.hero}>
-            {hero.hasReading ? (
-              <Link
-                href={hero.isVitals ? "/history/hrv" : "/history/recovery"}
-                className={styles.heroFigure}
-                aria-label={
-                  hero.isVitals
-                    ? `${hero.lead} Opens history`
-                    : `Recovery, ${hero.figure} percent. Opens recovery history`
-                }
-              >
-                <span className={styles.heroNumber}>{hero.figure}</span>
-                <span className={styles.heroUnit} aria-hidden="true">
-                  {hero.unit ?? "%"}
-                </span>
-              </Link>
-            ) : (
-              <p className={styles.heroFigure} aria-label="Recovery, no reading yet">
-                <span className={`${styles.heroNumber} ${styles.heroDash}`} aria-hidden="true">
-                  –
-                </span>
-              </p>
-            )}
-            <div className={styles.caption} data-testid="hero-caption">
-              <p>
-                <strong>{hero.lead}</strong>
-                {hero.rest ? ` ${hero.rest}` : null}
-              </p>
-              {hero.quiet ? <p className={styles.quiet}>{hero.quiet}</p> : null}
-              {hero.note ? (
-                <p className={styles.quiet} data-testid="hero-note">
-                  {hero.note}
+            <div className={styles.hero}>
+              {hero.hasReading ? (
+                <Link
+                  href={hero.isVitals ? "/history/hrv" : "/history/recovery"}
+                  className={styles.heroFigure}
+                  aria-label={
+                    hero.isVitals
+                      ? `${hero.lead} Opens history`
+                      : `Recovery, ${hero.figure} percent. Opens recovery history`
+                  }
+                >
+                  <span className={styles.heroNumber}>{hero.figure}</span>
+                  <span className={styles.heroUnit} aria-hidden="true">
+                    {hero.unit ?? "%"}
+                  </span>
+                </Link>
+              ) : (
+                <p className={styles.heroFigure} aria-label="Recovery, no reading yet">
+                  <span className={`${styles.heroNumber} ${styles.heroDash}`} aria-hidden="true">
+                    –
+                  </span>
                 </p>
-              ) : null}
+              )}
+              <div className={styles.caption} data-testid="hero-caption">
+                <p>
+                  <strong>{hero.lead}</strong>
+                  {hero.rest ? ` ${hero.rest}` : null}
+                </p>
+                {hero.quiet ? <p className={styles.quiet}>{hero.quiet}</p> : null}
+                {hero.note ? (
+                  <p className={styles.quiet} data-testid="hero-note">
+                    {hero.note}
+                  </p>
+                ) : null}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        <section className={styles.right} aria-label="Today in numbers">
-          <div className={styles.rows}>
-            <Row row={sleepRow(facts)} href="/history/sleep" />
-            <Row row={hrvRow(facts)} href="/history/hrv" />
-            <Row row={rhrRow(facts)} href="/history/rhr" />
-            <Row row={strainRow(facts)} href="/history/strain" />
-            <Row row={stepsRow(facts)} href="/history/steps" />
-            {workouts.length === 0 ? (
-              // Said once, on the text edge, after a gap: not a note in the label column.
-              <p className={styles.noWorkouts}>No workouts yet today</p>
-            ) : (
-              workouts.map((w) => {
-                const { row, hard } = workoutRow(w, context);
-                return (
-                  <MarginRow
-                    key={row.id}
-                    figure={row.figure}
-                    label={row.label}
-                    note={row.note}
-                    emphasized={hard}
-                    href={`/workouts/${encodeURIComponent(w.id)}`}
-                  />
-                );
-              })
-            )}
-          </div>
-          <div className={styles.actions}>
-            {/* Coach has no prefilled-prompt entry yet: the capsule opens the newest thread. */}
-            <InkCapsule title="Review with Coach" href="/coach" />
-          </div>
-        </section>
+          <section className={styles.right} aria-label="Today in numbers">
+            <RangeRows className={styles.rows}>
+              <Row row={sleepRow(facts)} href="/history/sleep" />
+              <Row row={hrvRow(facts)} href="/history/hrv" />
+              <Row row={rhrRow(facts)} href="/history/rhr" />
+              <Row row={strainRow(facts)} href="/history/strain" />
+              <Row row={stepsRow(facts)} href="/history/steps" />
+              {workouts.length === 0 ? (
+                // Said once, on the text edge, after a gap: not a note in the label column.
+                <p className={styles.noWorkouts}>No workouts yet today</p>
+              ) : (
+                workouts.map((w) => {
+                  const { row, hard } = workoutRow(w, context);
+                  return (
+                    <MarginRow
+                      key={row.id}
+                      figure={row.figure}
+                      label={row.label}
+                      note={row.note}
+                      emphasized={hard}
+                      href={`/workouts/${encodeURIComponent(w.id)}`}
+                    />
+                  );
+                })
+              )}
+            </RangeRows>
+            <div className={styles.actions}>
+              {/* Coach has no prefilled-prompt entry yet: the capsule opens the newest thread. */}
+              <InkCapsule title="Review with Coach" href="/coach" />
+            </div>
+          </section>
+        </div>
+
+        <TodayGround startLabel={landformStart(data.today)} recoveryFill={recoveryFill(facts.score)} />
       </div>
-
-      <TodayGround
-        samples={landform.samples}
-        readings={landform.readings}
-        average={facts.recoveryAverage}
-        averageLabel={averageLabel(facts.recoveryAverage)}
-        startLabel={landformStart(data.today)}
-        endLabel={landformEnd(facts)}
-        fill={recoveryFill(facts.score)}
-      />
-    </div>
+    </TodayRange>
   );
 }
 

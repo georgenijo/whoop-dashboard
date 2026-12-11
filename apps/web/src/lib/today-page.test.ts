@@ -22,7 +22,7 @@ const NOON = new Date("2026-12-09T12:00:00.000Z");
 function seed(): void {
   const db = new Database(dbFile);
   try {
-    db.prepare("INSERT OR IGNORE INTO users (id) VALUES (1), (2), (3)").run();
+    db.prepare("INSERT OR IGNORE INTO users (id) VALUES (1), (2), (3), (5)").run();
     const rec = db.prepare("INSERT INTO recovery (user_id, date, recovery_score, hrv, rhr) VALUES (?, ?, ?, ?, ?)");
     const wk = db.prepare(
       "INSERT INTO workouts (id, user_id, date, sport, duration_sec, strain, raw) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -43,6 +43,17 @@ function seed(): void {
 
     // User 3: yesterday's reading only: today's has not arrived.
     rec.run(3, "2026-12-08", 55, 44, 61);
+
+    // User 5: a full fortnight of every row's series, for the range.
+    const sleep = db.prepare("INSERT INTO sleep (user_id, sleep_id, date, in_bed_ms, nap) VALUES (5, ?, ?, ?, 0)");
+    const cycle = db.prepare("INSERT INTO cycles (user_id, date, strain) VALUES (5, ?, ?)");
+    for (let i = 0; i < 14; i++) {
+      const date = new Date(Date.parse(`${TODAY}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10);
+      rec.run(5, date, 60 + i, 50 + i, 55);
+      sleep.run(`s5-${date}`, date, (7 + i * 0.2) * 3_600_000);
+      cycle.run(date, 10 + i * 0.5);
+      steps.run(5, date, i === 0 ? 1200 : 8000 + i * 100);
+    }
   } finally {
     db.close();
   }
@@ -84,6 +95,38 @@ describe("loadTodayPage (real DB)", () => {
       { day: 29, value: 72 },
     ]);
     expect(d.landform.readings.readings.map((r) => r.figure)).toEqual(["40", "72"]);
+  });
+
+  it("builds the range from the user's own rows: recovery first, then each row's 30 days", () => {
+    const d = loader.loadTodayPage(5, "UTC", "km", NOON);
+    const byId = new Map(d.landform.series.map((s) => [s.id, s]));
+    expect(d.landform.series.map((s) => s.id)).toEqual(["recovery", "sleep", "strain", "hrv", "rhr", "steps"]);
+    expect(byId.get("recovery")?.samples).toEqual(d.landform.samples);
+    expect(byId.get("recovery")?.averageLabel).toBe("Average 67");
+    // Sleep is time in bed, as its row shows it.
+    expect(byId.get("sleep")?.samples.at(-1)).toEqual({ day: 29, value: 7 });
+    expect(byId.get("sleep")?.averageLabel).toBe("Average 8.3 h");
+    // Strain stops at the last finished day, like the Strain row.
+    expect(byId.get("strain")?.samples.at(-1)).toEqual({ day: 28, value: 10.5 });
+    expect(byId.get("strain")?.endLabel).toBe("Tuesday");
+    // HRV and resting heart rate carry the averages their rows state.
+    expect(byId.get("hrv")?.average).toBe(d.facts.hrvAverage);
+    expect(byId.get("rhr")?.averageLabel).toBe("Average 55 bpm");
+    // Steps so far today are in progress: on the ridge, out of the average.
+    expect(byId.get("steps")?.partialLast).toBe(true);
+    expect(byId.get("steps")?.samples.at(-1)).toEqual({ day: 29, value: 1200 });
+    expect(byId.get("steps")?.averageLabel).toBe("Average 8,700");
+  });
+
+  it("leaves a series out of the range when the user has no readings for it", () => {
+    // User 1 has recovery, HRV, resting heart rate and steps, but no sleep or strain rows.
+    expect(loader.loadTodayPage(1, "UTC", "km", NOON).landform.series.map((s) => s.id)).toEqual([
+      "recovery",
+      "hrv",
+      "rhr",
+      "steps",
+    ]);
+    expect(loader.loadTodayPage(99, "UTC", "km", NOON).landform.series).toEqual([]);
   });
 
   it("is honest when today's reading has not arrived: the latest one, marked as a fallback", () => {

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { dailyReadings } from "@/lib/coach-ds/landform-readings";
 import { Sigma, type Sample } from "@/lib/coach-ds/landform-shape";
 import Landform from "./Landform";
@@ -140,5 +140,114 @@ describe("Landform scrub", () => {
     act(() => {
       fireEvent.pointerLeave(root, { pointerType: "mouse" });
     });
+  });
+});
+
+describe("Landform range", () => {
+  const SLEEP: Sample[] = MONTH.map((s, i) => ({ day: s.day, value: 6 + ((i * 7) % 5) * 0.5 }));
+  const STRAIN: Sample[] = MONTH.map((s, i) => ({ day: s.day, value: 6 + ((i * 3) % 9) }));
+  const ridges = [
+    { id: "sleep", name: "Sleep", samples: SLEEP },
+    { id: "strain", name: "Strain", samples: STRAIN },
+  ];
+  const range = { ...base, fill: "high", seriesId: "recovery", ridges } as const;
+
+  it("draws the ridges behind the front one, farthest first, in the neutrals of their places", () => {
+    const { container } = render(<Landform {...range} />);
+    const paths = [...container.querySelectorAll("[data-testid='landform-ridge'], [data-testid='landform-fill']")];
+    expect(paths.map((p) => p.getAttribute("fill"))).toEqual([
+      "var(--ground-far)",
+      "var(--ground)",
+      "var(--state-high)",
+    ]);
+    // The front ridge is the last drawn, so it stands in front.
+    expect(paths[2].getAttribute("data-testid")).toBe("landform-fill");
+  });
+
+  it("names each ridge behind and gives only the front one an average line and a dot", () => {
+    render(<Landform {...range} averageLabel="Average 58" />);
+    expect(screen.getAllByTestId("landform-ridge-name").map((g) => g.querySelector("text")?.textContent).sort()).toEqual([
+      "Sleep",
+      "Strain",
+    ]);
+    expect(screen.getAllByTestId("landform-average")).toHaveLength(1);
+    expect(screen.getAllByTestId("landform-dot")).toHaveLength(1);
+  });
+
+  it("lowers the front ridge to make room for the ones behind it", () => {
+    const { unmount } = render(<Landform {...base} fill="high" />);
+    const alone = Number(screen.getByTestId("landform-dot").getAttribute("data-y"));
+    unmount();
+    render(<Landform {...range} />);
+    expect(Number(screen.getByTestId("landform-dot").getAttribute("data-y"))).toBeGreaterThan(alone);
+  });
+
+  it("keeps a state fill wherever it is given, and draws the near neutral in front", () => {
+    render(
+      <Landform
+        {...range}
+        fill="near"
+        seriesId="sleep"
+        samples={SLEEP}
+        ridges={[{ id: "recovery", name: "Recovery", samples: MONTH, fill: "high" }, ridges[1]]}
+      />,
+    );
+    expect(screen.getByTestId("landform-fill").getAttribute("fill")).toBe("var(--ground-near)");
+    expect(screen.getAllByTestId("landform-ridge").map((p) => p.getAttribute("fill"))).toEqual([
+      "var(--ground-far)",
+      "var(--state-high)",
+    ]);
+  });
+
+  it("leaves out a ridge with too few readings and draws at most two", () => {
+    const { rerender } = render(
+      <Landform {...range} ridges={[{ id: "sleep", name: "Sleep", samples: SLEEP.slice(0, 2) }, ridges[1]]} />,
+    );
+    // Strain moves up to stand directly behind the front.
+    expect(screen.getAllByTestId("landform-ridge").map((p) => p.getAttribute("fill"))).toEqual(["var(--ground)"]);
+    rerender(<Landform {...range} ridges={[...ridges, { id: "hrv", name: "HRV", samples: MONTH }]} />);
+    expect(screen.getAllByTestId("landform-ridge")).toHaveLength(2);
+  });
+
+  it("fades the old ridges out over the new when the series change places, and not on first draw", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<Landform {...range} />);
+    expect(screen.queryByTestId("landform-leaving")).toBeNull();
+    rerender(
+      <Landform
+        {...range}
+        fill="near"
+        seriesId="sleep"
+        samples={SLEEP}
+        ridges={[{ id: "recovery", name: "Recovery", samples: MONTH, fill: "high" }, ridges[1]]}
+      />,
+    );
+    const leaving = screen.getByTestId("landform-leaving");
+    // The picture that was there: recovery in front of sleep in front of strain, on the canvas.
+    expect(leaving.querySelector("rect")?.getAttribute("fill")).toBe("var(--canvas)");
+    expect([...leaving.querySelectorAll("path")].map((p) => p.getAttribute("fill"))).toEqual([
+      "var(--ground-far)",
+      "var(--ground)",
+      "var(--state-high)",
+    ]);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(screen.queryByTestId("landform-leaving")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("reads the front series under a pointer anywhere on the range, a ridge behind included", () => {
+    const { container } = render(<Landform {...range} readings={READINGS} />);
+    const root = container.firstElementChild as HTMLElement;
+    // Well above the front ridge but on the farthest one.
+    act(() => {
+      fireEvent.pointerMove(root, { pointerType: "mouse", clientX: 500, clientY: 100 });
+    });
+    expect(screen.getByTestId("landform-readout").getAttribute("aria-hidden")).toBeNull();
+    act(() => {
+      fireEvent.pointerMove(root, { pointerType: "mouse", clientX: 500, clientY: 2 });
+    });
+    expect(screen.getByTestId("landform-readout").getAttribute("aria-hidden")).toBe("true");
   });
 });

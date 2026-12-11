@@ -1,7 +1,7 @@
 import { addDays } from "@/lib/analytics/calendarDate";
 import type { DistanceUnit } from "@/lib/coach/distance-unit";
 import { dailyReadings, type LandformReadings } from "./landform-readings";
-import type { Sample } from "./landform-shape";
+import { MINIMUM_SAMPLES, type Sample } from "./landform-shape";
 
 /**
  * Where the figures and sentences on Today come from: a port of `TodayCopy` in
@@ -517,3 +517,93 @@ export function landformEnd(facts: TodayFacts): string {
   return facts.isFallback && facts.scoreDate ? weekday(facts.scoreDate) : "Today";
 }
 
+
+// MARK: The range
+
+/** The series Today's ground can draw: recovery, and one for each row above it. */
+export type GroundSeriesId = "recovery" | "sleep" | "strain" | "hrv" | "rhr" | "steps";
+
+/** One series over the 30-day window, with everything the ground says about it. */
+export type GroundSeries = {
+  id: GroundSeriesId;
+  /** Written above its ridge when it stands behind another ("Sleep"). */
+  name: string;
+  samples: Sample[];
+  /** What a pointer reads when this series is in front. */
+  readings: LandformReadings;
+  /** The dotted line; null with fewer than 7 readings. */
+  average: number | null;
+  averageLabel: string | null;
+  /** "Today", or the weekday of its latest reading. */
+  endLabel: string;
+  /** The newest reading is of a day still in progress (strain and steps so far today). */
+  partialLast?: boolean;
+};
+
+/** Fewer readings than this have no average worth a line. */
+const MINIMUM_FOR_AVERAGE = 7;
+
+/**
+ * One row's series for the ground, from its dated readings. Readings outside
+ * the window and missing values are dropped. A series whose day is still in
+ * progress (`partialToday`) leaves today out of its average. `average`
+ * overrides the mean, so the ground agrees with a row that already states one.
+ */
+export function groundSeries(input: {
+  id: GroundSeriesId;
+  name: string;
+  points: readonly { date: string; value: number | null }[];
+  today: string;
+  unit: string | null;
+  digits?: number;
+  average?: number | null;
+  partialToday?: boolean;
+}): GroundSeries {
+  const { id, name, today, unit } = input;
+  const digits = input.digits ?? 0;
+  const byDay = new Map<number, number>();
+  for (const point of input.points) {
+    if (point.value === null || !Number.isFinite(point.value)) continue;
+    const ago = daysBetween(point.date, today);
+    if (ago < 0 || ago >= LANDFORM_DAYS) continue;
+    byDay.set(LANDFORM_DAYS - 1 - ago, point.value);
+  }
+  const samples: Sample[] = [...byDay].map(([day, value]) => ({ day, value })).sort((a, b) => a.day - b.day);
+  const latest = samples[samples.length - 1];
+  const partialLast = Boolean(input.partialToday) && latest?.day === LANDFORM_DAYS - 1;
+
+  let average = input.average ?? null;
+  if (input.average === undefined) {
+    const whole = partialLast ? samples.slice(0, -1) : samples;
+    average = whole.length < MINIMUM_FOR_AVERAGE ? null : whole.reduce((sum, s) => sum + s.value, 0) / whole.length;
+  }
+  const figure = average === null ? null : number(digits === 0 ? round(average) : average, digits);
+  return {
+    id,
+    name,
+    samples,
+    readings: dailyReadings(samples, LANDFORM_DAYS, today, unit, digits),
+    average,
+    averageLabel: figure === null ? null : unit && unit !== "%" ? `Average ${figure} ${unit}` : `Average ${figure}`,
+    endLabel:
+      !latest || latest.day === LANDFORM_DAYS - 1 ? "Today" : weekday(addDays(today, latest.day - (LANDFORM_DAYS - 1))),
+    ...(partialLast ? { partialLast: true } : {}),
+  };
+}
+
+/**
+ * Which series stands in front and which two stand behind it. Recovery is in
+ * front unless a row's series is asked for (a pointer or the keyboard is on
+ * that row); recovery then stands directly behind. Series with too few
+ * readings to draw are left out, so the first that can be drawn leads when
+ * recovery cannot. Null when nothing can be drawn.
+ */
+export function arrangeGround(
+  series: readonly GroundSeries[],
+  asked: string | null,
+): { front: GroundSeries; behind: GroundSeries[] } | null {
+  const drawable = series.filter((s) => s.samples.length >= MINIMUM_SAMPLES);
+  if (drawable.length === 0) return null;
+  const front = drawable.find((s) => s.id === asked) ?? drawable[0];
+  return { front, behind: drawable.filter((s) => s !== front).slice(0, 2) };
+}

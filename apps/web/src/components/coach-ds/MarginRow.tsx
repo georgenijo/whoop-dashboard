@@ -27,6 +27,8 @@ export type MarginRowProps = {
   trailing?: string;
   /** A navigation row in a Settings-style list shows a trailing chevron. */
   chevron?: boolean;
+  /** The row's series is the one in front on the ground: a small ink dot after the label. */
+  marked?: boolean;
   /** The row is the current one in a list (the open thread): `aria-current`. */
   current?: boolean;
   /** Makes the row a link. */
@@ -70,6 +72,7 @@ export default function MarginRow({
   labelSuffix,
   trailing,
   chevron = false,
+  marked = false,
   current = false,
   href,
   onClick,
@@ -93,6 +96,7 @@ export default function MarginRow({
           <span className={labelClass}>
             {label}
             {labelSuffix ? <span className={styles.labelSuffix}> {labelSuffix}</span> : null}
+            {marked ? <span className={styles.labelMark} aria-hidden="true" data-testid="row-mark" /> : null}
           </span>
           {trailing ? <span className={styles.trailing}>{trailing}</span> : null}
         </span>
