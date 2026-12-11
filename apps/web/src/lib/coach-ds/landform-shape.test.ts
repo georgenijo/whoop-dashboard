@@ -8,6 +8,8 @@ import {
   makeLandformShape,
   nowPoint,
   overlap,
+  rangeBands,
+  ridgeNamePlacement,
   ridgePath,
   ridgePoint,
   ridgeY,
@@ -290,5 +292,61 @@ describe("reading the ridge", () => {
     expect(moved.x).toBeGreaterThan(32);
     const stuck = averageLabelPlacement(shape, 80, 105, 16, 32, 100);
     expect(stuck).toEqual({ x: 32, overlap: "straddling" });
+  });
+});
+
+describe("a range", () => {
+  const frame = { width: 1000, height: 300, startX: -24, nowX: 900 };
+  const at = (depth: number, samples: Sample[] = MONTH) =>
+    makeLandformShape(samples, 30, null, { ...frame, ...rangeBands(300, depth) }, { sigma: Sigma.month });
+
+  it("stands each ridge higher than the one in front of it, in any frame", () => {
+    for (const height of [211, 274, 330]) {
+      const [front, behind, farthest] = [0, 1, 2].map((depth) => rangeBands(height, depth));
+      expect(front.floor).toBeLessThan(front.band);
+      expect(behind.floor).toBeGreaterThan(front.floor);
+      expect(behind.band).toBeGreaterThan(front.band);
+      expect(farthest.floor).toBeGreaterThan(behind.floor);
+      expect(farthest.band).toBeGreaterThan(behind.band);
+      // Room above the farthest ridge for its name.
+      expect(height - farthest.band).toBeGreaterThanOrEqual(24);
+    }
+  });
+
+  it("keeps the front ridge thick enough for the start and end labels to sit on its fill", () => {
+    expect(rangeBands(211, 0).floor).toBe(58);
+    expect(rangeBands(330, 0).floor).toBeGreaterThanOrEqual(58);
+  });
+
+  it("names a ridge just above it, between the text edges, where it stands clear of the ridges in front", () => {
+    const front = at(0);
+    const behind = at(1);
+    if (!front || !behind) throw new Error("no shape");
+    const box = ridgeNamePlacement(behind, [front], 40, 16, 32, 960);
+    if (!box) throw new Error("no placement");
+    expect(box.x).toBeGreaterThanOrEqual(32);
+    expect(box.x + box.width).toBeLessThanOrEqual(960);
+    // The name's foot is 6px above the ridge's highest point under it.
+    let crest = Infinity;
+    for (let x = box.x; x <= box.x + box.width; x += 1) crest = Math.min(crest, ridgeY(behind, x));
+    expect(box.top + box.height).toBeLessThanOrEqual(crest - 5);
+    // And the ridge there stands above the front one.
+    expect(ridgeY(behind, box.x + 20)).toBeLessThan(ridgeY(front, box.x + 20) - 11);
+  });
+
+  it("leaves a hidden ridge unnamed, and keeps a name clear of labels already placed", () => {
+    const front = at(0);
+    const behind = at(1);
+    if (!front || !behind) throw new Error("no shape");
+    // A ridge behind itself is nowhere clear of what is in front of it.
+    expect(ridgeNamePlacement(front, [front], 40, 16, 32, 960)).toBeNull();
+    const first = ridgeNamePlacement(behind, [front], 40, 16, 32, 960);
+    if (!first) throw new Error("no placement");
+    const second = ridgeNamePlacement(behind, [front], 40, 16, 32, 960, [first]);
+    if (second) {
+      const apart = second.x >= first.x + first.width + 8 || second.x + second.width + 8 <= first.x;
+      const stacked = second.top >= first.top + first.height + 8 || second.top + second.height + 8 <= first.top;
+      expect(apart || stacked).toBe(true);
+    }
   });
 });

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  arrangeGround,
   averageLabel,
   comparison,
   dateLine,
   distanceText,
   drivers,
+  groundSeries,
   hardestNote,
   hero,
   hoursMinutes,
@@ -260,5 +262,87 @@ describe("landform data", () => {
     expect(landformEnd(facts())).toBe("Today");
     expect(landformEnd(facts({ isFallback: true, scoreDate: "2026-12-07" }))).toBe("Monday");
     expect(dateLine(TODAY)).toBe("Wednesday, December 9");
+  });
+});
+
+describe("the range", () => {
+  const days = (n: number, value: (i: number) => number | null, end = TODAY) =>
+    Array.from({ length: n }, (_, i) => {
+      const d = new Date(Date.parse(`${end}T00:00:00Z`) - (n - 1 - i) * 86_400_000);
+      return { date: d.toISOString().slice(0, 10), value: value(i) };
+    });
+
+  it("places a row's readings by calendar day and reads each as the row writes it", () => {
+    const sleep = groundSeries({
+      id: "sleep",
+      name: "Sleep",
+      points: [...days(10, (i) => 6 + i * 0.25), { date: "2026-11-09", value: 9 }, { date: "2026-12-10", value: 9 }],
+      today: TODAY,
+      unit: "h",
+      digits: 1,
+    });
+    // 30 days back and tomorrow are outside the window.
+    expect(sleep.samples).toHaveLength(10);
+    expect(sleep.samples[9]).toEqual({ day: 29, value: 8.25 });
+    expect(sleep.readings.readings[9]).toMatchObject({ unit: 29, figure: "8.3", unitText: "h", title: "Wed, Dec 9" });
+    expect(sleep.average).toBeCloseTo(7.125, 6);
+    expect(sleep.averageLabel).toBe("Average 7.1 h");
+    expect(sleep.endLabel).toBe("Today");
+  });
+
+  it("says nothing of an average with fewer than 7 readings, and drops missing values", () => {
+    const hrv = groundSeries({ id: "hrv", name: "Heart rate variability", points: days(8, (i) => (i < 2 ? null : 50 + i)), today: TODAY, unit: "ms" });
+    expect(hrv.samples).toHaveLength(6);
+    expect(hrv.average).toBeNull();
+    expect(hrv.averageLabel).toBeNull();
+  });
+
+  it("uses the average its row already states, so the two agree", () => {
+    const rhr = groundSeries({ id: "rhr", name: "Resting heart rate", points: days(3, () => 60), today: TODAY, unit: "bpm", average: 54.4 });
+    expect(rhr.averageLabel).toBe("Average 54 bpm");
+    expect(groundSeries({ id: "rhr", name: "Resting heart rate", points: days(9, () => 60), today: TODAY, unit: "bpm", average: null }).averageLabel).toBeNull();
+  });
+
+  it("ends on the weekday of its latest reading when that is not today", () => {
+    const strain = groundSeries({ id: "strain", name: "Strain", points: days(9, (i) => 8 + i, "2026-12-08"), today: TODAY, unit: null, digits: 1 });
+    expect(strain.endLabel).toBe("Tuesday");
+    expect(strain.averageLabel).toBe("Average 12.0");
+    expect(strain.partialLast).toBeUndefined();
+  });
+
+  it("holds a day still in progress out of the average and marks it so", () => {
+    const steps = groundSeries({ id: "steps", name: "Steps", points: days(9, (i) => (i === 8 ? 400 : 10_000)), today: TODAY, unit: null, partialToday: true });
+    expect(steps.partialLast).toBe(true);
+    expect(steps.averageLabel).toBe("Average 10,000");
+    // With no reading today nothing is in progress.
+    expect(groundSeries({ id: "steps", name: "Steps", points: days(9, () => 10_000, "2026-12-08"), today: TODAY, unit: null, partialToday: true }).partialLast).toBeUndefined();
+  });
+
+  const series = (id: "recovery" | "sleep" | "strain" | "hrv" | "rhr" | "steps", n = 9) =>
+    groundSeries({ id, name: id, points: days(n, (i) => 40 + i), today: TODAY, unit: null });
+  const all = [series("recovery"), series("sleep"), series("strain"), series("hrv"), series("rhr"), series("steps")];
+  const ids = (a: ReturnType<typeof arrangeGround>) => (a ? [a.front.id, ...a.behind.map((s) => s.id)] : null);
+
+  it("stands recovery in front with sleep and strain behind it", () => {
+    expect(ids(arrangeGround(all, null))).toEqual(["recovery", "sleep", "strain"]);
+  });
+
+  it("brings an asked-for series forward with recovery directly behind it", () => {
+    expect(ids(arrangeGround(all, "sleep"))).toEqual(["sleep", "recovery", "strain"]);
+    expect(ids(arrangeGround(all, "strain"))).toEqual(["strain", "recovery", "sleep"]);
+    expect(ids(arrangeGround(all, "hrv"))).toEqual(["hrv", "recovery", "sleep"]);
+  });
+
+  it("works with whatever the device has: a missing series is left out, and the first that can be drawn leads", () => {
+    // No strain (a Garmin main device today): recovery in front of sleep and HRV.
+    const noStrain = all.filter((s) => s.id !== "strain");
+    expect(ids(arrangeGround(noStrain, null))).toEqual(["recovery", "sleep", "hrv"]);
+    // Too few recovery readings to draw (an Apple Watch still forming its baseline): sleep leads.
+    const calibrating = [series("recovery", 2), ...all.slice(1)];
+    expect(ids(arrangeGround(calibrating, null))).toEqual(["sleep", "strain", "hrv"]);
+    // Asking for a series that cannot be drawn changes nothing.
+    expect(ids(arrangeGround(calibrating, "recovery"))).toEqual(["sleep", "strain", "hrv"]);
+    expect(arrangeGround([series("recovery", 2)], null)).toBeNull();
+    expect(arrangeGround([], "sleep")).toBeNull();
   });
 });

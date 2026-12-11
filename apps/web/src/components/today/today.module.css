@@ -4,6 +4,9 @@
 
 .today {
   --today-inset: 24px;
+  /* The ground's height when it runs under both pages: what the window has
+     left below the five rows and the capsule (590px), within limits. */
+  --today-ground: clamp(220px, calc(100dvh - 590px), 330px);
   container-type: inline-size;
   container-name: today;
   position: relative;
@@ -219,5 +222,23 @@ a.heroFigure:focus-visible {
     bottom: 0;
     width: 50%;
     height: 274px;
+  }
+
+  /* A window tall enough to keep the rows clear of it (590px of rows and at
+     least 220px of ground): the ground runs under both pages, as wide as the
+     page, and both pages end where it begins. */
+  @media (min-height: 810px) {
+    .pages {
+      padding-bottom: var(--today-ground);
+    }
+
+    .actions {
+      padding-bottom: 20px;
+    }
+
+    .ground {
+      width: 100%;
+      height: var(--today-ground);
+    }
   }
 }

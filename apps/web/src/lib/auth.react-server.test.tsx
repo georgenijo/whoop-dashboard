@@ -108,6 +108,12 @@ vi.mock("@/components/ErrorBoundary", () => ({
 }));
 vi.mock("@/components/onboarding/TzBackfill", () => stub("TzBackfill"));
 vi.mock("@/components/today/TodayGround", () => stub("TodayGround"));
+// The range's shared state is a client module too (it calls createContext).
+vi.mock("@/components/today/TodayRange", () => ({
+  TodayRange: ({ children }: { children: ReactNode }) => <>{children}</>,
+  RangeRows: ({ children }: { children: ReactNode }) => <>{children}</>,
+  RangeRow: () => <span data-stub="RangeRow" />,
+}));
 
 // --- env + DB -----------------------------------------------------------------
 const tmpRoot = mkdtempSync(path.join(tmpdir(), "auth-react-server-test-"));
