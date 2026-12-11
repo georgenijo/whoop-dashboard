@@ -29,7 +29,7 @@ struct TodayScreen: View {
     var context = TodayCopyContext.current
     /// Holds the ground's scrub on this day of the month with no finger (renders).
     var scrubUnit: Int?
-    /// Today's Fuel (Coach Lab): calories eaten and what's left; nil shows no row.
+    /// Today's Fuel: calories eaten and what's left; nil shows no row.
     var fuel: FuelDay?
 
     var onOpen: (MetricKind) -> Void = { _ in }

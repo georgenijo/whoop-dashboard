@@ -24,7 +24,7 @@ struct DashboardView: View {
     /// this stays nil, so Today is exactly as before).
     @State private var devices: ConnectedDevices?
     @State private var showsDeviceOnboarding = false
-    /// Today's Fuel row (Coach Lab only); nil until it loads, and in Coach.
+    /// Today's Fuel row; nil until it loads, and left out if it never does.
     @State private var fuel: FuelDay?
     @State private var showsFuel = false
 
@@ -289,11 +289,10 @@ struct DashboardView: View {
         }
     }
 
-    /// Today's Fuel summary, in Coach Lab only. A failure keeps the row as it
-    /// was (or leaves it out): Today never waits on it or says it failed.
+    /// Today's Fuel summary. A failure keeps the row as it was (or leaves it
+    /// out): Today never waits on it or says it failed.
     @MainActor
     private func loadFuel() async {
-        guard BuildVariant.isLab else { return }
         do {
             fuel = try await FuelService(api: api).day(summary: true)
         } catch {}

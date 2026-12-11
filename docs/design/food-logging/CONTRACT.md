@@ -1,6 +1,6 @@
 # Fuel: data and API contract
 
-This is how Fuel is built: the iOS screens (Coach Lab), the routes, and Coach's food tools. The decisions behind it are in `docs/decisions/2026-12-10-fuel-food-logging.md`.
+This is how Fuel is built: the iOS screens, the routes, and Coach's food tools. The decisions behind it are in `docs/decisions/2026-12-10-fuel-food-logging.md` and `docs/decisions/2026-12-10-fuel-in-coach.md`.
 
 ## Schema
 
@@ -65,11 +65,11 @@ All three are entries in the provider-neutral registry (`lib/coach/tool-registry
 - `log_food { estimate_id, changes }` logs an estimate. **Ask before saving is enforced:** an estimate made in the same turn is refused with `ask_first`, so the model has to show the estimate and get a yes in a later message. `changes` carries corrected counts (0 removes an item). Logging the same estimate twice is a no-op.
 - `query_food { start_date, end_date }` returns up to 31 days of targets, meals and totals, plus the profile.
 
-## iOS (Coach Lab)
+## iOS
 
-All of the Fuel UI is behind `BuildVariant.isLab`. Today shows a "Calories eaten" row, which pushes the Fuel page (`Sources/Fuel/`).
+Fuel is in Coach and Coach Lab alike, with no `BuildVariant.isLab` gate (it started Lab-only). Today shows a "Calories eaten" row, which pushes the Fuel page (`Sources/Fuel/`).
 
 - **Fuel page:** the hero figure is calories eaten. Protein, carbs and fat are margin rows, and each meal's foods are rows. The ground is the last 14 days. "Log food" is the capsule.
 - **Log sheet:** add photos and/or text, then Estimate (the reading lines stream in). On review, adjust the steppers or ask again, then Log. After logging, Fuel shows Undo.
 - **First run:** the first-run questions open by themselves the first time. They lay out like device setup: on the open Duo the question sits before the hinge and the answers after it.
-- **Fixtures:** `-COACH_UI_FIXTURES 1` serves a logged training day. `-COACH_UI_FUEL new` serves an account that has never opened Fuel.
+- **Fixtures** (Debug and Lab builds only): `-COACH_UI_FIXTURES 1` serves a logged training day. `-COACH_UI_FUEL new` serves an account that has never opened Fuel.

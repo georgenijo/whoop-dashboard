@@ -6,6 +6,6 @@
 
 **Rationale:** Each account pays for its own inference, and photo estimates are inference. A meal logged wrong is worse than one not logged, so the person checks every estimate before it counts, in the sheet and in chat alike. A tool-description rule alone would not hold that line across providers, so the server enforces it. Fixed default targets were wrong for anyone but the reference day. The device already measures what a rest day burns, so the first run starts from that and lets the person change it.
 
-**Status:** active. Lab-only on iOS until it has been used for a while. The web page follows from the same routes.
+**Status:** active, except item (4), which is superseded by `2026-12-10-fuel-in-coach.md`. The web page follows from the same routes.
 
 **References:** `apps/web/src/lib/fuel/` (`estimate.ts`, `targets.ts`, `day.ts`), `apps/web/src/lib/db/fuel.ts`, `apps/web/src/lib/coach/fuel-tools.ts`, `apps/web/src/app/api/fuel/`, `apps/ios/Sources/Fuel/`, `docs/design/food-logging/CONTRACT.md`, #797
