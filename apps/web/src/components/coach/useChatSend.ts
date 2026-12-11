@@ -112,6 +112,19 @@ export type BubbleMessage = Omit<ComposerMessage, "clientId">;
 
 type FailedTurn = { text: string; images: PendingChatImage[] };
 
+/**
+ * A message typed while a reply runs. It waits on the page, under the
+ * transcript, and sends when Coach answers, as in the app (`ChatSendQueue`).
+ * Held in memory only: leaving the conversation drops it.
+ */
+export type QueuedTurn = {
+  id: string;
+  text: string;
+  images: PendingChatImage[];
+  /** The model chosen when it was queued; a different one needs a yes first. */
+  modelPref?: string;
+};
+
 /** `syncedThreadRef`'s mark for a blank new chat. */
 const BLANK = "blank";
 
@@ -156,6 +169,12 @@ type SendParams = Omit<UseChatSendParams, "initialMessages" | "initialContext"> 
   restoreImages?: PendingChatImage[];
   /** Resending a failed turn: only clear the composer if it still holds that draft. */
   retry?: boolean;
+  /**
+   * A queued message. The composer may hold the next draft by now, so the send
+   * neither clears it nor, on failure, fills it: the question stays on the
+   * page with the failure, and Retry resends it.
+   */
+  fromQueue?: boolean;
   restoreModelConflictDraft: (draft: FailedTurn) => void;
   onTurnFailed: (turn: FailedTurn | null) => void;
 };
@@ -832,10 +851,10 @@ async function sendChatMessage(params: SendParams) {
   params.setPreparingImages(draftImages.length > 0);
   if (params.retry) {
     params.setInput((current) => (current === draftText ? "" : current));
-  } else {
+  } else if (!params.fromQueue) {
     params.setInput("");
   }
-  if (params.inputRef.current) params.inputRef.current.style.height = "auto";
+  if (params.inputRef.current && !params.fromQueue) params.inputRef.current.style.height = "auto";
 
   const controller = new AbortController();
   params.abortRef.current = controller;
@@ -960,7 +979,7 @@ async function sendChatMessage(params: SendParams) {
     sessionExpired = failure.errorClass === "session_expired";
     if (failure.errorClass === "model_changed") {
       params.restoreModelConflictDraft({ text: draftText, images: params.restoreImages ?? draftImages });
-    } else {
+    } else if (!params.fromQueue) {
       restoreDraftIfEmpty(params.setInput, draftText);
       restoreDraftImages(params, params.restoreImages ?? draftImages);
     }
@@ -972,7 +991,7 @@ async function sendChatMessage(params: SendParams) {
       params.setLoading(false);
       params.setFinishing(false);
       params.setPreparingImages(false);
-      params.inputRef.current?.focus();
+      if (!params.fromQueue) params.inputRef.current?.focus();
     }
     // The turn has settled (completed, failed, or aborted), and the server may
     // have persisted messages either way. `staleTimes.dynamic` caches this
@@ -1016,6 +1035,19 @@ export function useChatSend({
   const pendingImagesRef = useRef<PendingChatImage[]>([]);
   const savedDraftsRef = useRef<FailedTurn[]>([]);
   const [savedDraftCount, setSavedDraftCount] = useState(0);
+  const [queue, setQueueState] = useState<QueuedTurn[]>([]);
+  const queueRef = useRef<QueuedTurn[]>([]);
+  const setQueue = useCallback((next: QueuedTurn[]) => {
+    queueRef.current = next;
+    setQueueState(next);
+  }, []);
+  // Halted when a reply fails and paused by Stop (even when empty, so a
+  // follow-up typed while the stopped reply unwinds waits too). A halted queue
+  // never sends by itself: the reader resumes or clears it.
+  const [queueHalted, setQueueHalted] = useState(false);
+  // Bumped once a turn has fully settled. `loading` drops as soon as the reply
+  // completes, before the turn lets go of Stop, so the queue waits for this.
+  const [settledTurns, setSettledTurns] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const turnRef = useRef(0);
@@ -1091,6 +1123,54 @@ export function useChatSend({
     setSavedDraftCount(savedDraftsRef.current.length);
     inputRef.current?.focus();
   }, [setInput, setPendingImages]);
+
+  // A reply is running, or messages already wait: a new one joins the queue,
+  // so they are asked in the order they were written.
+  const enqueue = useCallback(
+    (text: string) => {
+      const images = pendingImagesRef.current;
+      setQueue([...queueRef.current, { id: crypto.randomUUID(), text, images, modelPref }]);
+      setInput("");
+      // The queued message owns these previews now; they are not released.
+      setPendingImages([]);
+      setAttachmentError(null);
+      if (inputRef.current) inputRef.current.style.height = "auto";
+    },
+    [modelPref, setInput, setPendingImages, setQueue],
+  );
+
+  const removeQueued = useCallback(
+    (id: string) => {
+      const item = queueRef.current.find((queued) => queued.id === id);
+      if (!item) return;
+      releasePreviewUrls(item.images);
+      const rest = queueRef.current.filter((queued) => queued.id !== id);
+      setQueue(rest);
+      if (rest.length === 0) setQueueHalted(false);
+    },
+    [setQueue],
+  );
+
+  const clearQueue = useCallback(() => {
+    releasePreviewUrls(queueRef.current.flatMap((queued) => queued.images));
+    setQueue([]);
+    setQueueHalted(false);
+  }, [setQueue]);
+
+  // Resume is also the yes to asking with the model chosen now, when the
+  // messages were queued under another one.
+  const resumeQueue = useCallback(() => {
+    if (queueRef.current.some((queued) => queued.modelPref !== modelPref)) {
+      setQueue(queueRef.current.map((queued) => ({ ...queued, modelPref })));
+    }
+    setQueueHalted(false);
+  }, [modelPref, setQueue]);
+
+  // A reply that failed holds the messages queued behind it until Resume.
+  const settleTurn = useCallback(() => {
+    if (failedTurnRef.current && queueRef.current.length > 0) setQueueHalted(true);
+    setSettledTurns((count) => count + 1);
+  }, []);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1173,6 +1253,10 @@ export function useChatSend({
     releasePreviewUrls(savedDraftsRef.current.flatMap((draft) => draft.images));
     savedDraftsRef.current = [];
     setSavedDraftCount(0);
+    // Queued messages belong to the conversation they were written in.
+    releasePreviewUrls(queueRef.current.flatMap((queued) => queued.images));
+    setQueue([]);
+    setQueueHalted(false);
     setPendingImages([]);
     setInput("");
     setLoading(false);
@@ -1206,7 +1290,7 @@ export function useChatSend({
         setThreadLoad(cached ? "idle" : "error");
       }
     });
-  }, [initialContext, initialMessages, setInput, setPendingImages, threadId]);
+  }, [initialContext, initialMessages, setInput, setPendingImages, setQueue, threadId]);
 
   useEffect(
     () => () => {
@@ -1219,6 +1303,8 @@ export function useChatSend({
       pendingImagesRef.current = [];
       releasePreviewUrls(savedDraftsRef.current.flatMap((draft) => draft.images));
       savedDraftsRef.current = [];
+      releasePreviewUrls(queueRef.current.flatMap((queued) => queued.images));
+      queueRef.current = [];
     },
     [],
   );
@@ -1226,7 +1312,15 @@ export function useChatSend({
   const send = useCallback(
     async (text: string) => {
       if (threadLoadingRef.current) return;
-      return sendChatMessage({
+      if (!text.trim() && pendingImagesRef.current.length === 0) return;
+      if (abortRef.current || queueRef.current.length > 0) {
+        enqueue(text);
+        return;
+      }
+      // Asking directly ends a Stop's pause of the (empty) queue, so
+      // follow-ups typed during this reply queue and send as usual.
+      setQueueHalted(false);
+      await sendChatMessage({
         text,
         modelPref,
         onModelChanged,
@@ -1251,8 +1345,10 @@ export function useChatSend({
         onTurnFailed: rememberFailedTurn,
         onContext: handleContext,
       });
+      settleTurn();
     },
     [
+      enqueue,
       getPendingImages,
       handleContext,
       messages,
@@ -1266,14 +1362,18 @@ export function useChatSend({
       setBadApiKey,
       setInput,
       setPendingImages,
+      settleTurn,
       adoptThreadId,
       threadId,
     ],
   );
 
-  // Stop the streaming reply. Text already received stays, marked stopped.
+  // Stop the streaming reply. Text already received stays, marked stopped,
+  // and anything queued behind it waits for Resume.
   const stop = useCallback(() => {
-    abortRef.current?.abort();
+    if (!abortRef.current) return;
+    setQueueHalted(true);
+    abortRef.current.abort();
   }, []);
 
   // Resend the last failed user message. `withoutFailedTurn` drops the failed
@@ -1370,6 +1470,7 @@ export function useChatSend({
       onContext: handleContext,
       retry: true,
     });
+    settleTurn();
   }, [
     getPendingImages,
     handleContext,
@@ -1383,9 +1484,82 @@ export function useChatSend({
     setBadApiKey,
     setInput,
     setPendingImages,
+    settleTurn,
     adoptThreadId,
     threadId,
   ]);
+
+  // Send the next queued message once the reply before it has settled.
+  const runQueued = useCallback(
+    async (item: QueuedTurn) => {
+      await sendChatMessage({
+        text: item.text,
+        modelPref,
+        onModelChanged,
+        messages,
+        threadId,
+        setThreadId: adoptThreadId,
+        setMessages,
+        setInput,
+        setLoading,
+        setFinishing,
+        setPreparingImages,
+        pendingImages: item.images,
+        getPendingImages,
+        setPendingImages,
+        inputRef,
+        abortRef,
+        turnRef,
+        refreshThreads,
+        refreshRouter,
+        setBadApiKey,
+        restoreModelConflictDraft,
+        onTurnFailed: rememberFailedTurn,
+        onContext: handleContext,
+        fromQueue: true,
+      });
+      settleTurn();
+    },
+    [
+      adoptThreadId,
+      getPendingImages,
+      handleContext,
+      messages,
+      modelPref,
+      onModelChanged,
+      refreshRouter,
+      refreshThreads,
+      rememberFailedTurn,
+      restoreModelConflictDraft,
+      setBadApiKey,
+      setInput,
+      setPendingImages,
+      settleTurn,
+      threadId,
+    ],
+  );
+
+  const nextQueued = queue.at(0);
+  // Queued under another model: it waits for a yes (Resume) before asking.
+  const queueNeedsModel = nextQueued !== undefined && nextQueued.modelPref !== modelPref;
+  const queueReady =
+    nextQueued !== undefined &&
+    !queueHalted &&
+    !queueNeedsModel &&
+    !loading &&
+    !finishing &&
+    !preparingImages &&
+    threadLoad === "idle";
+  useEffect(() => {
+    if (!queueReady || abortRef.current || retryingRef.current || threadLoadingRef.current) {
+      return;
+    }
+    const [next, ...rest] = queueRef.current;
+    if (!next) return;
+    setQueue(rest);
+    // Claims Stop's handle before its first await, so this runs once.
+    void runQueued(next);
+  }, [queueReady, runQueued, setQueue, settledTurns]);
 
   return {
     messages,
@@ -1398,6 +1572,16 @@ export function useChatSend({
     pendingImages,
     savedDraftCount,
     restoreSavedDraft,
+    /** Messages waiting for the running reply, oldest first. */
+    queue,
+    /** Why the queue is waiting on the reader, if it is. */
+    queuePause: (queueNeedsModel ? "model" : queueHalted && queue.length > 0 ? "paused" : null) as
+      | "model"
+      | "paused"
+      | null,
+    removeQueued,
+    resumeQueue,
+    clearQueue,
     attachmentError,
     addImages,
     removeImage,

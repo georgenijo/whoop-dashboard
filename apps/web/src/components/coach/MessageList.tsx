@@ -3,8 +3,9 @@
 import { useCallback, useState } from "react";
 import CoachImageLightbox from "./CoachImageLightbox";
 import MessageBubble from "./MessageBubble";
+import QueuedMessage from "./QueuedMessage";
 import type { ComposerMessage } from "./useCoachThread";
-import type { ComposerAttachment } from "./useChatSend";
+import type { ComposerAttachment, QueuedTurn } from "./useChatSend";
 
 type LightboxState = {
   attachments: ComposerAttachment[];
@@ -15,10 +16,17 @@ type LightboxState = {
 export default function MessageList({
   messages,
   onRetry,
+  queued = [],
+  queuePaused = false,
+  onRemoveQueued,
 }: {
   messages: ComposerMessage[];
   /** Offered on the last message when it is a failed reply. */
   onRetry?: () => void;
+  /** Messages waiting for the running reply, shown after the transcript. */
+  queued?: QueuedTurn[];
+  queuePaused?: boolean;
+  onRemoveQueued?: (id: string) => void;
 }) {
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const closeLightbox = useCallback(() => setLightbox(null), []);
@@ -61,6 +69,14 @@ export default function MessageList({
           }
           onAttachmentClick={openLightbox}
           quietFailure={message.status === "error" && index !== latestFailure}
+        />
+      ))}
+      {queued.map((item) => (
+        <QueuedMessage
+          key={item.id}
+          item={item}
+          paused={queuePaused}
+          onRemove={(id) => onRemoveQueued?.(id)}
         />
       ))}
       {lightbox ? (

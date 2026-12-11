@@ -1,6 +1,6 @@
 "use client";
 
-import { Paperclip, Square, X } from "lucide-react";
+import { ListEnd, Paperclip, Square, X } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -27,6 +27,13 @@ type Props = {
   pendingImages: PendingChatImage[];
   savedDraftCount?: number;
   onRestoreSavedDraft?: () => void;
+  /**
+   * Why queued messages are waiting on the reader: a failed reply or Stop
+   * paused them, or they were queued under another model.
+   */
+  queuePause?: "paused" | "model" | null;
+  onResumeQueue?: () => void;
+  onClearQueue?: () => void;
   attachmentError?: string | null;
   progressLabel?: string | null;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -50,6 +57,9 @@ export default function ChatInput({
   pendingImages,
   savedDraftCount = 0,
   onRestoreSavedDraft,
+  queuePause = null,
+  onResumeQueue,
+  onClearQueue,
   attachmentError,
   progressLabel,
   inputRef,
@@ -62,6 +72,12 @@ export default function ChatInput({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
   const busy = loading || modelChanging || finishing || threadLoading;
+  // While a reply runs the composer stays open: what is written next queues
+  // behind it. Only a model save, a loading thread, or images being prepared
+  // for the reply hold it.
+  const replying = loading || finishing;
+  const held = modelChanging || threadLoading || preparingImages;
+  const hasDraft = Boolean(input.trim()) || pendingImages.length > 0;
 
   useEffect(() => {
     if (input === "" && inputRef.current) {
@@ -80,14 +96,14 @@ export default function ChatInput({
       .filter((file): file is File => file !== null);
     if (files.length > 0) {
       event.preventDefault();
-      if (!busy) addImageFiles(files);
+      if (!held) addImageFiles(files);
     }
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragActive(false);
-    if (busy) return;
+    if (held) return;
     addImageFiles(
       Array.from(event.dataTransfer.files).filter((file) =>
         file.type.startsWith("image/"),
@@ -112,7 +128,7 @@ export default function ChatInput({
       className={`coach-composer ${dragActive ? "is-dragging" : ""}`}
       onDragEnter={(event) => {
         event.preventDefault();
-        if (!busy) setDragActive(true);
+        if (!held) setDragActive(true);
       }}
       onDragOver={(event) => event.preventDefault()}
       onDragLeave={(event) => {
@@ -148,7 +164,7 @@ export default function ChatInput({
                   type="button"
                   onClick={() => onRemoveImage(image.id)}
                   aria-label={`Remove selected image ${index + 1}`}
-                  disabled={busy}
+                  disabled={held}
                 >
                   <X size={13} aria-hidden />
                 </button>
@@ -172,6 +188,21 @@ export default function ChatInput({
           Restore unsent draft{savedDraftCount > 1 ? ` (${savedDraftCount})` : ""}
         </button>
       ) : null}
+      {queuePause ? (
+        <div className="coach-queue-notice" role="status">
+          <span>
+            {queuePause === "model"
+              ? "These were queued for a different model."
+              : "Queued messages paused."}
+          </span>
+          <button type="button" className="coach-message-retry" onClick={onResumeQueue}>
+            {queuePause === "model" ? "Send with this model" : "Resume"}
+          </button>
+          <button type="button" className="coach-message-retry" onClick={onClearQueue}>
+            Clear
+          </button>
+        </div>
+      ) : null}
       <div className="coach-input-shell">
         <input
           ref={fileInputRef}
@@ -189,7 +220,7 @@ export default function ChatInput({
             type="button"
             className="coach-attach"
             onClick={() => fileInputRef.current?.click()}
-            disabled={busy || atLimit}
+            disabled={held || atLimit}
             aria-label="Attach images"
             aria-describedby={atLimit ? "coach-image-limit" : undefined}
             title={atLimit ? "You can attach up to 3 images." : "Attach images"}
@@ -210,7 +241,7 @@ export default function ChatInput({
           }}
           onKeyDown={(event) => {
             if (loading && event.key === "Escape") return;
-            if (busy && event.key === "Enter" && !event.shiftKey) {
+            if (held && event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
               return;
             }
@@ -223,7 +254,7 @@ export default function ChatInput({
         />
         <div className="coach-input-submit-controls">
           {modelPicker}
-          {loading ? (
+          {loading && !hasDraft ? (
             <button
               type="button"
               className="coach-send is-stop"
@@ -239,25 +270,28 @@ export default function ChatInput({
               type="button"
               className="coach-send"
               onClick={onSubmit}
-              disabled={
-                (!input.trim() && pendingImages.length === 0) || busy
-              }
-              aria-label="Send message"
-              data-track="coach:send"
+              disabled={!hasDraft || held}
+              aria-label={replying ? "Queue message" : "Send message"}
+              title={replying ? "Queue until Coach answers" : undefined}
+              data-track={replying ? "coach:queue" : "coach:send"}
             >
-              <svg
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 19V5M5 12l7-7 7 7" />
-              </svg>
+              {replying ? (
+                <ListEnd size={18} strokeWidth={2.2} aria-hidden />
+              ) : (
+                <svg
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+              )}
             </button>
           )}
         </div>
@@ -266,7 +300,9 @@ export default function ChatInput({
         <span id="coach-image-limit">
           {atLimit
             ? "3 image limit reached"
-            : "Enter to send, Shift+Enter for a new line"}
+            : replying && hasDraft
+              ? "Enter to queue, Shift+Enter for a new line"
+              : "Enter to send, Shift+Enter for a new line"}
         </span>
         <span className="coach-composer-status" role="status" aria-live="polite">
           {statusLabel ? <span>{statusLabel}</span> : " "}

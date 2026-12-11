@@ -1,4 +1,4 @@
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MessageList from "./MessageList";
 import { useChatSend, type ComposerMessage } from "./useChatSend";
@@ -151,5 +151,39 @@ describe("MessageList stored failures", () => {
     const { container } = render(<MessageList messages={[user("m:1", "How did I sleep?")]} />);
     const bubble = container.querySelector(".coach-question-line .coach-question");
     expect(bubble).toHaveTextContent("How did I sleep?");
+  });
+});
+
+describe("MessageList queued messages", () => {
+  const queued = [
+    { id: "q1", text: "And my HRV?", images: [] },
+    {
+      id: "q2",
+      text: "  ",
+      images: [{ id: "i1", file: new File(["x"], "x.jpg", { type: "image/jpeg" }), previewUrl: "blob:x" }],
+    },
+  ];
+
+  it("shows each after the transcript, quieter, and takes one back with Remove", () => {
+    const onRemoveQueued = vi.fn();
+    const { container } = render(
+      <MessageList messages={[user("m:1", "How did I sleep?")]} queued={queued} onRemoveQueued={onRemoveQueued} />,
+    );
+    const rows = container.querySelectorAll(".coach-message-row");
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toHaveClass("is-queued");
+    expect(rows[1].querySelector(".coach-question")).toHaveTextContent("And my HRV?");
+    expect(rows[1]).toHaveTextContent("Queued until Coach answers. Remove");
+    // An image-only message shows its image and no empty bubble.
+    expect(rows[2].querySelector(".coach-question")).toBeNull();
+    expect(screen.getByRole("img", { name: "Queued image 1" })).toHaveAttribute("src", "blob:x");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove queued message: And my HRV?" }));
+    expect(onRemoveQueued).toHaveBeenCalledWith("q1");
+  });
+
+  it("says when the queue is paused", () => {
+    render(<MessageList messages={[user("m:1", "How did I sleep?")]} queued={queued.slice(0, 1)} queuePaused />);
+    expect(screen.getByText(/Queued, paused\./)).toBeInTheDocument();
   });
 });

@@ -104,25 +104,62 @@ describe("ChatInput image attachments", () => {
     );
   });
 
-  it("keeps the draft editable and turns Send into Stop during an active turn", () => {
-    const { props } = renderInput({
-      input: "Draft the follow-up",
-      loading: true,
-    });
+  it("turns Send into Stop during an active turn while the composer is empty", () => {
+    const { props } = renderInput({ input: "", loading: true });
     const textbox = screen.getByRole("textbox");
 
     expect(textbox).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Queue message" })).toBeNull();
 
     fireEvent.change(textbox, { target: { value: "Next question" } });
     expect(props.setInput).toHaveBeenCalledWith("Next question");
 
-    fireEvent.keyDown(textbox, { key: "Enter" });
-    expect(props.onKeyDown).not.toHaveBeenCalled();
-
     fireEvent.click(screen.getByRole("button", { name: "Stop reply" }));
     expect(props.onStop).toHaveBeenCalledTimes(1);
     expect(props.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("queues a draft written during an active turn, by button or Enter", () => {
+    const { props } = renderInput({ input: "Draft the follow-up", loading: true });
+    const textbox = screen.getByRole("textbox");
+
+    expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
+    expect(screen.getByText("Enter to queue, Shift+Enter for a new line")).toBeInTheDocument();
+    // Images can join the queued message too.
+    expect(screen.getByRole("button", { name: "Attach images" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(textbox, { key: "Enter" });
+    expect(props.onKeyDown).toHaveBeenCalledTimes(1);
+
+    // Escape still stops the reply with a draft in the composer.
+    fireEvent.keyDown(textbox, { key: "Escape" });
+    expect(props.onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds Enter while the reply's images are being prepared", () => {
+    const { props } = renderInput({ input: "Next", loading: true, preparingImages: true });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(props.onKeyDown).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Queue message" })).toBeDisabled();
+  });
+
+  it("says why queued messages wait, with Resume and Clear", () => {
+    const onResumeQueue = vi.fn();
+    const onClearQueue = vi.fn();
+    const { rerender, props } = renderInput({ queuePause: "paused", onResumeQueue, onClearQueue });
+    expect(screen.getByText("Queued messages paused.").closest("[role=status]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(onResumeQueue).toHaveBeenCalledTimes(1);
+    expect(onClearQueue).toHaveBeenCalledTimes(1);
+
+    rerender(<ChatInput {...props} queuePause="model" />);
+    expect(screen.getByText("These were queued for a different model.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send with this model" }));
+    expect(onResumeQueue).toHaveBeenCalledTimes(2);
   });
 
   it("stops a streaming reply with Escape", () => {

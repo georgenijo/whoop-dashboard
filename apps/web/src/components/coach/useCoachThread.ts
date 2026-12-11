@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useMemo,
   useState,
   type KeyboardEvent,
 } from "react";
@@ -66,6 +67,11 @@ export function useCoachThread(
     pendingImages,
     savedDraftCount,
     restoreSavedDraft,
+    queue,
+    queuePause,
+    removeQueued,
+    resumeQueue,
+    clearQueue,
     attachmentError,
     addImages,
     removeImage,
@@ -87,12 +93,14 @@ export function useCoachThread(
     setBadApiKey,
   });
 
+  // A queued message lands under the transcript, so the view follows it too.
+  const scrollContent = useMemo(() => ({ messages, queue }), [messages, queue]);
   const {
     containerRef: messagesRef,
     onScroll: onMessagesScroll,
     showJump: showJumpToLatest,
     jumpToLatest,
-  } = useAutoScroll(messages, threadId);
+  } = useAutoScroll(scrollContent, threadId);
 
   // Sending is an explicit "show me the latest", so it re-pins the transcript
   // even if the reader had scrolled up.
@@ -128,6 +136,11 @@ export function useCoachThread(
     pendingImages,
     savedDraftCount,
     restoreSavedDraft,
+    queue,
+    queuePause,
+    removeQueued,
+    resumeQueue,
+    clearQueue,
     attachmentError,
     addImages,
     removeImage,

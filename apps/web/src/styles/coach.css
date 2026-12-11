@@ -252,6 +252,7 @@
 .coach-topbar-action:focus-visible,
 .coach-jump-latest:focus-visible,
 .coach-message-retry:focus-visible,
+.coach-queued-remove:focus-visible,
 .coach-message-action:focus-visible,
 .coach-banner a:focus-visible,
 .coach-banner button:focus-visible,
@@ -426,6 +427,39 @@
   outline: 2px solid var(--ink-2);
   outline-offset: 2px;
 }
+
+/* A message waiting behind the running reply: the question it will become,
+   its words in ink-2 and its images faded, with one quiet line under it. */
+.coach-message-row.is-queued + .coach-message-row.is-queued { margin-top: 12px; }
+.coach-message-row.is-queued .coach-question { color: var(--ink-2); }
+.coach-queued-image {
+  width: 76px;
+  height: 76px;
+  border-radius: 12px;
+  object-fit: cover;
+  opacity: 0.72;
+}
+.coach-queued-note {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 44px;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+.coach-queued-remove {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.coach-queued-remove:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- Message choreography ----------
    A row first rendered during this visit (a sent question, a reply) rises
@@ -981,6 +1015,16 @@
   cursor: pointer;
 }
 .coach-attachment-error { margin: 0 0 8px; color: var(--ink); font: var(--type-row-note); }
+/* Queued messages wait on the reader: say why, with Resume and Clear. */
+.coach-queue-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  margin: 0 0 4px;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
 
 .coach-input-shell {
   display: grid;

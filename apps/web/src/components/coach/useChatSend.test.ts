@@ -1635,3 +1635,241 @@ describe("useChatSend blank new chat", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("useChatSend queued follow-ups", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    router.refresh.mockReset();
+  });
+
+  function postedQuestion(fetchMock: ReturnType<typeof vi.fn>, call: number): string {
+    const body = JSON.parse(String(fetchMock.mock.calls[call][1]?.body));
+    return body.messages[0].content;
+  }
+
+  function renderWithModel(modelPref = "anthropic:claude-sonnet-5-5", threadId = 1) {
+    return renderHook(
+      ({ model, id }: { model: string; id: number }) =>
+        useChatSend({
+          initialMessages: emptyMessages,
+          modelPref: model,
+          threadId: id,
+          setThreadId: vi.fn(),
+          refreshThreads: vi.fn(async () => []),
+        }),
+      { initialProps: { model: modelPref, id: threadId } },
+    );
+  }
+
+  it("queues what is asked while a reply runs, then asks it, in order, when Coach answers", async () => {
+    const first = controllableStreamResponse();
+    const second = controllableStreamResponse();
+    const third = controllableStreamResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(first.response)
+      .mockResolvedValueOnce(second.response)
+      .mockResolvedValueOnce(third.response);
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderChat();
+
+    let sending = Promise.resolve();
+    act(() => {
+      sending = result.current.send("How did I sleep?");
+    });
+    await waitFor(() => expect(result.current.loading).toBe(true));
+
+    act(() => result.current.setInput("And my HRV?"));
+    await act(async () => {
+      await result.current.send("And my HRV?");
+    });
+    await act(async () => {
+      await result.current.send("Should I run today?");
+    });
+    expect(result.current.queue.map((item) => item.text)).toEqual([
+      "And my HRV?",
+      "Should I run today?",
+    ]);
+    expect(result.current.input).toBe("");
+    expect(result.current.queuePause).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // The next draft being written is never touched by a queued send.
+    act(() => result.current.setInput("A third thought"));
+    first.send(sse("done", { reply: "7h 40m.", work_log: null }));
+    first.close();
+    await act(async () => {
+      await sending;
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(postedQuestion(fetchMock, 1)).toBe("And my HRV?");
+    expect(result.current.queue.map((item) => item.text)).toEqual(["Should I run today?"]);
+    expect(result.current.input).toBe("A third thought");
+
+    second.send(sse("done", { reply: "HRV 62.", work_log: null }));
+    second.close();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(postedQuestion(fetchMock, 2)).toBe("Should I run today?");
+    third.send(sse("done", { reply: "An easy one.", work_log: null }));
+    third.close();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.messages.map((message) => message.content)).toEqual([
+      "How did I sleep?",
+      "7h 40m.",
+      "And my HRV?",
+      "HRV 62.",
+      "Should I run today?",
+      "An easy one.",
+    ]);
+    expect(result.current.queue).toEqual([]);
+    expect(result.current.input).toBe("A third thought");
+  });
+
+  it("holds the queue when a reply fails, until Resume", async () => {
+    const first = controllableStreamResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(first.response)
+      .mockResolvedValueOnce(streamResponse([sse("done", { reply: "Fine.", work_log: null })]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderChat();
+
+    let sending = Promise.resolve();
+    act(() => {
+      sending = result.current.send("How did I sleep?");
+    });
+    await waitFor(() => expect(result.current.loading).toBe(true));
+    await act(async () => {
+      await result.current.send("And my HRV?");
+    });
+
+    first.send(sse("error", { error: "Overloaded.", reason: "overloaded" }));
+    first.close();
+    await act(async () => {
+      await sending;
+    });
+    expect(result.current.messages.at(-1)?.error).toBeDefined();
+    expect(result.current.queuePause).toBe("paused");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The failed question is not put back in the composer twice over.
+    expect(result.current.input).toBe("How did I sleep?");
+
+    act(() => result.current.resumeQueue());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(postedQuestion(fetchMock, 1)).toBe("And my HRV?");
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.queue).toEqual([]);
+    expect(result.current.queuePause).toBeNull();
+  });
+
+  it("pauses the queue on Stop, and Remove and Clear take messages back", async () => {
+    let signal: AbortSignal | undefined;
+    const stream = controllableStreamResponse();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      signal?.addEventListener("abort", () => {
+        try {
+          stream.close();
+        } catch {}
+      });
+      return stream.response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderChat();
+
+    let sending = Promise.resolve();
+    act(() => {
+      sending = result.current.send("How did I sleep?");
+    });
+    await waitFor(() => expect(result.current.loading).toBe(true));
+    await act(async () => {
+      await result.current.send("First follow-up");
+    });
+    await act(async () => {
+      await result.current.send("Second follow-up");
+    });
+
+    act(() => result.current.stop());
+    await act(async () => {
+      await sending;
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.queuePause).toBe("paused");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.removeQueued(result.current.queue[0].id));
+    expect(result.current.queue.map((item) => item.text)).toEqual(["Second follow-up"]);
+    expect(result.current.queuePause).toBe("paused");
+    act(() => result.current.clearQueue());
+    expect(result.current.queue).toEqual([]);
+    expect(result.current.queuePause).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before sending a message queued under another model", async () => {
+    const first = controllableStreamResponse();
+    let signal: AbortSignal | undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        signal = init?.signal ?? undefined;
+        signal?.addEventListener("abort", () => {
+          try {
+            first.close();
+          } catch {}
+        });
+        return first.response;
+      })
+      .mockResolvedValueOnce(streamResponse([sse("done", { reply: "Fine.", work_log: null })]));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result, rerender } = renderWithModel("anthropic:claude-sonnet-5-5");
+
+    let sending = Promise.resolve();
+    act(() => {
+      sending = result.current.send("How did I sleep?");
+    });
+    await waitFor(() => expect(result.current.loading).toBe(true));
+    await act(async () => {
+      await result.current.send("And my HRV?");
+    });
+    act(() => result.current.stop());
+    await act(async () => {
+      await sending;
+    });
+
+    rerender({ model: "openai:gpt-5", id: 1 });
+    expect(result.current.queuePause).toBe("model");
+    act(() => result.current.resumeQueue());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(body.expected_model).toEqual({ model_pref: "openai:gpt-5" });
+  });
+
+  it("drops the queue when the conversation changes", async () => {
+    const first = controllableStreamResponse();
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).startsWith("/api/chat/history")) {
+        return Response.json({ messages: [], context: null });
+      }
+      return first.response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result, rerender } = renderChat();
+
+    act(() => {
+      void result.current.send("How did I sleep?");
+    });
+    await waitFor(() => expect(result.current.loading).toBe(true));
+    await act(async () => {
+      await result.current.send("And my HRV?");
+    });
+    expect(result.current.queue).toHaveLength(1);
+
+    rerender({ messages: emptyMessages, id: 2 });
+    expect(result.current.queue).toEqual([]);
+    expect(result.current.queuePause).toBeNull();
+    await waitFor(() => expect(result.current.threadLoad).toBe("idle"));
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/chat")).toHaveLength(1);
+  });
+});

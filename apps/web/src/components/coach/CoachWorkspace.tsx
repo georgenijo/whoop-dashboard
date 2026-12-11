@@ -55,6 +55,11 @@ export default function CoachWorkspace({
     pendingImages,
     savedDraftCount,
     restoreSavedDraft,
+    queue,
+    queuePause,
+    removeQueued,
+    resumeQueue,
+    clearQueue,
     attachmentError,
     addImages,
     removeImage,
@@ -161,6 +166,9 @@ export default function CoachWorkspace({
                 // Like Send, Retry waits for a model save so it runs on the
                 // model the user just picked.
                 onRetry={loading || modelSaving ? undefined : () => void retry()}
+                queued={queue}
+                queuePaused={queuePause !== null}
+                onRemoveQueued={removeQueued}
               />
             )}
           </div>
@@ -201,6 +209,9 @@ export default function CoachWorkspace({
             pendingImages={pendingImages}
             savedDraftCount={savedDraftCount}
             onRestoreSavedDraft={restoreSavedDraft}
+            queuePause={queuePause}
+            onResumeQueue={resumeQueue}
+            onClearQueue={clearQueue}
             attachmentError={attachmentError}
             progressLabel={progressLabel}
             inputRef={inputRef}
