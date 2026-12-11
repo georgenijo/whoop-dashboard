@@ -63,6 +63,16 @@ export function getRecoveryRange(
   );
 }
 
+/**
+ * Every day with a recovery score from the main-device source, oldest first.
+ * Days with no score are left out; the iOS day picker draws those itself.
+ */
+export function getRecoveryScoreDays(userId: number): { date: string; recovery_score: number }[] {
+  return forDaily(userId).all<{ date: string; recovery_score: number }>(
+    "SELECT date, recovery_score FROM recovery WHERE recovery_score IS NOT NULL AND user_id = ? ORDER BY date ASC",
+  );
+}
+
 export type DayOfWeekRecoveryRow = {
   dow: number;
   avg: number;

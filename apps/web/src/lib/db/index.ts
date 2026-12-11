@@ -17,6 +17,7 @@ export {
   getRecoveryTrend,
   getRecoveryTrendSampled,
   getRecoveryRange,
+  getRecoveryScoreDays,
   getRecoveryByDayOfWeek,
 } from "./recovery";
 
