@@ -200,16 +200,17 @@ enum ChatComposerRules {
 
     /// Clear space above and below a single line of the draft.
     static let fieldPadding: CGFloat = 6
-    /// The one-line row is drawn at least this tall: a slim pill. Its
+    /// The one-line row is drawn at least this tall: with the glass inset, a
+    /// 48 pt pill, the height of the Messages and T3 Code composers. Its
     /// controls still answer touches across 44 pt (`ComposerHitTarget`).
-    static let rowMinimum: CGFloat = 32
+    static let rowMinimum: CGFloat = 42
     /// Attach, the model and Send are 44 pt targets.
     static let controlHeight: CGFloat = 44
     /// The round controls' drawn size at the default text size on a row of
     /// their own.
     static let controlDiameter: CGFloat = 36
     /// The smallest a round control is drawn beside a one-line draft.
-    static let inlineControlDiameter: CGFloat = 30
+    static let inlineControlDiameter: CGFloat = 36
     /// The most the controls grow with the text size: half again, a 54 pt
     /// circle. Past that they would crowd the draft out of the composer.
     static let maximumControlScale: CGFloat = 1.5
