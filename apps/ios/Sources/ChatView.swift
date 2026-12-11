@@ -367,9 +367,18 @@ struct ChatView: View {
                         .frame(maxWidth: .infinity)
                         .transition(.opacity.combined(with: .offset(y: 8)))
                     }
+                    if showsStarters {
+                        ChatStarterChips { ask($0) }
+                            .padding(.leading, insets.leading)
+                            .padding(.trailing, insets.trailing)
+                            .frame(maxWidth: ChatLayoutRules.readingColumn)
+                            .frame(maxWidth: .infinity)
+                            .transition(.opacity)
+                    }
                     composer
                 }
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: hasNotice)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsStarters)
                 .padding(.leading, columnStart)
             })
             // Measured outside the bar and from the width offered, never from
@@ -1393,6 +1402,25 @@ struct ChatView: View {
             let account = chatModel.account
             sendTask = Task { _ = await send(submission, fromQueue: false, account: account) }
         }
+    }
+
+    /// A new conversation's blank page offers starter questions above the
+    /// composer until something is typed, attached or sent.
+    private var showsStarters: Bool {
+        ChatStarters.shows(
+            blankPage: rows.isEmpty && queue.isEmpty && loadError == nil && openingQuestion == nil
+                && (threadId == nil || didLoadInitial),
+            text: input,
+            imageCount: pendingImages.count,
+            busy: isBusy || isSending || hasUnresolvedTurn || isPreparingImages,
+            dictating: dictation.isActive)
+    }
+
+    /// Asks a starter question straight away, as if it had been typed.
+    @MainActor
+    private func ask(_ prompt: String) {
+        input = prompt
+        submit()
     }
 
     /// Sends the request the chat opened with. It never passes through the
