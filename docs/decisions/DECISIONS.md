@@ -224,6 +224,18 @@ Running log of architectural, scope, and process decisions for the Whoop Dashboa
 
 ---
 
+## 2026-12-06: The marketing page is a static site/ folder outside the authenticated app
+
+**Decision:** The landing page lives in `site/` as plain HTML, CSS and a small script with no build step, not as a route in `apps/web`. Its design language is taken from linear.app with the `extract-taste` skill (canvas in `taste/linear-app/`, summary in `docs/landing/DESIGN.md`). App screenshots on the page come only from the real app running against a generated fixture database (`scripts/landing/`), never from a real account. Nothing deploys `site/` yet.
+
+**Rationale:** A `/landing` route would have to be reachable without a session, which means adding a prefix to `AUTH_EXEMPT_PREFIXES` and widening the reviewed unauthenticated surface for a page that needs no data. A static folder changes no runtime behaviour and can be hosted anywhere later. The page loads Inter and Geist Mono from Google Fonts. That third-party request happens only on the marketing page, never in the app.
+
+**Status:** active
+
+**References:** `site/`, `taste/linear-app/`, `docs/landing/DESIGN.md`, `scripts/landing/seed-fixture-db.ts`, `scripts/landing/mint-session.ts`
+
+---
+
 ## 2026-12-04: Whoop stays the all-day source; Garmin supplies per-run detail and VO2 max
 
 **Decision:** Behind `GARMIN=1`, Garmin adds three things and nothing else. (1) More per-run metrics on Garmin-linked workouts: training effect (aerobic / anaerobic, label and message), training load, average stride length, steps, fastest 1 km / mile / 5 km, moving vs elapsed time, Body Battery change, estimated sweat loss and the run's own VO2 max, all read at query time from the stored activity-list item (`garmin_activities.raw`, so existing rows show them with no re-fetch and no new columns); the athlete's feel (0-100) and RPE (FIT stores it x10) from the FIT session message; a per-record stride-length series charted beside cadence; and Garmin's time-in-zone in place of Whoop's zones card on a Garmin-linked run (Whoop zones stay everywhere else). Feel/RPE and the stride series live with the derived streams, so the stream parser version went to 2 and existing activities are re-derived from their stored files on later syncs (no download). (2) VO2 max over time: Garmin's daily estimate (`metrics-service/metrics/maxmet/daily`) in a new tenant-scoped `garmin_vo2max` table, backfilled 364 days on the first sync in 28-day windows (the endpoint is range-limited), then the last 28 days on every sync; shown as a "Garmin VO2 max (est.)" trend card on `/stats` and returned to the Coach as `garmin_vo2max` beside the rows of `query_workouts` (and so `query_daily_snapshot`). (3) Not doing: Garmin steps, stress, Body Battery, sleep, HRV or resting HR as daily metrics. Whoop remains the source for all of them.
