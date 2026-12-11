@@ -8,24 +8,24 @@ import { requireAuthOrSignin } from "@/lib/auth";
 import { headers } from "next/headers";
 
 // Settings segment layout. The page itself is a Client Component, so the
-// server-side extras live here: the Devices card and the Garmin connector
-// card, shown below the page. `connection()` keeps the admin check
-// per-request rather than baked in at build time.
+// groups that need the server (Devices offers the admin "Preview setup") live
+// here. They come first, as in the app: Devices, then the two Garmin groups
+// its Garmin row points to, then the page's Data, Preferences, Coach,
+// Provider keys and Account. `connection()` keeps the admin check per-request
+// rather than baked in at build time.
 export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
   await connection();
   const { user } = await requireAuthOrSignin(
     new Request("http://localhost", { headers: await headers() }),
   );
   return (
-    <>
-      {children}
-      <div className={`${styles.settingsPage} ${styles.settingsBelow}`}>
-        <div className={styles.settingsSurface}>
-          <DevicesCard isAdmin={isAdminUser(user)} />
-          <GarminConnectorCard />
-          <GarminConnectCard />
-        </div>
+    <div className={styles.settingsPage}>
+      <div className={styles.settingsSurface}>
+        <DevicesCard isAdmin={isAdminUser(user)} />
+        <GarminConnectorCard />
+        <GarminConnectCard />
       </div>
-    </>
+      {children}
+    </div>
   );
 }

@@ -1466,40 +1466,6 @@
 .coach-model-switch[data-checked="true"] .coach-model-switch-track { background: var(--ink); }
 .coach-model-switch[data-checked="true"] .coach-model-switch-track > span { transform: translateX(20px); }
 
-/* The app's segmented control: a quiet track, the chosen segment in semibold
-   ink on a thumb. Segments share the width, each at least as wide as its name
-   set bold, so choosing one never moves the others. */
-.coach-segmented {
-  display: grid;
-  grid-auto-columns: minmax(max-content, 1fr);
-  grid-auto-flow: column;
-  min-height: 32px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--segment-track);
-}
-.coach-segment {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--ink-2);
-  font: 400 13px/16px var(--font-words);
-  white-space: nowrap;
-  cursor: pointer;
-}
-/* 44px to the finger, the track drawn at 32. */
-.coach-segment::before { content: ""; position: absolute; inset: -9px 0; }
-.coach-segment[aria-checked="true"] { background: var(--segment-thumb); color: var(--ink); font-weight: 600; cursor: default; }
-.coach-segment[aria-disabled="true"] { cursor: progress; }
-.coach-segment-label { display: inline-grid; }
-.coach-segment-label::after { content: attr(data-label); height: 0; overflow: hidden; font-weight: 600; visibility: hidden; }
 .coach-model-levels-popup { position: relative; display: flex; align-items: center; }
 .coach-model-levels-popup select {
   width: 100%;
@@ -1519,7 +1485,6 @@
 .coach-model-provider-fix:focus-visible,
 .coach-model-switch:focus-visible,
 .coach-model-recheck:focus-visible,
-.coach-segment:focus-visible,
 .coach-model-levels-popup select:focus-visible {
   outline: 2px solid var(--ink-2);
   outline-offset: -2px;

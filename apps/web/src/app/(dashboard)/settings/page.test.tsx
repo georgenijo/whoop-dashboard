@@ -44,11 +44,17 @@ describe("Settings background generation failures", () => {
   it("clears the notice after a replacement key is verified", async () => {
     setup(null, "bad_key");
     await findBackgroundAlert(/Anthropic rejected the current key/);
+    fireEvent.click(screen.getByRole("button", { name: /^Anthropic/ }));
     fireEvent.change(screen.getByLabelText("Personal Anthropic API key"), { target: { value: "sk-ant-replacement-fixture-key" } });
     fireEvent.click(within(screen.getByLabelText("Personal Anthropic API key").parentElement!).getByRole("button", { name: "Use this key" }));
     await waitFor(() => expect(screen.queryByText(/Anthropic rejected the current key/)).not.toBeInTheDocument());
   });
 });
+
+// Instructions opens in place, as the app's row opens its page.
+function openInstructions() {
+  fireEvent.click(screen.getByRole("button", { name: /^Instructions/ }));
+}
 
 describe("Settings load Retry and the instructions draft", () => {
   function setupWithSettings(settingsResponses: Array<() => { ok: boolean; json?: () => Promise<unknown> }>) {
@@ -74,6 +80,7 @@ describe("Settings load Retry and the instructions draft", () => {
     setupWithSettings([failed, loaded("server instructions", "anthropic:claude-opus-4-6")]);
 
     const retry = await within(await screen.findByTestId("model-load-error")).findByRole("button", { name: "Retry" });
+    openInstructions();
     const textarea = screen.getByLabelText("Coach instructions") as HTMLTextAreaElement;
     expect(screen.getByLabelText("Coach model")).toBeDisabled();
 
@@ -120,6 +127,7 @@ describe("Settings load Retry and the instructions draft", () => {
     // 1. The initial load fails; 2. Retry is clicked and left in flight.
     fireEvent.click(await within(await screen.findByTestId("model-load-error")).findByRole("button", { name: "Retry" }));
     await waitFor(() => expect(settingsGets).toBe(2));
+    openInstructions();
 
     // 3. Edit and Save while the Retry request is still pending; the save succeeds.
     const textarea = screen.getByLabelText("Coach instructions") as HTMLTextAreaElement;
@@ -150,5 +158,108 @@ describe("Settings load Retry and the instructions draft", () => {
     await waitFor(() => expect(screen.getByLabelText("Coach model")).toBeEnabled());
     expect((screen.getByLabelText("Coach instructions") as HTMLTextAreaElement).value).toBe("server instructions");
     expect(screen.getByText("Saved")).toBeInTheDocument();
+  });
+});
+
+describe("Settings, grouped as in the app", () => {
+  type Route = (init?: RequestInit) => unknown;
+  function serve(overrides: Record<string, Route | null> = {}) {
+    const routes: Record<string, Route | null> = {
+      "/api/settings": (init) => init?.method === "POST"
+        ? JSON.parse(String(init.body))
+        : {
+            account_email: "alex.rivera@icloud.com",
+            system_prompt: "Keep answers short.",
+            model_pref: "cursor:composer",
+            distance_unit: "km",
+          },
+      "/api/me/anthropic-key": () => ({ present: false, masked: null, source: "none", fallback_available: false }),
+      "/api/me/cursor-key": () => ({ present: true, masked: "key_…abcd", fallback_available: false }),
+      "/api/me/anthropic-models": () => ({ status: "invalid_key", models: [] }),
+      "/api/me/cursor-models": () => ({
+        status: "ready",
+        models: [{ id: "composer", display_name: "Composer", description: null }],
+        recent_failure: { reason: "quota" },
+      }),
+      "/api/connectors/whoop": () => ({ last_sync_at: null }),
+      ...overrides,
+    };
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const route = routes[url];
+      if (!route) return { ok: false, status: 500, json: async () => null };
+      const body = route(init);
+      return { ok: true, json: async () => body };
+    });
+    render(<SettingsPage />);
+  }
+
+  afterEach(() => {
+    window.location.hash = "";
+  });
+
+  it("puts its groups in the app's order and names the account", async () => {
+    serve();
+    expect(await screen.findByText("a•••@icloud.com")).toBeInTheDocument();
+    expect(screen.getByText("Signed in with Apple")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent))
+      .toEqual(["Data", "Preferences", "Coach", "Provider keys", "Account"]);
+    expect(screen.queryByText("Line of best fit")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Instructions/ })).toHaveAccessibleDescription("“Keep answers short.”");
+  });
+
+  it("says each provider's state on its row, and marks the chosen model when its provider can't answer", async () => {
+    serve();
+    const anthropic = await screen.findByRole("button", { name: "Anthropic, Key rejected" });
+    expect(anthropic).toHaveAttribute("aria-expanded", "false");
+    expect(anthropic).toHaveAccessibleDescription("Anthropic rejected the key. Update it to use Anthropic models.");
+    const cursor = await screen.findByRole("button", { name: "Cursor, Out of usage" });
+    expect(cursor).toHaveAccessibleDescription("Your key key_…abcd");
+    expect(await screen.findByRole("img", { name: "Cursor: Out of usage" })).toBeInTheDocument();
+
+    fireEvent.click(cursor);
+    expect(cursor).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Remove key" })).toBeVisible();
+  });
+
+  it("opens the row a link points to", async () => {
+    window.location.hash = "#coach-byok";
+    serve();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Anthropic/ })).toHaveAttribute("aria-expanded", "true"));
+    expect(screen.getByLabelText("Personal Anthropic API key")).toBeVisible();
+  });
+
+  it("syncs in place and says what came of it", async () => {
+    let fail = false;
+    serve({ "/api/sync": () => (fail ? null : { ok: true, recovery: 2, sleep: 3, workouts: 7 }) });
+    const sync = await screen.findByRole("button", { name: "Sync now" });
+    expect(sync).toHaveAccessibleDescription("No sync yet");
+    fireEvent.click(sync);
+    await waitFor(() => expect(sync).toHaveAccessibleDescription(/^Today .+, 12 records updated$/));
+    expect(fetchMock).toHaveBeenCalledWith("/api/sync", { method: "POST" });
+
+    fail = true;
+    fireEvent.click(sync);
+    expect(await screen.findByText("Couldn’t sync")).toBeInTheDocument();
+  });
+
+  it("chooses the distance unit in place", async () => {
+    serve();
+    const miles = await screen.findByRole("radio", { name: "Miles" });
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Kilometers" })).toHaveAttribute("aria-checked", "true"));
+    fireEvent.click(miles);
+    await waitFor(() => expect(miles).toHaveAttribute("aria-checked", "true"));
+    expect(fetchMock).toHaveBeenCalledWith("/api/settings", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ distance_unit: "mi" }),
+    }));
+  });
+
+  it("asks before signing out, in the app's words", async () => {
+    serve();
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    fireEvent.submit(screen.getByRole("button", { name: "Sign out" }).closest("form")!);
+    expect(confirm).toHaveBeenCalledWith("Sign out of Coach?\n\nYou’ll need to sign in with Apple again to use Coach.");
   });
 });

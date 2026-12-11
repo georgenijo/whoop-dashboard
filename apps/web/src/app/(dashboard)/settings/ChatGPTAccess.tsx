@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import styles from "./settings.module.css";
+import { DisclosureRow } from "./controls";
 
 type ConnectionStatus = "connected" | "reauthorization_required" | "not_connected";
 type Connection = { status: ConnectionStatus; source: "app" | "server" | null };
@@ -29,7 +30,9 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
  * Coach's server can't receive, so the person pastes that address back here.
  */
 export function ChatGPTAccess({ onChange }: { onChange: () => void }) {
-  const [expanded, setExpanded] = useState(true);
+  // Closed like the other provider rows; a link to it (the model menu's
+  // "Connect ChatGPT") opens it.
+  const [expanded, setExpanded] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [connection, setConnection] = useState<Connection>({ status: "not_connected", source: null });
   const [pending, setPending] = useState(false);
@@ -37,6 +40,17 @@ export function ChatGPTAccess({ onChange }: { onChange: () => void }) {
   const [busy, setBusy] = useState<"connect" | "finish" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    function openFromHash() {
+      if (window.location.hash !== "#coach-chatgpt") return;
+      setExpanded(true);
+      requestAnimationFrame(() => document.getElementById("coach-chatgpt")?.scrollIntoView?.({ block: "start" }));
+    }
+    queueMicrotask(openFromHash);
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -127,7 +141,7 @@ export function ChatGPTAccess({ onChange }: { onChange: () => void }) {
     }
   }, [onChange]);
 
-  const badge = loadState === "ready" ? STATUS_LABEL[connection.status] : loadState === "loading" ? "Checking" : "Unavailable";
+  const badge = loadState === "ready" ? STATUS_LABEL[connection.status] : loadState === "loading" ? undefined : "Can’t reach";
   const description = loadState === "loading" ? "Checking ChatGPT access…"
     : loadState === "unavailable" ? "Couldn't check ChatGPT access. Reload Settings to try again."
     : connection.status === "connected" && connection.source === "server"
@@ -139,96 +153,82 @@ export function ChatGPTAccess({ onChange }: { onChange: () => void }) {
   const consent = connection.status === "reauthorization_required";
 
   return (
-    <div className={styles.stackedSetting} id="coach-chatgpt">
-      <button
-        type="button"
-        className={styles.providerDisclosure}
-        aria-label={`ChatGPT access; ${badge}`}
-        aria-expanded={expanded}
-        aria-controls="chatgpt-access-settings"
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className={styles.disclosureChevron} aria-hidden>›</span>
-        <span>ChatGPT access</span>
-        <span className={styles.sourceBadge}>{badge}</span>
-      </button>
-      <div id="chatgpt-access-settings" hidden={!expanded}>
-        <div className={styles.providerContent}>
-          <div className={styles.stackedHeader}>
-            <div className={styles.settingCopy}>
-              <p>{description}</p>
-            </div>
-          </div>
-
-          {loadState === "ready" ? (
-            <div className={styles.inlineControl}>
-              {connection.status !== "connected" || connection.source === "server" ? (
-                <button
-                  type="button"
-                  className={styles.primaryButton}
-                  onClick={() => { void start(consent); }}
-                  disabled={busy !== null}
-                  data-track="settings:chatgpt-connect"
-                >
-                  {busy === "connect" ? "Opening ChatGPT…"
-                    : connection.status === "connected" ? "Connect your own ChatGPT"
-                    : consent ? "Reconnect ChatGPT" : "Connect ChatGPT"}
-                </button>
-              ) : null}
-              {canDisconnect ? (
-                <button
-                  type="button"
-                  className={styles.dangerButton}
-                  onClick={() => { void disconnect(); }}
-                  disabled={busy !== null}
-                  data-track="settings:chatgpt-disconnect"
-                >
-                  {busy === "disconnect" ? "Disconnecting…" : "Disconnect"}
-                </button>
-              ) : null}
-            </div>
+    <DisclosureRow
+      id="coach-chatgpt"
+      title="ChatGPT"
+      detail={description}
+      value={badge}
+      danger={connection.status === "reauthorization_required"}
+      open={expanded}
+      onToggle={() => setExpanded((value) => !value)}
+    >
+      {loadState === "ready" ? (
+        <div className={styles.inlineControl}>
+          {connection.status !== "connected" || connection.source === "server" ? (
+            <button
+              type="button"
+              className={styles.primaryButton}
+              onClick={() => { void start(consent); }}
+              disabled={busy !== null}
+              data-track="settings:chatgpt-connect"
+            >
+              {busy === "connect" ? "Opening ChatGPT…"
+                : connection.status === "connected" ? "Connect your own ChatGPT"
+                : consent ? "Reconnect ChatGPT" : "Connect ChatGPT"}
+            </button>
           ) : null}
-
-          {pending ? (
-            <>
-              <p className={styles.privacyNote}>
-                {"After you approve in ChatGPT, the tab opens a page starting with http://127.0.0.1 that won’t load. That’s expected. Copy that page’s full address and paste it here."}
-              </p>
-              <div className={styles.inlineControl}>
-                <input
-                  className={styles.textInput}
-                  type="url"
-                  value={callback}
-                  onChange={(event) => {
-                    setCallback(event.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="http://127.0.0.1:…/auth/callback?code=…"
-                  aria-label="Address of the page ChatGPT opened"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <button
-                  type="button"
-                  className={styles.primaryButton}
-                  onClick={() => { void finish(); }}
-                  disabled={busy !== null || !callback.trim()}
-                  data-track="settings:chatgpt-finish"
-                >
-                  {busy === "finish" ? "Connecting…" : "Finish"}
-                </button>
-              </div>
-            </>
+          {canDisconnect ? (
+            <button
+              type="button"
+              className={styles.dangerButton}
+              onClick={() => { void disconnect(); }}
+              disabled={busy !== null}
+              data-track="settings:chatgpt-disconnect"
+            >
+              {busy === "disconnect" ? "Disconnecting…" : "Disconnect"}
+            </button>
           ) : null}
-
-          {error ? <p className={styles.errorMessage} role="alert">{error}</p> : null}
-          {notice ? <p className={styles.catalogStatus} role="status">{notice}</p> : null}
-          <p className={styles.privacyNote}>
-            Your ChatGPT sign-in is encrypted at rest and only used for your
-            own Coach replies.
-          </p>
         </div>
-      </div>
-    </div>
+      ) : null}
+
+      {pending ? (
+        <>
+          <p className={styles.privacyNote}>
+            {"After you approve in ChatGPT, the tab opens a page starting with http://127.0.0.1 that won’t load. That’s expected. Copy that page’s full address and paste it here."}
+          </p>
+          <div className={styles.inlineControl}>
+            <input
+              className={styles.textInput}
+              type="url"
+              value={callback}
+              onChange={(event) => {
+                setCallback(event.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="http://127.0.0.1:…/auth/callback?code=…"
+              aria-label="Address of the page ChatGPT opened"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className={styles.primaryButton}
+              onClick={() => { void finish(); }}
+              disabled={busy !== null || !callback.trim()}
+              data-track="settings:chatgpt-finish"
+            >
+              {busy === "finish" ? "Connecting…" : "Finish"}
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {error ? <p className={styles.errorMessage} role="alert">{error}</p> : null}
+      {notice ? <p className={styles.catalogStatus} role="status">{notice}</p> : null}
+      <p className={styles.privacyNote}>
+        Your ChatGPT sign-in is encrypted at rest and only used for your
+        own Coach replies.
+      </p>
+    </DisclosureRow>
   );
 }

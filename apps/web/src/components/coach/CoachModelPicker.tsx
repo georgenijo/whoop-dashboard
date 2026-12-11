@@ -19,7 +19,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import type { CoachEffort } from "@/lib/coach/provider";
@@ -55,6 +54,7 @@ import {
   type ProviderHealth,
   type ProviderTurnFailure,
 } from "@/lib/coach/provider-health";
+import ChoiceControl from "@/components/coach-ds/ChoiceControl";
 import CoachContextMeter from "@/components/coach/CoachContextMeter";
 import ModelLogo from "@/components/coach/ModelLogo";
 import type { ThreadContext } from "@/components/coach/useChatSend";
@@ -780,7 +780,10 @@ export default function CoachModelPicker({
             <div className="coach-model-providers" aria-hidden={searching || undefined} inert={searching} data-hidden={searching}>
               <ChoiceControl
                 name="Provider"
-                options={providers.map((provider) => ({ value: provider, label: provider, mark: brokenMark(provider) }))}
+                options={providers.map((provider) => {
+                  const mark = brokenMark(provider);
+                  return { value: provider, label: provider, trailing: mark ? <MarkGlyph mark={mark} /> : null, note: mark?.text };
+                })}
                 selected={lensProvider}
                 onSelect={(provider) => setLens(provider)}
               />
@@ -808,64 +811,6 @@ type Mark = { icon: ReactNode; danger: boolean; text: string };
 
 function MarkGlyph({ mark }: { mark: Mark }) {
   return <span className={`coach-model-health-mark${mark.danger ? " is-danger" : ""}`}>{mark.icon}</span>;
-}
-
-/**
- * A few fixed choices as one segmented control, the app's `ChoiceControl`:
- * a quiet track, the chosen segment in semibold ink on a thumb. Arrow keys
- * move between segments; Enter or Space chooses.
- */
-function ChoiceControl<T extends string>({
-  name,
-  options,
-  selected,
-  onSelect,
-  busy = false,
-  className,
-}: {
-  name: string;
-  options: { value: T; label: string; mark?: Mark | null }[];
-  selected: T | null;
-  onSelect: (value: T) => void;
-  busy?: boolean;
-  className?: string;
-}) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const focusIndex = Math.max(0, options.findIndex((option) => option.value === selected));
-
-  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
-      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    refs.current[(index + step + options.length) % options.length]?.focus();
-  }
-
-  return (
-    <div className={`coach-segmented${className ? ` ${className}` : ""}`} role="radiogroup" aria-label={name}>
-      {options.map((option, index) => {
-        const checked = option.value === selected;
-        return (
-          <button
-            key={option.value}
-            ref={(node) => { refs.current[index] = node; }}
-            type="button"
-            role="radio"
-            aria-checked={checked}
-            aria-disabled={busy || undefined}
-            aria-label={option.mark ? `${option.label}, ${option.mark.text}` : undefined}
-            tabIndex={index === focusIndex ? 0 : -1}
-            className="coach-segment"
-            onClick={() => { if (!busy && !checked) onSelect(option.value); }}
-            onKeyDown={(event) => onKeyDown(event, index)}
-          >
-            <span className="coach-segment-label" data-label={option.label}>{option.label}</span>
-            {option.mark ? <MarkGlyph mark={option.mark} /> : null}
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 /** Reasoning levels: up to five as segments, more as one pop-up on the same track. Nothing is chosen while the model runs on its default. */

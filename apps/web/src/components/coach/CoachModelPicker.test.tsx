@@ -865,48 +865,56 @@ describe("Settings model catalog integration", () => {
     expect(await screen.findByRole("option", { name: "claude-opus-live (saved, unavailable)" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "Coach model" })).toHaveValue("anthropic:claude-opus-live");
     expect(await screen.findByRole("option", { name: "GPT-5.5 High" })).toBeEnabled();
+    fireEvent.click(await screen.findByRole("button", { name: "Anthropic, Key rejected" }));
     expect(screen.getByText("Anthropic rejected the current key. Update it below to load models.")).toBeVisible();
   });
 
   it.each([
-    { source: "user", present: true, fallback_available: true, label: "Personal key" },
-    { source: "env", present: false, fallback_available: true, label: "Shared key" },
-    { source: "none", present: false, fallback_available: false, label: "Not configured" },
-  ])("reflects Anthropic key source $source", async ({ source, present, fallback_available, label }) => {
+    { source: "user", present: true, fallback_available: true, catalog: "ready", detail: "Your key sk-ant-…1234", value: "Working" },
+    { source: "env", present: false, fallback_available: true, catalog: "ready", detail: "Using the shared key", value: "Working" },
+    { source: "none", present: false, fallback_available: false, catalog: "not_configured", detail: "Add an Anthropic API key to use its models.", value: "Not set up" },
+  ])("says whose Anthropic key is used ($source), and opens in place", async ({ source, present, fallback_available, catalog, detail, value }) => {
     anthropicKeyMock.mockImplementation(() => Response.json({ present, masked: present ? "sk-ant-…1234" : null, fallback_available, source }));
+    if (catalog !== "ready") anthropicCatalogMock.mockImplementation(() => Response.json({ status: catalog, models: [] }));
     render(<SettingsPage />);
-    const disclosure = await screen.findByRole("button", { name: new RegExp(`Anthropic access.*${label}`) });
-    expect(disclosure).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(disclosure);
-    expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    expect(document.getElementById(disclosure.getAttribute("aria-controls")!)).not.toBeVisible();
-    expect(screen.getByRole("button", { name: /Cursor access/ })).toHaveAttribute("aria-expanded", "true");
+    const row = await screen.findByRole("button", { name: `Anthropic, ${value}` });
+    await waitFor(() => expect(row).toHaveAccessibleDescription(detail));
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById(row.getAttribute("aria-controls")!)).not.toBeVisible();
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById(row.getAttribute("aria-controls")!)).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Cursor/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("refreshes Anthropic models after saving a personal key", async () => {
     anthropicCatalogMock.mockImplementation(() => Response.json({ status: "not_configured", models: [] }));
     render(<SettingsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Anthropic, Not set up" }));
     await screen.findByText("Add an Anthropic key below to enable its model catalog.");
     const requestsBefore = anthropicCatalogMock.mock.calls.length;
     anthropicCatalogMock.mockImplementation(anthropicResponse);
     anthropicKeyMock.mockImplementation(() => Response.json({ ok: true, present: true, masked: "sk-ant-…1234", fallback_available: false, source: "user" }));
     fireEvent.change(screen.getByLabelText("Personal Anthropic API key"), { target: { value: "sk-ant-valid-personal-key" } });
-    fireEvent.click(within(document.getElementById("anthropic-access-settings")!).getByRole("button", { name: "Use this key" }));
+    fireEvent.click(within(document.getElementById("coach-byok-panel")!).getByRole("button", { name: "Use this key" }));
     expect(await screen.findByRole("option", { name: "Claude Opus Live" })).toBeEnabled();
     expect(anthropicCatalogMock.mock.calls.length).toBe(requestsBefore + 1);
-    expect(screen.getByRole("button", { name: /Anthropic access.*Personal key/ })).toBeVisible();
+    const row = screen.getByRole("button", { name: "Anthropic, Working" });
+    expect(row).toHaveAccessibleDescription("Your key sk-ant-…1234");
   });
 
   it("refreshes Anthropic models after removal and shows no shared key when absent", async () => {
     anthropicKeyMock.mockImplementation(() => Response.json({ present: true, masked: "sk-ant-…1234", fallback_available: false, source: "user" }));
     render(<SettingsPage />);
     await screen.findByRole("option", { name: "Claude Opus Live" });
-    await screen.findByRole("button", { name: /Anthropic access.*Personal key/ });
+    const row = await screen.findByRole("button", { name: "Anthropic, Working" });
+    await waitFor(() => expect(row).toHaveAccessibleDescription("Your key sk-ant-…1234"));
+    fireEvent.click(row);
     const requestsBefore = anthropicCatalogMock.mock.calls.length;
     anthropicCatalogMock.mockImplementation(() => Response.json({ status: "not_configured", models: [] }));
     anthropicKeyMock.mockImplementation(() => Response.json({ ok: true, present: false, masked: null, fallback_available: false, source: "none" }));
-    fireEvent.click(within(document.getElementById("anthropic-access-settings")!).getByRole("button", { name: "Remove key" }));
-    expect(await screen.findByRole("button", { name: /Anthropic access.*Not configured/ })).toBeVisible();
+    fireEvent.click(within(document.getElementById("coach-byok-panel")!).getByRole("button", { name: "Remove key" }));
+    expect(await screen.findByRole("button", { name: "Anthropic, Not set up" })).toBeVisible();
     await waitFor(() => expect(anthropicCatalogMock.mock.calls.length).toBe(requestsBefore + 1));
     expect(await screen.findByRole("option", { name: "claude-opus-live (saved, unavailable)" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "Coach model" })).toHaveValue("anthropic:claude-opus-live");
@@ -920,13 +928,14 @@ describe("Settings model catalog integration", () => {
     }));
     render(<SettingsPage />);
     await waitFor(() => expect(anthropicCatalogMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: /^Anthropic/ }));
     anthropicKeyMock.mockImplementation(() => Response.json({
       ok: true, present: true, masked: "sk-ant-…1234", fallback_available: false, source: "user",
     }));
     fireEvent.change(screen.getByLabelText("Personal Anthropic API key"), {
       target: { value: "sk-ant-valid-personal-key" },
     });
-    fireEvent.click(within(document.getElementById("anthropic-access-settings")!).getByRole("button", { name: "Use this key" }));
+    fireEvent.click(within(document.getElementById("coach-byok-panel")!).getByRole("button", { name: "Use this key" }));
     expect(await screen.findByRole("option", { name: "Claude Opus Live" })).toBeEnabled();
     await act(async () => finishOldCatalog(Response.json({ status: "not_configured", models: [] })));
     expect(screen.getByRole("option", { name: "Claude Opus Live" })).toBeEnabled();
@@ -934,10 +943,12 @@ describe("Settings model catalog integration", () => {
 
   it("preserves an Anthropic selection when a Cursor key is removed", async () => {
     render(<SettingsPage />);
-    await screen.findByRole("button", { name: /Cursor access.*Personal key/ });
+    const row = await screen.findByRole("button", { name: /^Cursor/ });
+    await waitFor(() => expect(row).toHaveAccessibleDescription("Your key cursor-…1234"));
+    fireEvent.click(row);
     cursorKeyMock.mockImplementation(() => Response.json({ present: false, masked: null, fallback_available: false, model_pref: "anthropic:claude-opus-live" }));
-    fireEvent.click(within(document.getElementById("cursor-access-settings")!).getByRole("button", { name: "Remove key" }));
-    await screen.findByRole("button", { name: /Cursor access.*Not configured/ });
+    fireEvent.click(within(document.getElementById("coach-cursor-byok-panel")!).getByRole("button", { name: "Remove key" }));
+    await screen.findByRole("button", { name: "Cursor, Not set up" });
     expect(screen.getByRole("combobox", { name: "Coach model" })).toHaveValue("anthropic:claude-opus-live");
   });
 });

@@ -215,7 +215,7 @@ export default function GarminConnectorCard() {
         </div>
 
         {status !== "connected" ? (
-          <form onSubmit={handleSave} style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+          <form onSubmit={handleSave} className={styles.keyForm}>
             <input
               type="password"
               autoComplete="off"

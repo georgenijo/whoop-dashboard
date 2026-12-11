@@ -4,6 +4,7 @@
 @import "./theme.css";
 @import "../styles/coach-tokens.css";
 @import "../styles/tokens.css";
+@import "../styles/segmented.css";
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }

@@ -203,7 +203,7 @@ export default function GarminConnectCard() {
         </div>
 
         {needsCode ? (
-          <form onSubmit={handleCode} style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+          <form onSubmit={handleCode} className={styles.keyForm}>
             <input
               type="text"
               inputMode="numeric"
@@ -226,7 +226,7 @@ export default function GarminConnectCard() {
             </button>
           </form>
         ) : status !== "connected" ? (
-          <form onSubmit={handleSignIn} style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+          <form onSubmit={handleSignIn} className={styles.keyForm}>
             <input
               type="email"
               autoComplete="off"

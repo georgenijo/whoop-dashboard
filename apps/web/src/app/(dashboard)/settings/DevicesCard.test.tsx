@@ -25,15 +25,17 @@ afterEach(() => {
 });
 
 describe("DevicesCard", () => {
-  it("lists Whoop, Apple Health and Garmin with status, and never Oura", async () => {
+  it("lists Whoop, Apple Health and Garmin with where each stands, and never Oura", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices())));
     render(<DevicesCard />);
     await screen.findByTestId("device-whoop");
     expect(screen.queryByText("Oura")).toBeNull();
-    expect(within(screen.getByTestId("device-whoop")).getByText("Connected")).toBeTruthy();
+    expect(within(screen.getByTestId("device-whoop")).getByText("Main")).toBeTruthy();
     expect(within(screen.getByTestId("device-whoop")).getByText("Last data Dec 8, 2026")).toBeTruthy();
-    expect(within(screen.getByTestId("device-garmin")).getByText("Not connected")).toBeTruthy();
-    expect(within(screen.getByTestId("device-garmin")).getByText("Enter API key")).toBeTruthy();
+    expect(within(screen.getByTestId("device-apple_health")).getByText("Connected")).toBeTruthy();
+    // A device that isn't connected offers its verb, never "Connect" beside "Garmin".
+    expect(within(screen.getByTestId("device-garmin")).getByText("Uses your Garmin personal API key")).toBeTruthy();
+    expect(within(screen.getByTestId("device-garmin")).getByRole("link", { name: "Add key" })).toBeTruthy();
   });
 
   it("offers only connected main-capable devices as radios and PUTs the choice", async () => {
@@ -55,7 +57,7 @@ describe("DevicesCard", () => {
       "/api/me/devices",
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ main_device: "apple_health" }) }),
     );
-    expect(screen.getByText("Enter API key")).toBeTruthy();
+    expect(screen.getByText("Add key")).toBeTruthy();
   });
 
   it("shows the API error and keeps the old main device when PUT is rejected", async () => {
@@ -103,7 +105,58 @@ describe("DevicesCard", () => {
     render(<DevicesCard />);
     await screen.findByTestId("device-garmin");
     expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Whoop", "Apple Health"]);
-    expect(within(screen.getByTestId("device-garmin")).getByText("Enter API key")).toBeTruthy();
+    expect(within(screen.getByTestId("device-garmin")).getByText("Add key")).toBeTruthy();
+  });
+
+  it("offers the choice of main device only when there is one to make", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(devices({ apple_health: { connected: false } }))));
+    render(<DevicesCard />);
+    await screen.findByTestId("device-whoop");
+    expect(screen.queryByRole("radiogroup", { name: "Main device" })).toBeNull();
+    expect(within(screen.getByTestId("device-whoop")).getByText("Main")).toBeTruthy();
+  });
+
+  describe("Whoop", () => {
+    function serve(status: "connected" | "needs_reconnect" | "disconnected", over = {}) {
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/connectors/whoop") {
+          return Response.json({ provider: "whoop", status, last_event_at: new Date(Date.now() - 5 * 60000).toISOString() });
+        }
+        if (url === "/api/auth/whoop/disconnect" && init?.method === "POST") return Response.json({ ok: true });
+        return Response.json(devices(over));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      render(<DevicesCard />);
+      return fetchMock;
+    }
+
+    it("says when its sign-in lapsed and offers Reconnect", async () => {
+      serve("needs_reconnect");
+      const row = await screen.findByTestId("device-whoop");
+      expect(await within(row).findByText("Reconnect needed")).toBeTruthy();
+      expect(within(row).getByRole("button", { name: "Reconnect" })).toBeTruthy();
+      expect(within(row).queryByText("Main")).toBeNull();
+    });
+
+    it("is disconnected after asking, and says when Whoop last sent an update", async () => {
+      const fetchMock = serve("connected");
+      const row = await screen.findByTestId("device-whoop");
+      expect(await within(row).findByText(/Latest Whoop update 5 min ago/)).toBeTruthy();
+      const confirm = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirm);
+      fireEvent.click(within(row).getByRole("button", { name: "Disconnect" }));
+      expect(confirm).toHaveBeenCalledWith(
+        "Disconnect Whoop?\n\nNew Whoop data will stop syncing. Your saved history stays in Coach.",
+      );
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/auth/whoop/disconnect", { method: "POST" }));
+    });
+
+    it("offers Connect when it isn't connected", async () => {
+      serve("disconnected", { whoop: { connected: false, is_main: false } });
+      const row = await screen.findByTestId("device-whoop");
+      expect(await within(row).findByRole("button", { name: "Connect Whoop" })).toHaveTextContent("Connect");
+      expect(within(row).queryByRole("button", { name: "Disconnect" })).toBeNull();
+    });
   });
 
   it("shows a retry when the list cannot load", async () => {

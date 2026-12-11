@@ -2,10 +2,25 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
 import styles from "./settings.module.css";
-import { SelectValue, SettingRow, Toggle } from "./controls";
+import { DisclosureRow, SelectValue, SettingRow, SettingsGroup } from "./controls";
 import { ChatGPTAccess } from "./ChatGPTAccess";
+import ChoiceControl from "@/components/coach-ds/ChoiceControl";
 import type { AnthropicModelOption } from "@/lib/coach/anthropic-model-options";
+import {
+  HEALTH_TITLE,
+  healthDetail,
+  parseTurnFailure,
+  providerHealth,
+  type ProviderTurnFailure,
+} from "@/lib/coach/provider-health";
+import {
+  accountRow,
+  instructionsPreview,
+  syncDetail,
+  type SyncOutcome,
+} from "@/lib/settings-format";
 import {
   CHATGPT_MODEL_STATUS_COPY,
   INITIAL_CHATGPT_CATALOG,
@@ -13,24 +28,8 @@ import {
   showChatGPTProvider,
 } from "@/components/coach/chatgpt-model-catalog";
 
-type LocalSetting = {
-  key: string;
-  label: string;
-  description: string;
-};
-
-type WhoopConnectorStatus = "connected" | "needs_reconnect" | "disconnected";
-type WhoopCheckStatus = "loading" | "ready" | "error";
-
-type WhoopConnector = {
-  provider: "whoop";
-  status: WhoopConnectorStatus;
-  expires_at: string | null;
-  scope: string | null;
-  source: "db" | null;
-  last_sync_at: string | null;
-  last_event_at: string | null;
-};
+/** The Whoop connector, read here only for when the last sync ran. */
+type WhoopConnector = { last_sync_at: string | null };
 
 type ByokState = { present: boolean; masked: string | null };
 type AnthropicByokState = ByokState & {
@@ -62,18 +61,6 @@ type ByokError =
 // renders an identical disabled placeholder on server and client — showing no
 // model, and not interactively saveable — then adopts the effective selection.
 
-const CONNECTOR_STATUS_COPY: Record<
-  WhoopConnectorStatus,
-  {
-    label: string;
-    tone: "statusGood" | "statusWarning" | "statusMuted";
-  }
-> = {
-  connected: { label: "Connected", tone: "statusGood" },
-  needs_reconnect: { label: "Needs reconnect", tone: "statusWarning" },
-  disconnected: { label: "Disconnected", tone: "statusMuted" },
-};
-
 const CURSOR_MODEL_STATUS_COPY: Record<ModelCatalogStatus, string> = {
   ready: "Choose any model enabled for your Cursor account.",
   loading: "Loading the models enabled for your Cursor account…",
@@ -90,32 +77,12 @@ const ANTHROPIC_MODEL_STATUS_COPY: Record<ModelCatalogStatus, string> = {
   not_configured: "Add an Anthropic key below to enable its model catalog.",
 };
 
-const LOCAL_SETTINGS: LocalSetting[] = [
-  {
-    key: "trendline",
-    label: "Line of best fit",
-    description:
-      "Overlay a linear trend line on charts to make direction easier to spot.",
-  },
-];
-
-function formatRelative(iso: string | null): string | null {
-  if (!iso) return null;
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return iso;
-  const diffMs = Date.now() - t;
-  const mins = Math.round(diffMs / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins} min ago`;
-  const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `${hrs} hr ago`;
-  const days = Math.round(hrs / 24);
-  return `${days}d ago`;
-}
+/** The Settings anchors that open a row in place, such as the model menu's fix links. */
+const OPENABLE = ["coach-instructions", "coach-byok", "coach-cursor-byok"] as const;
+type Openable = (typeof OPENABLE)[number];
 
 export default function SettingsPage() {
   const router = useRouter();
-  const [localValues, setLocalValues] = useState<Record<string, boolean>>({});
   const [systemPrompt, setSystemPrompt] = useState("");
   const [savedSystemPrompt, setSavedSystemPrompt] = useState("");
   // Mirrors savedSystemPrompt so loadSettings (a stable callback) can tell
@@ -130,9 +97,10 @@ export default function SettingsPage() {
   const [backgroundFailure, setBackgroundFailure] = useState<string | null>(null);
   const [promptError, setPromptError] = useState<string | null>(null);
   const [whoop, setWhoop] = useState<WhoopConnector | null>(null);
-  const [whoopCheckStatus, setWhoopCheckStatus] =
-    useState<WhoopCheckStatus>("loading");
-  const [whoopWorking, setWhoopWorking] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncOutcome, setSyncOutcome] = useState<SyncOutcome | null>(null);
+  // Undefined until /api/settings answers; null when Apple shared no email.
+  const [accountEmail, setAccountEmail] = useState<string | null | undefined>(undefined);
   const [byok, setByok] = useState<AnthropicByokState>({
     present: false,
     masked: null,
@@ -140,9 +108,12 @@ export default function SettingsPage() {
     source: "none",
   });
   const [byokStatus, setByokStatus] = useState<ByokCheckStatus>("loading");
-  const [collapsedProviders, setCollapsedProviders] = useState({
-    Anthropic: false,
-    Cursor: false,
+  // Rows that open in place start closed, as the app's rows lead to pages;
+  // a link to one (/settings#coach-byok) opens it.
+  const [open, setOpen] = useState<Record<Openable, boolean>>({
+    "coach-instructions": false,
+    "coach-byok": false,
+    "coach-cursor-byok": false,
   });
   const [byokInput, setByokInput] = useState("");
   const [byokSaving, setByokSaving] = useState(false);
@@ -182,6 +153,10 @@ export default function SettingsPage() {
   const [cursorModels, setCursorModels] = useState<CursorModel[]>([]);
   const [cursorModelsStatus, setCursorModelsStatus] =
     useState<ModelCatalogStatus>("loading");
+  // The latest Coach turn on each provider, when it failed for a reason the
+  // person must fix (a rejected key, a plan out of usage).
+  const [anthropicFailure, setAnthropicFailure] = useState<ProviderTurnFailure>(null);
+  const [cursorFailure, setCursorFailure] = useState<ProviderTurnFailure>(null);
   const [chatGPTCatalog, setChatGPTCatalog] = useState(INITIAL_CHATGPT_CATALOG);
   const anthropicCatalogRequestRef = useRef(0);
   const cursorCatalogRequestRef = useRef(0);
@@ -189,25 +164,13 @@ export default function SettingsPage() {
   const [modelError, setModelError] = useState<string | null>(null);
 
   const refreshWhoop = useCallback(() => {
-    // Keep connector status non-blocking: the rest of Settings still works
-    // when this request is unavailable.
-    fetch("/api/connectors/whoop")
+    // Only for the Sync now row's "Last sync"; without it the row says "No sync yet".
+    fetch("/api/connectors/whoop", { cache: "no-store" })
       .then((response) =>
         response.ok ? (response.json() as Promise<WhoopConnector>) : null,
       )
-      .then((data) => {
-        if (!data) {
-          setWhoop(null);
-          setWhoopCheckStatus("error");
-          return;
-        }
-        setWhoop(data);
-        setWhoopCheckStatus("ready");
-      })
-      .catch(() => {
-        setWhoop(null);
-        setWhoopCheckStatus("error");
-      });
+      .then((data) => setWhoop(data))
+      .catch(() => setWhoop(null));
   }, []);
 
   const refreshCursorModels = useCallback(async () => {
@@ -219,14 +182,17 @@ export default function SettingsPage() {
       const data = (await response.json()) as {
         status: Exclude<ModelCatalogStatus, "loading">;
         models: CursorModel[];
+        recent_failure?: unknown;
       };
       if (request !== cursorCatalogRequestRef.current) return;
       setCursorModels(data.models);
       setCursorModelsStatus(data.status);
+      setCursorFailure(parseTurnFailure(data.recent_failure));
     } catch {
       if (request !== cursorCatalogRequestRef.current) return;
       setCursorModels([]);
       setCursorModelsStatus("unavailable");
+      setCursorFailure(null);
     }
   }, []);
 
@@ -239,14 +205,17 @@ export default function SettingsPage() {
       const data = await response.json() as {
         status: Exclude<ModelCatalogStatus, "loading">;
         models: AnthropicModelOption[];
+        recent_failure?: unknown;
       };
       if (request !== anthropicCatalogRequestRef.current) return;
       setAnthropicModels(data.models);
       setAnthropicModelsStatus(data.status);
+      setAnthropicFailure(parseTurnFailure(data.recent_failure));
     } catch {
       if (request !== anthropicCatalogRequestRef.current) return;
       setAnthropicModels([]);
       setAnthropicModelsStatus("unavailable");
+      setAnthropicFailure(null);
     }
   }, []);
 
@@ -263,6 +232,7 @@ export default function SettingsPage() {
       const response = await fetch("/api/settings");
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = (await response.json()) as {
+        account_email?: string | null;
         system_prompt: string;
         model_pref?: string;
         cursor_available?: boolean;
@@ -287,6 +257,7 @@ export default function SettingsPage() {
         setSavedSystemPrompt(data.system_prompt);
       }
       setModelPref(data.model_pref);
+      setAccountEmail(typeof data.account_email === "string" ? data.account_email : null);
       // A unit save that started or finished after this load was issued owns
       // the picker; this response may predate it.
       if (distanceSaveSeqRef.current === distanceSaveSeqAtIssue) {
@@ -305,15 +276,25 @@ export default function SettingsPage() {
     refreshWhoop();
   }, [refreshWhoop]);
 
+  // A link to a row that opens in place (the model menu's "Add key") opens it.
   useEffect(() => {
-    const loaded: Record<string, boolean> = {};
-    for (const setting of LOCAL_SETTINGS) {
-      loaded[setting.key] = localStorage.getItem(setting.key) === "1";
+    function openFromHash() {
+      const target = window.location.hash.slice(1);
+      if ((OPENABLE as readonly string[]).includes(target)) {
+        setOpen((previous) => ({ ...previous, [target]: true }));
+        // The device groups above load after the page, so the browser's own
+        // jump to the anchor lands short; go to the row once it is open.
+        requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView?.({ block: "start" }));
+      }
     }
-    // Defer browser-only preference hydration so this effect does not perform
-    // a synchronous state update (react-hooks/set-state-in-effect).
-    queueMicrotask(() => setLocalValues(loaded));
+    // Deferred so this effect does not set state synchronously
+    // (react-hooks/set-state-in-effect).
+    queueMicrotask(openFromHash);
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+  }, []);
 
+  useEffect(() => {
     fetch("/api/insights/status", { cache: "no-store" })
       .then((response) => response.ok ? response.json() : null)
       .then((status) => {
@@ -356,7 +337,7 @@ export default function SettingsPage() {
       })
       .catch(() => setCursorByokStatus("unavailable"));
     // Model discovery sets loading state immediately, so defer the initial
-    // invocation for the same effect-lint reason as local preference hydration.
+    // invocation (react-hooks/set-state-in-effect).
     queueMicrotask(() => {
       void refreshCursorModels();
       void refreshAnthropicModels();
@@ -385,9 +366,41 @@ export default function SettingsPage() {
     void loadSettings();
   }, [refreshChatGPTCatalog, loadSettings]);
 
-  function toggleLocal(key: string, value: boolean) {
-    localStorage.setItem(key, value ? "1" : "0");
-    setLocalValues((previous) => ({ ...previous, [key]: value }));
+  function toggle(row: Openable) {
+    setOpen((previous) => ({ ...previous, [row]: !previous[row] }));
+  }
+
+  async function syncNow() {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const response = await fetch("/api/sync", { method: "POST" });
+      const data = (await response.json().catch(() => null)) as {
+        skipped?: boolean;
+        lastSyncAt?: string;
+        message?: string;
+        recovery?: number;
+        sleep?: number;
+        workouts?: number;
+      } | null;
+      if (!response.ok || !data) {
+        setSyncOutcome({ kind: "error" });
+      } else if (data.message) {
+        // An account with nothing for the server to pull says so.
+        setSyncOutcome({ kind: "nothing", message: data.message });
+      } else if (data.skipped) {
+        setSyncOutcome({ kind: "skipped", at: data.lastSyncAt ? new Date(data.lastSyncAt) : new Date() });
+      } else {
+        const records = (data.recovery ?? 0) + (data.sleep ?? 0) + (data.workouts ?? 0);
+        setSyncOutcome({ kind: "ok", records, at: new Date() });
+      }
+      refreshWhoop();
+      router.refresh();
+    } catch {
+      setSyncOutcome({ kind: "error" });
+    } finally {
+      setSyncing(false);
+    }
   }
 
   const trimmedByokInput = byokInput.trim();
@@ -704,44 +717,13 @@ export default function SettingsPage() {
     }
   }
 
-  function handleConnectWhoop() {
-    window.location.href = "/api/auth/login";
-  }
-
-  async function handleDisconnectWhoop() {
-    if (whoopWorking) return;
-    if (
-      !confirm(
-        "Disconnect Whoop? You'll need to reconnect to resume syncing.",
-      )
-    ) {
-      return;
-    }
-    setWhoopWorking(true);
-    try {
-      const response = await fetch("/api/auth/whoop/disconnect", {
-        method: "POST",
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      refreshWhoop();
-    } catch {
-      setWhoopCheckStatus("error");
-    } finally {
-      setWhoopWorking(false);
-    }
-  }
-
   function handleLogoutSubmit(event: React.FormEvent<HTMLFormElement>) {
-    if (!confirm("Sign out?")) {
+    if (!confirm("Sign out of Coach?\n\nYou’ll need to sign in with Apple again to use Coach.")) {
       event.preventDefault();
     }
   }
 
   const promptDirty = systemPrompt !== savedSystemPrompt;
-  const whoopStatus = whoop?.status ?? "disconnected";
-  const whoopCopy = CONNECTOR_STATUS_COPY[whoopStatus];
   const showChatGPT = showChatGPTProvider(chatGPTCatalog.status, modelPref);
   const modelGroups = [
     {
@@ -771,148 +753,160 @@ export default function SettingsPage() {
     : CHATGPT_MODEL_STATUS_COPY[chatGPTCatalog.status];
   const modelDescription = modelError ??
     "Choose a model from a connected provider. Availability is checked with each provider.";
-  const anthropicSourceLabel = byokStatus === "loading" ? "Checking access"
-    : byokStatus === "unavailable" ? "Access unknown"
-    : byok.source === "user" ? "Personal key"
-    : byok.source === "env" ? "Shared key" : "Not configured";
 
-  const cursorSourceLabel = cursorByokStatus === "loading" ? "Checking access"
-    : cursorByokStatus === "unavailable" ? "Access unknown"
-    : cursorByok.present ? "Personal key"
-    : cursorByok.fallback_available ? "Shared key" : "Not configured";
+  // Each provider's row says where it stands in two words, as in the app;
+  // the whole sentence, and the key, are in what the row opens.
+  const anthropicHealth = providerHealth(anthropicModelsStatus, anthropicFailure);
+  const cursorHealth = providerHealth(cursorModelsStatus, cursorFailure);
+  const anthropicDetail = byokStatus === "loading" ? "Checking your key…"
+    : byokStatus === "unavailable" ? "Couldn’t check your key"
+    : byok.source === "user" ? (byok.masked ? `Your key ${byok.masked}` : "Your own key")
+    : byok.source === "env" ? "Using the shared key"
+    : anthropicHealth ? healthDetail(anthropicHealth, "Anthropic") : "Checking your key…";
+  const cursorDetail = cursorByokStatus === "loading" ? "Checking your key…"
+    : cursorByokStatus === "unavailable" ? "Couldn’t check your key"
+    : cursorByok.present ? (cursorByok.masked ? `Your key ${cursorByok.masked}` : "Your own key")
+    : cursorByok.fallback_available ? "Using the shared key"
+    : cursorHealth ? healthDetail(cursorHealth, "Cursor") : "Checking your key…";
+  // The Model row marks a model whose provider can't answer; the provider's
+  // own row, below, says what is wrong.
+  const modelProvider = modelPref.startsWith("anthropic:") ? "Anthropic"
+    : modelPref.startsWith("cursor:") ? "Cursor" : null;
+  const modelProviderHealth = modelProvider === "Anthropic" ? anthropicHealth
+    : modelProvider === "Cursor" ? cursorHealth : null;
+  const modelProblem = modelPrefLoaded && isBroken(modelProviderHealth) && modelProviderHealth
+    ? `${modelProvider}: ${HEALTH_TITLE[modelProviderHealth]}`
+    : null;
+  const account = accountEmail === undefined ? null : accountRow(accountEmail);
+  const syncFailed = syncOutcome?.kind === "error";
+  const instructions = instructionsPreview(savedSystemPrompt);
 
+  // ./layout.tsx puts this in the Settings column, after the device groups.
   return (
-    <div className={styles.settingsPage}>
-      <div className={styles.settingsSurface}>
-        <section className={styles.settingsSection}>
-          <div className={styles.sectionIntro}>
-            <div>
-              <h2>Connections</h2>
-              <p>Control the health data that flows into your dashboard.</p>
+    <div className={styles.settingsSurface}>
+      <SettingsGroup id="data" title="Data">
+        <button
+          type="button"
+          className={styles.actionRow}
+          onClick={() => void syncNow()}
+          disabled={syncing}
+          aria-label="Sync now"
+          aria-describedby="sync-detail"
+          data-track="settings:sync"
+        >
+          <span className={styles.rowCopy}>
+            <span className={styles.rowName}>Sync now</span>
+            <span className={styles.rowDetail} id="sync-detail">
+              {syncDetail(syncOutcome, whoop?.last_sync_at ?? null)}
+            </span>
+          </span>
+          {syncing ? (
+            <span className={styles.rowValue}>Syncing…</span>
+          ) : syncFailed ? (
+            <span className={`${styles.rowValue} ${styles.rowValueDanger}`} role="status">
+              <TriangleAlert size={14} strokeWidth={2.4} aria-hidden /> Couldn’t sync
+            </span>
+          ) : null}
+          <span className={styles.rowAccessory} aria-hidden>
+            {syncing ? (
+              <LoaderCircle className={styles.spinner} size={17} strokeWidth={2.2} />
+            ) : (
+              <RefreshCw size={17} strokeWidth={2.2} />
+            )}
+          </span>
+        </button>
+      </SettingsGroup>
+
+      <SettingsGroup id="preferences" title="Preferences">
+        <SettingRow
+          label="Distance"
+          description={distanceUnitError
+            ? <span className={styles.rowError} role="alert">{distanceUnitError}</span>
+            : "Used by Coach and in Plans"}
+        >
+          <ChoiceControl
+            name="Distance"
+            options={[
+              { value: "km", label: "Kilometers" },
+              { value: "mi", label: "Miles" },
+            ]}
+            selected={distanceUnit === "" ? null : distanceUnit}
+            busy={distanceUnitSaving || distanceUnit === ""}
+            onSelect={(unit) => void saveDistanceUnit(unit)}
+          />
+        </SettingRow>
+      </SettingsGroup>
+
+      <SettingsGroup id="coach" title="Coach">
+        <DisclosureRow
+          id="coach-instructions"
+          title="Instructions"
+          detail={instructions ?? "Tell Coach about your goals and constraints"}
+          // While open, the editor says it under the text.
+          value={open["coach-instructions"] ? undefined
+            : saving ? "Saving…" : promptError ? "Save failed" : promptDirty ? "Unsaved changes" : undefined}
+          danger={Boolean(promptError)}
+          open={open["coach-instructions"]}
+          onToggle={() => toggle("coach-instructions")}
+        >
+          <p className={styles.panelNote}>
+            Give Coach persistent context about how you want it to think and
+            respond. This is added to Coach&rsquo;s built-in instructions, not a
+            replacement for them. Leave it empty to use Coach as-is.
+          </p>
+          <textarea
+            className={styles.promptInput}
+            value={systemPrompt}
+            onChange={(event) => setSystemPrompt(event.target.value)}
+            aria-label="Coach instructions"
+            placeholder="e.g. Keep answers to three sentences. Always mention my HRV trend."
+            spellCheck={false}
+          />
+          <div className={styles.promptActions}>
+            <span>
+              <span aria-live="polite">
+                {saving ? "Saving…" : promptError ? "Save failed" : promptDirty ? "Unsaved changes" : "Saved"}
+              </span>
+              {". Changes apply to your next message."}
+            </span>
+            <div className={styles.actionGroup}>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                onClick={() => setSystemPrompt("")}
+                disabled={systemPrompt === ""}
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={saveSystemPrompt}
+                disabled={!promptDirty || saving}
+              >
+                {saving ? "Saving…" : "Save changes"}
+              </button>
             </div>
           </div>
+          {promptError && (
+            <p className={styles.errorMessage} role="alert">
+              {promptError}
+            </p>
+          )}
+        </DisclosureRow>
 
-          <div className={styles.sectionBody}>
-            <div className={styles.connectorRow}>
-              <div className={styles.connectorIdentity}>
-                <div>
-                  <div className={styles.connectorTitle}>
-                    <h3>Whoop</h3>
-                    <span
-                      className={`${styles.status} ${styles[whoopCopy.tone]}`}
-                    >
-                      {whoopCheckStatus === "loading"
-                        ? "Checking"
-                        : whoopCheckStatus === "error"
-                          ? "Unavailable"
-                          : whoopCopy.label}
-                    </span>
-                  </div>
-                  <p className={styles.connectorMeta}>
-                    {whoopCheckStatus === "error"
-                      ? "Couldn't load connection status. Try again."
-                      : whoop
-                      ? whoop.last_sync_at
-                        ? `Last full sync ${formatRelative(whoop.last_sync_at)}`
-                        : "No full sync recorded"
-                      : "Checking connection status…"}
-                  </p>
-                  {whoop?.last_event_at && (
-                    <p className={styles.connectorMeta}>
-                      Latest Whoop update {formatRelative(whoop.last_event_at)}, individual metrics may differ
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className={styles.actionGroup}>
-                {whoopCheckStatus === "error" ? (
-                  <button
-                    type="button"
-                    className={styles.secondaryButton}
-                    onClick={() => {
-                      setWhoopCheckStatus("loading");
-                      refreshWhoop();
-                    }}
-                  >
-                    Retry
-                  </button>
-                ) : whoopStatus !== "disconnected" ? (
-                  <>
-                    <button
-                      type="button"
-                      className={styles.secondaryButton}
-                      onClick={handleConnectWhoop}
-                      data-track="whoop:reconnect"
-                    >
-                      Reconnect
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.dangerButton}
-                      onClick={handleDisconnectWhoop}
-                      disabled={whoopWorking}
-                      data-track="whoop:disconnect"
-                    >
-                      {whoopWorking ? "Disconnecting…" : "Disconnect"}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className={styles.primaryButton}
-                    onClick={handleConnectWhoop}
-                    data-track="whoop:connect"
-                  >
-                    Connect Whoop
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className={styles.settingsSection}>
-          <div className={styles.sectionIntro}>
-            <div>
-              <h2>Coach</h2>
-              <p>Choose the intelligence, access, and voice behind each reply.</p>
-            </div>
-          </div>
-
-          <div className={styles.sectionBody}>
-            <SettingRow
-              label="Distance units"
-              description={
-                distanceUnitError ??
-                "Coach reports distances and paces in miles or kilometers."
-              }
-            >
-              <SelectValue>
-                <select
-                  className={styles.select}
-                  value={distanceUnit}
-                  disabled={distanceUnitSaving || distanceUnit === ""}
-                  aria-label="Coach distance units"
-                  onChange={(event) => saveDistanceUnit(event.target.value)}
-                >
-                  {distanceUnit === "" ? (
-                    <option value="" disabled>
-                      Loading…
-                    </option>
-                  ) : null}
-                  <option value="km">Kilometers</option>
-                  <option value="mi">Miles</option>
-                </select>
-              </SelectValue>
-            </SettingRow>
-
-            <div className={styles.divider} />
-
-            <SettingRow
-              label="Model"
-              description={modelDescription}
-            >
+        <div className={styles.rowBlock}>
+          <SettingRow label="Model" description={modelDescription}>
+            <span className={styles.modelValue}>
+              {modelProblem ? (
+                <TriangleAlert
+                  className={styles.rowWarning}
+                  size={15}
+                  strokeWidth={2.4}
+                  role="img"
+                  aria-label={modelProblem}
+                />
+              ) : null}
               <SelectValue>
                 <select
                   className={styles.select}
@@ -956,318 +950,205 @@ export default function SettingsPage() {
                   ) : null}
                 </select>
               </SelectValue>
-            </SettingRow>
-            {showChatGPT ? (
-              <p id="chatgpt-model-status" className={styles.catalogStatus} role="status">
-                {chatGPTStatusCopy}
+            </span>
+          </SettingRow>
+          {showChatGPT ? (
+            <p id="chatgpt-model-status" className={styles.catalogStatus} role="status">
+              {chatGPTStatusCopy}
+            </p>
+          ) : null}
+          {modelPrefLoadFailed ? (
+            <div className={styles.inlineControl} data-testid="model-load-error">
+              <p className={styles.catalogStatus} role="alert">
+                Couldn&apos;t load your saved model.
               </p>
-            ) : null}
-            {modelPrefLoadFailed ? (
-              <div className={styles.inlineControl} data-testid="model-load-error">
-                <p className={styles.catalogStatus} role="alert">
-                  Couldn&apos;t load your saved model.
-                </p>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={modelPrefReloading}
-                  onClick={() => { void loadSettings(); }}
-                >
-                  Retry
-                </button>
-              </div>
-            ) : null}
-
-            <div className={styles.divider} />
-
-            {backgroundFailure ? <p role="alert">{backgroundFailure}</p> : null}
-            <div className={styles.stackedSetting} id="coach-byok">
               <button
                 type="button"
-                className={styles.providerDisclosure}
-                aria-label={`Anthropic access; ${anthropicSourceLabel}`}
-                aria-expanded={!collapsedProviders.Anthropic}
-                aria-controls="anthropic-access-settings"
-                onClick={() => setCollapsedProviders((previous) => ({ ...previous, Anthropic: !previous.Anthropic }))}
+                className={styles.secondaryButton}
+                disabled={modelPrefReloading}
+                onClick={() => { void loadSettings(); }}
               >
-                <span className={styles.disclosureChevron} aria-hidden>›</span>
-                <span>Anthropic access</span>
-                <span className={styles.sourceBadge}>{anthropicSourceLabel}</span>
+                Retry
               </button>
-              <div id="anthropic-access-settings" hidden={collapsedProviders.Anthropic}>
-                <div className={styles.providerContent}>
-                  <p className={styles.catalogStatus} role="status">{ANTHROPIC_MODEL_STATUS_COPY[anthropicModelsStatus]}</p>
-                  <div className={styles.stackedHeader}>
-                    <div className={styles.settingCopy}>
-                      <p>
-                        {byokStatus === "loading" ? "Checking Anthropic access…"
-                          : byokStatus === "unavailable" ? "Couldn't check Anthropic key source. Reload Settings to try again."
-                          : byok.source === "user" ? "Anthropic requests use your encrypted personal API key."
-                          : byok.source === "env" ? "Anthropic requests use the shared server key."
-                          : "Add a personal API key to enable Anthropic models."}
-                      </p>
-                    </div>
-                  </div>
-
-                  {byok.present ? (
-                    <div className={styles.inlineControl}>
-                      <code className={styles.maskedKey}>{byok.masked}</code>
-                      <button
-                        type="button"
-                        className={styles.dangerButton}
-                        onClick={handleByokClear}
-                        disabled={byokClearing}
-                        data-track="settings:byok-clear"
-                      >
-                        {byokClearing ? "Removing…" : "Remove key"}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className={styles.inlineControl}>
-                      <input
-                        className={styles.textInput}
-                        type="password"
-                        value={byokInput}
-                        onChange={(event) => {
-                          setByokInput(event.target.value);
-                          if (byokError) setByokError(null);
-                        }}
-                        placeholder="Paste sk-ant-…"
-                        aria-label="Personal Anthropic API key"
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                      <button
-                        type="button"
-                        className={styles.primaryButton}
-                        onClick={handleByokSave}
-                        disabled={!byokShapeValid || byokSaving}
-                        data-track="settings:byok-save"
-                      >
-                        {byokSaving ? "Verifying…" : "Use this key"}
-                      </button>
-                    </div>
-                  )}
-
-                  {byokError && (
-                    <p className={styles.errorMessage} role="alert">
-                      {byokErrorMessage("Anthropic", byokError)}
-                    </p>
-                  )}
-                  <p className={styles.privacyNote}>
-                    Your key is encrypted at rest and never shown again after it is
-                    saved.
-                  </p>
-                </div>
-              </div>
             </div>
+          ) : null}
+        </div>
+      </SettingsGroup>
 
-            <div className={styles.divider} />
+      <SettingsGroup
+        id="provider-keys"
+        title="Provider keys"
+        note={backgroundFailure ? <p className={styles.groupNote} role="alert">{backgroundFailure}</p> : null}
+      >
+        <DisclosureRow
+          id="coach-byok"
+          title="Anthropic"
+          detail={anthropicDetail}
+          value={anthropicHealth ? HEALTH_TITLE[anthropicHealth] : undefined}
+          danger={isBroken(anthropicHealth)}
+          open={open["coach-byok"]}
+          onToggle={() => toggle("coach-byok")}
+        >
+          <p className={styles.catalogStatus} role="status">{ANTHROPIC_MODEL_STATUS_COPY[anthropicModelsStatus]}</p>
+          <p className={styles.panelNote}>
+            {byokStatus === "loading" ? "Checking Anthropic access…"
+              : byokStatus === "unavailable" ? "Couldn't check Anthropic key source. Reload Settings to try again."
+              : byok.source === "user" ? "Anthropic requests use your encrypted personal API key."
+              : byok.source === "env" ? "Anthropic requests use the shared server key."
+              : "Add a personal API key to enable Anthropic models."}
+          </p>
 
-            <div className={styles.stackedSetting} id="coach-cursor-byok">
+          {byok.present ? (
+            <div className={styles.inlineControl}>
+              <code className={styles.maskedKey}>{byok.masked}</code>
               <button
                 type="button"
-                className={styles.providerDisclosure}
-                aria-label={`Cursor access; ${cursorSourceLabel}`}
-                aria-expanded={!collapsedProviders.Cursor}
-                aria-controls="cursor-access-settings"
-                onClick={() => setCollapsedProviders((previous) => ({ ...previous, Cursor: !previous.Cursor }))}
+                className={styles.dangerButton}
+                onClick={handleByokClear}
+                disabled={byokClearing}
+                data-track="settings:byok-clear"
               >
-                <span className={styles.disclosureChevron} aria-hidden>›</span>
-                <span>Cursor access</span>
-                <span className={styles.sourceBadge}>{cursorSourceLabel}</span>
+                {byokClearing ? "Removing…" : "Remove key"}
               </button>
-              <div id="cursor-access-settings" hidden={collapsedProviders.Cursor}>
-                <div className={styles.providerContent}>
-                  <p className={styles.catalogStatus} role="status">{CURSOR_MODEL_STATUS_COPY[cursorModelsStatus]}</p>
-                  <div className={styles.stackedHeader}>
-                    <div className={styles.settingCopy}>
-                      <p>
-                        {cursorByokStatus === "loading" ? "Checking Cursor access…"
-                          : cursorByokStatus === "unavailable" ? "Couldn't check Cursor key source. Reload Settings to try again."
-                          : cursorByok.present
-                          ? "Cursor requests use your encrypted personal API key."
-                          : cursorByok.fallback_available
-                            ? "Cursor requests use the shared server key."
-                            : "Add a personal API key to enable Cursor models."}
-                      </p>
-                    </div>
-                  </div>
-
-                  {cursorByok.present ? (
-                    <div className={styles.inlineControl}>
-                      <code className={styles.maskedKey}>{cursorByok.masked}</code>
-                      <button
-                        type="button"
-                        className={styles.dangerButton}
-                        onClick={handleCursorByokClear}
-                        disabled={cursorByokClearing}
-                        data-track="settings:cursor-byok-clear"
-                      >
-                        {cursorByokClearing ? "Removing…" : "Remove key"}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className={styles.inlineControl}>
-                      <input
-                        className={styles.textInput}
-                        type="password"
-                        value={cursorByokInput}
-                        onChange={(event) => {
-                          setCursorByokInput(event.target.value);
-                          if (cursorByokError) setCursorByokError(null);
-                        }}
-                        placeholder="Paste Cursor API key"
-                        aria-label="Personal Cursor API key"
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                      <button
-                        type="button"
-                        className={styles.primaryButton}
-                        onClick={handleCursorByokSave}
-                        disabled={!cursorByokShapeValid || cursorByokSaving}
-                        data-track="settings:cursor-byok-save"
-                      >
-                        {cursorByokSaving ? "Verifying…" : "Use this key"}
-                      </button>
-                    </div>
-                  )}
-
-                  {cursorByokError && (
-                    <p className={styles.errorMessage} role="alert">
-                      {byokErrorMessage("Cursor", cursorByokError)}
-                    </p>
-                  )}
-                  <p className={styles.privacyNote}>
-                    Your key is verified without a model turn, then encrypted at
-                    rest.
-                  </p>
-                </div>
-              </div>
             </div>
-
-            <div className={styles.divider} />
-
-            <ChatGPTAccess onChange={handleChatGPTChange} />
-
-            <div className={styles.divider} />
-
-            <div className={styles.stackedSetting}>
-              <div className={styles.stackedHeader}>
-                <div className={styles.settingCopy}>
-                  <h3>Instructions</h3>
-                  <p>
-                    Give Coach persistent context about how you want it to
-                    think and respond. This is added to Coach&rsquo;s built-in
-                    instructions, not a replacement for them. Leave it empty
-                    to use Coach as-is.
-                  </p>
-                </div>
-                <span className={styles.saveState} aria-live="polite">
-                  {saving
-                    ? "Saving…"
-                    : promptError
-                      ? "Save failed"
-                      : promptDirty
-                        ? "Unsaved changes"
-                        : "Saved"}
-                </span>
-              </div>
-              <textarea
-                className={styles.promptInput}
-                value={systemPrompt}
-                onChange={(event) => setSystemPrompt(event.target.value)}
-                aria-label="Coach instructions"
-                placeholder="e.g. Keep answers to three sentences. Always mention my HRV trend."
+          ) : (
+            <div className={styles.inlineControl}>
+              <input
+                className={styles.textInput}
+                type="password"
+                value={byokInput}
+                onChange={(event) => {
+                  setByokInput(event.target.value);
+                  if (byokError) setByokError(null);
+                }}
+                placeholder="Paste sk-ant-…"
+                aria-label="Personal Anthropic API key"
+                autoComplete="off"
                 spellCheck={false}
               />
-              <div className={styles.promptActions}>
-                <span>Changes apply to your next message.</span>
-                <div className={styles.actionGroup}>
-                  <button
-                    type="button"
-                    className={styles.secondaryButton}
-                    onClick={() => setSystemPrompt("")}
-                    disabled={systemPrompt === ""}
-                  >
-                    Clear
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.primaryButton}
-                    onClick={saveSystemPrompt}
-                    disabled={!promptDirty || saving}
-                  >
-                    {saving ? "Saving…" : "Save changes"}
-                  </button>
-                </div>
-              </div>
-              {promptError && (
-                <p className={styles.errorMessage} role="alert">
-                  {promptError}
-                </p>
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section className={styles.settingsSection}>
-          <div className={styles.sectionIntro}>
-            <div>
-              <h2>Preferences</h2>
-              <p>Tune how the dashboard presents your data on this device.</p>
-            </div>
-          </div>
-
-          <div className={styles.sectionBody}>
-            {LOCAL_SETTINGS.map((setting) => (
-              <SettingRow
-                key={setting.key}
-                label={setting.label}
-                description={setting.description}
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={handleByokSave}
+                disabled={!byokShapeValid || byokSaving}
+                data-track="settings:byok-save"
               >
-                <Toggle
-                  label={`Toggle ${setting.label.toLowerCase()}`}
-                  checked={Boolean(localValues[setting.key])}
-                  onChange={(value) => toggleLocal(setting.key, value)}
-                />
-              </SettingRow>
-            ))}
-          </div>
-        </section>
-
-        <section className={styles.settingsSection}>
-          <div className={styles.sectionIntro}>
-            <div>
-              <h2>Account</h2>
-              <p>Manage access to this dashboard.</p>
+                {byokSaving ? "Verifying…" : "Use this key"}
+              </button>
             </div>
-          </div>
+          )}
 
-          <div className={styles.sectionBody}>
-            <SettingRow
-              label="Sign out"
-              description="Clear your session on this device and return to sign in."
-            >
-              <form
-                method="post"
-                action="/api/auth/logout"
-                onSubmit={handleLogoutSubmit}
-                className={styles.signoutForm}
+          {byokError && (
+            <p className={styles.errorMessage} role="alert">
+              {byokErrorMessage("Anthropic", byokError)}
+            </p>
+          )}
+          <p className={styles.privacyNote}>
+            Your key is encrypted at rest and never shown again after it is
+            saved.
+          </p>
+        </DisclosureRow>
+
+        <DisclosureRow
+          id="coach-cursor-byok"
+          title="Cursor"
+          detail={cursorDetail}
+          value={cursorHealth ? HEALTH_TITLE[cursorHealth] : undefined}
+          danger={isBroken(cursorHealth)}
+          open={open["coach-cursor-byok"]}
+          onToggle={() => toggle("coach-cursor-byok")}
+        >
+          <p className={styles.catalogStatus} role="status">{CURSOR_MODEL_STATUS_COPY[cursorModelsStatus]}</p>
+          <p className={styles.panelNote}>
+            {cursorByokStatus === "loading" ? "Checking Cursor access…"
+              : cursorByokStatus === "unavailable" ? "Couldn't check Cursor key source. Reload Settings to try again."
+              : cursorByok.present
+              ? "Cursor requests use your encrypted personal API key."
+              : cursorByok.fallback_available
+                ? "Cursor requests use the shared server key."
+                : "Add a personal API key to enable Cursor models."}
+          </p>
+
+          {cursorByok.present ? (
+            <div className={styles.inlineControl}>
+              <code className={styles.maskedKey}>{cursorByok.masked}</code>
+              <button
+                type="button"
+                className={styles.dangerButton}
+                onClick={handleCursorByokClear}
+                disabled={cursorByokClearing}
+                data-track="settings:cursor-byok-clear"
               >
-                <button
-                  type="submit"
-                  className={styles.dangerButton}
-                  data-track="auth:signout"
-                >
-                  Sign out
-                </button>
-              </form>
-            </SettingRow>
+                {cursorByokClearing ? "Removing…" : "Remove key"}
+              </button>
+            </div>
+          ) : (
+            <div className={styles.inlineControl}>
+              <input
+                className={styles.textInput}
+                type="password"
+                value={cursorByokInput}
+                onChange={(event) => {
+                  setCursorByokInput(event.target.value);
+                  if (cursorByokError) setCursorByokError(null);
+                }}
+                placeholder="Paste Cursor API key"
+                aria-label="Personal Cursor API key"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className={styles.primaryButton}
+                onClick={handleCursorByokSave}
+                disabled={!cursorByokShapeValid || cursorByokSaving}
+                data-track="settings:cursor-byok-save"
+              >
+                {cursorByokSaving ? "Verifying…" : "Use this key"}
+              </button>
+            </div>
+          )}
+
+          {cursorByokError && (
+            <p className={styles.errorMessage} role="alert">
+              {byokErrorMessage("Cursor", cursorByokError)}
+            </p>
+          )}
+          <p className={styles.privacyNote}>
+            Your key is verified without a model turn, then encrypted at
+            rest.
+          </p>
+        </DisclosureRow>
+
+        <ChatGPTAccess onChange={handleChatGPTChange} />
+      </SettingsGroup>
+
+      <SettingsGroup id="account" title="Account">
+        {account ? (
+          <div className={styles.rowBlock} data-testid="settings-account">
+            <SettingRow label={account.title} description={account.detail ?? undefined} />
           </div>
-        </section>
-      </div>
+        ) : null}
+        <form
+          method="post"
+          action="/api/auth/logout"
+          onSubmit={handleLogoutSubmit}
+          className={styles.signoutForm}
+        >
+          <button
+            type="submit"
+            className={styles.signoutRow}
+            data-track="auth:signout"
+          >
+            Sign out
+          </button>
+        </form>
+      </SettingsGroup>
     </div>
   );
+}
+
+/** A provider that can't answer until the person acts: its state is said in the danger color. */
+function isBroken(health: ReturnType<typeof providerHealth>): boolean {
+  return health === "keyRejected" || health === "outOfUsage" || health === "reauthorizationRequired";
 }
