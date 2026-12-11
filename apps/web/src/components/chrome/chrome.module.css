@@ -143,8 +143,8 @@
   max-height: 70dvh;
   overflow-y: auto;
   padding: 12px 24px calc(72px + env(safe-area-inset-bottom));
-  background: var(--canvas);
-  border-top: 1px solid var(--ink-3);
+  background: var(--sheet-surface);
+  border-top: 1px solid var(--separator);
 }
 
 .sheetLink {
@@ -173,7 +173,7 @@
     align-items: stretch;
     padding: 0 8px env(safe-area-inset-bottom);
     background: var(--canvas);
-    border-top: 1px solid var(--ink-3);
+    border-top: 1px solid var(--separator);
   }
 
   .tab {

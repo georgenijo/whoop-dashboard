@@ -209,10 +209,10 @@
   min-width: 168px;
   padding: 6px;
   border-radius: 14px;
-  background: var(--ground);
+  /* Lifted off the list: the top of the surface ladder. */
+  background: var(--raised);
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
 }
-.coach-thread-row.active .coach-thread-menu { background: var(--canvas); }
 .coach-thread-menu button {
   min-height: 40px;
   padding: 0 12px;
@@ -1487,7 +1487,6 @@
 .coach-drawer .coach-new-thread:hover,
 .coach-drawer .coach-thread-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .coach-drawer .coach-thread-row.active { background: color-mix(in srgb, var(--ink) 10%, transparent); }
-.coach-drawer .coach-thread-menu { background: var(--canvas); }
 .coach-drawer:focus { outline: none; }
 @media (max-width: 768px) {
   /* The tab bar stays: the sheet rests on it rather than under it. */

@@ -16,15 +16,20 @@
 :root {
   color-scheme: light dark;
 
-  /* Surfaces and ink. Nothing sits on a tinted surface. */
+  /* Surfaces and ink. Nothing sits on a tinted surface. Dark surfaces climb
+     one ladder, each a lighter gray: canvas < plate < sheet < ground < raised. */
   --canvas: #ffffff;
   --ink: #1c1b19;
   --ink-2: #6d6a66; /* 5.3:1 on white */
-  --ink-3: rgb(28 27 25 / 0.3); /* non-text marks: dotted average lines, rulers */
-  --ground: #edece8; /* neutral landform */
+  /* Non-text marks (dotted average lines, rulers): at least 3:1 on the canvas,
+     quieter than ink-2. */
+  --ink-3: rgb(28 27 25 / 0.5);
+  --separator: rgb(28 27 25 / 0.14); /* a hairline between two rows on one surface */
+  --plate: #edece8; /* what a route plate is made of under its map */
+  --ground: #edece8; /* neutral landform, and a grouped surface */
+  --raised: #ffffff; /* lifted off ground or the canvas, and not glass */
   /* A sheet's page. Light, the canvas (the dimming behind gives the depth);
-     dark, the canvas one step forward and never darker than #1a1918, as the
-     app's `SheetSurface` lifts it. */
+     dark, the canvas one step forward, as the app's `SheetSurface` lifts it. */
   --sheet-surface: #ffffff;
 
   /* Recovery state fills. Fill only; never text. */
@@ -99,12 +104,16 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --canvas: #000000;
+    /* A soft, slightly warm gray rather than black. */
+    --canvas: #1a1918;
     --ink: #f5f3f0;
-    --ink-2: #a5a19c;
-    --ink-3: rgb(245 243 240 / 0.36);
-    --ground: #262523;
-    --sheet-surface: #1a1918;
+    --ink-2: #aaa6a1;
+    --ink-3: rgb(245 243 240 / 0.4);
+    --separator: rgb(245 243 240 / 0.14);
+    --plate: #201f1d;
+    --sheet-surface: #242322;
+    --ground: #2b2a28;
+    --raised: #373533;
     --run: #4468ec;
     --run-text: #8aa5ff;
     --zone-1: #4aa6d8;
@@ -119,12 +128,15 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #000000;
+  --canvas: #1a1918;
   --ink: #f5f3f0;
-  --ink-2: #a5a19c;
-  --ink-3: rgb(245 243 240 / 0.36);
-  --ground: #262523;
-  --sheet-surface: #1a1918;
+  --ink-2: #aaa6a1;
+  --ink-3: rgb(245 243 240 / 0.4);
+  --separator: rgb(245 243 240 / 0.14);
+  --plate: #201f1d;
+  --sheet-surface: #242322;
+  --ground: #2b2a28;
+  --raised: #373533;
   --run: #4468ec;
   --run-text: #8aa5ff;
   --zone-1: #4aa6d8;
@@ -138,4 +150,34 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+}
+
+/* Increase Contrast: ink-2, ink-3, the separator and ground strengthen in both
+   appearances, as in the app. */
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="light"] {
+    --ink-2: #3a3835;
+    --ink-3: rgb(28 27 25 / 0.62);
+    --separator: rgb(28 27 25 / 0.32);
+    --ground: #d9d7d1;
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink-2: #dedad5;
+    --ink-3: rgb(245 243 240 / 0.62);
+    --separator: rgb(245 243 240 / 0.32);
+    --ground: #3f3d3a;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"] {
+    --ink-2: #dedad5;
+    --ink-3: rgb(245 243 240 / 0.62);
+    --separator: rgb(245 243 240 / 0.32);
+    --ground: #3f3d3a;
+  }
 }
