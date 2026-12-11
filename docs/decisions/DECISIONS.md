@@ -26,7 +26,7 @@ Running log of architectural, scope, and process decisions for the Whoop Dashboa
 
 **Rationale:** The round 2 audit found the provider words' only selected state was weight, the reasoning header read as three competing values ("High  Thorough" over "Low … High"), actions looked like model rows, 170 pt of empty sheet sat between the list and the track, and on the open Duo the sheet's title, selected row and track all ran across the crease. Titles are auto-generated and the list is the only place one appears, so there was no way to fix a bad one.
 
-**Status:** active; supersedes the model sheet's lens and track from 2026-12-09.
+**Status:** active, except reasoning as a segmented control or pop-up, superseded by `2026-12-11-reasoning-is-a-stepped-track.md`; supersedes the model sheet's lens and track from 2026-12-09.
 
 **References:** `apps/ios/Sources/CoachModelPicker.swift`, `apps/ios/Sources/ThreadListView.swift`, `apps/ios/Sources/CoachView.swift`, `apps/ios/Sources/ChatTranscriptCache.swift`, `apps/web/src/app/api/threads/[id]/route.ts`, `docs/design/coach-design-system.md`
 

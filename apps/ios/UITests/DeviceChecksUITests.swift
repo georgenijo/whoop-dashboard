@@ -430,7 +430,7 @@ final class DeviceChecksUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
 
             // a. Open: providers, list and reasoning, all on screen. Six
-            // levels are one pop-up button, not a second list of rows.
+            // levels are one stepped track, not a second list of rows.
             for provider in ["anthropic", "cursor", "chatgpt"] {
                 XCTAssertTrue(element("coach-provider-\(provider)", in: app).exists, "no \(provider) choice")
             }
@@ -450,11 +450,11 @@ final class DeviceChecksUITests: XCTestCase {
             XCTAssertEqual(reasoning.frame.minX, providers.minX - 3, accuracy: 1, "the two controls do not share a leading edge")
             shot(app, "model-sheet", pose)
 
-            // b. The pop-up sets a level.
-            reasoning.tap()
-            let high = app.buttons["High"]
-            XCTAssertTrue(high.waitForExistence(timeout: 5), "the pop-up did not list High")
-            high.tap()
+            // b. A tap on the track sets a level: High is the fourth of six
+            // stops (None to Max), on a line inset 11 pt from each end.
+            let width = reasoning.frame.width
+            let highX = (11 + 3 * (width - 22) / 5) / width
+            reasoning.coordinate(withNormalizedOffset: CGVector(dx: highX, dy: 0.5)).tap()
             let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'High'"), object: reasoning)
             XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 6), .completed, "choosing High did not set it")
             Thread.sleep(forTimeInterval: 0.6)
