@@ -363,6 +363,40 @@ final class CoachPagesRenderTests: XCTestCase {
         """)
     }
 
+    /// A weekly template whose days are named for weekdays, with long notes,
+    /// a name with a colon and a scheme too long for the end of its line:
+    /// the shape Coach writes for a race build.
+    private func weeklyPlan() throws -> WorkoutPlan {
+        try decode(WorkoutPlan.self, """
+        {"id":13,"title":"Sub-50 10K Build (Saturday Football)","tag":"10K",
+         "description":"Weekly template to run a 10K at 8:00/mi by March, built around Saturday football. Paces and distances progress by phase.",
+         "created_by":"coach","is_active":true,
+         "plan":{"days":[
+           {"name":"Monday – Rest","intensity":"rest","exercises":[
+             {"name":"Walk or mobility (hips, calves)","scheme":"1 × 20-30 min","note":"Optional; recover from football"}]},
+           {"name":"Tuesday – Easy + Strength","intensity":"reduced","exercises":[
+             {"name":"Easy run","scheme":"1 × 3 mi","note":"11:00-12:00/mi, heart rate under 145. Build to 4 mi in Jan, 5 mi in Feb"},
+             {"name":"Runner strength: split squats, single-leg RDL, calf raises, plank","scheme":"2 × 10-12","note":"Bodyweight or light; 20 min"}]},
+           {"name":"Wednesday – Quality","intensity":"hard","exercises":[
+             {"name":"Warm-up jog","scheme":"1 × 10 min","note":"Easy"},
+             {"name":"Phase 1 (Dec 14–Jan 10): tempo","scheme":"4 × 6 min","note":"8:45-9:00/mi, 2 min jog between"},
+             {"name":"Phase 2 (Jan 11–Feb 21): alternate weeks","scheme":"3 × 10 min OR 5 × 1 mi","note":"Tempo 8:30/mi with 2 min jog; mile repeats 7:50/mi with 3 min jog"},
+             {"name":"Cool-down jog","scheme":"1 × 10 min","note":null}]},
+           {"name":"Thursday – Easy","intensity":"reduced","exercises":[
+             {"name":"Easy run","scheme":"1 × 3-4 mi","note":"Conversational"},
+             {"name":"Strides","scheme":"4 × 20 sec","note":"Relaxed and fast, full recovery between"}]},
+           {"name":"Friday – Long Run","intensity":"moderate","exercises":[
+             {"name":"Long run","scheme":"1 × 6 mi → 9 mi","note":"Add 1 mi every other week; cutback week every 4th"},
+             {"name":"Fast finish","scheme":"last 1-2 mi @ 8:00-8:15/mi","note":"From February on"}]},
+           {"name":"Saturday – Football","intensity":"hard","exercises":[
+             {"name":"Football match","scheme":"1 game","note":"Counts as the week's second hard day"}]},
+           {"name":"Sunday – Rest","intensity":"rest","exercises":[]}],
+          "why":null},
+         "recovery_context":null,
+         "created_at":"2026-12-06T08:00:00.000Z","updated_at":"2026-12-06T08:00:00.000Z"}
+        """)
+    }
+
     private func plans(_ pose: Pose, saved: Bool) throws -> some View {
         let context = TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar)
         let all = saved ? [try runningPlan(), try liftingPlan()] : []
@@ -383,7 +417,7 @@ final class CoachPagesRenderTests: XCTestCase {
     }
 
     private func detail(_ plan: WorkoutPlan, pose: Pose, build: PlanBuildContext?) -> some View {
-        PlanDetailScreen(plan: plan, recovery: recovery(), buildOn: build, miles: true, pane: pose.pane)
+        PlanDetailScreen(plan: plan, recovery: recovery(), buildOn: build, miles: true, pane: pose.pane, now: now)
             .environment(\.foldGeometry, pose.fold)
             .environment(\.horizontalSizeClass, pose.regular ? .regular : .compact)
     }
@@ -400,9 +434,27 @@ final class CoachPagesRenderTests: XCTestCase {
                 try render(detail(running, pose: pose, build: build), pose: pose, dark: dark, settle: 1.4, name: "plan-detail-run-\(suffix)")
             }
         }
-        let session = PlanSessionPage(plan: lifting, index: 0, number: 1)
+        let session = PlanSessionPage(plan: lifting, index: 0)
             .environment(\.paneGeometry, outer.pane)
         try render(session, pose: outer, dark: false, settle: 0.6, name: "plan-session-outer")
+    }
+
+    func testRenderWeeklyPlan() throws {
+        _ = try outputDirectory()
+        let weekly = try weeklyPlan()
+        for pose in [land, port, outer] {
+            for dark in [false, true] {
+                let suffix = "\(pose.name)\(dark ? "-dark" : "")"
+                try render(detail(weekly, pose: pose, build: nil), pose: pose, dark: dark, settle: 0.8, name: "plan-week-\(suffix)")
+            }
+        }
+        for (index, name) in [(1, "tue"), (2, "wed"), (4, "fri")] {
+            for dark in [false, true] {
+                let page = PlanSessionPage(plan: weekly, index: index)
+                    .environment(\.paneGeometry, outer.pane)
+                try render(page, pose: outer, dark: dark, settle: 0.6, name: "plan-week-session-\(name)-outer\(dark ? "-dark" : "")")
+            }
+        }
     }
 
     // MARK: Settings

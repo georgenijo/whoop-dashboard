@@ -194,37 +194,109 @@ final class CoachPagesTests: XCTestCase {
                        ["Running last week"])
     }
 
-    // MARK: A session's exercises
+    // MARK: A plan's week
 
-    func testSchemeSplitsTheFigureFromTheRest() {
-        XCTAssertEqual(PlanScheme.split("5x5 @ 80%"), .init(figure: "5 × 5", unit: nil, rest: "@ 80%"))
-        XCTAssertEqual(PlanScheme.split("3x12/leg"), .init(figure: "3 × 12", unit: nil, rest: "per leg"))
-        XCTAssertEqual(PlanScheme.split("30 min"), .init(figure: "30", unit: "min", rest: nil))
-        XCTAssertEqual(PlanScheme.split("4x8"), .init(figure: "4 × 8", unit: nil, rest: nil))
+    private func planDay(_ name: String, _ intensity: WorkoutPlan.Intensity, focus: String? = nil,
+                         exercises: Int = 1) -> WorkoutPlan.Day {
+        WorkoutPlan.Day(name: name, focus: focus, intensity: intensity,
+                        exercises: (0..<exercises).map { _ in .init(name: "Run", scheme: "30 min", note: nil) })
     }
 
-    func testLongSchemesWrapToTheNote() {
-        let words = "Until the heart rate settles"
-        XCTAssertEqual(PlanScheme.split(words), .init(figure: nil, unit: nil, rest: words))
-        let wide = "10-12x10-12 reps"
-        XCTAssertNil(PlanScheme.split(wide).figure)
-        XCTAssertEqual(PlanScheme.split(wide).rest, wide)
+    func testDayNamesGiveTheirWeekdayToTheMargin() {
+        let tuesday = PlansPresentation.dayTitle("Tuesday – Easy + Strength")
+        XCTAssertEqual(tuesday.weekday, "Tuesday")
+        XCTAssertEqual(tuesday.shortWeekday, "Tue")
+        XCTAssertEqual(tuesday.weekdayNumber, 3)
+        XCTAssertEqual(tuesday.label, "Easy + Strength")
+        XCTAssertNil(tuesday.date)
+
+        let dated = PlansPresentation.dayTitle("Thu Dec 10 – Controlled Tempo")
+        XCTAssertEqual(dated.weekday, "Thursday")
+        XCTAssertEqual(dated.date, "Dec 10")
+        XCTAssertEqual(dated.month, 12)
+        XCTAssertEqual(dated.dayOfMonth, 10)
+        XCTAssertEqual(dated.label, "Controlled Tempo")
+
+        XCTAssertEqual(PlansPresentation.dayTitle("Thurs: Intervals").weekday, "Thursday")
+        XCTAssertEqual(PlansPresentation.dayTitle("Saturday - Rest / Shakeout").label, "Rest / Shakeout")
+        XCTAssertEqual(PlansPresentation.dayTitle("Monday").label, "")
+        XCTAssertNil(PlansPresentation.dayTitle("Monster sets").weekday, "Not every word that starts with Mon is Monday")
+        XCTAssertNil(PlansPresentation.dayTitle("Sunrise run").weekday)
+        XCTAssertEqual(PlansPresentation.dayTitle("Upper strength").label, "Upper strength")
     }
 
-    func testExerciseRowJoinsTheSchemeRemainderAndNote() {
-        let exercise = WorkoutPlan.Exercise(name: "Back Squat", scheme: "5x5 @ 80%", note: "Reset between reps")
-        let row = PlanScheme.row(exercise)
-        XCTAssertEqual(row.figure, .value("5 × 5", unit: nil))
-        XCTAssertEqual(row.label, "Back Squat")
-        XCTAssertEqual(row.note, "@ 80% · Reset between reps")
-        let perLeg = PlanScheme.row(.init(name: "Split squat", scheme: "3x10/leg", note: "slow on the way down"))
-        XCTAssertEqual(perLeg.note, "Per leg · Slow on the way down", "Each part of a note starts with a capital")
-        XCTAssertEqual(PlanScheme.midSentence("Aerobic base"), "aerobic base")
-        XCTAssertEqual(PlanScheme.midSentence("HIIT finisher"), "HIIT finisher")
-        XCTAssertEqual(PlanScheme.midSentence("VO2 max"), "VO2 max")
-        let bare = PlanScheme.row(.init(name: "Walk", scheme: "Easy", note: nil))
-        XCTAssertEqual(bare.figure, .value(""))
-        XCTAssertEqual(bare.note, "Easy")
+    func testADayIsCalledByItsNameAndItsEffortIsSaidOnce() {
+        XCTAssertEqual(PlansPresentation.dayLabel(planDay("Monday", .rest, exercises: 0)), "Rest",
+                       "A day named only for its weekday is called by its effort")
+        XCTAssertEqual(PlansPresentation.dayLabel(planDay("Monday", .hard, focus: "lower body")), "Lower body")
+        XCTAssertNil(PlansPresentation.dayEffort(planDay("Thursday – Easy", .reduced)), "Not \"Easy Easy\"")
+        XCTAssertNil(PlansPresentation.dayEffort(planDay("Tuesday – Easy + Strength", .reduced)))
+        XCTAssertNil(PlansPresentation.dayEffort(planDay("Monday – Rest", .rest)))
+        XCTAssertEqual(PlansPresentation.dayEffort(planDay("Wednesday – Quality", .hard)), "Hard")
+        XCTAssertEqual(PlansPresentation.dayEffort(planDay("Friday – Long Run", .moderate)), "Moderate")
+        XCTAssertEqual(PlansPresentation.dayEffort(planDay("Upper body", .reduced)), "Easy", "Reduced reads as easy")
+        XCTAssertEqual(PlansPresentation.dayEffort(planDay("Easygoing spin", .reduced)), "Easy",
+                       "A word inside another word does not count as saying it")
+    }
+
+    func testASessionsPageSaysItsDayAndEffort() {
+        XCTAssertEqual(PlansPresentation.daySubtitle(planDay("Wednesday – Quality", .hard)), "Wednesday, hard effort")
+        XCTAssertEqual(PlansPresentation.daySubtitle(planDay("Tuesday – Easy + Strength", .reduced)), "Tuesday")
+        XCTAssertEqual(PlansPresentation.daySubtitle(planDay("Saturday – Rest / Shakeout", .rest)), "Saturday")
+        XCTAssertEqual(PlansPresentation.daySubtitle(planDay("Thu Dec 10 – Tempo", .moderate)),
+                       "Thursday, Dec 10, moderate effort")
+        XCTAssertEqual(PlansPresentation.daySubtitle(planDay("Mobility", .rest)), "Rest day")
+        XCTAssertEqual(PlansPresentation.daySubtitle(planDay("Push", .hard)), "Hard effort")
+    }
+
+    private func weekPlan(_ names: [String], active: Bool = true) throws -> WorkoutPlan {
+        let days = names.map { #"{"name":"\#($0)","intensity":"moderate","exercises":[]}"# }.joined(separator: ",")
+        let json = """
+        {"id":1,"title":"Week","tag":null,"description":null,"created_by":"coach","is_active":\(active),
+         "plan":{"days":[\(days)],"why":null},"recovery_context":null,
+         "created_at":"2026-12-01T08:00:00.000Z","updated_at":"2026-12-01T08:00:00.000Z"}
+        """
+        return try JSONDecoder().decode(WorkoutPlan.self, from: Data(json.utf8))
+    }
+
+    func testTodayIsTheDayNamedForTodaysWeekdayOnTheActivePlan() throws {
+        let thursday = day(2026, 12, 10)
+        let week = try weekPlan(["Monday – Rest", "Wednesday – Quality", "Thursday – Easy"])
+        XCTAssertEqual(PlansPresentation.todayIndex(week, now: thursday, calendar: calendar), 2)
+        XCTAssertNil(PlansPresentation.todayIndex(try weekPlan(["Thursday – Easy"], active: false), now: thursday,
+                                                  calendar: calendar), "Only the plan being followed has a today")
+        let dated = try weekPlan(["Thu Dec 10 – Tempo", "Fri Dec 11 – Easy"])
+        XCTAssertEqual(PlansPresentation.todayIndex(dated, now: thursday, calendar: calendar), 0)
+        XCTAssertNil(PlansPresentation.todayIndex(dated, now: day(2026, 12, 17), calendar: calendar),
+                     "A dated day is today only on its date")
+        XCTAssertNil(PlansPresentation.todayIndex(try weekPlan(["Thursday – Easy", "Thursday – Strength"]),
+                                                  now: thursday, calendar: calendar), "Two Thursdays: no guess")
+    }
+
+    func testAnExerciseReadsAsItsNameAndAmount() {
+        XCTAssertEqual(PlansPresentation.amount("1 × 3 mi"), "3 mi", "One set reads as its amount")
+        XCTAssertEqual(PlansPresentation.amount("2x10-12"), "2 × 10–12")
+        XCTAssertEqual(PlansPresentation.amount("1 × 20-30 min"), "20–30 min")
+        XCTAssertEqual(PlansPresentation.amount("12 × 400m"), "12 × 400m", "12 sets is not one set")
+        XCTAssertEqual(PlansPresentation.amount("1 game"), "1 game")
+        XCTAssertEqual(PlansPresentation.amount("last 2-5 mi @ 10:00-10:30/mi"), "Last 2–5 mi @ 10:00–10:30/mi")
+        XCTAssertNil(PlansPresentation.amount("  "))
+
+        let strength = PlansPresentation.exerciseParts(.init(
+            name: "Runner strength: split squats, single-leg RDL, calf raises, plank",
+            scheme: "2 × 10-12", note: "bodyweight or light; 20 min"))
+        XCTAssertEqual(strength.label, "Runner strength")
+        XCTAssertEqual(strength.detail, "Split squats, single-leg RDL, calf raises, plank")
+        XCTAssertEqual(strength.amount, "2 × 10–12")
+        XCTAssertTrue(strength.amountTrails)
+        XCTAssertEqual(strength.note, "Bodyweight or light; 20 min")
+
+        let long = PlansPresentation.exerciseParts(.init(name: "Intervals", scheme: "3 × 10 min OR 5 × 1 mi", note: nil))
+        XCTAssertFalse(long.amountTrails, "A long amount takes a line of its own")
+        XCTAssertNil(long.detail)
+        XCTAssertNil(long.note)
+        XCTAssertEqual(PlansPresentation.exerciseParts(.init(name: "Pace 10:00/mi run", scheme: "3 mi", note: nil)).label,
+                       "Pace 10:00/mi run", "A colon inside a time is not a heading")
     }
 
     func testSavedPlansSayWhoMadeThem() throws {

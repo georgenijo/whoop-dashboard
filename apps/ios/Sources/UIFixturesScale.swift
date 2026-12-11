@@ -614,32 +614,32 @@ enum ScaleFixtures {
             "created_by": "coach", "is_active": true,
             "plan": [
                 "days": [
-                    planDay("Easy run", focus: "aerobic base", intensity: "moderate", [
+                    planDay("Monday – Easy run", focus: "aerobic base", intensity: "moderate", [
                         exercise("Run", "45 min easy", "Talking pace, heart rate under 145"),
                         exercise("Strides", "6 x 20 s", "Walk back between each"),
                     ]),
-                    planDay("Intervals on the track", focus: "speed", intensity: "hard", [
+                    planDay("Tuesday – Intervals on the track", focus: "speed", intensity: "hard", [
                         exercise("Warm up", "15 min", "Easy, then four strides"),
                         exercise("800 m repeats", "6 x 800 m", "At 5K pace, 90 seconds easy between"),
                         exercise("Cool down", "10 min"),
                     ]),
-                    planDay("Strength for runners", focus: "legs, core", intensity: "moderate", [
+                    planDay("Wednesday – Strength for runners", focus: "legs, core", intensity: "moderate", [
                         exercise("Split squat", "3x10/leg", "Slow on the way down"),
                         exercise("Single-leg Romanian deadlift", "3x8/leg"),
                         exercise("Calf raise", "4x15", "Full range, pause at the top"),
                         exercise("Side plank", "3 x 40 s"),
                         exercise("Dead bug", "3x12"),
                     ]),
-                    planDay("Rest", focus: nil, intensity: "rest", []),
-                    planDay("Tempo run", focus: "threshold", intensity: "hard", [
+                    planDay("Thursday – Rest", focus: nil, intensity: "rest", []),
+                    planDay("Friday – Tempo run", focus: "threshold", intensity: "hard", [
                         exercise("Warm up", "10 min"),
                         exercise("Tempo", "3 x 10 min", "Comfortably hard, 2 minutes easy between"),
                         exercise("Cool down", "10 min"),
                     ]),
-                    planDay("Long run", focus: "endurance", intensity: "moderate", [
+                    planDay("Saturday – Long run", focus: "endurance", intensity: "moderate", [
                         exercise("Run", "11 mi", "Start slower than feels right and finish the last two at goal pace"),
                     ]),
-                    planDay("Active recovery", focus: "mobility", intensity: "reduced", [
+                    planDay("Sunday – Active recovery", focus: "mobility", intensity: "reduced", [
                         exercise("Walk", "30 min"),
                         exercise("Hip and ankle mobility", "Until the hips feel loose"),
                     ]),

@@ -240,74 +240,12 @@ enum PlansBuildOn {
     }
 }
 
-// MARK: - A session's exercises
+// MARK: - Plan text
 
-/// A scheme such as "5x5 @ 80%" or "30 min" split into the figure for the
-/// margin and what remains for the note. A scheme that doesn't start with a
-/// short figure ("Until the heart rate settles") has none and wraps to the note.
+/// Small text helpers for a plan's words.
 enum PlanScheme {
-    struct Parts: Equatable {
-        var figure: String?
-        var unit: String?
-        /// What follows the figure; joins the exercise's own note.
-        var rest: String?
-    }
-
-    /// The widest a figure may be and still fit the margin column.
-    static let maxFigureLength = 8
-
-    static func split(_ scheme: String) -> Parts {
-        let trimmed = scheme.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"^(\d+(?:[-–]\d+)?\s*[x×]\s*\d+(?:[-–]\d+)?|\d+(?:\.\d+)?(?:[-–]\d+(?:\.\d+)?)?)\s*(/\w+|min|mins|minutes|sec|secs|s|reps|rep|mi|km|m)?(?=$|[\s,;@(])(.*)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-              let figureRange = Range(match.range(at: 1), in: trimmed) else {
-            return Parts(figure: nil, unit: nil, rest: trimmed.isEmpty ? nil : trimmed)
-        }
-        let compact = trimmed[figureRange].replacingOccurrences(of: " ", with: "")
-        guard compact.count <= maxFigureLength else {
-            return Parts(figure: nil, unit: nil, rest: trimmed)
-        }
-        // "5x5" reads "5 × 5".
-        let figure = compact.replacingOccurrences(of: "x", with: " × ").replacingOccurrences(of: "×", with: " × ")
-            .replacingOccurrences(of: "  ", with: " ")
-        func group(_ index: Int) -> String? {
-            Range(match.range(at: index), in: trimmed).map { String(trimmed[$0]) }
-        }
-        var unit = group(2)?.trimmingCharacters(in: .whitespaces)
-        var rest = group(3)?.trimmingCharacters(in: CharacterSet(charactersIn: " ,;"))
-        // "3x12/leg": the unit would run into the label, so it reads in the note ("per leg").
-        if let u = unit, u.hasPrefix("/") {
-            let per = "per \(u.dropFirst())"
-            rest = rest.flatMap { $0.isEmpty ? nil : $0 }.map { "\(per), \($0)" } ?? per
-            unit = nil
-        }
-        return Parts(figure: figure, unit: unit?.isEmpty == false ? unit : nil, rest: rest?.isEmpty == false ? rest : nil)
-    }
-
-    /// The margin row for one exercise: the scheme as the figure, the name as
-    /// the label, and anything that did not fit the margin as the note.
-    static func row(_ exercise: WorkoutPlan.Exercise) -> (figure: MarginRow.Figure, label: String, note: String?) {
-        let parts = split(exercise.scheme)
-        // "Per leg · Slow on the way down": each part starts a line of its
-        // own thought, so each starts with a capital. Joined with a period
-        // they read "easy. Talking pace", a note that began in lowercase.
-        let note = [parts.rest, exercise.note.flatMap { $0.isEmpty ? nil : $0 }].compactMap { $0 }
-            .map(sentenceStart).joined(separator: " · ")
-        return (parts.figure.map { .value($0, unit: parts.unit) } ?? .value(""), exercise.name, note.isEmpty ? nil : note)
-    }
-
     /// `text` with its first letter capitalised and nothing else touched.
     static func sentenceStart(_ text: String) -> String {
         text.prefix(1).uppercased() + text.dropFirst()
-    }
-
-    /// `text` as it reads after a comma: "Aerobic base" becomes "aerobic
-    /// base", while a first word with capitals of its own ("HIIT", "VO2")
-    /// is left alone.
-    static func midSentence(_ text: String) -> String {
-        let first = text.prefix { !$0.isWhitespace }
-        guard !first.dropFirst().contains(where: { $0.isUppercase || $0.isNumber }) else { return text }
-        return text.prefix(1).lowercased() + text.dropFirst()
     }
 }
