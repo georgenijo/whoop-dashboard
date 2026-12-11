@@ -2,18 +2,21 @@ import "server-only";
 import type { DB } from "@/lib/db/connection";
 import { parseHrSeries } from "@/lib/analytics/workoutMetrics";
 
-// Coach's own scores for an Apple Watch (Apple Health) main device.
+// Coach's own scores for a main device that is not a Whoop: an Apple Watch
+// (Apple Health) or a Garmin.
 //
-// Apple has no recovery, strain or sleep-performance score, so Coach
-// calculates them from the raw measurements the phone uploads, on Whoop's
-// scales so every screen and the Coach read them unchanged. They are Coach's
-// estimates, not Whoop's algorithm: the UI notes "calculated by Coach from
-// Apple Health" and the Coach prompt says so. Each score compares the person
-// with their own history, never with population norms. See DECISIONS.md
-// (2026-12-09).
+// Neither has Whoop's recovery, strain or sleep performance, so Coach
+// calculates them from the device's raw measurements, with the same formulas
+// for both, on Whoop's scales so every screen and the Coach read them
+// unchanged. They are Coach's estimates, not Whoop's algorithm: the UI notes
+// "Calculated by Coach from Apple Health." (or "from Garmin.") and the Coach
+// prompt says so. Each score compares the person with their own history, never
+// with population norms. Garmin's own Body Battery, Sleep Score and sleep need
+// are not these scores; they stay in the rows' `raw`. See
+// docs/decisions/2026-12-10-garmin-scores-are-calculated-by-coach.md.
 //
 //   Strain 0–21     Heart-rate load of the day's workouts (Banister TRIMP from
-//                   the HealthKit heart-rate series, or average HR × duration)
+//                   the workout's heart-rate series, or average HR × duration)
 //                   plus everyday activity from active calories, mapped onto
 //                   0–21 with a saturating curve.
 //   Sleep need      8 h, plus half of last night's shortfall below 8 h (at
@@ -92,7 +95,7 @@ export type WorkoutLoadInput = {
   duration_sec: number | null;
   avg_hr: number | null;
   kilojoule: number | null;
-  /** JSON {interval_sec, start_offset_sec, bpm[]} from HealthKit, or null. */
+  /** JSON {interval_sec, start_offset_sec, bpm[]}, or null. */
   hr_series: string | null;
 };
 
@@ -241,32 +244,53 @@ type WorkoutRow = WorkoutLoadInput & { date: string };
 
 const asleepMs = (s: SleepRow) => (s.light_ms ?? 0) + (s.deep_ms ?? 0) + (s.rem_ms ?? 0);
 
+/** A main device whose scores Coach calculates. */
+export type CalculatedSource = "apple_health" | "garmin";
+
+const TABLES: Record<CalculatedSource, { recovery: string; cycles: string; sleep: string }> = {
+  apple_health: { recovery: "apple_recovery", cycles: "apple_cycles", sleep: "apple_sleep" },
+  garmin: { recovery: "garmin_recovery", cycles: "garmin_cycles", sleep: "garmin_sleep" },
+};
+
+// A workout's own energy is taken out of the day's active energy, so it is not
+// counted twice. A Garmin activity's calories live on `garmin_activities`, not
+// on the workout row, and Garmin's active calories for the day include them.
+const WORKOUT_KILOJOULE: Record<CalculatedSource, string> = {
+  apple_health: "w.kilojoule",
+  garmin: `COALESCE(w.kilojoule, (SELECT MAX(g.calories) FROM garmin_activities g
+             WHERE g.workout_id = w.id AND g.user_id = w.user_id) * ${KJ_PER_KCAL})`,
+};
+
 /**
- * Recalculate the stored scores for every Apple Health day of `userId` from
- * `fromDate` on (earlier days are only read, as baselines). Later days depend
- * on earlier ones (sleep need on yesterday's strain, recovery on the trailing
- * 30 days), so a backfill or a late upload is followed forward. Returns the
- * dates whose rows were updated so the caller can refresh the daily summary.
- * Runs on the caller's write handle (inside its transaction).
+ * Recalculate the stored scores for every day of `userId` in `source`'s daily
+ * tables from `fromDate` on (earlier days are only read, as baselines). Later
+ * days depend on earlier ones (sleep need on yesterday's strain, recovery on
+ * the trailing 30 days), so a backfill or a late upload is followed forward.
+ * Returns the dates whose rows were updated so the caller can refresh the
+ * daily summary. Runs on the caller's write handle (inside its transaction).
  */
-export function recomputeAppleScores(db: DB, userId: number, fromDate: string): string[] {
+export function recomputeCoachScores(db: DB, userId: number, fromDate: string, source: CalculatedSource): string[] {
+  const t = TABLES[source];
   const windowStart = addDays(fromDate, -(BASELINE_DAYS + 1));
   const recovery = db
-    .prepare("SELECT date, hrv, rhr FROM apple_recovery WHERE date >= ? AND user_id = ? ORDER BY date")
+    .prepare(`SELECT date, hrv, rhr FROM ${t.recovery} WHERE date >= ? AND user_id = ? ORDER BY date`)
     .all(windowStart, userId) as RecoveryRow[];
   const cycles = db
-    .prepare("SELECT date, kilojoule, strain FROM apple_cycles WHERE date >= ? AND user_id = ? ORDER BY date")
+    .prepare(`SELECT date, kilojoule, strain FROM ${t.cycles} WHERE date >= ? AND user_id = ? ORDER BY date`)
     .all(windowStart, userId) as CycleRow[];
   const sleeps = db
     .prepare(
-      `SELECT sleep_id, date, light_ms, deep_ms, rem_ms, start_local, end_local FROM apple_sleep
+      `SELECT sleep_id, date, light_ms, deep_ms, rem_ms, start_local, end_local FROM ${t.sleep}
        WHERE date >= ? AND COALESCE(nap, 0) = 0 AND user_id = ? ORDER BY date`,
     )
     .all(windowStart, userId) as SleepRow[];
   const workouts = db
-    .prepare("SELECT date, duration_sec, avg_hr, kilojoule, hr_series FROM workouts WHERE date >= ? AND user_id = ?")
+    .prepare(
+      `SELECT w.date, w.duration_sec, w.avg_hr, ${WORKOUT_KILOJOULE[source]} AS kilojoule, w.hr_series
+       FROM workouts w WHERE w.date >= ? AND w.user_id = ?`,
+    )
     .all(fromDate, userId) as WorkoutRow[];
-  const peak = db.prepare("SELECT MAX(max_hr) AS m FROM apple_cycles WHERE user_id = ?").get(userId) as
+  const peak = db.prepare(`SELECT MAX(max_hr) AS m FROM ${t.cycles} WHERE user_id = ?`).get(userId) as
     | { m: number | null }
     | undefined;
   const maxHr = peak?.m ? clamp(peak.m, 160, 210) : DEFAULT_MAX_HR;
@@ -284,13 +308,13 @@ export function recomputeAppleScores(db: DB, userId: number, fromDate: string): 
     .sort();
   if (dates.length === 0) return [];
 
-  const setStrain = db.prepare("UPDATE apple_cycles SET strain = ? WHERE date = ? AND user_id = ?");
+  const setStrain = db.prepare(`UPDATE ${t.cycles} SET strain = ? WHERE date = ? AND user_id = ?`);
   const setSleep = db.prepare(
-    `UPDATE apple_sleep SET sleep_need_ms = ?, need_from_baseline_ms = ?, need_from_debt_ms = ?,
+    `UPDATE ${t.sleep} SET sleep_need_ms = ?, need_from_baseline_ms = ?, need_from_debt_ms = ?,
        need_from_strain_ms = ?, need_from_nap_ms = ?, performance = ?, consistency = ?
      WHERE sleep_id = ? AND user_id = ?`,
   );
-  const setRecovery = db.prepare("UPDATE apple_recovery SET recovery_score = ? WHERE date = ? AND user_id = ?");
+  const setRecovery = db.prepare(`UPDATE ${t.recovery} SET recovery_score = ? WHERE date = ? AND user_id = ?`);
 
   const strainBy = new Map(cycles.map((c) => [c.date, c.strain]));
   const baseline = (date: string, pick: "hrv" | "rhr") => {

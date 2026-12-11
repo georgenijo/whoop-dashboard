@@ -38,16 +38,12 @@ struct TodayFacts: Equatable {
     var stepsYesterday: Double?
 
     /// Multiple devices is on: until Coach can calculate a recovery score for
-    /// an Apple Health main device (it needs a few days of baseline) the hero
-    /// leads with HRV or resting heart rate instead of an empty dash.
+    /// an Apple Watch or Garmin main device (it needs a few days of baseline)
+    /// the hero leads with HRV or resting heart rate instead of an empty dash.
     var vitalsHero = false
-    /// The sentence after the vital when there is no score. Nil means Apple
-    /// Health's; Garmin's names Body Battery.
+    /// The sentence after the vital when there is no score yet; it names the
+    /// device. Nil means the Apple Watch's.
     var vitalsNote: String?
-    /// What the score is when the main device's own number stands in for
-    /// recovery ("Body Battery" for Garmin). The hero then names it, shows it
-    /// with no percent sign and never calls it a recovery band.
-    var scoreName: String?
 
     /// Shown under a recovery score Coach calculated itself, so nobody
     /// mistakes it for a Whoop score. Nil for a Whoop score.
@@ -168,17 +164,6 @@ enum TodayCopy {
         let band = RecoveryZone(score: score).bandName
         let figure = context.number(score.rounded())
         let quiet = comparison(score: score, average: facts.recoveryAverage, context: context, short: !withDrivers)
-        if let name = facts.scoreName {
-            // The device's own score (Garmin's Body Battery at wake), named as such.
-            if facts.isFallback {
-                let whose = facts.scoreDate.map { "\(context.weekday($0))’s" } ?? "the latest day’s"
-                return Hero(figure: figure, lead: "Today’s reading hasn’t arrived.",
-                            rest: "This is \(whose) \(name).", quiet: quiet, hasReading: true, unit: "",
-                            accessibilityLabel: "\(name), \(figure)")
-            }
-            return Hero(figure: figure, lead: "\(name) \(figure) at wake.", rest: withDrivers ? drivers(facts, context: context) : nil,
-                        quiet: quiet, hasReading: true, unit: "", accessibilityLabel: "\(name), \(figure)")
-        }
         if facts.isFallback {
             let whose = facts.scoreDate.map { "\(context.weekday($0))’s" } ?? "the latest day’s"
             return Hero(figure: figure, lead: "Today’s reading hasn’t arrived.",
@@ -189,8 +174,8 @@ enum TodayCopy {
                     quiet: quiet, hasReading: true, note: facts.scoreNote)
     }
 
-    /// No recovery score, but HRV or resting heart rate exist (Apple Health as
-    /// the main device): show the vital as the figure.
+    /// No recovery score, but HRV or resting heart rate exist (an Apple Watch
+    /// or Garmin as the main device): show the vital as the figure.
     static func vitalsHero(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Hero? {
         let hrv = facts.hrv.map { context.number($0.rounded()) }
         let rhr = facts.rhr.map { context.number($0.rounded()) }

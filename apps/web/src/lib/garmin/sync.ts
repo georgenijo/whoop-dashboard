@@ -434,10 +434,19 @@ export async function runGarminSync(opts: {
     // Daily wellness (sleep, overnight HRV, resting HR, Body Battery) into the
     // garmin_* daily tables, for everyone with a Garmin key so that choosing
     // Garmin as the main device shows history at once. After the activities so
-    // each day's workout count includes this run's. Never fails the sync.
+    // each day's workout count and strain include this run's. Never fails the sync.
     const daily = await syncGarminDaily({ userId, accessToken, fetchImpl, now: opts.now });
     result.daily_synced = daily.days;
-    refreshGarminDailySummaries(touchedDates, userId);
+    // A workout on a day older than the daily window still changes that day's
+    // strain and the scores after it.
+    const scores = openWrite();
+    if (scores) {
+      try {
+        refreshGarminDailySummaries(scores, touchedDates, userId);
+      } finally {
+        scores.close();
+      }
+    }
 
     // VO2 max history. Cheap (one request when nothing is new), and like the
     // file phase it can never fail the sync.

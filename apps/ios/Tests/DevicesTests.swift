@@ -181,23 +181,24 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(hero.lead, "No reading yet.")
     }
 
-    func testGarminNamesBodyBatteryAndNeverCallsItARecoveryBand() {
-        let facts = TodayFacts(score: 72, vitalsHero: true, vitalsNote: "Garmin gave no Body Battery reading this morning.",
-                               scoreName: "Body Battery")
+    func testGarminScoreReadsAsRecoveryWithTheNoteThatCoachCalculatedIt() {
+        var facts = TodayFacts(score: 72, vitalsHero: true,
+                               vitalsNote: "Coach’s recovery score appears after a few days of Garmin data.")
+        facts.scoreNote = "Calculated by Coach from Garmin."
         let hero = TodayCopy.hero(facts, context: todayCtx)
         XCTAssertEqual(hero.figure, "72")
-        XCTAssertEqual(hero.lead, "Body Battery 72 at wake.")
-        XCTAssertEqual(hero.unit, "")
+        XCTAssertEqual(hero.lead, "High recovery.")
+        XCTAssertEqual(hero.unit, "%")
+        XCTAssertEqual(hero.note, "Calculated by Coach from Garmin.")
         XCTAssertFalse(hero.isVitals)
-        XCTAssertFalse(hero.lead.contains("recovery"))
     }
 
     func testGarminWithoutAScoreLeadsWithHRVAndNamesGarmin() {
         let facts = TodayFacts(score: nil, hrv: 40.2, rhr: 61, vitalsHero: true,
-                               vitalsNote: "Garmin gave no Body Battery reading this morning.", scoreName: "Body Battery")
+                               vitalsNote: "Coach’s recovery score appears after a few days of Garmin data.")
         let hero = TodayCopy.hero(facts, context: todayCtx)
         XCTAssertEqual(hero.lead, "HRV 40 ms.")
-        XCTAssertEqual(hero.rest, "Resting heart rate 61 bpm. Garmin gave no Body Battery reading this morning.")
+        XCTAssertEqual(hero.rest, "Resting heart rate 61 bpm. Coach’s recovery score appears after a few days of Garmin data.")
         XCTAssertTrue(hero.isVitals)
     }
 

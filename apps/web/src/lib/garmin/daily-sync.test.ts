@@ -17,7 +17,7 @@ process.env.WHOOP_DB_PATH = dbFile;
 process.env.VAULT_KEY = Buffer.alloc(32, 7).toString("base64");
 new Database(dbFile).close();
 
-import { openWrite } from "@/lib/db/connection";
+import { closeConnections, openWrite } from "@/lib/db/connection";
 import { forDaily, getDailySource, setPrimaryDevice, toGarminDailySql } from "@/lib/db/daily-source";
 import { getConnectedDevices, setMainDevice } from "@/lib/db/connected-devices";
 import { upsertIntegration } from "@/lib/db/integrations";
@@ -184,18 +184,26 @@ describe("syncGarminDaily", () => {
       light_ms: 14_400_000,
       rem_ms: 5_400_000,
       awake_ms: 1_800_000,
-      performance: 80,
-      sleep_need_ms: 28_800_000,
+      // Coach's: 7 h asleep against 8 h plus an hour of debt from the 3.5 h night before.
+      sleep_need_ms: 32_400_000,
+      performance: 78,
       respiratory_rate: 15,
       disturbances: 2,
       nap: 0,
+    });
+    // Garmin's own Sleep Score and sleep need are kept, under their own names.
+    expect(JSON.parse(String(sleep.raw))).toMatchObject({
+      source: "garmin",
+      garmin_sleep_score: 80,
+      garmin_sleep_need_ms: 28_800_000,
     });
     const recovery = rows<Record<string, number | string | null>>(
       "SELECT * FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'",
       GARMIN_A,
     )[0];
-    expect(recovery).toMatchObject({ hrv: 55, rhr: 58, recovery_score: 85, spo2: null, skin_temp: null });
-    expect(JSON.parse(String(recovery.raw))).toMatchObject({ source: "garmin", score_source: "body_battery_at_wake" });
+    // Two days of history: no baseline yet, so no recovery score. Body Battery is not one.
+    expect(recovery).toMatchObject({ hrv: 55, rhr: 58, recovery_score: null, spo2: null, skin_temp: null });
+    expect(JSON.parse(String(recovery.raw))).toMatchObject({ source: "garmin", body_battery_at_wake: 85 });
     const cycle = rows<{ strain: number | null; max_hr: number }>(
       "SELECT strain, max_hr FROM garmin_cycles WHERE user_id = ? AND date = '2025-03-10'",
       GARMIN_A,
@@ -206,24 +214,36 @@ describe("syncGarminDaily", () => {
       GARMIN_A,
     )[0];
     expect(summary).toMatchObject({
-      recovery_score: 85,
+      recovery_score: null,
       hrv_ms: 55,
       resting_hr: 58,
-      sleep_performance: 80,
+      sleep_performance: 78,
       day_strain: null,
     });
     expect(summary.sleep_hours).toBeCloseTo((5_400_000 + 14_400_000 + 5_400_000) / 3_600_000, 5);
   });
 
-  it("never invents a score or strain: a night with no Body Battery sample has a NULL recovery_score", async () => {
+  it("gives a day with active energy a strain, and a day with nothing measured none", async () => {
     await sync(GARMIN_A);
-    const r = rows<{ recovery_score: number | null; hrv: number }>(
-      "SELECT recovery_score, hrv FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-09'",
+    const cycles = rows<{ date: string; strain: number | null; kilojoule: number | null }>(
+      "SELECT date, strain, kilojoule FROM garmin_cycles WHERE user_id = ? ORDER BY date",
       GARMIN_A,
-    )[0];
-    expect(r).toEqual({ recovery_score: null, hrv: 50 });
-    expect(rows("SELECT 1 FROM garmin_cycles WHERE user_id = ? AND strain IS NOT NULL", GARMIN_A)).toEqual([]);
-    expect(rows("SELECT 1 FROM garmin_daily_summary WHERE user_id = ? AND day_strain IS NOT NULL", GARMIN_A)).toEqual([]);
+    );
+    expect(cycles.some((c) => c.kilojoule !== null)).toBe(true);
+    for (const c of cycles) {
+      if (c.kilojoule === null) expect(c.strain).toBeNull();
+      else {
+        expect(c.strain).toBeGreaterThan(0);
+        expect(c.strain).toBeLessThanOrEqual(21);
+      }
+    }
+    const summaries = new Map(
+      rows<{ date: string; day_strain: number | null }>(
+        "SELECT date, day_strain FROM garmin_daily_summary WHERE user_id = ?",
+        GARMIN_A,
+      ).map((s) => [s.date, s.day_strain]),
+    );
+    for (const c of cycles) expect(summaries.get(c.date)).toBe(c.strain);
   });
 
   it("is idempotent, and later runs re-read only the rolling window", async () => {
@@ -240,15 +260,27 @@ describe("syncGarminDaily", () => {
 
   it("a replay that omits a value keeps the stored one; a sent value wins", async () => {
     await sync(GARMIN_A);
-    // The second pull has no HRV and a revised Sleep Score.
-    const sleepBody = fixture("sleep-summaries.json") as { sleepScores?: { overall: { value: number } }; calendarDate?: string }[];
-    for (const n of sleepBody) if (n.calendarDate === "2025-03-10" && n.sleepScores) n.sleepScores.overall.value = 75;
+    // The second pull has no HRV, a revised Sleep Score and half an hour less deep sleep.
+    const sleepBody = fixture("sleep-summaries.json") as {
+      sleepScores?: { overall: { value: number } };
+      calendarDate?: string;
+      deepSleepSeconds?: number;
+    }[];
+    for (const n of sleepBody) {
+      if (n.calendarDate !== "2025-03-10" || !n.sleepScores) continue;
+      n.sleepScores.overall.value = 75;
+      n.deepSleepSeconds = 3600;
+    }
     await sync(GARMIN_A, { hrv: { hrvSummaries: [] }, sleep: sleepBody }, new Date("2025-03-19T12:00:00Z"));
     expect(rows<{ hrv: number }>("SELECT hrv FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'", GARMIN_A)[0].hrv).toBe(55);
-    expect(
-      rows<{ performance: number }>("SELECT performance FROM garmin_sleep WHERE user_id = ? AND date = '2025-03-10'", GARMIN_A)[0]
-        .performance,
-    ).toBe(75);
+    const night = rows<{ deep_ms: number; performance: number; raw: string }>(
+      "SELECT deep_ms, performance, raw FROM garmin_sleep WHERE user_id = ? AND date = '2025-03-10'",
+      GARMIN_A,
+    )[0];
+    expect(night.deep_ms).toBe(3_600_000);
+    expect(JSON.parse(night.raw).garmin_sleep_score).toBe(75);
+    // Coach's sleep performance follows the stages (6.5 h asleep of a 9 h need), not Garmin's Sleep Score.
+    expect(night.performance).toBe(72);
   });
 
   it("keeps tenants apart", async () => {
@@ -313,6 +345,82 @@ describe("runGarminSync", () => {
   });
 });
 
+describe("days stored before Coach calculated Garmin's scores", () => {
+  /** The tables with `raw` parsed: the move into `raw` reorders its keys. */
+  const stored = (userId: number) =>
+    snapshot(userId).map((table) =>
+      table.map((row) => {
+        const r: Record<string, unknown> = row;
+        return { ...r, raw: typeof r.raw === "string" ? JSON.parse(r.raw) : r.raw };
+      }),
+    );
+
+  /** Put the 03-10 rows back the way the earlier mapping wrote them. */
+  function makeLegacy(userId: number) {
+    run(
+      `UPDATE garmin_recovery SET recovery_score = 85,
+         raw = json_set(json_remove(raw, '$.body_battery_at_wake'), '$.score_source', 'body_battery_at_wake')
+       WHERE user_id = ? AND date = '2025-03-10'`,
+      userId,
+    );
+    run(
+      `UPDATE garmin_sleep SET performance = 80, sleep_need_ms = 28800000, consistency = NULL,
+         raw = json_set(json_remove(raw, '$.garmin_sleep_score', '$.garmin_sleep_need_ms'),
+                        '$.performance_source', 'garmin_sleep_score')
+       WHERE user_id = ? AND date = '2025-03-10'`,
+      userId,
+    );
+    run("UPDATE garmin_cycles SET strain = NULL WHERE user_id = ?", userId);
+    run(
+      "UPDATE garmin_daily_summary SET recovery_score = 85, sleep_performance = 80, day_strain = NULL WHERE user_id = ?",
+      userId,
+    );
+    run("DELETE FROM app_settings WHERE key = 'garmin_coach_scores'");
+  }
+
+  it("are recalculated once when the database is next opened, keeping Garmin's own figures", async () => {
+    await sync(GARMIN_A);
+    await sync(WHOOP_USER);
+    const calculated = [stored(GARMIN_A), stored(WHOOP_USER)];
+    makeLegacy(GARMIN_A);
+    makeLegacy(WHOOP_USER);
+    expect(stored(GARMIN_A)).not.toEqual(calculated[0]);
+
+    closeConnections();
+    openWrite()?.close();
+
+    // Every user's stored days, not only a main-device user's.
+    expect([stored(GARMIN_A), stored(WHOOP_USER)]).toEqual(calculated);
+    const recovery = rows<{ recovery_score: number | null; raw: string }>(
+      "SELECT recovery_score, raw FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'",
+      GARMIN_A,
+    )[0];
+    expect(recovery.recovery_score).toBeNull();
+    expect(JSON.parse(recovery.raw)).toMatchObject({ body_battery_at_wake: 85 });
+    expect(JSON.parse(recovery.raw)).not.toHaveProperty("score_source");
+    expect(rows("SELECT value FROM app_settings WHERE key = 'garmin_coach_scores'")).toEqual([{ value: "1" }]);
+  });
+
+  it("are left alone on every later open", async () => {
+    await sync(GARMIN_A);
+    closeConnections();
+    openWrite()?.close();
+    // A row that looks like the old kind, written after the recalculation ran.
+    run(
+      "UPDATE garmin_recovery SET recovery_score = 85, raw = json_set(raw, '$.score_source', 'body_battery_at_wake') WHERE user_id = ? AND date = '2025-03-10'",
+      GARMIN_A,
+    );
+    closeConnections();
+    openWrite()?.close();
+    expect(
+      rows<{ recovery_score: number }>(
+        "SELECT recovery_score FROM garmin_recovery WHERE user_id = ? AND date = '2025-03-10'",
+        GARMIN_A,
+      )[0].recovery_score,
+    ).toBe(85);
+  });
+});
+
 describe("forDaily and the readers", () => {
   beforeEach(async () => {
     upsertUserSettings({ user_id: GARMIN_A, primary_device: "garmin" });
@@ -340,19 +448,24 @@ describe("forDaily and the readers", () => {
 
   it("serves a Garmin main user Garmin rows, never their Whoop ones", () => {
     expect(getDailySource(GARMIN_A)).toBe("garmin");
-    // The newest day only has a resting heart rate; the night of 03-10 has the rest.
-    expect(getLatestRecovery(GARMIN_A)).toMatchObject({ date: "2025-03-17", rhr: 62, recovery_score: null });
+    // The newest day only has a resting heart rate, which Coach scores against
+    // the earlier days' (a high one, so a low recovery). 03-10 has too little
+    // history before it for a score.
+    expect(getLatestRecovery(GARMIN_A)).toMatchObject({ date: "2025-03-17", rhr: 62, hrv: null, recovery_score: 12 });
     expect(getRecoveryRange(GARMIN_A, "2025-03-10", "2025-03-10")[0]).toMatchObject({
       hrv: 55,
       rhr: 58,
-      recovery_score: 85,
+      recovery_score: null,
     });
-    expect(getLatestSleep(GARMIN_A)).toMatchObject({ date: "2025-03-10", performance: 80, deep_ms: 5_400_000 });
-    expect(getLatestCycle(GARMIN_A)?.strain ?? null).toBeNull();
+    expect(getLatestSleep(GARMIN_A)).toMatchObject({ date: "2025-03-10", performance: 78, deep_ms: 5_400_000 });
+    // Their Whoop cycle has strain 12; the Garmin day is Coach's own figure.
+    const cycle = getLatestCycle(GARMIN_A);
+    expect(cycle?.strain).not.toBe(12);
     expect(getRecoveryTrend(GARMIN_A, 30).every((r) => r.hrv !== 70)).toBe(true);
     expect(getDailySummary(GARMIN_A, "2025-02-08", "2025-04-09").find((d) => d.date === "2025-03-10")).toMatchObject({
       hrv_ms: 55,
-      recovery_score: 85,
+      recovery_score: null,
+      sleep_performance: 78,
     });
   });
 
@@ -379,7 +492,7 @@ describe("forDaily and the readers", () => {
   it("the health context and Morning Brief name Garmin", () => {
     const ctx = getHealthContext(GARMIN_A, 30);
     expect(ctx).toContain("GARMIN DATA");
-    expect(ctx).toContain("Body Battery at wake");
+    expect(ctx).toContain("Coach's calculations from Garmin data");
     expect(ctx).not.toContain("WHOOP DATA");
     run("UPDATE users SET apple_sub = 'sub-garmin', timezone = 'UTC' WHERE id = ?", GARMIN_A);
     const { brief } = buildMorningBrief({
@@ -389,7 +502,7 @@ describe("forDaily and the readers", () => {
     });
     expect(brief.metrics.hrv).toMatchObject({ value: 55, source: "garmin" });
     expect(brief.metrics.resting_heart_rate).toMatchObject({ value: 60, source: "garmin" });
-    expect(brief.metrics.strain.value).toBeNull();
+    expect(brief.metrics.strain.source).not.toBe("whoop");
     expect(Object.values(brief.metrics).map((m) => m.source)).not.toContain("whoop");
   });
 });
@@ -448,12 +561,17 @@ describe("connected devices", () => {
 });
 
 describe("Coach note", () => {
-  it("tells the model what Garmin does and does not provide", () => {
+  it("tells the model the scores are Coach's calculations, not Garmin's or Whoop's", () => {
     const note = mainDeviceDirective("garmin");
-    expect(note).toContain("Garmin");
-    expect(note).toContain("Body Battery");
-    expect(note).toMatch(/strain is always null/);
+    expect(note).toContain("calculated by Coach from their Garmin data");
+    expect(note).toContain("they are not Body Battery, Training Readiness or Garmin's Sleep Score");
+    expect(note).not.toMatch(/strain is always null/);
     expect(mainDeviceDirective("whoop")).toBe("");
-    expect(mainDeviceDirective("apple_health")).toContain("Apple");
+    const apple = mainDeviceDirective("apple_health");
+    expect(apple).toContain("Apple");
+    // One description of the formulas, shared by both devices.
+    const formulas = "strain is the heart-rate load of their workouts plus active calories";
+    expect(note).toContain(formulas);
+    expect(apple).toContain(formulas);
   });
 });

@@ -110,10 +110,11 @@ final class TodayOneScreenTests: XCTestCase {
         XCTAssertEqual(full.quiet, "9 below your 30-day average.")
     }
 
-    func testNamedScoreDropsItsDriversToo() {
-        let hero = TodayCopy.hero(facts { $0.scoreName = "Body Battery" }, context: ctx, drivers: false)
-        XCTAssertEqual(hero.lead, "Body Battery 52 at wake.")
+    func testACalculatedScoreDropsItsDriversAndKeepsItsNote() {
+        let hero = TodayCopy.hero(facts { $0.scoreNote = "Calculated by Coach from Garmin." }, context: ctx, drivers: false)
+        XCTAssertEqual(hero.lead, "Moderate recovery.")
         XCTAssertNil(hero.rest)
+        XCTAssertEqual(hero.note, "Calculated by Coach from Garmin.")
     }
 
     func testHeroWithoutDriversKeepsTheRestsThatCarryMeaning() {

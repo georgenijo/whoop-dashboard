@@ -72,7 +72,7 @@ Running log of architectural, scope, and process decisions for the Whoop Dashboa
 
 **Rationale:** George has friends who wear only a Garmin, and Garmin's own data (sleep, HRV, resting heart rate, Body Battery) covers what a main device has to supply. A personal API key per person keeps the setup free of a Garmin developer-program partnership. Body Battery at wake is the only readiness-type number the API gives; showing it under its own name is honest, and leaving the score NULL when it is missing keeps the rule that no number is invented.
 
-**Status:** active; supersedes the Garmin-is-never-main parts of 2026-12-04 and the 2026-12-09 one-main-device entry, for Garmin-main users only
+**Status:** active; supersedes the Garmin-is-never-main parts of 2026-12-04 and the 2026-12-09 one-main-device entry, for Garmin-main users only. The "nothing is estimated" rule, and Body Battery at wake and Garmin's Sleep Score filling the score columns, are superseded by `2026-12-10-garmin-scores-are-calculated-by-coach.md`
 
 **References:** `apps/web/src/lib/garmin/daily.ts`, `daily-client.ts`, `daily-sync.ts`, `daily-store.ts`, `apps/web/src/lib/garmin/__fixtures__/daily/` (synthetic: invented values and dates, same shapes as the API; the repo is public, so no real health data is committed), `apps/web/src/lib/db/daily-source.ts`, `apps/web/src/lib/db/connected-devices.ts`, `apps/web/src/app/(onboarding)/welcome/WelcomeClient.tsx`, `apps/ios/Sources/Devices/`
 

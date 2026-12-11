@@ -18,7 +18,7 @@ import {
 import type { LandformReadings } from "@/lib/coach-ds/landform-readings";
 import type { Sample } from "@/lib/coach-ds/landform-shape";
 import { getConnectedDevices } from "@/lib/db/connected-devices";
-import { APPLE_SCORE_NOTE } from "@/lib/devices";
+import { baselineNoteFor, scoreNoteFor } from "@/lib/devices";
 import { getOverview, getRecoveryTrend, getStepsRange, getTodayWorkouts, type RecoveryRow } from "@/lib/db";
 import { msToHoursNumber } from "@/lib/format";
 import { buildTodayBrief } from "@/lib/ios/today-brief";
@@ -84,6 +84,9 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
     strainTrend: overview.strainTrend,
   });
 
+  const scoreNote = scoreNoteFor(mainDevice);
+  const vitalsNote = baselineNoteFor(mainDevice);
+
   const latest = overview.latestRecovery;
   const score = latest?.recovery_score ?? null;
   const scoreDate = score !== null ? (latest?.date ?? null) : null;
@@ -117,16 +120,9 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
       durationSec: w.duration_sec,
     })),
     yesterday: brief.yesterday.date,
-    ...(mainDevice === "apple_health" ? { vitalsHero: true, scoreNote: APPLE_SCORE_NOTE } : {}),
-    // Garmin: its Body Battery at wake stands in for the score when it has one
-    // (named as such); without one the hero leads with HRV or resting heart rate.
-    ...(mainDevice === "garmin"
-      ? {
-          vitalsHero: true,
-          vitalsNote: "Garmin gave no Body Battery reading this morning.",
-          scoreName: "Body Battery",
-        }
-      : {}),
+    // Apple Watch and Garmin: the score is Coach's own calculation, noted as
+    // such; until it has a baseline the hero leads with HRV or resting heart rate.
+    ...(scoreNote && vitalsNote ? { vitalsHero: true, scoreNote, vitalsNote } : {}),
   };
 
   const samples = landformSamples(trend30, today);
@@ -136,7 +132,7 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
   const series: GroundSeries[] = [
     {
       id: "recovery" as const,
-      name: facts.scoreName ?? "Recovery",
+      name: "Recovery",
       samples,
       readings,
       average: facts.recoveryAverage,

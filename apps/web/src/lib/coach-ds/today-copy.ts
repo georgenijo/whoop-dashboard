@@ -63,25 +63,19 @@ export type TodayFacts = {
   yesterday: string | null;
 
   /**
-   * The main device is Apple Health: until Coach can
+   * The main device is an Apple Watch or a Garmin: until Coach can
    * calculate a recovery score (it needs a few days of baseline) the hero
    * leads with HRV or resting heart rate instead of an empty dash.
    */
   vitalsHero?: boolean;
   /**
-   * The sentence after the vital when there is no score. Defaults to Apple
-   * Health's; Garmin's names Body Battery.
+   * The sentence after the vital when there is no score yet; it names the
+   * device. Defaults to the Apple Watch's.
    */
   vitalsNote?: string;
   /**
-   * What the score is when the main device's own number stands in for
-   * recovery ("Body Battery" for Garmin). The hero then names it, shows it
-   * with no percent sign and never calls it a recovery band.
-   */
-  scoreName?: string;
-  /**
-   * Shown under a recovery score Coach calculated itself (Apple Health main
-   * device), so nobody mistakes it for a Whoop score.
+   * Shown under a recovery score Coach calculated itself (an Apple Watch or
+   * Garmin main device), so nobody mistakes it for a Whoop score.
    */
   scoreNote?: string;
 };
@@ -115,7 +109,7 @@ export type Hero = {
   unit?: string;
   /** The figure is a vital (HRV or resting heart rate), not a recovery score. */
   isVitals?: boolean;
-  /** Where the score came from, when it is not Whoop's ("Calculated by Coach from Apple Health."). */
+  /** Where the score came from, when it is not Whoop's ("Calculated by Coach from Garmin."). */
   note?: string;
 };
 
@@ -157,7 +151,7 @@ export function dateLine(day: string): string {
 
 // MARK: Hero
 
-/** No recovery score yet but HRV or resting heart rate exist (Apple Health as the main device). */
+/** No recovery score yet but HRV or resting heart rate exist (an Apple Watch or Garmin as the main device). */
 export function vitalsHero(facts: TodayFacts): Hero | null {
   const note = facts.vitalsNote ?? "Coach’s recovery score appears after a few days of Apple Watch data.";
   const hrv = facts.hrv !== null ? number(round(facts.hrv)) : null;
@@ -204,28 +198,6 @@ export function hero(facts: TodayFacts, context: CopyContext = DEFAULT_CONTEXT):
   const band = recoveryBand(facts.score);
   const figure = number(round(facts.score));
   const quiet = comparison(facts.score, facts.recoveryAverage);
-  if (facts.scoreName) {
-    // The device's own score (Garmin's Body Battery at wake), named as such.
-    if (facts.isFallback) {
-      const whose = facts.scoreDate ? `${weekday(facts.scoreDate)}’s` : "the latest day’s";
-      return {
-        figure,
-        lead: "Today’s reading hasn’t arrived.",
-        rest: `This is ${whose} ${facts.scoreName}.`,
-        quiet,
-        hasReading: true,
-        unit: "",
-      };
-    }
-    return {
-      figure,
-      lead: `${facts.scoreName} ${figure} at wake.`,
-      rest: drivers(facts, context),
-      quiet,
-      hasReading: true,
-      unit: "",
-    };
-  }
   const note = facts.scoreNote ? { note: facts.scoreNote } : {};
   if (facts.isFallback) {
     const whose = facts.scoreDate ? `${weekday(facts.scoreDate)}’s` : "the latest day’s";
