@@ -570,17 +570,37 @@ final class FixtureChatReply: @unchecked Sendable {
     }
 
     /// What the reply read and said while it worked, as the server stores it.
+    /// Besides the three week-long reads it has the shapes that once broke the
+    /// opened rows: a read counted in a unit that is its own topic ("23 daily
+    /// snapshots"), a read with no count, and an action.
     static var workLog: [String: Any] {
         [
-            "version": 1, "status": "complete", "duration_ms": 6_000,
+            "version": 1, "status": "complete", "duration_ms": 25_000,
             "notes": ["Pulling this week’s recovery, sleep and strain first.", "Reading 7 nights of sleep timing…",
                       "Checking Dec 6 and Dec 8 against the next mornings…"],
-            "tools": [("fx-recovery", "query_recovery"), ("fx-sleep", "query_sleep"), ("fx-strain", "query_strain")].map { id, name in
-                ["id": id, "name": name, "state": "complete", "status": "ok", "duration_ms": 400, "rows": 7,
-                 "digest": digests[name] ?? [:]] as [String: Any]
+            "tools": tools.map { tool -> [String: Any] in
+                var activity: [String: Any] = ["id": tool.id, "name": tool.name, "state": "complete", "status": "ok",
+                                               "duration_ms": 400, "notes_before": tool.notesBefore]
+                activity["rows"] = tool.rows
+                if let digest = tool.digest { activity["digest"] = digest }
+                return activity
             },
         ]
     }
+
+    /// The calls the fixture reply makes, in order, with how many notes
+    /// Coach had said before each.
+    static let tools: [(id: String, name: String, notesBefore: Int, rows: Int?, digest: [String: Any]?)] = [
+        ("fx-recovery", "query_recovery", 1, 7, digests["query_recovery"]),
+        ("fx-sleep", "query_sleep", 2, 7, digests["query_sleep"]),
+        ("fx-strain", "query_strain", 3, 7, digests["query_strain"]),
+        ("fx-snapshot", "query_daily_snapshot", 3, 23,
+         ["range": ["start": "2026-12-04", "end": "2026-12-11"],
+          "summary": "Recovery averaged 60%, sleep 7h 10m, strain 8.3, 3 workouts."]),
+        ("fx-plans", "query_workout_plans", 3, nil,
+         ["summary": "2 saved plans, active: Sub-2:11 Half Marathon Build (Soccer Sundays)."]),
+        ("fx-save-plan", "save_workout_plan", 3, nil, nil),
+    ]
 
     /// The week the fixture reply read: Dec 4 to Dec 10 2026.
     static let range: [String: Any] = ["start": "2026-12-04", "end": "2026-12-10"]
@@ -634,7 +654,14 @@ final class FixtureChatReply: @unchecked Sendable {
             event("tool_use_start", ["id": "fx-strain", "name": "query_strain", "input": [String: Any](), "range": range]),
             event("tool_use_end", ["id": "fx-strain", "name": "query_strain", "duration_ms": 350, "rows": 7, "status": "ok",
                                    "digest": digests["query_strain"] ?? [:]]),
-        ]
+        ] + tools.dropFirst(3).flatMap { tool -> [String] in
+            var start: [String: Any] = ["id": tool.id, "name": tool.name, "input": [String: Any]()]
+            if let range = tool.digest?["range"] { start["range"] = range }
+            var end: [String: Any] = ["id": tool.id, "name": tool.name, "duration_ms": 300, "status": "ok"]
+            end["rows"] = tool.rows
+            end["digest"] = tool.digest
+            return [event("tool_use_start", start), event("tool_use_end", end)]
+        }
         return work + pieces.map { event("text_delta", ["text": $0]) }
             + [event("done", ["reply": answer, "work_log": workLog])]
     }

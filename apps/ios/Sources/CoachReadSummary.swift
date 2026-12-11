@@ -16,31 +16,37 @@ enum CoachReadSummary {
         var range: CoachDigestRange? = nil
         /// What it found.
         var digest: CoachDigest? = nil
+        /// Why it failed, when it said.
+        var error: String? = nil
+        /// How many notes Coach had said when it started; nil on old logs.
+        var notesBefore: Int? = nil
+        /// Still running, live only.
+        var running = false
     }
 
-    /// One line of the opened sentence: what a single tool call returned.
-    struct Line: Equatable {
-        var figure: String
-        var unit: String?
-        /// Nil when the unit already names what was read ("35 workouts",
-        /// not "35 workouts Workouts").
-        var label: String?
-        /// What the call looked at and found, one thing per line: the days it
-        /// covered ("Nov 26 to Dec 10"), then the digest's sentence. "Failed"
-        /// leads a call that failed. There is no timing: it is noise.
-        var note: String?
-        /// The data behind the line, when it has a series to show.
+    /// One step of the opened work, in the order it happened.
+    enum Step: Equatable {
+        /// Something Coach said while it worked.
+        case note(String)
+        case tool(Tool)
+        /// "and 3 more": tool lines past the cap.
+        case more(Int)
+    }
+
+    /// One tool call as a single quiet line, and what opens under it.
+    struct Tool: Equatable {
+        /// One sentence: "Read 13 days of strain, Nov 26 to Dec 10".
+        var title: String
+        /// The digest's sentence, shown when the line is opened.
+        var summary: String?
+        /// The failure's message, shown instead of the summary.
+        var error: String?
+        /// The data behind it, when it has a series to show.
         var detail: Detail?
+        var running = false
 
-        /// The note's lines.
-        var noteLines: [String] { note?.components(separatedBy: "\n").filter { !$0.isEmpty } ?? [] }
-
-        /// One sentence for VoiceOver: "13 days, Strain, Nov 26 to Dec 10. Averaged 10.3."
-        var spoken: String {
-            [[figure, unit].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "), label,
-             noteLines.isEmpty ? nil : noteLines.joined(separator: ". ").replacingOccurrences(of: "..", with: ".")]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        }
+        /// Something to open under the line, so it gets a chevron.
+        var isOpenable: Bool { summary != nil || error != nil || detail != nil }
     }
 
     /// What a tap on a call shows: its series, as the words around it.
@@ -69,8 +75,8 @@ enum CoachReadSummary {
 
     /// How many items the sentence names before it says "and N more".
     static let sentenceLimit = 3
-    /// How many lines the opened sentence shows before it says "and N more".
-    static let lineLimit = 6
+    /// How many tool lines the opened work shows before it says "and N more".
+    static let toolLineLimit = 12
 
     // MARK: Tool vocabulary
 
@@ -106,13 +112,13 @@ enum CoachReadSummary {
     ]
 
     /// Tools that change something rather than read it.
-    private static let actions: [String: (done: String, doing: String, title: String)] = [
-        "save_workout_plan": ("Saved a workout plan", "Saving a workout plan", "Saving workout plan"),
-        "trigger_whoop_sync": ("Synced Whoop", "Syncing Whoop", "Syncing Whoop"),
+    private static let actions: [String: (done: String, doing: String)] = [
+        "save_workout_plan": ("Saved a workout plan", "Saving a workout plan"),
+        "trigger_whoop_sync": ("Synced Whoop", "Syncing Whoop"),
         // Estimating saves nothing to the log, but it runs inference and keeps
         // an estimate for the yes that follows, so it reads as an action.
-        "estimate_food": ("Estimated the food", "Estimating the food", "Estimating food"),
-        "log_food": ("Logged food to Fuel", "Logging food", "Logging food"),
+        "estimate_food": ("Estimated the food", "Estimating the food"),
+        "log_food": ("Logged food to Fuel", "Logging food"),
     ]
 
     static func isRead(_ name: String) -> Bool { actions[name] == nil }
@@ -179,37 +185,94 @@ enum CoachReadSummary {
         return items.prefix(limit).joined(separator: ", ") + " and \(items.count - limit) more"
     }
 
-    // MARK: Lines
+    // MARK: Steps
 
-    /// One line per tool call, capped with "and N more".
-    static func lines(_ calls: [Call], limit: Int = lineLimit) -> (lines: [Line], more: Int) {
-        let shown = calls.prefix(limit).map(line)
-        return (Array(shown), max(0, calls.count - limit))
+    /// The opened work in the order it happened: each note where Coach said
+    /// it, each tool call as one line. `notesBefore` places the notes; a log
+    /// from before it has the notes first, then the calls. Notes left over
+    /// come after the last call. Past `limit` tool lines it says "and N more".
+    static func steps(calls: [Call], notes: [String], limit: Int = toolLineLimit) -> [Step] {
+        var steps: [Step] = []
+        var said = 0
+        let ordered = calls.contains { $0.notesBefore != nil }
+        func say(upTo count: Int) {
+            let upper = min(count, notes.count)
+            guard upper > said else { return }
+            for note in CoachNarration.paragraphs(Array(notes[said..<upper])) { steps.append(.note(note)) }
+            said = upper
+        }
+        var shown = 0
+        for call in calls {
+            say(upTo: call.notesBefore ?? (ordered ? said : notes.count))
+            if shown == limit {
+                steps.append(.more(calls.count - limit))
+                return steps
+            }
+            steps.append(.tool(tool(call)))
+            shown += 1
+        }
+        say(upTo: notes.count)
+        return steps
     }
 
-    private static func line(_ call: Call) -> Line {
-        let note = note(call)
+    private static func tool(_ call: Call) -> Tool {
+        let t = actions[call.name] == nil ? topic(for: call.name) : nil
+        let error = call.failed ? call.error?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty : nil
+        let summary = call.failed ? nil
+            : call.digest?.summary?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        return Tool(title: toolTitle(call), summary: summary, error: error,
+                    detail: t.flatMap { detail(call, topic: $0) }, running: call.running)
+    }
+
+    /// The line for one call. A read says what it read and the days it
+    /// covered, an action says what it did, a failure says what it couldn't.
+    /// Never a dash, never a lowercase topic standing as a label.
+    ///
+    /// "Read 13 days of strain, Nov 26 to Dec 10", "Read 23 daily snapshots,
+    /// Dec 4 to Dec 11", "Read workout plans", "Saved a workout plan",
+    /// "Couldn’t read sleep", "Reading strain, Nov 26 to Dec 10…".
+    static func toolTitle(_ call: Call) -> String {
+        let range = rangeText(call.range ?? call.digest?.range)
+        if call.running { return runningText(call.name, range: call.range ?? call.digest?.range) }
         if let action = actions[call.name] {
-            return Line(figure: "", unit: nil, label: action.title, note: note)
+            return call.failed ? "\(action.doing) failed" : action.done
         }
         let t = topic(for: call.name)
-        // No count, no figure: the line leads with its label, never a dash.
-        let figure = call.rows.map(String.init) ?? ""
-        let unit = call.rows.map { $0 == 1 ? t.one : t.many }
-        // A topic that is its own unit ("workouts") is already said by the
-        // unit; the title would only repeat it. Without a count it is the label.
-        let label = t.of == nil && unit != nil ? nil : t.title
-        return Line(figure: figure, unit: unit, label: label, note: note, detail: detail(call, topic: t))
+        let what: String
+        if call.failed {
+            what = "Couldn’t read \(t.bare)"
+        } else if let rows = call.rows {
+            what = rows == 0 ? "Found no \(t.bare)" : "Read \(t.phrase(rows: rows))"
+        } else {
+            what = "Read \(t.bare)"
+        }
+        return [what, range].compactMap { $0 }.joined(separator: ", ")
     }
 
-    private static func note(_ call: Call) -> String? {
-        var parts: [String] = []
-        if call.failed { parts.append("Failed") }
-        if let range = rangeText(call.range ?? call.digest?.range) { parts.append(range) }
-        if let summary = call.digest?.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-            parts.append(summary)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    // MARK: Header
+
+    /// What the collapsed work says: "Worked for 14s", "Stopped after 4s"
+    /// when the turn ended early, and the "Read …" sentence when no time was
+    /// recorded. Nil when there is nothing to say.
+    static func header(durationMs: Int?, endedEarly: Bool, sentence: String?) -> String? {
+        if let time = durationText(durationMs) { return endedEarly ? "Stopped after \(time)" : "Worked for \(time)" }
+        return sentence
+    }
+
+    /// "14s", "9s", "1m 5s": whole seconds, never under 1s; nil for no time.
+    static func durationText(_ milliseconds: Int?) -> String? {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        if milliseconds < 60_000 { return "\(max(1, Int((Double(milliseconds) / 1_000).rounded())))s" }
+        return duration(milliseconds)
+    }
+
+    /// The steps opened under the working line, without a trailing note that
+    /// the line itself is already showing.
+    static func steps(_ steps: [Step], showing line: String) -> [Step] {
+        guard case .note(let last)? = steps.last,
+              last.trimmingCharacters(in: .whitespacesAndNewlines) == line.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return steps }
+        return Array(steps.dropLast())
     }
 
     private static func detail(_ call: Call, topic t: Topic) -> Detail? {
@@ -291,8 +354,7 @@ enum CoachReadSummary {
 
     /// "Worked for 14s": the turn's total, once, in place of a time per call.
     static func workedFor(_ milliseconds: Int?) -> String? {
-        guard let milliseconds, milliseconds > 0 else { return nil }
-        return "Worked for \(duration(milliseconds).replacingOccurrences(of: ".0s", with: "s"))"
+        durationText(milliseconds).map { "Worked for \($0)" }
     }
 
     /// "0.4s", "12s", "1m 5s".
@@ -318,11 +380,16 @@ enum CoachReadSummary {
 extension CoachReadSummary.Call {
     init(_ tool: CoachToolActivity) {
         self.init(name: tool.name, rows: tool.rows, durationMs: tool.durationMs, failed: tool.status == "error",
-                  range: tool.digest?.range, digest: tool.digest)
+                  range: tool.digest?.range, digest: tool.digest, error: tool.error, notesBefore: tool.notesBefore)
     }
 
     init(_ tool: LiveToolActivity) {
         self.init(name: tool.name, rows: tool.rows, failed: tool.hasFailed,
-                  range: tool.digest?.range ?? tool.range, digest: tool.digest)
+                  range: tool.digest?.range ?? tool.range, digest: tool.digest,
+                  error: tool.error ?? tool.message, notesBefore: tool.notesBefore, running: !tool.isComplete)
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

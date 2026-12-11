@@ -1,10 +1,12 @@
 import Foundation
 import SwiftUI
 
-/// What Coach read, as one `ink2` sentence that opens to one line per tool
-/// call: what it looked at and what it found ("13 days  Strain  Nov 26 to
-/// Dec 10. Averaged 10.3."), then the turn's time once. A call with a series
-/// opens it. Nothing about it is boxed or ruled.
+/// What Coach did, as the agent transcripts set it: one quiet `ink2` line,
+/// "Worked for 14s ›", that opens to the work in the order it happened. What
+/// Coach said while it worked is a plain paragraph; each tool call is one
+/// line, and a line with something under it ends in a chevron that opens its
+/// finding. Nothing is boxed or ruled, and there is no figure column: a
+/// column wide enough for "23 daily snapshots" would take the line's width.
 struct CoachWorkLogView: View {
     let workLog: CoachWorkLog?
     /// The message itself is stored as stopped (`status: aborted`). A turn
@@ -15,60 +17,55 @@ struct CoachWorkLogView: View {
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var calls: [CoachReadSummary.Call] { (workLog?.tools ?? []).map(CoachReadSummary.Call.init) }
-
-    private var sentence: String? { Self.sentence(for: workLog, stopped: stopped) }
-
-    /// Something to open: tool lines, notes or errors.
-    private var hasDetail: Bool {
-        guard let workLog else { return false }
-        return !workLog.tools.isEmpty || !workLog.notes.isEmpty
+    private var steps: [CoachReadSummary.Step] {
+        guard let workLog else { return [] }
+        return CoachReadSummary.steps(calls: workLog.tools.map(CoachReadSummary.Call.init), notes: workLog.notes)
     }
 
-    /// What the sentence says, or nil when the turn read nothing and stopped normally.
+    /// Something to open: tool lines or notes.
+    private var hasDetail: Bool { !steps.isEmpty }
+
+    private static func endedEarly(_ workLog: CoachWorkLog?, stopped: Bool) -> Bool {
+        stopped || workLog?.status == .error || workLog?.status == .aborted
+    }
+
+    /// The "Read …" sentence, or nil when the turn read nothing and stopped normally.
     static func sentence(for workLog: CoachWorkLog?, stopped: Bool = false) -> String? {
         var text = workLog.flatMap { CoachReadSummary.sentence($0.tools.map(CoachReadSummary.Call.init)) }
-        let endedEarly = stopped || workLog?.status == .error || workLog?.status == .aborted
-        if endedEarly { text = [text, "Stopped early."].compactMap { $0 }.joined(separator: " ") }
+        if endedEarly(workLog, stopped: stopped) { text = [text, "Stopped early."].compactMap { $0 }.joined(separator: " ") }
         return text
     }
 
-    var body: some View {
-        if let sentence, !hasDetail {
-            Text(sentence)
-                .typeRole(.rowNote)
-                .foregroundStyle(Theme.Palette.ink2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("coach-read-sentence")
-        } else if let sentence, let workLog {
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
-                } label: {
-                    (Text(sentence) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
-                        .typeRole(.rowNote)
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .sensoryFeedback(.selection, trigger: expanded)
-                .accessibilityLabel(sentence)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                .accessibilityHint("Shows each lookup Coach made")
-                .accessibilityIdentifier("coach-read-sentence")
+    /// What the collapsed line says: "Worked for 14s", "Stopped after 4s",
+    /// or the "Read …" sentence for a log with no time.
+    static func header(for workLog: CoachWorkLog?, stopped: Bool = false) -> String? {
+        guard let sentence = sentence(for: workLog, stopped: stopped) else { return nil }
+        return CoachReadSummary.header(durationMs: workLog?.durationMs,
+                                       endedEarly: endedEarly(workLog, stopped: stopped), sentence: sentence)
+    }
 
-                if expanded {
-                    CoachReadLines(calls: calls, notes: workLog.notes, errors: workLog.tools.compactMap { tool in
-                        guard let error = tool.error, !error.isEmpty else { return nil }
-                        return error
-                    }, workedFor: CoachReadSummary.workedFor(workLog.durationMs))
-                    .padding(.top, 10)
-                    .transition(.opacity)
+    var body: some View {
+        if let header = Self.header(for: workLog, stopped: stopped) {
+            if hasDetail {
+                VStack(alignment: .leading, spacing: 0) {
+                    CoachWorkHeader(text: header, expanded: expanded) {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
+                    }
+                    .sensoryFeedback(.selection, trigger: expanded)
+                    if expanded {
+                        CoachWorkSteps(steps: steps)
+                            .padding(.top, 10)
+                            .transition(.opacity)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(header)
+                    .typeRole(.rowNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("coach-read-sentence")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -78,164 +75,129 @@ struct CoachWorkLogView: View {
     }
 }
 
-/// The opened sentence: one line per tool call with what it looked at and
-/// found, capped with "and N more", then what Coach said while it worked, one
-/// paragraph per sentence group, then the turn's time.
-///
-/// Each line is a `MarginRow`: the count and its unit in the margin ("13
-/// days"), the lookup beside it ("Strain") and under it the days it covered
-/// and the digest's sentence. A call without a count leads with its label,
-/// never a dash. A call with a series is a button that opens its data; the
-/// others show no chevron. At accessibility sizes the row stacks, so no
-/// piece ever runs into the next.
-struct CoachReadLines: View {
-    let calls: [CoachReadSummary.Call]
-    var notes: [String] = []
-    var errors: [String] = []
-    /// The step still running ("Reading strain, Nov 26 to Dec 10…"), live only.
-    var running: String?
-    /// "Worked for 14s", the turn's total, once and last.
-    var workedFor: String?
-
-    @State private var shown: CoachReadSummary.Detail?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+/// The collapsed line: "Worked for 14s" and a chevron that turns down when open.
+struct CoachWorkHeader: View {
+    let text: String
+    let expanded: Bool
+    let onToggle: () -> Void
 
     var body: some View {
-        let built = CoachReadSummary.lines(calls)
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(built.lines.enumerated()), id: \.offset) { index, line in
-                lineView(line)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("coach-read-line-\(index)")
-            }
-            if built.more > 0 {
-                Text("and \(built.more) more")
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-            }
-            if let running {
-                Text(running).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("coach-read-running")
-            }
-            ForEach(Array(CoachNarration.paragraphs(notes).enumerated()), id: \.offset) { _, note in
-                Text(note).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(Array(errors.enumerated()), id: \.offset) { _, error in
-                Text(error).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let workedFor {
-                Text(workedFor).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                    .accessibilityIdentifier("coach-worked-for")
+        Button(action: onToggle) {
+            (Text(text) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
+                .typeRole(.rowNote)
+                .foregroundStyle(Theme.Palette.ink2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(text)
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityHint("Shows what Coach did")
+        .accessibilityIdentifier("coach-read-sentence")
+    }
+}
+
+/// The opened work, one column in the order it happened: what Coach said as
+/// a plain `ink2` paragraph, each tool call as one `ink` sentence that wraps
+/// when it must. A call with a finding ends in a chevron; opened, the finding
+/// sits under it as an indented continuation, with "Show the data" when it
+/// has a series, or the error when it failed.
+struct CoachWorkSteps: View {
+    let steps: [CoachReadSummary.Step]
+
+    @State private var opened: Set<Int> = []
+    @State private var shown: CoachReadSummary.Detail?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                switch step {
+                case .note(let text):
+                    Text(text).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("coach-step-\(index)")
+                case .tool(let tool):
+                    toolLine(tool, index: index)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("coach-step-\(index)")
+                case .more(let count):
+                    Text("and \(count) more").typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                }
             }
         }
         .sheet(item: $shown) { CoachReadDataSheet(detail: $0) }
     }
 
-    @ViewBuilder
-    private func lineView(_ line: CoachReadSummary.Line) -> some View {
-        if let detail = line.detail {
-            Button { shown = detail } label: { row(line) }
-                .buttonStyle(MarginRowButtonStyle())
-                .accessibilityHint("Shows the data Coach read")
-        } else {
-            row(line)
+    private func toggle(_ index: Int) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+            if opened.remove(index) == nil { opened.insert(index) }
         }
     }
 
     @ViewBuilder
-    private func row(_ line: CoachReadSummary.Line) -> some View {
-        let notes = line.noteLines
-        Group {
-            if line.figure.isEmpty {
-                leadingLabel(line, notes: notes)
-            } else if dynamicTypeSize.isAccessibilitySize {
-                stacked(line, notes: notes)
+    private func toolLine(_ tool: CoachReadSummary.Tool, index: Int) -> some View {
+        let open = opened.contains(index)
+        VStack(alignment: .leading, spacing: 6) {
+            if tool.isOpenable {
+                Button { toggle(index) } label: {
+                    (Text(tool.title) + Text("\u{00A0}") + Text(Image(systemName: open ? "chevron.up" : "chevron.down")).font(.system(size: 12, weight: .semibold)))
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tool.title)
+                .accessibilityValue(open ? "Expanded" : "Collapsed")
+                .accessibilityHint("Shows what Coach found")
+                if open { finding(tool) }
             } else {
-                // A unit that already names the lookup ("35 workouts") leaves
-                // no label; the first line of the note takes its place.
-                let label = line.label ?? notes.first ?? ""
-                let rest = line.label == nil ? Array(notes.dropFirst()) : notes
-                MarginRow(figure: .value(line.figure, unit: line.unit), label: label,
-                          note: rest.isEmpty ? nil : rest.joined(separator: "\n"),
-                          showsChevron: line.detail != nil, minHeightOverride: 0)
+                Text(tool.title).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(tool.running ? "coach-read-running" : "coach-step-text")
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.spoken)
     }
 
-    /// At accessibility sizes the figure sits over its words, and every piece
-    /// may wrap, so nothing is wider than the column at any size.
-    private func stacked(_ line: CoachReadSummary.Line, notes: [String]) -> some View {
-        let label = line.label ?? notes.first ?? ""
-        let rest = line.label == nil ? Array(notes.dropFirst()) : notes
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(line.figure).typeRole(.rowFigure).foregroundStyle(Theme.Palette.ink).fixedSize()
-                    if let unit = line.unit {
-                        Text(unit).typeRole(.rowUnit).foregroundStyle(Theme.Palette.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if !label.isEmpty {
-                    Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !rest.isEmpty {
-                    Text(rest.joined(separator: "\n")).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    /// What a call found, indented like a continuation of its line.
+    private func finding(_ tool: CoachReadSummary.Tool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let text = tool.error ?? tool.summary {
+                Text(text).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if line.detail != nil {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.ink3)
-                    .accessibilityHidden(true)
+            if tool.error == nil, let detail = tool.detail {
+                Button { shown = detail } label: {
+                    (Text("Show the data") + Text("\u{00A0}") + Text(Image(systemName: "chevron.right")).font(.system(size: 12, weight: .semibold)))
+                        .typeRole(.rowNote)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows the data Coach read")
             }
         }
-        .contentShape(Rectangle())
-    }
-
-    /// A call with no count: the label leads, its note under it.
-    private func leadingLabel(_ line: CoachReadSummary.Line, notes: [String]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                if let label = line.label {
-                    Text(label).typeRole(.rowLabel).foregroundStyle(Theme.Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !notes.isEmpty {
-                    Text(notes.joined(separator: "\n")).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if line.detail != nil {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.ink3)
-                    .accessibilityHidden(true)
-            }
-        }
-        .contentShape(Rectangle())
+        .padding(.leading, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity)
     }
 }
 
 /// While a reply runs. Until the answer starts: the pixel wave and one line
 /// saying what Coach is doing, each new status replacing the last. Once the
-/// answer's words arrive: the "Read …" sentence for what was read, which opens
-/// to one line per call. The status line is set apart from the answer (13 pt,
-/// `ink2`, beside the indicator) so it never reads as the answer's start.
+/// answer's words arrive: "Worked for 14s", the time since the question was
+/// sent. The status line is set apart from the answer (13 pt, `ink2`, beside
+/// the indicator) so it never reads as the answer's start.
 ///
 /// The pixel wave and its line are a button: it opens, right under itself,
-/// the steps so far (each finished call with what it found, the one running,
-/// and what Coach said). If the answer starts while it is open, the "Read …"
-/// sentence takes over and stays open.
+/// the steps so far in the order they happened (what Coach said, each call,
+/// the one running). When the answer starts the header becomes "Worked for"
+/// and stays as open or closed as it was.
 struct LiveCoachWorkView: View {
     let tools: [LiveToolActivity]
     /// What Coach said before its tools ran, folded out of the answer.
@@ -246,55 +208,69 @@ struct LiveCoachWorkView: View {
     var answering = false
 
     @State private var expanded = false
+    /// When this turn's work began, and how long it took once the answer started.
+    @State private var began = Date()
+    @State private var workedMs: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var finished: [CoachReadSummary.Call] {
-        tools.filter(\.isComplete).map(CoachReadSummary.Call.init)
-    }
+    private var calls: [CoachReadSummary.Call] { tools.map(CoachReadSummary.Call.init) }
 
     private var running: LiveToolActivity? { tools.last { !$0.isComplete } }
 
-    private var sentence: String? { CoachReadSummary.sentence(finished) }
+    private var steps: [CoachReadSummary.Step] { CoachReadSummary.steps(calls: calls, notes: notes) }
+
+    /// "Worked for 14s", or the "Read …" sentence when no time was taken.
+    private var header: String? {
+        guard !tools.isEmpty else { return nil }
+        return CoachReadSummary.header(durationMs: workedMs, endedEarly: false,
+                                       sentence: CoachReadSummary.sentence(calls.filter { !$0.running }))
+    }
 
     private func toggle() {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
     }
 
+    private func freezeTime() {
+        guard answering, workedMs == nil else { return }
+        workedMs = max(1, Int(Date().timeIntervalSince(began) * 1_000))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if answering {
-                if let sentence { readSentence(sentence) }
+                if let header {
+                    CoachWorkHeader(text: header, expanded: expanded, onToggle: toggle)
+                    if expanded {
+                        CoachWorkSteps(steps: steps).padding(.top, 10).padding(.bottom, 8).transition(.opacity)
+                    }
+                }
             } else {
                 CoachWorkingLine(text: Self.line(status: status, notes: notes, tools: tools, range: running?.range),
                                  segment: segment, expanded: expanded, onToggle: toggle)
                     .accessibilityIdentifier("coach-working")
                 if expanded {
-                    steps.padding(.top, 10).transition(.opacity)
-                }
-            }
-            ForEach(tools.filter { $0.hasFailed }) { tool in
-                if let message = tool.error ?? tool.message, !message.isEmpty {
-                    Text(message).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
-                        .padding(.top, 6)
+                    openedSteps.padding(.top, 10).transition(.opacity)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(reduceMotion ? nil : .snappy, value: answering)
         .sensoryFeedback(.selection, trigger: expanded)
+        .onAppear(perform: freezeTime)
+        .onChange(of: answering) { _, _ in freezeTime() }
     }
 
-    /// The steps so far, in the opened sentence's own lines: what finished
-    /// with what it found, the step running, and what Coach said.
+    /// The steps so far, in the order they happened.
     @ViewBuilder
-    private var steps: some View {
-        if finished.isEmpty && running == nil && notes.isEmpty {
+    private var openedSteps: some View {
+        let line = Self.line(status: status, notes: notes, tools: tools, range: running?.range)
+        let shown = CoachReadSummary.steps(steps, showing: line)
+        if shown.isEmpty {
             Text("Coach hasn’t read anything yet.")
                 .typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2)
                 .accessibilityIdentifier("coach-working-steps")
         } else {
-            CoachReadLines(calls: finished, notes: notes,
-                           running: running.map { CoachReadSummary.runningText($0.name, range: $0.range) })
+            CoachWorkSteps(steps: shown)
                 .accessibilityIdentifier("coach-working-steps")
         }
     }
@@ -315,31 +291,6 @@ struct LiveCoachWorkView: View {
             return notes.last ?? CoachReadSummary.runningText(running.name, range: range ?? running.range)
         }
         return tools.isEmpty ? "Thinking…" : "Writing the answer…"
-    }
-
-    private func readSentence(_ sentence: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: toggle) {
-                (Text(sentence) + Text("\u{00A0}") + Text(Image(systemName: expanded ? "chevron.down" : "chevron.right")).font(.system(size: 12, weight: .semibold)))
-                    .typeRole(.rowNote)
-                    .foregroundStyle(Theme.Palette.ink2)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(sentence)
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            .accessibilityHint("Shows each lookup Coach made")
-            .accessibilityIdentifier("coach-read-sentence")
-            if expanded {
-                CoachReadLines(calls: finished, notes: notes,
-                               running: running.map { CoachReadSummary.runningText($0.name, range: $0.range) })
-                    .padding(.top, 10).padding(.bottom, 8)
-                    .transition(.opacity)
-            }
-        }
-        .transition(.opacity)
     }
 }
 

@@ -58,14 +58,13 @@ final class CoachPagesTests: XCTestCase {
         XCTAssertNil(CoachReadSummary.sentence([]))
     }
 
-    func testReadLinesAreCappedWithTheRemainder() {
-        let calls = (0..<8).map { call("query_recovery", $0 + 1, ms: 400) }
-        let built = CoachReadSummary.lines(calls)
-        XCTAssertEqual(built.lines.count, 6)
-        XCTAssertEqual(built.more, 2)
-        XCTAssertEqual(built.lines[0], .init(figure: "1", unit: "day", label: "Recovery", note: nil),
-                       "a call's time is not on its line")
-        XCTAssertEqual(built.lines[1].unit, "days")
+    func testToolLinesAreCappedWithTheRemainder() {
+        let calls = (0..<14).map { call("query_recovery", $0 + 1, ms: 400) }
+        let steps = CoachReadSummary.steps(calls: calls, notes: [])
+        XCTAssertEqual(steps.count, 13)
+        XCTAssertEqual(steps.last, .more(2))
+        guard case .tool(let first) = steps[0] else { return XCTFail("not a tool line") }
+        XCTAssertEqual(first.title, "Read 1 day of recovery", "a call's time is not on its line")
     }
 
     func testReadDurationsAndRunningText() {

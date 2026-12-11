@@ -363,8 +363,9 @@ final class CoachTranscriptReviewTests: XCTestCase {
             .init(name: "query_daily_snapshot", rows: 30, durationMs: 400),
             .init(name: "query_recovery", rows: 30, durationMs: 1_500),
         ]
+        let steps = CoachReadSummary.steps(calls: calls, notes: ["Pulling this week’s recovery, sleep and strain first."])
         for width: CGFloat in [180, 240] {
-            let view = CoachReadLines(calls: calls)
+            let view = CoachWorkSteps(steps: steps)
                 .environment(\.dynamicTypeSize, .accessibility5)
             let host = UIHostingController(rootView: view)
             let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))

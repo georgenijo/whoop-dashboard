@@ -1742,6 +1742,8 @@ struct ChatView: View {
                     foldNarration()
                     var started = LiveToolActivity(id: id ?? UUID().uuidString, name: name, stage: nil)
                     started.range = range
+                    // `foldNarration` has just moved what was said into the notes.
+                    started.notesBefore = streamText.notes.count
                     activeTools.append(started)
 
                 case .toolProgress(let id, let tool, let stage, let message):

@@ -9,3 +9,11 @@
 **Status:** active
 
 **References:** `apps/ios/Sources/CoachWorkLogView.swift`, `apps/ios/Sources/CoachReadDataSheet.swift`, `apps/ios/Sources/CoachReadSummary.swift`, `docs/design/coach-design-system.md` (Coach)
+
+## Revised 2026-12-11
+
+TestFlight build 382 showed the first shape broken: the figure column of a `MarginRow` could not hold "23 daily snapshots", so the figure was pushed off the left edge, the topic collided with the range, a summary rendered bold as if it were a label, and what Coach said was dumped after the tools. The work log now copies the T3 Code agent transcript. The collapsed line is "Worked for 14s ›" ("Stopped after 4s" when the turn ended early); opened, it shows the work in the order it happened, with Coach's sentences as plain paragraphs between tool lines, each tool line one sentence ("Read 13 days of strain, Nov 26 to Dec 10") that opens to its digest, and "Show the data" for a series.
+
+The `MarginRow` figure column was dropped for this: it fits a short figure over a short unit, and a tool call's count and unit are neither short nor always present ("Read workout plans" has no count), so a column sized for one case breaks the other. A sentence wraps at any text size and needs no special case for a missing count.
+
+To keep the order, each stored tool activity carries an optional `notes_before`, the number of `notes` Coach had said when the tool started (`CoachWorkLogCollector`). It is additive: logs without it show the notes first, then the calls. Live, the app counts the folded notes at `tool_use_start`, so the working line opens to the same order. The "Worked for" line at the foot is gone (it is the header now), and the cap is twelve tool lines.

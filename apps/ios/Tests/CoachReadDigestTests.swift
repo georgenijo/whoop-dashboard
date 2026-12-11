@@ -62,8 +62,8 @@ final class CoachReadDigestTests: XCTestCase {
         {"summary":"One day.","series":{"points":[{"date":"2026-12-01","value":1}]}}
         """)
         XCTAssertNil(digest.chartSeries)
-        let line = CoachReadSummary.lines([.init(name: "query_strain", rows: 1, digest: digest)]).lines[0]
-        XCTAssertNil(line.detail)
+        guard case .tool(let tool) = CoachReadSummary.steps(calls: [.init(name: "query_strain", rows: 1, digest: digest)], notes: [])[0] else { return XCTFail() }
+        XCTAssertNil(tool.detail)
     }
 
     func testToolUseEventsCarryTheRangeAndTheDigest() throws {
@@ -138,16 +138,14 @@ final class CoachReadDigestTests: XCTestCase {
 
     // MARK: Lines and the sheet
 
-    func testLineReadsAsWhatItLookedAtAndFound() throws {
+    func testToolLineSaysWhatItReadAndFound() throws {
         let digest = try decode(CoachDigest.self, digestJSON)
-        let line = CoachReadSummary.lines([.init(name: "query_strain", rows: 13, durationMs: 1, digest: digest)]).lines[0]
-        XCTAssertEqual(line.figure, "13")
-        XCTAssertEqual(line.unit, "days")
-        XCTAssertEqual(line.label, "Strain")
-        XCTAssertEqual(line.noteLines, ["Nov 26 to Dec 10", "Averaged 10.3. Highest 20.5 on Dec 6, five days above 15."])
-        XCTAssertFalse(line.note?.contains("ms") ?? false, "no timing on a line")
-        XCTAssertEqual(line.spoken, "13 days, Strain, Nov 26 to Dec 10. Averaged 10.3. Highest 20.5 on Dec 6, five days above 15.")
-        let detail = try XCTUnwrap(line.detail)
+        let steps = CoachReadSummary.steps(calls: [.init(name: "query_strain", rows: 13, durationMs: 1, digest: digest)], notes: [])
+        guard case .tool(let tool) = steps[0] else { return XCTFail("not a tool line") }
+        XCTAssertEqual(tool.title, "Read 13 days of strain, Nov 26 to Dec 10")
+        XCTAssertEqual(tool.summary, "Averaged 10.3. Highest 20.5 on Dec 6, five days above 15.")
+        XCTAssertTrue(tool.isOpenable)
+        let detail = try XCTUnwrap(tool.detail)
         XCTAssertEqual(detail.title, "Strain")
         XCTAssertEqual(detail.subtitle, "Nov 26 to Dec 10, 13 days")
         XCTAssertEqual(detail.newestFirst.map(\.date), ["2026-12-06", "2026-11-26"])
@@ -158,23 +156,23 @@ final class CoachReadDigestTests: XCTestCase {
         live.range = CoachDigestRange(start: "2026-11-26", end: "2026-12-10")
         live.isComplete = true
         live.rows = 13
-        let line = CoachReadSummary.lines([CoachReadSummary.Call(live)]).lines[0]
-        XCTAssertEqual(line.note, "Nov 26 to Dec 10")
-        XCTAssertNil(line.detail, "no series, nothing to open")
+        guard case .tool(let tool) = CoachReadSummary.steps(calls: [CoachReadSummary.Call(live)], notes: [])[0] else { return XCTFail() }
+        XCTAssertEqual(tool.title, "Read 13 days of strain, Nov 26 to Dec 10")
+        XCTAssertNil(tool.detail, "no series, nothing to open")
+        XCTAssertFalse(tool.isOpenable, "no finding yet, no chevron")
     }
 
     func testOldLogsStillReadWell() {
-        let lines = CoachReadSummary.lines([
+        let tools = CoachReadSummary.steps(calls: [
             .init(name: "query_food", rows: nil, durationMs: 10),
             .init(name: "query_strain", rows: 13, durationMs: 1),
             .init(name: "query_sleep", rows: nil, failed: true),
-        ]).lines
-        XCTAssertEqual(lines[0].figure, "")
-        XCTAssertEqual(lines[0].spoken, "Food", "no figure leads with the label, never a dash")
-        XCTAssertEqual(lines[1].spoken, "13 days, Strain")
-        XCTAssertNil(lines[1].note)
-        XCTAssertEqual(lines[2].spoken, "Sleep, Failed")
-        XCTAssertTrue(lines.allSatisfy { $0.detail == nil })
+        ], notes: []).compactMap { step -> CoachReadSummary.Tool? in
+            if case .tool(let tool) = step { return tool }
+            return nil
+        }
+        XCTAssertEqual(tools.map(\.title), ["Read food", "Read 13 days of strain", "Couldn’t read sleep"])
+        XCTAssertTrue(tools.allSatisfy { !$0.isOpenable && $0.detail == nil })
     }
 
     func testLandformSamplesKeepTheGapsBetweenDays() {
@@ -187,21 +185,23 @@ final class CoachReadDigestTests: XCTestCase {
 
     // MARK: Views
 
-    func testRowsAndTheSheetFitANarrowColumnAtTheLargestTextSize() throws {
+    func testStepsAndTheSheetFitANarrowColumnAtTheLargestTextSize() throws {
         let digest = try decode(CoachDigest.self, digestJSON)
         let calls: [CoachReadSummary.Call] = [
             .init(name: "query_strain", rows: 13, digest: digest),
             .init(name: "query_journal", rows: 12_345),
             .init(name: "query_food", rows: nil),
+            .init(name: "query_sleep", rows: nil, running: true),
         ]
+        let steps = CoachReadSummary.steps(calls: calls, notes: ["Pulling this week’s recovery, sleep and strain first."])
         for width: CGFloat in [180, 240] {
-            let view = CoachReadLines(calls: calls, running: "Reading sleep, Nov 26 to Dec 10…", workedFor: "Worked for 14s")
+            let view = CoachWorkSteps(steps: steps)
                 .environment(\.dynamicTypeSize, .accessibility5)
             let size = UIHostingController(rootView: view)
                 .sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-            XCTAssertLessThanOrEqual(size.width, width + 0.5, "rows overflow a \(width) pt column")
+            XCTAssertLessThanOrEqual(size.width, width + 0.5, "steps overflow a \(width) pt column")
         }
-        let detail = try XCTUnwrap(CoachReadSummary.lines(calls).lines[0].detail)
+        guard case .tool(let first) = steps[1], let detail = first.detail else { return XCTFail("no detail") }
         let host = UIHostingController(rootView: CoachReadDataSheet(detail: detail))
         XCTAssertGreaterThan(host.sizeThatFits(in: CGSize(width: 390, height: 800)).height, 0)
     }
