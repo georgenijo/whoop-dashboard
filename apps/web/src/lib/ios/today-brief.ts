@@ -36,6 +36,24 @@ export type TodayBrief = {
 /** A record is only claimed with this many earlier days to compare against. */
 const MIN_HISTORY_DAYS = 14;
 
+/**
+ * How `strain` on `date` compares with earlier days: the last day at least as
+ * hard, and whether none was with enough history to call it a record. Shared
+ * by the dashboard brief (yesterday) and `/api/ios/day` (any past day).
+ */
+export function hardestDayFor(
+  userId: number,
+  date: string,
+  strain: number | null,
+): { hardest_since: string | null; hardest_on_record: boolean } {
+  if (strain === null || !(strain > 0)) return { hardest_since: null, hardest_on_record: false };
+  const hardest = getHardestDaySince(userId, date, strain);
+  return {
+    hardest_since: hardest.since,
+    hardest_on_record: hardest.since === null && hardest.priorDays >= MIN_HISTORY_DAYS,
+  };
+}
+
 const mean = (values: number[]): number | null =>
   values.length === 0 ? null : values.reduce((a, b) => a + b, 0) / values.length;
 
@@ -72,13 +90,7 @@ export function buildTodayBrief(input: {
 
   const cycle = input.strainTrend.find((c) => c.date === yesterday) ?? null;
   const strain = typeof cycle?.strain === "number" && Number.isFinite(cycle.strain) ? cycle.strain : null;
-  let hardestSince: string | null = null;
-  let hardestOnRecord = false;
-  if (strain !== null && strain > 0) {
-    const hardest = getHardestDaySince(userId, yesterday, strain);
-    hardestSince = hardest.since;
-    hardestOnRecord = hardest.since === null && hardest.priorDays >= MIN_HISTORY_DAYS;
-  }
+  const { hardest_since: hardestSince, hardest_on_record: hardestOnRecord } = hardestDayFor(userId, yesterday, strain);
 
   const steps = getStepsRange(userId, yesterday, today, "apple_health");
   const stepsOn = (date: string) => steps.find((s) => s.date === date)?.steps ?? null;
