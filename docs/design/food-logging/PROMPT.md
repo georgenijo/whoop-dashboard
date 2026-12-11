@@ -8,7 +8,7 @@ Logging food has to take one photo and one sentence. George takes a picture and 
 
 The reference was a Claude artifact tracker called "Fuel": calories against a target that moves with the day's training, protein, carbs and fat against targets, and a meal-by-meal table. The mockup keeps that information and redraws it in the Coach design system (`docs/design/coach-design-system.md`).
 
-## Screens (as built in Coach Lab, iPhone and iPhone Duo)
+## Screens (as built in Coach, iPhone and iPhone Duo)
 
 The mockup came first. Where the build differs from it, the build is the reference.
 

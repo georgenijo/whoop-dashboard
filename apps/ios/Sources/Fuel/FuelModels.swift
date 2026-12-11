@@ -1,7 +1,7 @@
 import Foundation
 
-/// Fuel: what was eaten against what the day asks for. Coach Lab only for now
-/// (`BuildVariant.isLab`); the server routes are `/api/fuel*`.
+/// Fuel: what was eaten against what the day asks for. The server routes are
+/// `/api/fuel*`.
 ///
 /// Every estimate runs on the person's own Coach model and key. Nothing is
 /// logged until they say so: the sheet shows the estimate and logs on "Log",
