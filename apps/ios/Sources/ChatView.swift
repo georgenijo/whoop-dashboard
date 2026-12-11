@@ -1054,9 +1054,8 @@ struct ChatView: View {
                             .font(.system(size: composerGlyph(17), weight: .medium))
                             .foregroundStyle(Theme.Palette.ink)
                             .frame(width: composerControlDiameter, height: composerControlDiameter)
-                            .background(Theme.Palette.ground, in: Circle())
                             .frame(width: composerControlWidth, height: composerControlHeight)
-                            .contentShape(Rectangle())
+                            .contentShape(ComposerHitTarget())
                     }
                     .buttonStyle(ChatPressStyle())
                     .disabled(isPreparingImages || pendingImages.count >= 3 || isCovered)
@@ -1219,11 +1218,13 @@ struct ChatView: View {
                 submit()
             } label: {
                 ZStack {
+                    // A disc even while there is nothing to send, so the
+                    // row always ends on the same round shape.
                     Circle()
-                        .fill(canSend ? Theme.Palette.button : Theme.Palette.ground)
+                        .fill(canSend ? Theme.Palette.button : Theme.Palette.separator)
                     Image(systemName: queues ? "text.append" : "arrow.up")
                         .font(.system(size: composerGlyph(15), weight: .bold))
-                        .foregroundStyle(canSend ? Theme.Palette.buttonInk : Theme.Palette.ink3)
+                        .foregroundStyle(canSend ? Theme.Palette.buttonInk : Theme.Palette.ink2)
                 }
                 .frame(width: composerControlDiameter, height: composerControlDiameter)
                 .frame(width: composerControlWidth, height: composerControlHeight)

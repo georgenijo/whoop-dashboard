@@ -61,12 +61,12 @@ final class DictationTests: XCTestCase {
 
     func testSlimComposerKeepsFortyFourPointTargets() {
         let row = ChatComposerRules.rowHeight(lineHeight: 20.29)
-        XCTAssertEqual(row, 33)
-        XCTAssertLessThanOrEqual(row + 2 * ChatComposerRules.glassInset, 40, "the pill is about 39 pt")
+        XCTAssertEqual(row, 42)
+        XCTAssertEqual(row + 2 * ChatComposerRules.glassInset, 48, "a 48 pt pill")
         let target = ComposerHitTarget().path(in: CGRect(x: 0, y: 0, width: 44, height: row)).boundingRect
         XCTAssertEqual(target.height, 44)
         XCTAssertEqual(target.width, 44, "grown only vertically")
-        XCTAssertEqual(ChatComposerRules.controlDiameter(textScale: 1, row: row), 30)
+        XCTAssertEqual(ChatComposerRules.controlDiameter(textScale: 1, row: row), 36)
         XCTAssertEqual(ChatComposerRules.fieldWidth(composer: 334, modelButton: 44, dictation: true),
                        ChatComposerRules.fieldWidth(composer: 334, modelButton: 44) - 44)
     }
