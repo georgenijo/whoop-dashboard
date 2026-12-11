@@ -267,6 +267,11 @@ final class TodayCopyTests: XCTestCase {
                                                     calendar: utc, locale: Locale(identifier: "en_US")), "Last analysis, Dec 3")
         let now = ISO8601DateFormatter().string(from: Date())
         XCTAssertEqual(DashboardView.analysisTitle(.init(text: "x", createdAt: now, isStale: false)), "Today’s analysis")
+        // The short form carries no date.
+        XCTAssertNil(DashboardView.analysisTitle(nil, short: true, calendar: utc))
+        XCTAssertEqual(DashboardView.analysisTitle(.init(text: "x", createdAt: "2026-12-03T09:00:00Z", isStale: false),
+                                                   short: true, calendar: utc, locale: Locale(identifier: "en_US")), "Last analysis")
+        XCTAssertEqual(DashboardView.analysisTitle(.init(text: "x", createdAt: now, isStale: false), short: true), "Analysis")
     }
 }
 

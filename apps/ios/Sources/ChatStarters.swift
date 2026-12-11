@@ -76,11 +76,13 @@ private struct StarterChipButtonStyle: ButtonStyle {
 /// chip wider than the row gets the whole row and wraps its own words.
 struct StarterFlow: Layout {
     var spacing: CGFloat = 8
+    /// The gap between rows (`spacing` is the gap along a row).
+    var lineSpacing: CGFloat = 0
 
     /// Each chip's origin, and the total size, for chip `widths`/`heights`
     /// laid into rows no wider than `maxWidth`.
-    static func frames(widths: [CGFloat], heights: [CGFloat], maxWidth: CGFloat, spacing: CGFloat)
-        -> (origins: [CGPoint], size: CGSize) {
+    static func frames(widths: [CGFloat], heights: [CGFloat], maxWidth: CGFloat, spacing: CGFloat,
+                       lineSpacing: CGFloat = 0) -> (origins: [CGPoint], size: CGSize) {
         var origins: [CGPoint] = []
         var x: CGFloat = 0
         var y: CGFloat = 0
@@ -89,7 +91,7 @@ struct StarterFlow: Layout {
         for (width, height) in zip(widths, heights) {
             let w = min(width, maxWidth)
             if x > 0, x + w > maxWidth {
-                y += rowHeight
+                y += rowHeight + lineSpacing
                 x = 0
                 rowHeight = 0
             }
@@ -112,13 +114,15 @@ struct StarterFlow: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
         let (widths, heights) = measure(subviews, maxWidth: maxWidth)
-        let size = Self.frames(widths: widths, heights: heights, maxWidth: maxWidth, spacing: spacing).size
+        let size = Self.frames(widths: widths, heights: heights, maxWidth: maxWidth, spacing: spacing,
+                               lineSpacing: lineSpacing).size
         return CGSize(width: proposal.width ?? size.width, height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (widths, heights) = measure(subviews, maxWidth: bounds.width)
-        let origins = Self.frames(widths: widths, heights: heights, maxWidth: bounds.width, spacing: spacing).origins
+        let origins = Self.frames(widths: widths, heights: heights, maxWidth: bounds.width, spacing: spacing,
+                                  lineSpacing: lineSpacing).origins
         for (index, subview) in subviews.enumerated() {
             subview.place(at: CGPoint(x: bounds.minX + origins[index].x, y: bounds.minY + origins[index].y),
                           proposal: ProposedViewSize(width: widths[index], height: heights[index]))

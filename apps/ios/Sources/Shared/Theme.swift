@@ -243,6 +243,10 @@ enum Theme {
         case sectionLabel
         /// Rounded bold 22/28: a week's heading in the Activity log.
         case weekHeading
+        /// SF Pro semibold 15 on 20: a label under a figure in Today's folded grid.
+        case cellLabel
+        /// SF Pro 13 on 18, set in `ink2`: the note under a grid cell's label.
+        case cellNote
 
         var size: CGFloat {
             switch self {
@@ -251,17 +255,17 @@ enum Theme {
             case .date, .heroCaption, .rowLabel, .capsule, .value: return 17
             case .heroFigure(let size): return size
             case .rowFigure: return 28
-            case .rowUnit, .rowNote, .link, .sectionLabel: return 15
-            case .chartLabel, .statusLine: return 13
+            case .rowUnit, .rowNote, .link, .sectionLabel, .cellLabel: return 15
+            case .chartLabel, .statusLine, .cellNote: return 13
             }
         }
 
         var weight: Font.Weight {
             switch self {
             case .pageTitle, .weekHeading: return .bold
-            case .heroFigure, .heroCaption, .rowNote, .link, .value, .statusLine: return .regular
+            case .heroFigure, .heroCaption, .rowNote, .link, .value, .statusLine, .cellNote: return .regular
             case .date, .rowFigure, .rowUnit, .chartLabel, .sectionLabel: return .medium
-            case .rowLabel, .capsule: return .semibold
+            case .rowLabel, .capsule, .cellLabel: return .semibold
             }
         }
 
@@ -280,8 +284,8 @@ enum Theme {
             case .heroCaption: return 23
             case .rowFigure: return 34
             case .weekHeading: return 28
-            case .rowNote, .sectionLabel: return 20
-            case .statusLine: return 18
+            case .rowNote, .sectionLabel, .cellLabel: return 20
+            case .statusLine, .cellNote: return 18
             default: return nil
             }
         }
@@ -292,7 +296,7 @@ enum Theme {
             case .pageTitle, .heroFigure: return .largeTitle
             case .rowFigure: return .title1
             case .weekHeading: return .title2
-            case .chartLabel, .statusLine: return .footnote
+            case .chartLabel, .statusLine, .cellNote: return .footnote
             default: return .body
             }
         }

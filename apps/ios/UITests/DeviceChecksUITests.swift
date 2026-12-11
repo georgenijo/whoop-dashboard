@@ -289,8 +289,9 @@ final class DeviceChecksUITests: XCTestCase {
             open("Today", in: app)
             XCTAssertNotNil(pageTitle("Today", in: app), "no Today title")
             Thread.sleep(forTimeInterval: 2)   // the ground draws in
-            // Only the folded page scrolls from the ground; the wide poses keep it fixed under their own scrolling rows.
-            scrubChecks(app, pose: pose, name: "today", expectsPageScroll: pose == .folded) {
+            // No page scrolls from the ground: the folded page fits one screen (the ground gives up
+            // height before it would scroll) and the wide poses keep it fixed under their own scrolling rows.
+            scrubChecks(app, pose: pose, name: "today", expectsPageScroll: false) {
                 pageTitle("Today", in: app)?.frame
             }
         }

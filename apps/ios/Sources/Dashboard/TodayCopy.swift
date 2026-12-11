@@ -85,6 +85,7 @@ struct TodayCopyContext {
     func weekday(_ date: Date) -> String { format(date, "EEEE") }
     func monthDay(_ date: Date) -> String { format(date, "MMM d") }
     func monthDayYear(_ date: Date) -> String { format(date, "MMM d, yyyy") }
+    func monthYear(_ date: Date) -> String { format(date, "MMM yyyy") }
 
     private func format(_ date: Date, _ pattern: String) -> String {
         let f = DateFormatter()
@@ -131,9 +132,33 @@ enum TodayCopy {
         var note: String?
     }
 
+    /// A cell of the folded page's grid: a figure, its label and a short note.
+    struct Cell: Equatable, Identifiable {
+        var id: String
+        var figure: MarginRow.Figure
+        var label: String
+        var note: String?
+
+        /// "Sleep, 8.5 hours, Need 9.3 h": one spoken element. A dash is not spoken.
+        var accessibilityLabel: String {
+            var parts = [label]
+            if figure.text != "—", figure.text != " " {
+                let unit = figure.unit.map { Self.spokenUnits[$0] ?? $0 }
+                parts.append([figure.text, unit].compactMap { $0 }.joined(separator: " "))
+            }
+            if let note { parts.append(note) }
+            return parts.joined(separator: ", ")
+        }
+
+        private static let spokenUnits = ["h": "hours", "ms": "milliseconds", "bpm": "beats per minute",
+                                          "mi": "miles", "km": "kilometers", "min": "minutes"]
+    }
+
     // MARK: Hero
 
-    static func hero(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Hero {
+    /// `drivers: false` leaves out the sentence about what drove the reading
+    /// (the folded page's figures say it) and sets the comparison short.
+    static func hero(_ facts: TodayFacts, context: TodayCopyContext = .current, drivers withDrivers: Bool = true) -> Hero {
         guard let score = facts.score else {
             if facts.vitalsHero, let vitals = vitalsHero(facts, context: context) { return vitals }
             return Hero(figure: "—", lead: "No reading yet.",
@@ -142,7 +167,7 @@ enum TodayCopy {
         }
         let band = RecoveryZone(score: score).bandName
         let figure = context.number(score.rounded())
-        let quiet = comparison(score: score, average: facts.recoveryAverage, context: context)
+        let quiet = comparison(score: score, average: facts.recoveryAverage, context: context, short: !withDrivers)
         if let name = facts.scoreName {
             // The device's own score (Garmin's Body Battery at wake), named as such.
             if facts.isFallback {
@@ -151,7 +176,7 @@ enum TodayCopy {
                             rest: "This is \(whose) \(name).", quiet: quiet, hasReading: true, unit: "",
                             accessibilityLabel: "\(name), \(figure)")
             }
-            return Hero(figure: figure, lead: "\(name) \(figure) at wake.", rest: drivers(facts, context: context),
+            return Hero(figure: figure, lead: "\(name) \(figure) at wake.", rest: withDrivers ? drivers(facts, context: context) : nil,
                         quiet: quiet, hasReading: true, unit: "", accessibilityLabel: "\(name), \(figure)")
         }
         if facts.isFallback {
@@ -160,7 +185,7 @@ enum TodayCopy {
                         rest: "This is \(whose): \(band.lowercased()) recovery.",
                         quiet: quiet, hasReading: true, note: facts.scoreNote)
         }
-        return Hero(figure: figure, lead: "\(band) recovery.", rest: drivers(facts, context: context),
+        return Hero(figure: figure, lead: "\(band) recovery.", rest: withDrivers ? drivers(facts, context: context) : nil,
                     quiet: quiet, hasReading: true, note: facts.scoreNote)
     }
 
@@ -185,9 +210,16 @@ enum TodayCopy {
     }
 
     /// "9 below your 30-day average." Nil without a baseline to compare with.
-    static func comparison(score: Double, average: Double?, context: TodayCopyContext = .current) -> String? {
+    /// `short` is the form for a page whose ground names the average right below:
+    /// "9 below your average."
+    static func comparison(score: Double, average: Double?, context: TodayCopyContext = .current,
+                           short: Bool = false) -> String? {
         guard let average else { return nil }
         let diff = Int(score.rounded() - average.rounded())
+        if short {
+            if diff == 0 { return "In line with your average." }
+            return "\(context.number(Double(abs(diff)))) \(diff > 0 ? "above" : "below") your average."
+        }
         if diff == 0 { return "In line with your 30-day average." }
         return "\(context.number(Double(abs(diff)))) \(diff > 0 ? "above" : "below") your 30-day average."
     }
@@ -316,15 +348,19 @@ enum TodayCopy {
 
     /// Only a day that stands out earns a note: yesterday's strain must have
     /// been unmatched for at least two weeks.
-    static func hardestNote(_ facts: TodayFacts, now: Date = Date(), context: TodayCopyContext = .current) -> String? {
+    static func hardestNote(_ facts: TodayFacts, now: Date = Date(), context: TodayCopyContext = .current,
+                            short: Bool = false) -> String? {
+        let hardest = short ? "Most" : "Hardest day"
         switch facts.hardest {
         case .unknown: return nil
-        case .record: return "Hardest day on record"
+        case .record: return "\(hardest) on record"
         case .since(let date):
             let days = context.calendar.dateComponents([.day], from: date, to: facts.strainDay ?? now).day ?? 0
             guard days >= 14 else { return nil }
             let sameYear = context.calendar.component(.year, from: date) == context.calendar.component(.year, from: now)
-            return "Hardest day since \(sameYear ? context.monthDay(date) : context.monthDayYear(date))"
+            // The short form stays one line in a narrow cell: month and year, not a full date.
+            let when = sameYear ? context.monthDay(date) : (short ? context.monthYear(date) : context.monthDayYear(date))
+            return "\(hardest) since \(when)"
         }
     }
 
@@ -336,6 +372,54 @@ enum TodayCopy {
         let figure = facts.stepsToday.map { context.number($0) } ?? "—"
         let note = facts.stepsYesterday.map { "\(context.number($0)) yesterday" }
         return Row(id: "steps", figure: .value(figure), label: "Steps so far today", note: note)
+    }
+
+    // MARK: Grid cells (the folded page)
+
+    static func sleepCell(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Cell {
+        let figure = sleepRow(facts, context: context).figure
+        guard facts.sleepHours != nil else { return Cell(id: "sleep", figure: .value("—"), label: "Sleep", note: "Not recorded") }
+        let note = facts.sleepNeedHours.map { "Need \(context.number($0, fractionDigits: 1...1)) h" } ?? "Last night"
+        return Cell(id: "sleep", figure: figure, label: "Sleep", note: note)
+    }
+
+    static func hrvCell(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Cell {
+        vitalCell(id: "hrv", label: "HRV", unit: "ms", value: facts.hrv, change: facts.hrvChange,
+                  average: facts.hrvAverage, context: context)
+    }
+
+    static func rhrCell(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Cell {
+        vitalCell(id: "rhr", label: "Resting HR", unit: "bpm", value: facts.rhr, change: facts.rhrChange,
+                  average: facts.rhrAverage, context: context)
+    }
+
+    private static func vitalCell(id: String, label: String, unit: String, value: Double?, change: Double?,
+                                  average: Double?, context: TodayCopyContext) -> Cell {
+        guard let value else { return Cell(id: id, figure: .value("—"), label: label, note: "No reading") }
+        var note: String?
+        if let change, abs(change).rounded() >= 1 {
+            note = "\(change > 0 ? "Up" : "Down") \(context.number(abs(change).rounded()))"
+        } else if let average {
+            note = "Avg \(context.number(average.rounded()))"
+        }
+        return Cell(id: id, figure: .value(context.number(value.rounded()), unit: unit), label: label, note: note)
+    }
+
+    static func strainCell(_ facts: TodayFacts, now: Date = Date(), context: TodayCopyContext = .current) -> Cell {
+        let figure = strainRow(facts, now: now, context: context).figure
+        guard facts.hasBrief else { return Cell(id: "strain", figure: figure, label: "Strain", note: nil) }
+        guard facts.strain != nil else {
+            return Cell(id: "strain", figure: .value("—"), label: "Strain",
+                        note: facts.strainDay.map(context.weekday) ?? "Yesterday")
+        }
+        let note = hardestNote(facts, now: now, context: context, short: true)
+            ?? facts.strainDay.map(context.weekday) ?? "Yesterday"
+        return Cell(id: "strain", figure: figure, label: "Strain", note: note)
+    }
+
+    static func stepsCell(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Cell {
+        let row = stepsRow(facts, context: context)
+        return Cell(id: "steps", figure: row.figure, label: "Steps", note: row.note)
     }
 
     // MARK: Workout rows

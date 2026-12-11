@@ -214,6 +214,21 @@ enum FuelCopy {
         return Row(id: "fuel", figure: .value(context.number(day.totals.kcal.rounded())), label: "Calories eaten", note: note)
     }
 
+    /// Today's grid cell: calories eaten, and what is left in a few words.
+    static func caloriesCell(_ day: FuelDay, context: TodayCopyContext = .current) -> TodayCopy.Cell {
+        guard let target = day.target else {
+            let eaten = day.totals.kcal > 0 ? context.number(day.totals.kcal.rounded()) : "—"
+            return TodayCopy.Cell(id: "fuel", figure: .value(eaten), label: "Calories", note: "Set your targets")
+        }
+        guard !day.meals.isEmpty else {
+            return TodayCopy.Cell(id: "fuel", figure: .value("—"), label: "Calories",
+                                  note: "\(context.number(target.kcal.rounded())) to eat")
+        }
+        let left = (target.kcal - day.totals.kcal).rounded()
+        let note = left >= 25 ? "\(context.number(left)) left" : left > -25 ? "On target" : "\(context.number(-left)) over"
+        return TodayCopy.Cell(id: "fuel", figure: .value(context.number(day.totals.kcal.rounded())), label: "Calories", note: note)
+    }
+
     // MARK: Ground
 
     struct Ground: Equatable {

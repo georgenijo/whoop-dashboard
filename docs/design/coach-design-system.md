@@ -55,6 +55,8 @@ Color rules:
 | Row figure | Rounded medium 28/34, tabular; unit SF Pro medium 15 in `ink2` |
 | Row label | SF Pro semibold 17/22 |
 | Row note | SF Pro 15/20, `ink2` |
+| Cell label | SF Pro semibold 15/20: the label in Today's folded grid |
+| Cell note | SF Pro 13/18, `ink2`: the note under a cell's label |
 | Chart labels | SF Pro medium 13 |
 | Status line | SF Pro 13/18, `ink2`: Coach's one working line, beside the pixel wave |
 
@@ -151,7 +153,7 @@ Every pane has exactly two text edges, and nothing crosses the fold band.
 
 ## Screens (summary)
 
-- **Today.** Hero recovery figure with its caption. Rows: sleep (against need), HRV and RHR (against the 30-day average), yesterday's strain, steps so far. The 30-day recovery `Landform` in the state color. The capsule "Review with Coach".
+- **Today.** Hero recovery figure with its caption. Rows: sleep (against need), HRV and RHR (against the 30-day average), yesterday's strain, steps so far. The 30-day recovery `Landform` in the state color. The capsule "Review with Coach". Folded (every compact width, below accessibility text sizes) it is one screen with no scrolling: the caption is one paragraph (state, then the short comparison "9 below your average."; no drivers sentence), the rows become a three-across grid of bare figures on the canvas (Sleep, HRV, Resting HR; Strain, Steps, Calories), each a figure, a `cellLabel` and a `cellNote`, today's workouts follow on one wrapping line (nothing when there are none), then the capsule and its link. The ground gives up height (down to 40 pt of relief over its foot) before the page scrolls, and only a column that still overflows scrolls, with a faded edge. Accessibility sizes keep the one-column scroll of rows with no ground (2026-12-11, see `docs/decisions/2026-12-11-today-fits-one-screen.md`).
 - **Activity is one training log.**
   - The hero is the current calendar week (Monday to Sunday), or last week when this week has nothing yet. The figure is running distance when the week has runs, otherwise training time.
   - The `Landform` is 12 weeks of running distance in `run`, with a "Previous best" dotted line.

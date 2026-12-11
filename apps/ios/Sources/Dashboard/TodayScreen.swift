@@ -9,8 +9,13 @@ import SwiftUI
 ///   the landform along the bottom of the left page, stopping at the fold band;
 /// - portrait: hero across the upper page, two columns of rows on the lower
 ///   page, the landform along the bottom;
-/// - folded: title, figure, caption and the three overnight rows on the first
-///   screen over the landform; everything else is one scroll down.
+/// - folded: one screen with no scrolling: title, figure, a one-paragraph
+///   caption, a three-across grid of figures (sleep, HRV, resting heart rate;
+///   strain, steps, calories), today's workouts on one wrapping line and the
+///   capsule. The landform fills what is left under them and gives up height
+///   (to 40 pt of relief) before the page scrolls; only then does the column
+///   scroll in a window above the ground. At accessibility text sizes the page
+///   is one scroll of `MarginRow`s with no ground.
 struct TodayScreen: View {
     let facts: TodayFacts
     let trend: [TrendPoint]
@@ -18,6 +23,8 @@ struct TodayScreen: View {
     let workouts: [StrainPayload.TodayWorkout]?
     /// Title of the quiet link to the last analysis; nil when there is none.
     let analysisTitle: String?
+    /// The link's short form, for a line too tight for the full title; nil has none.
+    var analysisShortTitle: String?
     /// Why the last refresh failed, while the page still shows older readings.
     var refreshFailure: LoadFailure?
     /// Waiting for the first load: the page is drawn as it will stand, every
@@ -39,8 +46,8 @@ struct TodayScreen: View {
     var onRetry: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// How far the folded page is scrolled; the ground sinks away with it.
-    @State private var foldedScroll: CGFloat = 0
+    /// Where the folded page's content ends, in pane coordinates: the ground gives up height to it.
+    @State private var foldedContentBottom: CGFloat = 0
     /// Where landscape's rows end, measured: the capsule follows them in a dense pane.
     @State private var rowsBottom: CGFloat = 0
 
@@ -70,12 +77,14 @@ struct TodayScreen: View {
 
     /// The month as ground: bleeds off the leading and bottom edges (and the
     /// trailing edge outside landscape) and stops at the fold band.
-    private func landform(size: CGSize) -> some View {
+    private func landform(size: CGSize, band: CGFloat? = nil) -> some View {
         let samples = TodayLandform.samples(trend: trend, now: now, calendar: context.calendar)
         let readings = TodayLandform.readings(trend: trend, now: now, calendar: context.calendar, locale: context.locale)
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
+        var layout = LandformShape.Layout.pane(pane, frame: frame)
+        if let band { layout.band = band }
         let shape = LandformShape.make(samples: samples, days: TodayLandform.days, average: facts.recoveryAverage,
-                                       layout: .pane(pane, frame: frame), sigma: LandformShape.Sigma.month)
+                                       layout: layout, sigma: LandformShape.Sigma.month)
         return Landform(
             shape: shape, fill: TodayLandform.fill(score: facts.score),
             averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context),
@@ -86,9 +95,12 @@ struct TodayScreen: View {
     }
 
     /// The ground, fixed to the pane bottom: it never scrolls with the rows.
-    private var landformLayer: some View {
+    private var landformLayer: some View { groundLayer(band: nil) }
+
+    /// The ground with its ridge-top height overridden (the folded page's).
+    private func groundLayer(band: CGFloat?) -> some View {
         GeometryReader { proxy in
-            landform(size: proxy.size)
+            landform(size: proxy.size, band: band)
         }
         .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
         .allowsHitTesting(false)
@@ -210,73 +222,283 @@ struct TodayScreen: View {
 
     // MARK: Folded
 
-    /// One column, contiguous: title, figure, caption, the overnight rows, a
-    /// 24 pt gap, the day rows, the capsule. The ground is fixed to the pane
-    /// bottom with its ridge between y 512 and 598 of 667; when the page
-    /// scrolls it sinks away and the rows scroll above it, so there is never a
-    /// band of ground between two groups of rows.
-    /// The gap between the day rows and the capsule (it was 34).
+    /// The least ground left under the figures before the page scrolls: the
+    /// ridge stands this far above its own foot.
+    static let foldedMinimumRelief: CGFloat = 40
+    /// Clear space between the content (or the average label) and the ridge.
+    static let foldedGroundGap: CGFloat = 12
+
+    /// How the folded page shares its height between the content and the ground.
+    struct FoldedGround: Equatable {
+        /// The ridge-top's height above the pane's bottom.
+        var band: CGFloat
+        /// Where the content's window ends: it scrolls only if the content is taller.
+        var windowBottom: CGFloat
+        var overflows: Bool
+    }
+
+    /// The ground keeps its full height while the content ends above it, gives
+    /// up height down to `foldedMinimumRelief` over its foot as the content
+    /// grows, and only then does the content scroll in a window above it.
+    static func foldedGround(contentBottom: CGFloat, pane: PaneGeometry, averageLabel: Bool,
+                             dynamicTypeSize: DynamicTypeSize) -> FoldedGround {
+        let base = LandformShape.Layout.pane(pane, frame: pane.size)
+        let rise = averageLabel ? LandformShape.Layout.averageLabelRise(dynamicTypeSize) : 0
+        let needed = pane.size.height - contentBottom - rise - foldedGroundGap
+        let band = min(base.band, max(base.floor + foldedMinimumRelief, needed))
+        let windowBottom = pane.size.height - band - rise - foldedGroundGap
+        return FoldedGround(band: band, windowBottom: windowBottom, overflows: contentBottom > windowBottom + 0.5)
+    }
+
+    /// The gap between the day rows and the capsule at accessibility sizes.
     private static let foldedActionsGap: CGFloat = 24
-    /// Scroll room under the capsule and its link: the inset every page keeps
-    /// plus 36, so that scrolled to the end the link sits clear of the display's
-    /// edge and of the clip above the ground, never cut in half.
+    /// Scroll room under the capsule and its link at accessibility sizes: the
+    /// inset every page keeps plus 36, so that scrolled to the end the link
+    /// sits clear of the display's edge.
     private static let foldedBottomPadding: CGFloat = PaneGeometry.capsuleBottomInset + 36
 
+    @ViewBuilder
     private var folded: some View {
+        if pinsActions { foldedOneScreen } else { foldedScrolling }
+    }
+
+    /// Accessibility sizes: one column of rows, scrolling, with no ground.
+    private var foldedScrolling: some View {
         let compact = pane.size.height < 700
-        // Rows are clipped 12 pt above the ridge and its average label.
-        let clipTop = LandformShape.Layout.textFloor(
-            pane, averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil, gap: 12,
-            dynamicTypeSize: dynamicTypeSize)
-        let scrolled = max(foldedScroll, 0)
-        // The ground sinks three times as fast as the page scrolls, and the
-        // rows are clipped just above it: they appear from under the ridge's
-        // line, never over the ground.
-        let sunk = min(scrolled * 3, pane.size.height)
-        return ZStack(alignment: .topLeading) {
-            if pinsActions {
-                landformLayer.offset(y: sunk)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                titleBlock
+                heroBlock.padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xxl)
+                overnightRows.padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
+                dayRows.padding(.top, Theme.Spacing.xl)
+                actions.padding(.top, Self.foldedActionsGap)
             }
+            .padding(.leading, pane.leftPage.lowerBound)
+            .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+            .padding(.top, pane.titleTop(compact: compact))
+            .padding(.bottom, Self.foldedBottomPadding + pane.bottomBar)
+            .frame(width: pane.size.width, alignment: .topLeading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// One screen: the column on the text edges over the fixed ground. The
+    /// column is measured; the ground gives up height before it scrolls.
+    private var foldedOneScreen: some View {
+        let compact = pane.size.height < 700
+        let ground = Self.foldedGround(
+            contentBottom: foldedContentBottom, pane: pane,
+            averageLabel: TodayCopy.averageLabel(facts.recoveryAverage, context: context) != nil,
+            dynamicTypeSize: dynamicTypeSize)
+        let cells = foldedCells
+        return ZStack(alignment: .topLeading) {
+            groundLayer(band: ground.band)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    titleBlock
-                    heroBlock.padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xxl)
-                    overnightRows.padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
-                    // The rows under the first screen: clipped above the ground,
-                    // in the page's own coordinates (the page has scrolled by
-                    // `scrolled`, the ground has sunk by `sunk`).
                     VStack(alignment: .leading, spacing: 0) {
-                        dayRows.padding(.top, Theme.Spacing.xl)
-                        actions.padding(.top, Self.foldedActionsGap)
+                        titleBlock
+                        foldedHero.padding(.top, compact ? Theme.Spacing.sm : Theme.Spacing.xxl)
+                        figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
+                        foldedWorkouts.padding(.top, Theme.Spacing.sm)
+                        foldedActions.padding(.top, Theme.Spacing.lg)
                     }
-                    .mask {
-                        GeometryReader { proxy in
-                            let top = proxy.frame(in: .named("todayFoldedContent")).minY
-                            Rectangle()
-                                .frame(width: proxy.size.width,
-                                       height: pinsActions ? max(0, clipTop + sunk + scrolled - top) : proxy.size.height)
-                        }
-                    }
-                    // Not a sliver of a row over the ground on the first screen:
-                    // the rows come in over the first few points of scroll.
-                    .opacity(pinsActions ? min(1, scrolled / 24) : 1)
-                    .allowsHitTesting(!pinsActions || scrolled > 8)
+                    .padding(.leading, pane.leftPage.lowerBound)
+                    .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+                    .padding(.top, pane.titleTop(compact: compact))
+                    .frame(width: pane.size.width, alignment: .topLeading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedContentBottom = $0 }
+                    // Room to scroll the last line clear of the window's edge; none while it all fits.
+                    if ground.overflows { Color.clear.frame(height: Theme.Spacing.sm) }
                 }
-                .padding(.leading, pane.leftPage.lowerBound)
-                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                .padding(.top, pane.titleTop(compact: compact))
-                .padding(.bottom, Self.foldedBottomPadding + pane.bottomBar)
-                .frame(width: pane.size.width, alignment: .topLeading)
-                .coordinateSpace(name: "todayFoldedContent")
-                .background(alignment: .top) {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: FoldedScrollKey.self, value: -proxy.frame(in: .named("todayFolded")).minY)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: pane.size.width, height: max(0, ground.windowBottom), alignment: .topLeading)
+            .fadesBottomEdge(when: ground.overflows)
+        }
+    }
+
+    /// The figure and its one-paragraph caption.
+    private var foldedHero: some View {
+        VStack(alignment: .leading, spacing: pane.heroCaptionGap) {
+            heroFigure
+            foldedCaption.frame(maxWidth: 356, alignment: .leading)
+        }
+    }
+
+    /// The lead, what is left to say and the quiet comparison in one `Text`;
+    /// the score's source on its own line under it.
+    @ViewBuilder
+    private var foldedCaption: some View {
+        if loading {
+            Color.clear.frame(height: 1)
+        } else {
+            let hero = TodayCopy.hero(facts, context: context, drivers: false)
+            VStack(alignment: .leading, spacing: 2) {
+                Self.captionText(hero).typeRole(.heroCaption)
+                if let note = hero.note {
+                    Text(note)
+                        .typeRole(.heroCaption)
+                        .foregroundStyle(Theme.Palette.ink2)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private static func captionText(_ hero: TodayCopy.Hero) -> Text {
+        var text = Text(hero.lead).fontWeight(.semibold).foregroundColor(Theme.Palette.ink)
+        if let rest = hero.rest {
+            text = text + Text(" " + HeroCaptionView.bound(rest)).foregroundColor(Theme.Palette.ink)
+        }
+        if let quiet = hero.quiet {
+            text = text + Text(" " + HeroCaptionView.bound(quiet)).foregroundColor(Theme.Palette.ink2)
+        }
+        return text
+    }
+
+    // MARK: Figure grid
+
+    /// One cell of the folded page's grid, and where it goes.
+    private struct GridCell: Identifiable {
+        var cell: TodayCopy.Cell
+        var identifier: String
+        var action: () -> Void
+        var id: String { cell.id }
+    }
+
+    /// Last night, then the day: Sleep, HRV, Resting HR; Strain, Steps and Calories (with Fuel).
+    private var foldedCells: [GridCell] {
+        var cells = [
+            GridCell(cell: TodayCopy.sleepCell(facts, context: context), identifier: "today-cell-sleep") { onOpen(.sleep) },
+            GridCell(cell: TodayCopy.hrvCell(facts, context: context), identifier: "today-cell-hrv") { onOpen(.hrv) },
+            GridCell(cell: TodayCopy.rhrCell(facts, context: context), identifier: "today-cell-rhr") { onOpen(.rhr) },
+            GridCell(cell: TodayCopy.strainCell(facts, now: now, context: context), identifier: "today-cell-strain") { onOpen(.strain) },
+            GridCell(cell: TodayCopy.stepsCell(facts, context: context), identifier: "today-cell-steps") { onOpen(.steps) },
+        ]
+        if let fuel {
+            cells.append(GridCell(cell: FuelCopy.caloriesCell(fuel, context: context), identifier: "today-fuel", action: onOpenFuel))
+        }
+        return cells
+    }
+
+    /// Three equal columns, figures on the canvas: no surfaces, rules or icons.
+    private func figureGrid(_ cells: [GridCell]) -> some View {
+        let column = GridItem(.flexible(), spacing: 12, alignment: .topLeading)
+        return LazyVGrid(columns: [column, column, column], alignment: .leading, spacing: Theme.Spacing.xs) {
+            ForEach(cells) { item in
+                let view = gridCell(item.cell)
+                if interactive {
+                    Button(action: item.action) { view }
+                        .buttonStyle(MarginRowButtonStyle())
+                        .accessibilityIdentifier(item.identifier)
+                } else {
+                    view
+                }
+            }
+        }
+    }
+
+    private func gridCell(_ cell: TodayCopy.Cell) -> some View {
+        let shown = loading ? TodayCopy.Cell(id: cell.id, figure: cell.figure, label: cell.label, note: nil) : cell
+        return VStack(alignment: .leading, spacing: 0) {
+            cellFigure(shown.figure)
+            Text(shown.label)
+                .typeRole(.cellLabel)
+                .foregroundStyle(Theme.Palette.ink)
+            if let note = shown.note {
+                Text(note)
+                    .typeRole(.cellNote)
+                    .foregroundStyle(Theme.Palette.ink2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shown.accessibilityLabel)
+    }
+
+    /// A row's figure as `MarginRow` draws it: value in ink, unit in `ink2`, a dash quiet.
+    private func cellFigure(_ figure: MarginRow.Figure, scales: Bool = true) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: MarginRow.unitGap) {
+            Text(figure.text)
+                .typeRole(.rowFigure)
+                .foregroundStyle(figure.text == "—" ? Theme.Palette.ink3 : Theme.Palette.ink)
+                .lineLimit(1)
+                // A figure in a wrapping line keeps its natural width: a flow measures it unconstrained.
+                .minimumScaleFactor(scales ? 0.7 : 1)
+                .fixedSize(horizontal: !scales, vertical: false)
+            if let unit = figure.unit {
+                Text(unit)
+                    .typeRole(.rowUnit)
+                    .foregroundStyle(Theme.Palette.ink2)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
+    /// Today's workouts on one wrapping line: figure and sport, no time or note.
+    /// Nothing at all when there are none.
+    @ViewBuilder
+    private var foldedWorkouts: some View {
+        if let workouts, !workouts.isEmpty {
+            StarterFlow(spacing: 20, lineSpacing: Theme.Spacing.xxs) {
+                ForEach(workouts) { workout in
+                    let built = TodayCopy.workoutRow(workout, context: context)
+                    let item = HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        cellFigure(built.row.figure, scales: false)
+                        Text(built.row.label)
+                            .fontWeight(built.hard ? .bold : .semibold)
+                            .typeRole(.cellLabel)
+                            .foregroundStyle(Theme.Palette.ink)
+                            .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                    if interactive {
+                        NavigationLink { RunDetailView(id: workout.id) } label: { item }
+                            .buttonStyle(MarginRowButtonStyle())
+                    } else {
+                        item
                     }
                 }
             }
-            .coordinateSpace(name: "todayFolded")
-            .trackingScrollOffset($foldedScroll)
-            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("today-workouts")
+        }
+    }
+
+    /// The capsule, and the quiet link beside it when it fits (in full, else
+    /// short), under it when not.
+    private var foldedActions: some View {
+        let capsule = InkCapsule(title: "Review with Coach", action: onReview)
+            .accessibilityIdentifier("today-review-with-coach")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) {
+                capsule
+                foldedLink(analysisTitle)
+            }
+            if analysisShortTitle != nil {
+                HStack(spacing: 20) {
+                    capsule
+                    foldedLink(analysisShortTitle, spokenTitle: analysisTitle)
+                }
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                capsule
+                foldedLink(analysisTitle)
+            }
+        }
+        .allowsHitTesting(interactive)
+    }
+
+    /// The quiet link; a short title is still spoken in full.
+    @ViewBuilder
+    private func foldedLink(_ title: String?, spokenTitle: String? = nil) -> some View {
+        if analysisTitle != nil, let title {
+            InkLink(title: title, action: onOpenAnalysis)
+                .accessibilityLabel(spokenTitle ?? title)
+                .accessibilityIdentifier("today-last-analysis")
         }
     }
 
@@ -519,10 +741,16 @@ extension View {
     /// 20 pt instead of being sliced mid-letter: an alpha mask, not a painted
     /// gradient, so the ground behind shows through.
     func fadesBottomEdge(_ height: CGFloat = 20) -> some View {
+        fadesBottomEdge(height, when: true)
+    }
+
+    /// The same, only while `active`: a window whose content fits shows it whole
+    /// (the mask stays, so the scroll view is not rebuilt when it starts to overflow).
+    func fadesBottomEdge(_ height: CGFloat = 20, when active: Bool) -> some View {
         mask {
             VStack(spacing: 0) {
                 Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [.black, active ? .clear : .black], startPoint: .top, endPoint: .bottom)
                     .frame(height: height)
             }
         }

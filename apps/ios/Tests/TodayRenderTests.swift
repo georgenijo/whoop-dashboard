@@ -51,6 +51,25 @@ final class TodayRenderTests: XCTestCase {
             yesterday: day("2026-12-06"))
     }
 
+    /// A synthetic Fuel day: 1,550 of 1,940 eaten.
+    private func fuelDay() throws -> FuelDay {
+        let json = #"""
+        {"date":"2026-12-07","profile":null,
+         "target":{"kcal":1940,"base_kcal":1940,"workout_kcal":0,"workouts":[],"protein_g":130,"carbs_g":240,"fat_g":65},
+         "totals":{"kcal":1550,"protein_g":90,"carbs_g":170,"fat_g":50},
+         "meals":[{"meal":"lunch","kcal":1550,"protein_g":90,"carbs_g":170,"fat_g":50,"first_eaten_at":null,"place":null,"entries":[]}],
+         "history":[]}
+        """#
+        return try JSONDecoder().decode(FuelDay.self, from: Data(json.utf8))
+    }
+
+    private var threeWorkouts: [StrainPayload.TodayWorkout] {
+        todaysWorkouts + [.fixture(id: "w3", sport: "cycling", durationSec: 3600, distanceM: 20_000, avgHr: 130, strain: 8.2)]
+    }
+
+    private let phone = Pose(name: "phone", window: CGSize(width: 402, height: 812), insets: .zero,
+                             hinge: nil, band: nil, regular: false)
+
     private var todaysWorkouts: [StrainPayload.TodayWorkout] {
         [.fixture(id: "w1", sport: "running", durationSec: 2700, distanceM: 6000, avgHr: 152, strain: 11.4),
          .fixture(id: "w2", sport: "yoga", durationSec: 1800, distanceM: nil, avgHr: 96, strain: 3.1)]
@@ -85,16 +104,19 @@ final class TodayRenderTests: XCTestCase {
     }
 
     private func today(_ pose: Pose, facts: TodayFacts, workouts: [StrainPayload.TodayWorkout]? = nil,
-                       trend: [TrendPoint]? = nil, loading: Bool = false) -> some View {
+                       trend: [TrendPoint]? = nil, loading: Bool = false, fuel: FuelDay? = nil,
+                       bottomBar: CGFloat = 0, textSize: DynamicTypeSize? = nil) -> some View {
         let trend = trend ?? self.trend()
         let calendar = self.calendar
         let now = self.now
         return GeometryReader { viewport in
-            let pane = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
+            let resolved = PaneGeometry.resolve(size: viewport.size, hinge: pose.hinge, band: pose.band, isRegular: pose.regular)
+            let pane: PaneGeometry = { var pane = resolved; pane.bottomBar = bottomBar; return pane }()
             TodayScreen(
                 facts: facts, trend: trend, workouts: workouts,
-                analysisTitle: "Last analysis, Dec 3", loading: loading, now: now, pane: pane,
-                context: TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar))
+                analysisTitle: "Last analysis, Dec 3", analysisShortTitle: "Last analysis", loading: loading, now: now, pane: pane,
+                context: TodayCopyContext(locale: Locale(identifier: "en_US"), calendar: calendar), fuel: fuel)
+                .environment(\.dynamicTypeSize, textSize ?? .large)
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .environment(\.horizontalSizeClass, pose.regular ? .regular : .compact)
@@ -215,6 +237,40 @@ final class TodayRenderTests: XCTestCase {
                    name: "today-land-workouts-dark")
         try render(today(port, facts: facts(), workouts: todaysWorkouts), pose: port, dark: false,
                    name: "today-port-workouts")
+    }
+
+    /// The folded page that fits one screen, on the cover display and an iPhone.
+    func testRenderOneScreen() throws {
+        _ = try outputDirectory()
+        let fuel = try fuelDay()
+        for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
+            try render(today(outer, facts: facts(), workouts: [], fuel: fuel), pose: outer, dark: dark,
+                       name: "onescreen-outer\(suffix)")
+            try render(today(outer, facts: facts(), workouts: Array(todaysWorkouts.prefix(1)), fuel: fuel), pose: outer, dark: dark,
+                       name: "onescreen-outer-1workout\(suffix)")
+            try render(today(outer, facts: facts(), workouts: todaysWorkouts, fuel: fuel), pose: outer, dark: dark,
+                       name: "onescreen-outer-2workouts\(suffix)")
+            try render(today(phone, facts: facts(), workouts: [], fuel: fuel, bottomBar: 83), pose: phone, dark: dark,
+                       name: "onescreen-phone\(suffix)")
+            try render(today(phone, facts: facts(), workouts: todaysWorkouts, fuel: fuel, bottomBar: 83), pose: phone, dark: dark,
+                       name: "onescreen-phone-2workouts\(suffix)")
+        }
+        try render(today(phone, facts: facts(), workouts: threeWorkouts, fuel: fuel, bottomBar: 83), pose: phone, dark: false,
+                   name: "onescreen-phone-3workouts")
+        try render(today(outer, facts: facts(), workouts: threeWorkouts, fuel: fuel), pose: outer, dark: false,
+                   name: "onescreen-outer-3workouts")
+        try render(today(outer, facts: facts(), workouts: threeWorkouts, fuel: fuel), pose: outer, dark: true,
+                   name: "onescreen-outer-3workouts-dark")
+        try render(today(outer, facts: facts(), workouts: nil), pose: outer, dark: false, name: "onescreen-outer-nofuel")
+        try render(today(outer, facts: facts(fallback: true), workouts: [], fuel: fuel), pose: outer, dark: false,
+                   name: "onescreen-outer-fallback")
+        try render(today(outer, facts: TodayFacts(), workouts: nil, trend: [], loading: true), pose: outer, dark: false,
+                   name: "onescreen-outer-loading")
+        try render(today(outer, facts: facts(), workouts: todaysWorkouts, fuel: fuel, textSize: .xxxLarge), pose: outer, dark: false,
+                   name: "onescreen-outer-xxxlarge")
+        try render(today(outer, facts: facts(), workouts: todaysWorkouts, fuel: fuel, textSize: .accessibility2), pose: outer, dark: false,
+                   name: "onescreen-outer-accessibility2")
     }
 
     func testRenderStates() throws {
