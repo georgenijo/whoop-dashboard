@@ -79,6 +79,7 @@ enum UIFixtures {
         if let history = historyBody(for: path, query: query) { return history }
         #endif
         if let fuel = FuelFixtures.body(for: path, query: query) { return fuel }
+        if let days = DayFixtures.body(for: path, query: query) { return days }
         switch path {
         case "/api/ios/dashboard": return dashboard
         case "/api/ios/activity": return activity

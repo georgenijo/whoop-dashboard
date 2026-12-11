@@ -12,7 +12,10 @@ enum FuelFixtures {
 
     static func body(for path: String, query: [String: String]) -> String? {
         switch path {
-        case "/api/fuel": return isNew ? (saved.day ?? newDay) : day(withDinner: false, summary: query["summary"] == "1")
+        case "/api/fuel":
+            // Another day than today: that day's own entries (some days nothing was logged).
+            if !isNew, let date = query["date"], date != today, let past = CalendarDay(key: date) { return pastDay(past) }
+            return isNew ? (saved.day ?? newDay) : day(withDinner: false, summary: query["summary"] == "1")
         case "/api/fuel/profile": return profile(goal: query["goal"] ?? "train")
         case "/api/fuel/estimate": return estimateStream
         case "/api/fuel/entries":
@@ -81,13 +84,35 @@ enum FuelFixtures {
 
     private static let targetJSON = #"{"kcal":2800,"base_kcal":2150,"workout_kcal":650,"workouts":[{"id":"run-1","sport":"running","kcal":650,"distance_m":9656,"start":null}],"protein_g":130,"carbs_g":424,"fat_g":65}"#
 
+    /// A day before today: breakfast and dinner on most days, nothing on every
+    /// fourth. Totals and meals agree, so the page reads as a real day.
+    private static func pastDay(_ day: CalendarDay) -> String {
+        let n = CalendarDay(year: 2026, month: 1, day: 1).days(until: day)
+        var meals: [String] = []
+        var totals = (kcal: 0.0, p: 0.0, c: 0.0, f: 0.0)
+        if n % 4 != 0 {
+            let breakfast = entry(3000 + n, meal: "breakfast", name: "Oatmeal with banana", quantity: 1, unit: "bowl", kcal: 410,
+                                  p: 14, c: 78, f: 7, source: "photo_estimate", place: nil, at: "\(day.key)T07:30:00Z", estimate: nil, date: day.key)
+            let dinner = entry(4000 + n, meal: "dinner", name: "Chicken burrito bowl", quantity: 1, unit: "bowl", kcal: 780,
+                               p: 46, c: 84, f: 26, source: "published", place: "Chipotle", at: "\(day.key)T19:10:00Z", estimate: nil, date: day.key)
+            func meal(_ name: String, _ row: String, _ k: Double, _ p: Double, _ c: Double, _ f: Double, _ at: String, _ place: String?) -> String {
+                let placeJSON = place.map { "\"\($0)\"" } ?? "null"
+                return #"{"meal":"\#(name)","kcal":\#(k),"protein_g":\#(p),"carbs_g":\#(c),"fat_g":\#(f),"first_eaten_at":"\#(at)","place":\#(placeJSON),"entries":[\#(row)]}"#
+            }
+            meals = [meal("dinner", dinner, 780, 46, 84, 26, "\(day.key)T19:10:00Z", "Chipotle"),
+                     meal("breakfast", breakfast, 410, 14, 78, 7, "\(day.key)T07:30:00Z", nil)]
+            totals = (1190, 60, 162, 33)
+        }
+        return #"{"date":"\#(day.key)","profile":\#(profileJSON),"target":\#(targetJSON),"totals":{"kcal":\#(totals.kcal),"protein_g":\#(totals.p),"carbs_g":\#(totals.c),"fat_g":\#(totals.f)},"meals":[\#(meals.joined(separator: ","))],"history":[]}"#
+    }
+
     private static func entry(_ id: Int, meal: String, name: String, quantity: Double, unit: String?, kcal: Double,
                               p: Double, c: Double, f: Double, source: String, place: String?, at time: String,
-                              estimate: String?) -> String {
+                              estimate: String?, date: String? = nil) -> String {
         let unitJSON = unit.map { "\"\($0)\"" } ?? "null"
         let placeJSON = place.map { "\"\($0)\"" } ?? "null"
         let estimateJSON = estimate.map { "\"\($0)\"" } ?? "null"
-        return #"{"id":\#(id),"date":"\#(today)","eaten_at":"\#(time)","meal":"\#(meal)","name":"\#(name)","quantity":\#(quantity),"unit":\#(unitJSON),"kcal":\#(kcal),"protein_g":\#(p),"carbs_g":\#(c),"fat_g":\#(f),"source":"\#(source)","source_title":null,"source_url":null,"confidence":"high","place":\#(placeJSON),"estimate_id":\#(estimateJSON),"origin":"sheet","created_at":"\#(time)"}"#
+        return #"{"id":\#(id),"date":"\#(date ?? today)","eaten_at":"\#(time)","meal":"\#(meal)","name":"\#(name)","quantity":\#(quantity),"unit":\#(unitJSON),"kcal":\#(kcal),"protein_g":\#(p),"carbs_g":\#(c),"fat_g":\#(f),"source":"\#(source)","source_title":null,"source_url":null,"confidence":"high","place":\#(placeJSON),"estimate_id":\#(estimateJSON),"origin":"sheet","created_at":"\#(time)"}"#
     }
 
     private static func day(withDinner: Bool, summary: Bool) -> String {

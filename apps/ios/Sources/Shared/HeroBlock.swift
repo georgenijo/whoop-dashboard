@@ -94,6 +94,9 @@ struct HeroCaptionView: View {
 struct PageTitleView<Accessory: View>: View {
     let title: String
     var subtitle: String?
+    /// Room left at the title's trailing end for buttons drawn in its row: the
+    /// title then stays on one line, scaled down to about 0.75 to fit.
+    var trailingReserve: CGFloat = 0
     @ViewBuilder var accessory: () -> Accessory
 
     /// False on a pushed page whose title the system bar draws (`pageTitle(_:)`).
@@ -105,6 +108,9 @@ struct PageTitleView<Accessory: View>: View {
                 Text(title)
                     .typeRole(.pageTitle)
                     .foregroundStyle(Theme.Palette.ink)
+                    .lineLimit(trailingReserve > 0 ? 1 : nil)
+                    .minimumScaleFactor(trailingReserve > 0 ? 0.75 : 1)
+                    .padding(.trailing, trailingReserve)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }

@@ -66,6 +66,18 @@ struct TodayFacts: Equatable {
         var distanceM: Double?
         var durationSec: Double?
     }
+
+    /// Set when the page shows a day before today: its figures are that day's
+    /// own (the whole day's strain and steps, not "so far"), and it has no
+    /// "today's reading hasn't arrived" state.
+    var past: Past?
+
+    struct Past: Equatable {
+        var workoutCount: Int
+        /// The day before that day, for the steps note ("1,445 Saturday").
+        var previousSteps: Double?
+        var previousDay: Date?
+    }
 }
 
 /// How numbers and dates are written: locale, calendar and unit system, kept
@@ -157,6 +169,10 @@ enum TodayCopy {
     static func hero(_ facts: TodayFacts, context: TodayCopyContext = .current, drivers withDrivers: Bool = true) -> Hero {
         guard let score = facts.score else {
             if facts.vitalsHero, let vitals = vitalsHero(facts, context: context) { return vitals }
+            if facts.past != nil {
+                return Hero(figure: "—", lead: "No reading.", rest: "No recovery was scored that morning.",
+                            quiet: nil, hasReading: false)
+            }
             return Hero(figure: "—", lead: "No reading yet.",
                         rest: "Recovery appears once Whoop has scored a night of sleep.",
                         quiet: nil, hasReading: false)
@@ -319,6 +335,10 @@ enum TodayCopy {
 
     /// The strain of the day before, with a "Hardest day since …" note when that is true.
     static func strainRow(_ facts: TodayFacts, now: Date = Date(), context: TodayCopyContext = .current) -> Row {
+        if let past = facts.past {
+            return Row(id: "strain", figure: .value(facts.strain.map { context.number($0, fractionDigits: 1...1) } ?? "—"),
+                       label: "Strain", note: facts.strain == nil ? "Not recorded" : workoutCount(past.workoutCount))
+        }
         guard facts.hasBrief else {
             let figure = facts.strain.map { context.number($0, fractionDigits: 1...1) } ?? "—"
             return Row(id: "strain", figure: .value(figure), label: "Latest strain", note: nil)
@@ -349,7 +369,28 @@ enum TodayCopy {
         }
     }
 
+    /// "No workouts", "1 workout", "2 workouts": a past day's strain note.
+    static func workoutCount(_ count: Int) -> String {
+        count == 0 ? "No workouts" : count == 1 ? "1 workout" : "\(count) workouts"
+    }
+
+    /// "1,445 Saturday": the day before's steps, and which day that was.
+    static func previousStepsNote(_ past: TodayFacts.Past, context: TodayCopyContext = .current) -> String? {
+        guard let steps = past.previousSteps else { return nil }
+        let figure = context.number(steps)
+        return past.previousDay.map { "\(figure) \(context.weekday($0))" } ?? figure
+    }
+
+    /// Review with Coach, on a past day: asks about that day.
+    static func pastDayPrompt(_ day: CalendarDay, today: CalendarDay, locale: Locale = .current) -> String {
+        "Review \(DayTitle.fullDate(day, today: today, locale: locale)) with me: my recovery, sleep, strain and workouts that day. What stands out?"
+    }
+
     static func stepsRow(_ facts: TodayFacts, context: TodayCopyContext = .current) -> Row {
+        if let past = facts.past {
+            return Row(id: "steps", figure: .value(facts.stepsToday.map { context.number($0) } ?? "—"),
+                       label: "Steps", note: previousStepsNote(past, context: context))
+        }
         guard facts.hasBrief else {
             let figure = facts.stepsToday.map { context.number($0) } ?? "—"
             return Row(id: "steps", figure: .value(figure), label: "Steps", note: nil)
@@ -392,6 +433,10 @@ enum TodayCopy {
 
     static func strainCell(_ facts: TodayFacts, now: Date = Date(), context: TodayCopyContext = .current) -> Cell {
         let figure = strainRow(facts, now: now, context: context).figure
+        if facts.past != nil {
+            let row = strainRow(facts, now: now, context: context)
+            return Cell(id: "strain", figure: figure, label: "Strain", note: row.note)
+        }
         guard facts.hasBrief else { return Cell(id: "strain", figure: figure, label: "Strain", note: nil) }
         guard facts.strain != nil else {
             return Cell(id: "strain", figure: .value("—"), label: "Strain",
@@ -498,5 +543,39 @@ extension TodayFacts {
         } else {
             strain = nil
         }
+    }
+
+    /// The facts for a day before today, from `GET /api/ios/day`: that
+    /// morning's recovery against the 30 days ending then, the night before it,
+    /// and the whole day's strain, steps and workouts. Never a fallback.
+    init(day payload: DayPayload, calendar: Calendar = .current) {
+        let date = Self.day(payload.date, calendar: calendar)
+        /// A change only against the day before, and only when both days have a reading.
+        func change(_ now: Double?, _ before: Double?) -> Double? {
+            guard let now, let before else { return nil }
+            return now - before
+        }
+        score = payload.recovery?.score
+        scoreDate = date
+        isFallback = false
+        scoreNote = payload.recovery?.scoreNote
+        recoveryAverage = payload.averages?.recovery30d
+        sleepHours = payload.sleep?.hours
+        sleepNeedHours = payload.sleep?.needHours
+        hrv = payload.recovery?.hrvMs
+        hrvChange = change(payload.recovery?.hrvMs, payload.previous?.hrvMs)
+        hrvAverage = payload.averages?.hrv30d
+        rhr = payload.recovery?.rhrBpm
+        rhrChange = change(payload.recovery?.rhrBpm, payload.previous?.rhrBpm)
+        rhrAverage = payload.averages?.rhr30d
+        strain = payload.strain?.value
+        strainDay = date
+        if payload.strain?.hardestOnRecord == true { hardest = .record }
+        else if let since = payload.strain?.hardestSince.flatMap({ Self.day($0, calendar: calendar) }) { hardest = .since(since) }
+        hasBrief = true
+        stepsToday = payload.steps
+        past = Past(workoutCount: payload.workouts.count, previousSteps: payload.previous?.steps,
+                    previousDay: payload.previous?.date.flatMap { Self.day($0, calendar: calendar) }
+                        ?? date.flatMap { calendar.date(byAdding: .day, value: -1, to: $0) })
     }
 }
