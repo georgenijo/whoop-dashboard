@@ -144,6 +144,7 @@ struct DashboardView: View {
             trend: payload.recoveryTrend,
             workouts: workouts,
             analysisTitle: Self.analysisTitle(payload.aiInsight),
+            analysisShortTitle: Self.analysisTitle(payload.aiInsight, short: true),
             refreshFailure: interactive ? refreshError : nil,
             now: now, pane: pane, interactive: interactive,
             fuel: fuel,
@@ -160,9 +161,11 @@ struct DashboardView: View {
     }
 
     /// "Today's analysis", or "Last analysis, Dec 3". Nil without a written analysis.
-    static func analysisTitle(_ insight: DashboardPayload.AIInsight?, calendar: Calendar = .current,
+    /// `short` is the form for a line too tight for the date: "Analysis" or "Last analysis".
+    static func analysisTitle(_ insight: DashboardPayload.AIInsight?, short: Bool = false, calendar: Calendar = .current,
                               locale: Locale = .current) -> String? {
         guard let insight, insight.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return nil }
+        if short { return insight.isCurrent ? "Analysis" : "Last analysis" }
         if insight.isCurrent { return "Today’s analysis" }
         guard let date = InsightDate.parse(insight.createdAt) else { return "Last analysis" }
         return "Last analysis, \(TodayCopyContext(locale: locale, calendar: calendar).monthDay(date))"
