@@ -122,6 +122,9 @@ targetTemplates:
         INFOPLIST_KEY_NSHealthUpdateUsageDescription: "Coach does not write to Health; this access is declared only because the HealthKit entitlement requires it."
         # Fuel (Coach Lab): a photo of a meal for Coach to estimate. Used only when the person taps "Take a photo".
         INFOPLIST_KEY_NSCameraUsageDescription: "Coach uses the camera when you take a photo of a meal to log in Fuel. The photo is sent to your Coach model to estimate it and isn't kept."
+        # Dictation in the Coach composer: a clip is recorded, transcribed on the device, then deleted.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Coach uses the microphone when you tap Dictate, so you can speak a message instead of typing it. The recording is transcribed and then deleted."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Coach turns what you dictate into text for your message. Recognition runs on your iPhone where it can."
 
 targets:
   Coach:

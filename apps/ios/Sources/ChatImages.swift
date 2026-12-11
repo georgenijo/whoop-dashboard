@@ -193,17 +193,23 @@ enum ChatComposerRules {
     static let stackedCornerRadius: CGFloat = 25
 
     /// Width the draft has in the one-row composer: the glass, less Attach,
-    /// the model button, Send and the field's own padding.
-    static func fieldWidth(composer: CGFloat, modelButton: CGFloat) -> CGFloat {
-        composer - 2 * glassInset - 2 * controlHeight - max(controlHeight, modelButton) - 12
+    /// the model button, Dictate when shown, Send and the field's own padding.
+    static func fieldWidth(composer: CGFloat, modelButton: CGFloat, dictation: Bool = false) -> CGFloat {
+        composer - 2 * glassInset - (dictation ? 3 : 2) * controlHeight - max(controlHeight, modelButton) - 12
     }
 
     /// Clear space above and below a single line of the draft.
-    static let fieldPadding: CGFloat = 8
+    static let fieldPadding: CGFloat = 6
+    /// The one-line row is drawn at least this tall: a slim pill. Its
+    /// controls still answer touches across 44 pt (`ComposerHitTarget`).
+    static let rowMinimum: CGFloat = 32
     /// Attach, the model and Send are 44 pt targets.
     static let controlHeight: CGFloat = 44
-    /// The round controls' drawn size at the default text size.
+    /// The round controls' drawn size at the default text size on a row of
+    /// their own.
     static let controlDiameter: CGFloat = 36
+    /// The smallest a round control is drawn beside a one-line draft.
+    static let inlineControlDiameter: CGFloat = 30
     /// The most the controls grow with the text size: half again, a 54 pt
     /// circle. Past that they would crowd the draft out of the composer.
     static let maximumControlScale: CGFloat = 1.5
@@ -216,7 +222,7 @@ enum ChatComposerRules {
     static func controlDiameter(textScale: CGFloat, row: CGFloat?) -> CGFloat {
         let scaled = (controlDiameter * min(max(textScale, 1), maximumControlScale)).rounded()
         guard let row else { return scaled }
-        return max(controlDiameter, min(scaled, row - 2 * controlMargin))
+        return max(inlineControlDiameter, min(scaled, row - 2 * controlMargin))
     }
 
     /// A control's touch target: 44 pt, or more once the control outgrows it.
@@ -228,7 +234,7 @@ enum ChatComposerRules {
     /// and stay beside the last line as a draft grows, so their centers are
     /// on the first line's center at every text size.
     static func rowHeight(lineHeight: CGFloat) -> CGFloat {
-        max(controlHeight, lineHeight.rounded(.up) + 2 * fieldPadding)
+        max(rowMinimum, lineHeight.rounded(.up) + 2 * fieldPadding)
     }
 
     static func restoring(_ sent: ChatDraft, over current: ChatDraft) -> ChatDraft {
@@ -361,29 +367,33 @@ final class ChatAttachmentCache: @unchecked Sendable {
     }
 }
 
-/// The composer's four pieces (Attach, the draft, the model, Send), in that
-/// order, as one row or as the draft above a row of controls. One layout for
-/// both, so changing shape moves the same views instead of replacing them.
+/// The composer's pieces (Attach, the draft, the model, then Dictate when
+/// shown and Send), in that order, as one row or as the draft above a row of
+/// controls. One layout for both, so changing shape moves the same views
+/// instead of replacing them. Dictate and Send keep to the trailing edge.
 struct ChatComposerLayout: Layout {
     var stacked: Bool
 
     private struct Pieces {
-        let attach: CGSize, model: CGSize, send: CGSize, field: CGSize
-        var controls: CGFloat { max(attach.height, model.height, send.height) }
+        let attach: CGSize, model: CGSize, trailing: [CGSize], field: CGSize
+        var trailingWidth: CGFloat { trailing.reduce(0) { $0 + $1.width } }
+        var controls: CGFloat { max(attach.height, model.height, trailing.map(\.height).max() ?? 0) }
     }
 
     private func measure(_ subviews: Subviews, width: CGFloat) -> Pieces {
         let attach = subviews[0].sizeThatFits(.unspecified)
         let model = subviews[2].sizeThatFits(.unspecified)
-        let send = subviews[3].sizeThatFits(.unspecified)
-        let fieldWidth = stacked ? width : max(0, width - attach.width - model.width - send.width)
+        // Index each one: slicing `LayoutSubviews` (`subviews[3...]`) traps at runtime.
+        let trailing = (3..<subviews.count).map { subviews[$0].sizeThatFits(.unspecified) }
+        let trailingWidth = trailing.reduce(0) { $0 + $1.width }
+        let fieldWidth = stacked ? width : max(0, width - attach.width - model.width - trailingWidth)
         let field = subviews[1].sizeThatFits(ProposedViewSize(width: fieldWidth, height: nil))
-        return Pieces(attach: attach, model: model, send: send,
+        return Pieces(attach: attach, model: model, trailing: trailing,
                       field: CGSize(width: fieldWidth, height: field.height))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 4 else { return .zero }
+        guard subviews.count >= 4 else { return .zero }
         let width = proposal.width ?? 320
         let pieces = measure(subviews, width: width)
         let height = stacked ? pieces.field.height + pieces.controls : max(pieces.field.height, pieces.controls)
@@ -391,7 +401,7 @@ struct ChatComposerLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 4 else { return }
+        guard subviews.count >= 4 else { return }
         let pieces = measure(subviews, width: bounds.width)
         // The controls keep to the bottom edge: beside the last line of a
         // one-row draft, or on their own row under a stacked one.
@@ -400,11 +410,26 @@ struct ChatComposerLayout: Layout {
                                   proposal: ProposedViewSize(size))
         }
         place(0, size: pieces.attach, x: bounds.minX)
-        place(3, size: pieces.send, x: bounds.maxX - pieces.send.width)
+        var x = bounds.maxX - pieces.trailingWidth
+        for (offset, size) in pieces.trailing.enumerated() {
+            place(3 + offset, size: size, x: x)
+            x += size.width
+        }
         place(2, size: pieces.model,
-              x: stacked ? bounds.minX + pieces.attach.width : bounds.maxX - pieces.send.width - pieces.model.width)
+              x: stacked ? bounds.minX + pieces.attach.width : bounds.maxX - pieces.trailingWidth - pieces.model.width)
         subviews[1].place(at: CGPoint(x: stacked ? bounds.minX : bounds.minX + pieces.attach.width, y: bounds.minY),
                           anchor: .topLeading, proposal: ProposedViewSize(pieces.field))
+    }
+}
+
+/// A control's touch area: its frame, grown to a 44 pt target vertically
+/// when the slim row draws it shorter. Only vertically, so neighbours never
+/// overlap.
+struct ComposerHitTarget: Shape {
+    var minimum: CGFloat = ChatComposerRules.controlHeight
+
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: min(0, (rect.height - minimum) / 2)))
     }
 }
 

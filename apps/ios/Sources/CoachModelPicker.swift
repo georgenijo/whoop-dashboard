@@ -83,7 +83,7 @@ struct CoachModelPicker: View {
             .fixedSize()
             .padding(.horizontal, 8)
             .frame(minWidth: 44, minHeight: height)
-            .contentShape(Rectangle())
+            .contentShape(ComposerHitTarget())
         }
         // Not `.plain`: a disabled plain button is drawn at about half
         // strength, which put the line near 1.5:1 on black while a reply ran.
