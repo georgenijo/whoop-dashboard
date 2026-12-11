@@ -533,6 +533,8 @@
   font: var(--type-row-note);
   font-variant-numeric: tabular-nums;
 }
+/* What the call found, on its own line under the label. */
+.coach-tool-digest { flex-basis: 100%; min-width: 0; margin-top: -2px; }
 .coach-tool-call > summary:hover { opacity: 0.7; }
 .coach-tool-detail {
   display: grid;

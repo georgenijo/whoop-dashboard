@@ -583,6 +583,10 @@ describe("query_workouts tool — sport filter and trend mode", () => {
     expect(countToolRows({ periods: [{}, {}, {}], _meta: {} })).toBe(3);
   });
 
+  it("counts query_food days as rows", () => {
+    expect(countToolRows({ profile: null, days: [{}, {}] })).toBe(2);
+  });
+
   it("rejects an unknown group_by and a non-string sport", async () => {
     await expect(
       executeTool("query_workouts", { start_date: "2026-01-01", end_date: "2026-01-02", sport: null, group_by: "year" }, opts()),
@@ -630,6 +634,28 @@ describe("query_journal tool — tenant scoping", () => {
 });
 
 describe("chatLogToolSummaries", () => {
+  it("computes the digest from the full response, not the truncated capture", () => {
+    const rows = Array.from({ length: 400 }, (_, i) => ({
+      date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+      strain: 10,
+      pad: "x".repeat(40),
+    }));
+    const [summary] = chatLogToolSummaries([
+      {
+        id: "s1",
+        name: "query_strain",
+        input: { start_date: "2026-01-01", end_date: "2027-02-04" },
+        duration_ms: 1,
+        rows: 400,
+        status: "ok",
+        response: rows,
+      },
+    ]);
+    expect(summary.response).toMatchObject({ _truncated: true });
+    expect(summary.digest?.summary).toContain("Averaged 10");
+    expect(summary.digest?.series?.points).toHaveLength(120);
+  });
+
   it("passes a small array response through verbatim", () => {
     const rows = [{ date: "2026-05-12", recovery_score: 67 }];
     const detail: ToolDetail = {

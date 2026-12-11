@@ -35,6 +35,7 @@ import {
   redactToolPayload,
   type ToolDetail,
 } from "./tools";
+import { digestField } from "./tool-digest";
 import {
   flattenCursorConversation,
   selectActiveImageContext,
@@ -1364,6 +1365,7 @@ export async function runCursorTurn(
               status: isError ? "error" : "ok",
               ...(isError ? { error: resultText.slice(0, 200) } : {}),
               response: captureToolResponse(parsed),
+              ...(isError ? {} : digestField(name, input, parsed)),
             });
             // Persist Anthropic-shaped tool_use + tool_result rows. These are
             // auto-filtered from /coach history (same as the Anthropic path)

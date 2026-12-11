@@ -1738,9 +1738,11 @@ struct ChatView: View {
                 case .status(let line):
                     streamText.setStatus(line)
 
-                case .toolUseStart(let id, let name):
+                case .toolUseStart(let id, let name, let range):
                     foldNarration()
-                    activeTools.append(LiveToolActivity(id: id ?? UUID().uuidString, name: name, stage: nil))
+                    var started = LiveToolActivity(id: id ?? UUID().uuidString, name: name, stage: nil)
+                    started.range = range
+                    activeTools.append(started)
 
                 case .toolProgress(let id, let tool, let stage, let message):
                     if let idx = activeTools.lastIndex(where: { activity in id.map { activity.id == $0 } ?? (activity.name == tool && !activity.isComplete) }) {
@@ -1748,7 +1750,7 @@ struct ChatView: View {
                         activeTools[idx].message = message
                     }
 
-                case .toolUseEnd(let id, let name, let status, let rows, _, let error):
+                case .toolUseEnd(let id, let name, let status, let rows, _, let error, let digest):
                     if let idx = activeTools.lastIndex(where: { activity in
                         id.map { activity.id == $0 } ?? (activity.name == name && !activity.isComplete)
                     }) {
@@ -1756,6 +1758,7 @@ struct ChatView: View {
                         activeTools[idx].stage = status == "error" ? "Failed" : "Complete"
                         activeTools[idx].error = error
                         activeTools[idx].rows = rows
+                        activeTools[idx].digest = digest
                     }
 
                 case .done(let reply, let workLog, let blocks):

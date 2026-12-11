@@ -576,9 +576,36 @@ final class FixtureChatReply: @unchecked Sendable {
             "notes": ["Pulling this week’s recovery, sleep and strain first.", "Reading 7 nights of sleep timing…",
                       "Checking Dec 6 and Dec 8 against the next mornings…"],
             "tools": [("fx-recovery", "query_recovery"), ("fx-sleep", "query_sleep"), ("fx-strain", "query_strain")].map { id, name in
-                ["id": id, "name": name, "state": "complete", "status": "ok", "duration_ms": 400, "rows": 7] as [String: Any]
+                ["id": id, "name": name, "state": "complete", "status": "ok", "duration_ms": 400, "rows": 7,
+                 "digest": digests[name] ?? [:]] as [String: Any]
             },
         ]
+    }
+
+    /// The week the fixture reply read: Dec 4 to Dec 10 2026.
+    static let range: [String: Any] = ["start": "2026-12-04", "end": "2026-12-10"]
+
+    /// What each fixture call found, as the server digests it: the figures
+    /// are the series' own (the average and the highest day are computed
+    /// from the values below, not written by hand).
+    static let digests: [String: [String: Any]] = [
+        "query_recovery": digest(label: "Recovery", unit: "%", values: [61, 72, 58, 80, 44, 69, 77]),
+        "query_sleep": digest(label: "Sleep", unit: "h", values: [7.4, 6.2, 8.1, 5.9, 7.0, 7.7, 6.8]),
+        "query_strain": digest(label: "Strain", unit: nil, values: [9.7, 14.2, 11.8, 20.5, 6.1, 10.3, 12.9]),
+    ]
+
+    static func digest(label: String, unit: String?, values: [Double]) -> [String: Any] {
+        let days = (4...10).map { "2026-12-" + String(format: "%02d", $0) }
+        let average = values.reduce(0, +) / Double(values.count)
+        let top = values.enumerated().max { $0.element < $1.element } ?? (0, 0)
+        func number(_ value: Double) -> String { String(format: "%.1f", value).replacingOccurrences(of: ".0", with: "") }
+        let points = zip(days, values).map { ["date": $0, "value": $1] as [String: Any] }
+        let name = ["Dec 4", "Dec 5", "Dec 6", "Dec 7", "Dec 8", "Dec 9", "Dec 10"][top.offset]
+        var series: [String: Any] = ["label": label, "points": points]
+        if let unit { series["unit"] = unit }
+        return ["range": range,
+                "summary": "Averaged \(number(average)). Highest \(number(top.element)) on \(name).",
+                "series": series]
     }
 
     /// The reply as server-sent events: what Coach is doing, the answer in pieces, then `done`.
@@ -596,14 +623,17 @@ final class FixtureChatReply: @unchecked Sendable {
         let work: [String] = [
             event("status", ["text": "Pulling this week’s recovery,"]),
             event("status", ["text": "Pulling this week’s recovery, sleep and strain first."]),
-            event("tool_use_start", ["id": "fx-recovery", "name": "query_recovery", "input": [String: Any]()]),
-            event("tool_use_end", ["id": "fx-recovery", "name": "query_recovery", "duration_ms": 420, "rows": 7, "status": "ok"]),
+            event("tool_use_start", ["id": "fx-recovery", "name": "query_recovery", "input": [String: Any](), "range": range]),
+            event("tool_use_end", ["id": "fx-recovery", "name": "query_recovery", "duration_ms": 420, "rows": 7, "status": "ok",
+                                   "digest": digests["query_recovery"] ?? [:]]),
             event("status", ["text": "Reading 7 nights of sleep timing…"]),
-            event("tool_use_start", ["id": "fx-sleep", "name": "query_sleep", "input": [String: Any]()]),
-            event("tool_use_end", ["id": "fx-sleep", "name": "query_sleep", "duration_ms": 380, "rows": 7, "status": "ok"]),
+            event("tool_use_start", ["id": "fx-sleep", "name": "query_sleep", "input": [String: Any](), "range": range]),
+            event("tool_use_end", ["id": "fx-sleep", "name": "query_sleep", "duration_ms": 380, "rows": 7, "status": "ok",
+                                   "digest": digests["query_sleep"] ?? [:]]),
             event("status", ["text": "Checking Dec 6 and Dec 8 against the next mornings…"]),
-            event("tool_use_start", ["id": "fx-strain", "name": "query_strain", "input": [String: Any]()]),
-            event("tool_use_end", ["id": "fx-strain", "name": "query_strain", "duration_ms": 350, "rows": 7, "status": "ok"]),
+            event("tool_use_start", ["id": "fx-strain", "name": "query_strain", "input": [String: Any](), "range": range]),
+            event("tool_use_end", ["id": "fx-strain", "name": "query_strain", "duration_ms": 350, "rows": 7, "status": "ok",
+                                   "digest": digests["query_strain"] ?? [:]]),
         ]
         return work + pieces.map { event("text_delta", ["text": $0]) }
             + [event("done", ["reply": answer, "work_log": workLog])]

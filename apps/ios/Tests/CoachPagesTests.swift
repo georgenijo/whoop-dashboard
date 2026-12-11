@@ -63,7 +63,8 @@ final class CoachPagesTests: XCTestCase {
         let built = CoachReadSummary.lines(calls)
         XCTAssertEqual(built.lines.count, 6)
         XCTAssertEqual(built.more, 2)
-        XCTAssertEqual(built.lines[0], .init(figure: "1", unit: "day", label: "Recovery", note: "400ms"))
+        XCTAssertEqual(built.lines[0], .init(figure: "1", unit: "day", label: "Recovery", note: nil),
+                       "a call's time is not on its line")
         XCTAssertEqual(built.lines[1].unit, "days")
     }
 

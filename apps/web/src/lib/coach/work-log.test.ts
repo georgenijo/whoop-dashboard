@@ -149,3 +149,36 @@ describe("CoachWorkLogCollector", () => {
     });
   });
 });
+
+describe("work log digest", () => {
+  it("accepts tool activity with and without a digest", async () => {
+    const { isCoachWorkLog } = await import("./work-log-types");
+    const tool = {
+      id: "a",
+      name: "query_strain",
+      input: {},
+      state: "complete",
+      status: "ok",
+      duration_ms: 1,
+      rows: 1,
+    };
+    const log = (t: unknown) => ({ version: 1, status: "complete", duration_ms: 1, notes: [], tools: [t] });
+    expect(isCoachWorkLog(log(tool))).toBe(true);
+    expect(isCoachWorkLog(log({ ...tool, digest: { summary: "x" } }))).toBe(true);
+    expect(isCoachWorkLog(log({ ...tool, digest: "nope" }))).toBe(false);
+  });
+});
+
+describe("collector digest", () => {
+  it("persists a digest computed from the full response", () => {
+    const collector = new CoachWorkLogCollector();
+    const log = collector.complete(5, [
+      detail("d1", {
+        name: "query_strain",
+        input: { start_date: "2026-12-01", end_date: "2026-12-02" },
+        response: [{ date: "2026-12-01", strain: 12 }],
+      }),
+    ]);
+    expect(log.tools[0].digest?.summary).toBe("Strain was 12 on Dec 1.");
+  });
+});

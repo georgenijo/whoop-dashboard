@@ -58,6 +58,7 @@ import {
   handleScheduleGarminWorkouts,
 } from "./garmin-workout-tools";
 import { INTENSITY_VALUES } from "./tool-schemas";
+import { digestField, type ToolDigest } from "./tool-digest";
 import { coachToolEntry } from "./tool-registry";
 import { isCoachToolAvailable, selectCoachTools } from "./tool-selection";
 import { addLocalTimestamps, formatLocalIso, resolveCoachTimeZone } from "./local-time";
@@ -1064,6 +1065,9 @@ export type ToolProgressHandlers = {
     status: "ok" | "error";
     error?: string;
     response?: unknown;
+    /** Computed from the full (untruncated) result when the producer has it;
+     *  the SSE layer falls back to digesting `response`. */
+    digest?: ToolDigest;
   }) => void;
   /**
    * Mid-tool progress for long-running tools. Producer policy lives in
@@ -1088,6 +1092,8 @@ export function countToolRows(result: unknown): number | null {
     if (Array.isArray(obj.rows)) return obj.rows.length;
     // query_workouts with group_by returns { periods, _meta }.
     if (Array.isArray(obj.periods)) return obj.periods.length;
+    // query_food returns { profile, days } with one entry per day.
+    if (Array.isArray(obj.days)) return obj.days.length;
     let total = 0;
     let saw = false;
     for (const key of ["recovery", "sleep", "strain", "workouts"]) {
@@ -1222,6 +1228,7 @@ export async function executeToolResult(
     rows,
     status: "ok",
     response: captureToolResponse(result),
+    ...digestField(toolUse.name, toolUse.input, result),
   });
   console.info("[coach] tool_result", {
     thread_id: threadId,
@@ -1330,6 +1337,8 @@ export function chatLogToolSummaries(toolDetails: ToolDetail[]) {
       status,
       ...(error ? { error: error.slice(0, 200) } : {}),
       ...(response === undefined ? {} : { response: captureToolResponse(response) }),
+      // From the full response, not the truncated capture above.
+      ...(status === "ok" ? digestField(name, input, response) : {}),
     })
   );
 }

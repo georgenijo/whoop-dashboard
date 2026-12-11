@@ -25,6 +25,7 @@ import {
 } from "./cursor-loop";
 import { selectActiveImageContext } from "./conversation";
 import { captureToolResponse, redactToolPayload } from "./tools";
+import { digestField } from "./tool-digest";
 import { resolveCursorKey } from "./cursor-key";
 import {
   cursorAcpSessions,
@@ -552,6 +553,7 @@ export async function runCursorAcpTurn(
             status: isError ? "error" : "ok",
             ...(isError ? { error: resultText.slice(0, 200) } : {}),
             response: captureToolResponse(unwrapped.value),
+            ...(isError ? {} : digestField(name, state.input, unwrapped.value)),
           });
           if (tracked.canonical) {
             appendToolHistory(

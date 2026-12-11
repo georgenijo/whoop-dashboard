@@ -1,3 +1,5 @@
+import type { ToolDigest } from "./tool-digest";
+
 export type CoachWorkLogStatus = "running" | "complete" | "error" | "aborted";
 
 export type CoachToolActivity = {
@@ -12,6 +14,7 @@ export type CoachToolActivity = {
   stage_message?: string;
   error?: string;
   response?: unknown;
+  digest?: ToolDigest;
 };
 
 export type CoachWorkLog = {
@@ -39,7 +42,8 @@ function isToolActivity(value: unknown): value is CoachToolActivity {
     (value.stage === undefined || typeof value.stage === "string") &&
     (value.stage_message === undefined ||
       typeof value.stage_message === "string") &&
-    (value.error === undefined || typeof value.error === "string")
+    (value.error === undefined || typeof value.error === "string") &&
+    (value.digest === undefined || isRecord(value.digest))
   );
 }
 
