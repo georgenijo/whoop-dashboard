@@ -22,6 +22,10 @@
   --ink-2: #6d6a66; /* 5.3:1 on white */
   --ink-3: rgb(28 27 25 / 0.3); /* non-text marks: dotted average lines, rulers */
   --ground: #edece8; /* neutral landform */
+  /* A sheet's page. Light, the canvas (the dimming behind gives the depth);
+     dark, the canvas one step forward and never darker than #1a1918, as the
+     app's `SheetSurface` lifts it. */
+  --sheet-surface: #ffffff;
 
   /* Recovery state fills. Fill only; never text. */
   --state-high: #a4dc80; /* 67 and up */
@@ -100,6 +104,7 @@
     --ink-2: #a5a19c;
     --ink-3: rgb(245 243 240 / 0.36);
     --ground: #262523;
+    --sheet-surface: #1a1918;
     --run: #4468ec;
     --run-text: #8aa5ff;
     --zone-1: #4aa6d8;
@@ -119,6 +124,7 @@
   --ink-2: #a5a19c;
   --ink-3: rgb(245 243 240 / 0.36);
   --ground: #262523;
+  --sheet-surface: #1a1918;
   --run: #4468ec;
   --run-text: #8aa5ff;
   --zone-1: #4aa6d8;

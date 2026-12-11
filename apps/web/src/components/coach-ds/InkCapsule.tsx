@@ -1,11 +1,13 @@
 import Link from "next/link";
+import type { MouseEvent } from "react";
 import styles from "./coach-ds.module.css";
 
 type ActionProps = {
   title: string;
   /** A link target; without it the capsule is a button. */
   href?: string;
-  onClick?: () => void;
+  /** Runs before a link navigates, too. */
+  onClick?: (event: MouseEvent<HTMLElement>) => void;
   className?: string;
 };
 
@@ -17,7 +19,7 @@ export function InkCapsule({ title, href, onClick, className }: ActionProps) {
   const cls = [styles.capsule, className ?? ""].filter(Boolean).join(" ");
   if (href) {
     return (
-      <Link href={href} className={cls}>
+      <Link href={href} className={cls} onClick={onClick}>
         {title}
       </Link>
     );
@@ -45,7 +47,7 @@ export function InkLink({ title, href, onClick, className }: ActionProps) {
   );
   if (href) {
     return (
-      <Link href={href} className={cls}>
+      <Link href={href} className={cls} onClick={onClick}>
         {content}
       </Link>
     );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDown, PanelLeft, SquarePen } from "lucide-react";
 import BadApiKeyBanner from "@/components/coach/BadApiKeyBanner";
 import ChatInput from "@/components/coach/ChatInput";
@@ -14,6 +14,7 @@ import {
   type ThreadSummary,
   useCoachThread,
 } from "@/components/coach/useCoachThread";
+import { offerOpeningQuestion, takeOpeningQuestion } from "@/lib/coach/opening-question";
 import type { CoachEffort } from "@/lib/coach/provider";
 import type { CursorModelParamsByModel } from "@/lib/coach/cursor-model-params";
 
@@ -84,6 +85,29 @@ export default function CoachWorkspace({
     badApiKey,
     dismissBadApiKey,
   } = useCoachThread(initialThreadId, initialThreads, initialMessages, initialContext, modelPref, setModelPref);
+
+  // A button elsewhere that already asked its question ("Review with Coach"
+  // on Today) opened this blank chat: send it once, without a second click.
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  }, [send]);
+  useEffect(() => {
+    if (initialThreadId !== null) return;
+    const question = takeOpeningQuestion();
+    if (!question) return;
+    let sent = false;
+    const timer = window.setTimeout(() => {
+      sent = true;
+      void sendRef.current(question);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      // Torn down before it went out (React's development double mount):
+      // the next mount asks it instead.
+      if (!sent) offerOpeningQuestion(question);
+    };
+  }, [initialThreadId]);
 
   // New chat, from the list or the top bar, leaves the caret in the composer.
   const startNewChat = async () => {

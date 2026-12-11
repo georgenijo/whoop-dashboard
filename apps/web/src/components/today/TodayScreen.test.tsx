@@ -1,5 +1,7 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { REVIEW_PROMPTS, todayAnalysis } from "@/lib/coach-ds/today-analysis";
+import { takeOpeningQuestion } from "@/lib/coach/opening-question";
 import type { TodayFacts } from "@/lib/coach-ds/today-copy";
 import { landformReadings, landformSamples } from "@/lib/coach-ds/today-copy";
 import type { TodayPageData } from "@/lib/today-page";
@@ -49,6 +51,7 @@ function data(over: Partial<Omit<TodayPageData, "facts">> & { facts?: Partial<To
     context: { distanceUnit: "km", tz: "UTC" },
     landform: { samples, readings: landformReadings(samples, TODAY) },
     workouts: [],
+    review: { prompt: REVIEW_PROMPTS.readings, analysis: null },
     ...over,
     facts: { ...FACTS, ...over.facts },
   };
@@ -101,6 +104,19 @@ describe("TodayScreen", () => {
     render(<TodayScreen data={data()} />);
     const capsule = screen.getByRole("link", { name: "Review with Coach" });
     expect(capsule.getAttribute("href")).toBe("/coach");
+    // Without a written analysis there is no link under it.
+    expect(screen.queryByRole("button", { name: /analysis/ })).toBeNull();
+  });
+
+  it("asks its question on the click, for Coach to send as it opens", () => {
+    takeOpeningQuestion();
+    render(<TodayScreen data={data({ review: { prompt: REVIEW_PROMPTS.brief, analysis: null } })} />);
+    const capsule = screen.getByRole("link", { name: "Review with Coach" });
+    // Opening Coach in a new tab asks nothing here.
+    fireEvent.click(capsule, { metaKey: true });
+    expect(takeOpeningQuestion()).toBeNull();
+    fireEvent.click(capsule);
+    expect(takeOpeningQuestion()).toBe(REVIEW_PROMPTS.brief);
   });
 
   it("with no reading shows no figure and no landform, and invents nothing", () => {
@@ -222,5 +238,46 @@ describe("TodayScreen on an Apple Health main device", () => {
     expect(screen.getByRole("link", { name: /Choose your device/ }).getAttribute("href")).toBe("/settings#devices");
     expect(screen.queryByTestId("hero-caption")).toBeNull();
     expect(screen.queryByText("No workouts yet today")).toBeNull();
+  });
+});
+
+describe("TodayScreen analysis", () => {
+  beforeAll(() => {
+    // jsdom has no modal dialogs; open and close as the attribute.
+    const proto = HTMLDialogElement.prototype;
+    if (typeof proto.showModal !== "function") {
+      proto.showModal = function showModal(this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      };
+    }
+    if (typeof proto.close !== "function") {
+      proto.close = function close(this: HTMLDialogElement) {
+        this.removeAttribute("open");
+        this.dispatchEvent(new Event("close"));
+      };
+    }
+  });
+
+  const analysis = todayAnalysis(
+    {
+      text: "## Key Findings\n- **HRV** is down 8%.",
+      createdAt: "2026-12-09 07:35:00",
+      isCurrent: true,
+    },
+    { tz: "UTC", now: new Date("2026-12-09T12:00:00Z") },
+  );
+
+  it("opens today's analysis from the quiet link under the capsule, and Done closes it", () => {
+    render(<TodayScreen data={data({ review: { prompt: REVIEW_PROMPTS.brief, analysis } })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Today’s analysis" }));
+
+    const sheet = screen.getByRole("dialog", { name: "Today’s analysis" });
+    expect(sheet).toHaveAttribute("open");
+    expect(within(sheet).getByText("Written today at 7:35 AM.")).toBeInTheDocument();
+    expect(within(sheet).getByRole("heading", { name: "Key Findings" })).toBeInTheDocument();
+    expect(within(sheet).getByText("HRV").tagName).toBe("STRONG");
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    expect(sheet).not.toHaveAttribute("open");
   });
 });

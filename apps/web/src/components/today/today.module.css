@@ -137,7 +137,131 @@ a.heroFigure:focus-visible {
 }
 
 .actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
   margin-top: 24px;
+}
+
+
+/* ---------- The written analysis: a sheet over the dimmed page ---------- */
+
+.sheet {
+  width: min(760px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(82dvh, 760px);
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: var(--sheet-surface, var(--canvas));
+  color: var(--ink);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.18);
+}
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+.sheetBar {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 6px 12px 0;
+}
+.sheetDone {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--ink);
+  font: 600 17px/22px var(--font-words);
+  cursor: pointer;
+}
+.sheetDone:focus-visible {
+  outline: 2px solid var(--ink-2);
+  outline-offset: -2px;
+}
+.sheetPages {
+  display: grid;
+  gap: 16px;
+  min-height: 0;
+  padding: 4px 24px 32px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sheetHead {
+  min-width: 0;
+}
+.sheetTitle {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-page-title);
+}
+.sheetWritten {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font: var(--type-row-note);
+}
+.sheetBody {
+  min-width: 0;
+  color: var(--ink);
+  font: var(--type-hero-caption);
+  overflow-wrap: break-word;
+}
+.sheetBody > :first-child {
+  margin-top: 0;
+}
+.sheetBody > :last-child {
+  margin-bottom: 0;
+}
+.sheetBody :is(h1, h2, h3, h4) {
+  margin: 22px 0 6px;
+  color: var(--ink);
+  font: 600 17px/23px var(--font-words);
+}
+.sheetBody p {
+  margin: 8px 0;
+}
+.sheetBody :is(ul, ol) {
+  margin: 8px 0;
+  padding-left: 22px;
+}
+.sheetBody li {
+  margin: 4px 0;
+}
+.sheetBody strong {
+  font-weight: 600;
+}
+.sheetPlain {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+/* Side by side when there is room: the title and when it was written on the
+   leading page, the analysis on the trailing one. */
+@media (min-width: 760px) {
+  .sheetPages {
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 32px;
+    padding: 4px 32px 36px;
+  }
+}
+
+/* A phone: the sheet rises from the bottom edge. */
+@media (max-width: 600px) {
+  .sheet {
+    width: 100vw;
+    max-height: 88dvh;
+    margin: auto 0 0;
+    border-radius: 20px 20px 0 0;
+  }
+  .sheetPages {
+    padding-bottom: calc(32px + env(safe-area-inset-bottom));
+  }
 }
 
 /* The ground is fixed under the scrolling page: rows scroll above it and never

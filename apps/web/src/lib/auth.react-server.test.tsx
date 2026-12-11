@@ -108,6 +108,7 @@ vi.mock("@/components/ErrorBoundary", () => ({
 }));
 vi.mock("@/components/onboarding/TzBackfill", () => stub("TzBackfill"));
 vi.mock("@/components/today/TodayGround", () => stub("TodayGround"));
+vi.mock("@/components/today/TodayActions", () => stub("TodayActions"));
 
 // --- env + DB -----------------------------------------------------------------
 const tmpRoot = mkdtempSync(path.join(tmpdir(), "auth-react-server-test-"));

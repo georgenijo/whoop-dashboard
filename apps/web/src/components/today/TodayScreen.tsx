@@ -18,6 +18,7 @@ import {
   type TodayRow,
 } from "@/lib/coach-ds/today-copy";
 import type { TodayPageData } from "@/lib/today-page";
+import TodayActions from "./TodayActions";
 import TodayGround from "./TodayGround";
 import styles from "./today.module.css";
 
@@ -144,10 +145,7 @@ export default function TodayScreen({
               })
             )}
           </div>
-          <div className={styles.actions}>
-            {/* Coach has no prefilled-prompt entry yet: the capsule opens the newest thread. */}
-            <InkCapsule title="Review with Coach" href="/coach" />
-          </div>
+          <TodayActions prompt={data.review.prompt} analysis={data.review.analysis} />
         </section>
       </div>
 

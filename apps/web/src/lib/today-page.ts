@@ -12,11 +12,13 @@ import {
   type WorkoutInput,
 } from "@/lib/coach-ds/today-copy";
 import type { LandformReadings } from "@/lib/coach-ds/landform-readings";
+import { reviewPrompt, todayAnalysis, type TodayAnalysis } from "@/lib/coach-ds/today-analysis";
 import type { Sample } from "@/lib/coach-ds/landform-shape";
 import { getConnectedDevices } from "@/lib/db/connected-devices";
 import { APPLE_SCORE_NOTE } from "@/lib/devices";
 import { getOverview, getRecoveryTrend, getTodayWorkouts, type RecoveryRow } from "@/lib/db";
 import { msToHoursNumber } from "@/lib/format";
+import { getInsightStatus } from "@/lib/insights";
 import { buildTodayBrief } from "@/lib/ios/today-brief";
 import { toTodayWorkout } from "@/lib/ios/today-workouts";
 
@@ -37,6 +39,11 @@ export type TodayPageData = {
   landform: { samples: Sample[]; readings: LandformReadings };
   /** Today's workouts, newest first; empty when there are none. */
   workouts: WorkoutInput[];
+  /**
+   * The question "Review with Coach" asks on the tap, and the written
+   * analysis the quiet link under it opens (null when none has been written).
+   */
+  review: { prompt: string; analysis: TodayAnalysis | null };
   /**
    * The user has no main device: the page shows a
    * "Choose your main device" prompt instead of empty recovery content.
@@ -119,6 +126,25 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
       : {}),
   };
 
+  // Read only: the analysis is written when new data lands (the sync webhook)
+  // and when the app opens Today, so this page never starts a model call.
+  const insightStatus = getInsightStatus(userId, overview.hasData);
+  const insight = insightStatus.insight;
+  const analysis = todayAnalysis(
+    insight
+      ? {
+          text: insight.insight,
+          createdAt: insight.created_at,
+          isCurrent: !insightStatus.isStale && insight.date === today,
+        }
+      : null,
+    { tz, now },
+  );
+  const review = {
+    prompt: reviewPrompt({ isFallback: facts.isFallback, hasCurrentAnalysis: analysis?.isCurrent === true }),
+    analysis,
+  };
+
   const samples = landformSamples(trend30, today);
   const workouts: WorkoutInput[] = getTodayWorkouts(userId, today)
     .map(toTodayWorkout)
@@ -140,6 +166,7 @@ export function loadTodayPage(userId: number, tz: string, distanceUnit: unknown,
     context: { distanceUnit: unit, tz },
     landform: { samples, readings: landformReadings(samples, today) },
     workouts,
+    review,
     ...(mainDevice === null ? { needsMainDevice: true } : {}),
   };
 }
