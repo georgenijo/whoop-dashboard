@@ -94,17 +94,18 @@ struct ThreadListView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Put away (a closed drawer, a hidden sidebar) the list is not
             // built at all, so nothing of it is left for VoiceOver to find.
-            if isMounted {
-                if showsSearch { searchField }
-                content
-            }
+            if isMounted { content }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // Search and New chat stay at the head and Settings at the foot; the
+        // rows scroll on under both rather than stopping at a solid band.
+        .modifier(ThreadListChrome(fade: Self.footFade) {
+            if isMounted { head }
+        } foot: {
             // Through a search too, where it rides above the keyboard: on a
             // compact width this row is Coach's only way to Settings.
             if let onOpenSettings, isMounted { settingsRow(onOpenSettings) }
-        }
+        })
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .ignoresSafeArea(.container, edges: besideRail ? .bottom : [])
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
@@ -236,22 +237,35 @@ struct ThreadListView: View {
         }
     }
 
-    /// A message in place of the rows, on the list's text edges, under "New chat".
-    private func notice<Message: View>(@ViewBuilder _ message: () -> Message) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let onNewChat {
-                newChatRow(onNewChat)
-                    .padding(.leading, edges.leading)
-                    .padding(.trailing, edges.trailing)
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The head the rows scroll under: the search field once there is
+    /// something to search, then "New chat" (put away mid-search).
+    @ViewBuilder
+    private var head: some View {
+        let showsNewChat = onNewChat != nil && !searching
+        if showsSearch || showsNewChat {
+            VStack(alignment: .leading, spacing: 0) {
+                if showsSearch { searchField }
+                if let onNewChat, showsNewChat {
+                    newChatRow(onNewChat)
+                        .padding(.leading, edges.leading)
+                        .padding(.trailing, edges.trailing)
+                        .padding(.top, showsSearch ? 0 : edges.top)
+                }
             }
-            VStack(alignment: .leading, spacing: 4, content: message)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, edges.leading)
-                .padding(.trailing, edges.trailing)
-                .padding(.top, 12)
         }
-        .padding(.top, showsSearch ? 0 : edges.top)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// A message in place of the rows, on the list's text edges, under the head.
+    private func notice<Message: View>(@ViewBuilder _ message: () -> Message) -> some View {
+        VStack(alignment: .leading, spacing: 4, content: message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, edges.leading)
+            .padding(.trailing, edges.trailing)
+            .padding(.top, 12)
+            .padding(.top, showsSearch || onNewChat != nil ? 0 : edges.top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var searchField: some View {
@@ -277,7 +291,7 @@ struct ThreadListView: View {
         .padding(.trailing, query.isEmpty ? ThreadListEdges.rowBleed : Self.clearReach)
         .padding(.vertical, 10)
         .frame(minHeight: 44)
-        .background(Theme.Palette.ground, in: Capsule())
+        .coachGlass(in: Capsule())
         .contentShape(Capsule())
         .onTapGesture { searchFocused = true }
         // Laid over the field, so showing it never changes the field's height.
@@ -305,7 +319,6 @@ struct ThreadListView: View {
 
     @ViewBuilder
     private var results: some View {
-        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let visible = ThreadListLogic.filter(threads, query: query, previews: previews)
         if threads.isEmpty {
             notice {
@@ -334,12 +347,6 @@ struct ThreadListView: View {
         } else {
             let sections = ThreadSections.sections(visible, now: now ?? .now)
             List {
-                if let onNewChat, !searching {
-                    newChatRow(onNewChat)
-                        .listRowInsets(rowInsets)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                }
                 ForEach(sections) { section in
                     Text(section.bucket.title)
                         .typeRole(.chartLabel)
@@ -420,15 +427,6 @@ struct ThreadListView: View {
         .padding(.bottom, ThreadListEdges.footBottom(
             besideRail: besideRail, folded: pane?.pose == .folded || !isPane,
             rowHeight: Self.footRowHeight, bottomInset: bottomInset))
-        .background(Theme.Palette.canvas.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) {
-            // Rows scroll out under the foot through a short fade, not a rule.
-            LinearGradient(colors: [Theme.Palette.canvas.opacity(0), Theme.Palette.canvas],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: Self.footFade)
-                .offset(y: -Self.footFade)
-                .allowsHitTesting(false)
-        }
         // One piece: when a keyboard goes down the row and its ground move
         // together. Apart, the ground went to the bottom at once and the
         // label travelled down over the rows with nothing behind it.
@@ -677,6 +675,62 @@ final class RowsInView {
 
 /// A thread row's press: dims like any margin row, and says when the finger
 /// first lands, a moment before the tap completes.
+/// The list's head and foot as bars the rows scroll under. On iOS 26 they
+/// are scroll-edge bars: no ground of their own, the rows blur out beneath
+/// them as they pass. Earlier, each sits on the canvas and the rows fade out
+/// into it over `fade`, so no row is cut through its letters.
+private struct ThreadListChrome<Head: View, Foot: View>: ViewModifier {
+    let fade: CGFloat
+    @ViewBuilder let head: () -> Head
+    @ViewBuilder let foot: () -> Foot
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    head().background { wash(fromTop: true).padding(.bottom, -fade).ignoresSafeArea(edges: .top) }
+                }
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    foot().background { wash(fromTop: false).padding(.top, -fade).ignoresSafeArea(edges: .bottom) }
+                }
+                .scrollEdgeEffectStyle(.soft, for: .vertical)
+        } else {
+            content
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    head()
+                        .background(Theme.Palette.canvas.ignoresSafeArea(edges: .top))
+                        .overlay(alignment: .bottom) { scrim(top: false) }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    foot()
+                        .background(Theme.Palette.canvas.ignoresSafeArea(edges: .bottom))
+                        .overlay(alignment: .top) { scrim(top: true) }
+                }
+        }
+    }
+
+    /// A see-through canvas wash behind a glass bar: the soft edge blur
+    /// alone left a row legible straight under "New chat" and "Settings".
+    /// Dense under the labels, fading out over `fade` past the bar's edge.
+    private func wash(fromTop: Bool) -> some View {
+        LinearGradient(stops: [
+            .init(color: Theme.Palette.canvas.opacity(0.92), location: 0),
+            .init(color: Theme.Palette.canvas.opacity(0.85), location: 0.7),
+            .init(color: Theme.Palette.canvas.opacity(0), location: 1),
+        ], startPoint: fromTop ? .top : .bottom, endPoint: fromTop ? .bottom : .top)
+        .allowsHitTesting(false)
+    }
+
+    /// Canvas fading to clear away from the bar, laid over the rows.
+    private func scrim(top: Bool) -> some View {
+        LinearGradient(colors: [Theme.Palette.canvas.opacity(0), Theme.Palette.canvas],
+                       startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top)
+            .frame(height: fade)
+            .offset(y: top ? -fade : fade)
+            .allowsHitTesting(false)
+    }
+}
+
 private struct ThreadRowButtonStyle: ButtonStyle {
     let onPress: () -> Void
 
