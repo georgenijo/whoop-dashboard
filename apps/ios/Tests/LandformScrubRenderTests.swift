@@ -227,4 +227,40 @@ final class LandformScrubRenderTests: XCTestCase {
         XCTAssertEqual(count(plain), 0)
         plain.isHidden = true
     }
+
+    /// On a pushed page the back swipe waits for the scrub to fail, so a
+    /// sideways drag on the ground reads it instead of leaving; on a root page
+    /// there is no back to hold.
+    func testBackSwipeWaitsForTheScrubOnAPushedPage() throws {
+        let pane = PaneGeometry.resolve(size: land.window, hinge: land.hinge, band: nil, isRegular: true)
+        let samples = TodayLandform.samples(trend: trend(), now: now, calendar: calendar)
+        let layout = LandformShape.Layout.pane(pane, frame: CGSize(width: pane.bleedTrailing, height: land.window.height))
+        let shape = LandformShape.make(samples: samples, days: 30, average: 61, layout: layout)
+        let readings = TodayLandform.readings(trend: trend(), now: now, calendar: calendar, locale: en)
+        let ground = UIHostingController(rootView: AnyView(
+            Landform(shape: shape, fill: .moderate, averageLabel: nil, startLabel: nil, endLabel: nil,
+                     leadingEdge: 32, trailingEdge: 431, scrub: .init(readings: readings))))
+
+        let navigation = UINavigationController()
+        navigation.setViewControllers([UIViewController(), ground], animated: false)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: land.window))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        defer { window.isHidden = true }
+
+        let scrub = try XCTUnwrap((window.gestureRecognizers ?? []).compactMap { $0 as? LandformScrubRecognizer }.first)
+        let pop = try XCTUnwrap(navigation.interactivePopGestureRecognizer)
+        XCTAssertTrue(scrub.shouldBeRequiredToFail(by: pop), "edge back swipe waits")
+        if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer {
+            XCTAssertTrue(scrub.shouldBeRequiredToFail(by: content), "content back swipe waits")
+        }
+        XCTAssertFalse(scrub.shouldBeRequiredToFail(by: UIPanGestureRecognizer()), "other pans don't")
+
+        navigation.setViewControllers([ground], animated: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let rootScrub = try XCTUnwrap((window.gestureRecognizers ?? []).compactMap { $0 as? LandformScrubRecognizer }.first)
+        XCTAssertFalse(rootScrub.shouldBeRequiredToFail(by: pop), "nothing to go back to")
+    }
 }

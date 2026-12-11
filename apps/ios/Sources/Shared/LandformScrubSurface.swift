@@ -8,7 +8,9 @@ import UIKit
 /// recognizer on the window and takes a touch only when it begins on the ground
 /// (on or just above the fill) and in this page's own views. Everything else,
 /// and any touch that turns out to be a vertical drag, is left alone, so the
-/// page keeps scrolling when a drag starts on the ground.
+/// page keeps scrolling when a drag starts on the ground. A back swipe waits
+/// for the scrub to give up, so reading the ground sideways never leaves the
+/// page; a swipe that starts at the screen's back edge is still a back swipe.
 struct LandformScrubSurface: UIViewRepresentable {
     /// Whether a touch down at this point (in the ground's frame) may start a scrub.
     var accepts: (CGPoint) -> Bool
@@ -81,6 +83,39 @@ final class LandformScrubAnchor: UIView, UIGestureRecognizerDelegate {
         return true
     }
 
+    /// The navigation this page was pushed on, when it can go back.
+    private var backNavigation: UINavigationController? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let controller = current as? UIViewController, let navigation = controller.navigationController {
+                return navigation.viewControllers.count > 1 ? navigation : nil
+            }
+            responder = current.next
+        }
+        return nil
+    }
+
+    /// Width of the strip along the back edge where a swipe goes back, not scrubs.
+    static let backEdge: CGFloat = 24
+
+    /// Whether a touch starts in the strip along the screen's back edge.
+    func startsAtBackEdge(_ touch: UITouch) -> Bool {
+        guard let navigation = backNavigation, let root = navigation.view else { return false }
+        let x = touch.location(in: root).x
+        return root.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? x > root.bounds.width - Self.backEdge
+            : x < Self.backEdge
+    }
+
+    /// Whether `other` is the navigation's back swipe: from the edge, or (iOS 26)
+    /// from anywhere in the content.
+    func isBackSwipe(_ other: UIGestureRecognizer) -> Bool {
+        guard let navigation = backNavigation else { return false }
+        if other === navigation.interactivePopGestureRecognizer { return true }
+        if #available(iOS 26.0, *), other === navigation.interactiveContentPopGestureRecognizer { return true }
+        return other.view === navigation.view && other is UIPanGestureRecognizer
+    }
+
     /// The outermost view under the window that holds this one: a page's own
     /// views are under it, a sheet over the page is not.
     var pageRoot: UIView? {
@@ -113,7 +148,7 @@ final class LandformScrubRecognizer: UIGestureRecognizer {
             return
         }
         let point = touch.location(in: anchor)
-        guard anchor.bounds.contains(point), anchor.accepts(point) else {
+        guard anchor.bounds.contains(point), anchor.accepts(point), !anchor.startsAtBackEdge(touch) else {
             state = .failed
             return
         }
@@ -125,6 +160,11 @@ final class LandformScrubRecognizer: UIGestureRecognizer {
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// The back swipe waits for this to fail: a sideways drag on the ground is a scrub.
+    override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+        anchor?.isBackSwipe(other) ?? false
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
