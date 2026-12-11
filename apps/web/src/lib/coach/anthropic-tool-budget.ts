@@ -122,6 +122,7 @@ export function isStrictSchemaComplexityError(message: string): boolean {
     /too many strict tools/i.test(message) ||
     (/strict tools/i.test(message) && /\blimit\b/i.test(message)) ||
     /schema is too complex for compilation/i.test(message) ||
-    /grammar compilation/i.test(message)
+    /grammar compilation/i.test(message) ||
+    /compiled grammar is too large/i.test(message)
   );
 }

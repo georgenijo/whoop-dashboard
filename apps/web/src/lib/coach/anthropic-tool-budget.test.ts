@@ -105,18 +105,19 @@ describe("Anthropic strict budget of the full registry", () => {
     expect(budget.union, message).toBeLessThanOrEqual(ANTHROPIC_STRICT_LIMITS.union);
   });
 
-  it("spends 15 strict tools, 10 optional parameters and 3 union parameters today", () => {
-    // Optional: save_workout_plan's ten (tag, description, why, goal, end_date,
-    // make_active, phases, guidelines, a day's focus, an exercise's note).
+  it("spends 14 strict tools, 0 optional parameters and 3 union parameters today", () => {
+    // save_workout_plan is non-strict: its nested phases and guidelines arrays
+    // overflowed Anthropic's compiled-grammar limit while every count above fit.
     // Union: query_workouts' sport and group_by, query_steps' source.
     // The three Fuel tools add strict tools only: every field they take is required.
-    expect(anthropicStrictBudget(strictRegistryTools())).toEqual({ tools: 15, optional: 10, union: 3 });
+    expect(anthropicStrictBudget(strictRegistryTools())).toEqual({ tools: 14, optional: 0, union: 3 });
   });
 
   it("keeps the many-optional-field Garmin tools out of the strict set", () => {
     const strictNames = strictRegistryTools().map((tool) => tool.name);
     expect(strictNames).not.toContain("schedule_garmin_workouts");
     expect(strictNames).not.toContain("remove_scheduled_workout");
+    expect(strictNames).not.toContain("save_workout_plan");
   });
 });
 
@@ -211,6 +212,7 @@ describe("isStrictSchemaComplexityError", () => {
     "Too many strict tools (21). The maximum number of strict tools is 20.",
     "Schema is too complex for compilation.",
     "Grammar compilation failed for the tool schemas",
+    "The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas or reduce the number of strict tools.",
   ])("matches %s", (message) => {
     expect(isStrictSchemaComplexityError(message)).toBe(true);
   });

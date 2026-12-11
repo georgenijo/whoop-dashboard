@@ -170,7 +170,12 @@ export const COACH_TOOL_REGISTRY = [
     input_schema: SAVE_WORKOUT_PLAN_SCHEMA,
     kit: "plans",
     access: "write",
-    anthropicStrict: true,
+    // Non-strict: with its nested phases -> sessions and guidelines arrays,
+    // strict mode pushed the request past Anthropic's compiled-grammar size
+    // limit ("The compiled grammar is too large") even though the published
+    // tool / optional / union counts were within budget, failing every
+    // Anthropic Coach call. validateSavePlanInput checks every field.
+    anthropicStrict: false,
   }),
   defineTool({
     name: "schedule_garmin_workouts",
