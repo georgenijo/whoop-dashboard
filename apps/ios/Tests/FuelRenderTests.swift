@@ -117,12 +117,48 @@ final class FuelRenderTests: XCTestCase {
         }
     }
 
+    /// Renders a full-screen cover on a phone, with the status bar's inset
+    /// above and the home indicator's below. A rail's placement (the system
+    /// bar item) cannot be drawn here: it is checked by the UI tests
+    /// (`CoverCloseUITests`) on the iPhone Duo simulator, whose cover display
+    /// has a real rail.
+    private func renderCover<V: View>(_ view: V, pose: Pose, dark: Bool, name: String) throws {
+        let fold = FoldGeometry(width: pose.window.width - pose.rail, hinge: pose.hinge, height: pose.window.height, band: pose.band)
+        let host = UIHostingController(rootView: view.environment(\.foldGeometry, fold).background(Theme.Palette.canvas))
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        host.traitOverrides.horizontalSizeClass = pose.regular ? .regular : .compact
+        // A phone: the status bar's inset above and the home indicator's below.
+        // Beside a rail: the rail, and nothing above or below.
+        host.additionalSafeAreaInsets = pose.rail > 0
+            ? UIEdgeInsets(top: 0, left: 0, bottom: 0, right: pose.rail)
+            : UIEdgeInsets(top: pose.regular ? 24 : 59, left: 0, bottom: 34, right: 0)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: pose.window))
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.4))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: pose.window, format: format).image { _ in
+            host.view.drawHierarchy(in: CGRect(origin: .zero, size: pose.window), afterScreenUpdates: true)
+        }
+        try XCTUnwrap(image.pngData()).write(to: outputDirectory().appendingPathComponent("\(name).png"))
+        window.isHidden = true
+    }
+
     func testRenderOnboardingAndSheetSteps() throws {
         _ = try outputDirectory()
-        for pose in poses where pose.name != "iphone18pro" {
-            let fold = FoldGeometry(width: pose.window.width - pose.rail, hinge: pose.hinge, height: pose.window.height, band: pose.band)
-            try render(FuelOnboardingView(current: nil) { _ in }.environment(\.foldGeometry, fold),
-                       pose: pose, dark: false, name: "fuel-onboarding-\(pose.name)")
+        let saved = try fixtureDay().profile
+        XCTAssertNotNil(saved, "the fixture day has no saved targets")
+        for pose in poses where pose.name == "iphone18pro" {
+            for dark in [false, true] {
+                let suffix = "\(pose.name)-\(dark ? "dark" : "light")"
+                try renderCover(FuelOnboardingView(current: nil) { _ in }, pose: pose, dark: dark, name: "fuel-first-run-\(suffix)")
+                try renderCover(FuelOnboardingView(current: saved) { _ in }, pose: pose, dark: dark, name: "fuel-targets-\(suffix)")
+                try renderCover(DeviceOnboardingView(mode: .preview) {}, pose: pose, dark: dark, name: "device-onboarding-\(suffix)")
+            }
         }
     }
 }
