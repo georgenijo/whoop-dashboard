@@ -151,7 +151,8 @@ enum MetricHistoryBuilder {
                 let minutes = Int((value * 60).rounded())
                 return minutes >= 60 ? (String(format: "%.1f", Double(minutes) / 60), "h") : (String(minutes), "min")
             }
-            let text = value.formatted(.number.precision(.fractionLength(series.decimals)).grouping(.automatic).locale(locale))
+            let text = LocalizedNumberFormatterCache.string(
+                from: value, minDigits: series.decimals, maxDigits: series.decimals, grouping: true, locale: locale)
             return (text, series.unit)
         }
         func words(_ value: Double) -> String {

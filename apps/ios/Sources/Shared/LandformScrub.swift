@@ -26,10 +26,22 @@ struct LandformReadings: Equatable {
     var days: Int
     /// One reading per unit that has one, oldest first.
     var readings: [Reading]
+    private var byUnit: [Int: Reading]
 
     init(days: Int, readings: [Reading]) {
         self.days = days
-        self.readings = readings.sorted { $0.unit < $1.unit }
+        let sorted = readings.sorted { $0.unit < $1.unit }
+        self.readings = sorted
+        self.byUnit = Dictionary(uniqueKeysWithValues: sorted.map { ($0.unit, $0) })
+    }
+
+    static func == (lhs: LandformReadings, rhs: LandformReadings) -> Bool {
+        lhs.days == rhs.days && lhs.readings == rhs.readings
+    }
+
+    /// O(1) exact lookup for a unit's reading.
+    func reading(forUnit unit: Int) -> Reading? {
+        byUnit[unit]
     }
 
     /// The unit whose point is nearest `x` on a ground laid out as `layout`
@@ -65,7 +77,7 @@ struct LandformReadings: Equatable {
 
     /// "63", "8.4", "6,240": `digits` fraction digits in the locale's separators.
     static func number(_ value: Double, digits: Int, locale: Locale) -> String {
-        value.formatted(.number.precision(.fractionLength(digits)).grouping(.automatic).locale(locale))
+        LocalizedNumberFormatterCache.string(from: value, minDigits: digits, maxDigits: digits, grouping: true, locale: locale)
     }
 
     /// Daily readings over a window of `days` ending on `lastDay`: the raw
@@ -84,12 +96,7 @@ struct LandformReadings: Equatable {
 
     /// A date in `template` ("EEEMMMd" gives "Thu, Nov 26").
     static func format(_ date: Date, template: String, calendar: Calendar, locale: Locale) -> String {
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.timeZone = calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate(template)
-        return f.string(from: date)
+        LocalizedDateFormatterCache.string(from: date, template: template, calendar: calendar, locale: locale)
     }
 }
 

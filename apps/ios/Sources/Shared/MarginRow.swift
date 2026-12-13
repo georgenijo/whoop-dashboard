@@ -239,12 +239,11 @@ struct MarginRow: View {
         guard case .value(let text, let unit) = figure, !text.isEmpty else { return 0 }
         let role = Theme.TypeRole.rowFigure
         let size = role.scaledSize(dynamicTypeSize)
-        let base = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
-        let font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
+        let font = FontMetricsCache.uiFont(pointSize: size, weight: .medium, rounded: true, monospacedDigits: true)
         var width = (text as NSString).size(withAttributes: [.font: font]).width + role.tracking * CGFloat(text.count)
         if let unit, !unit.isEmpty {
             let unitRole = Theme.TypeRole.rowUnit
-            let unitFont = UIFont.systemFont(ofSize: unitRole.scaledSize(dynamicTypeSize), weight: .medium)
+            let unitFont = FontMetricsCache.uiFont(pointSize: unitRole.scaledSize(dynamicTypeSize), weight: .medium, rounded: false)
             width += unitGap + (unit as NSString).size(withAttributes: [.font: unitFont]).width
         }
         return ceil(width) + figureGutter
@@ -304,16 +303,14 @@ struct MarginRow: View {
     /// Type on the body curve, the curve the label follows, so the two keep
     /// their proportion.
     static func scaled(_ size: CGFloat, _ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        UIFontMetrics(forTextStyle: .body).scaledValue(
-            for: Theme.TypeScale.size(size), compatibleWith: UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.uiCategory))
+        FontMetricsCache.scaledValue(size, textStyle: .body, dynamicTypeSize: dynamicTypeSize,
+                                     density: Theme.TypeScale.shared.density)
     }
 
     private func scaled(_ size: CGFloat) -> CGFloat { Self.scaled(size, dynamicTypeSize) }
 
     private static func roundedUIFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
-        let base = UIFont.systemFont(ofSize: size, weight: weight)
-        guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
-        return UIFont(descriptor: descriptor, size: size)
+        FontMetricsCache.uiFont(pointSize: size, weight: weight, rounded: true)
     }
 }
 

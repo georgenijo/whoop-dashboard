@@ -55,7 +55,7 @@ enum StepsLogBuilder {
 
     /// "8,412", the locale's grouping.
     static func count(_ n: Int, locale: Locale) -> String {
-        n.formatted(.number.grouping(.automatic).locale(locale))
+        LocalizedNumberFormatterCache.string(from: Double(n), minDigits: 0, maxDigits: 0, grouping: true, locale: locale)
     }
 
     /// Total steps and walking distance for a run of days; distance is nil

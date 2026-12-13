@@ -511,11 +511,14 @@ private struct ChromeScrim: View {
             GeometryReader { display in
                 if bottomBar > 0 {
                     let bar = PaneGeometry.floatingBarFrame(in: display.size, bottomBar: bottomBar)
+                    let pad = PaneGeometry.chromeScrimSoftness * 3
                     Capsule()
                         .fill(Theme.Palette.canvas.opacity(PaneGeometry.chromeScrimOpacity))
                         .frame(width: bar.width, height: bar.height)
                         .blur(radius: PaneGeometry.chromeScrimSoftness)
-                        .offset(x: bar.minX, y: bar.minY)
+                        .padding(pad)
+                        .drawingGroup()
+                        .offset(x: bar.minX - pad, y: bar.minY - pad)
                 }
                 if rail > 0 {
                     let fade = PaneGeometry.railScrimFade

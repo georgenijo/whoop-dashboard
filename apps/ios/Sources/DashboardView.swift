@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Non-UI bookkeeping for `DashboardView`: mutating these never invalidates
+/// SwiftUI's view tree (preventing redundant `TodayScreen` + `Landform` rebuilds
+/// during pull-to-refresh and day stepping).
+@MainActor
+private final class DashboardRuntime {
+    var lastFetched: Date?
+    var isLoading = false
+    var loads = DashboardLoadCoordinator()
+    var stepTask: Task<Void, Never>?
+    var dayLoading: Set<String> = []
+    /// Background-prefetched past days kept out of `@State` so prefetch completion
+    /// never triggers a SwiftUI body rebuild or animation on the currently visible day.
+    var prefetched: [String: DayEntry] = [:]
+}
+
 struct DashboardView: View {
     /// Settings is a page pushed onto this tab's stack while the root says so
     /// (the account button, ⌘, and a Whoop reconnect push).
@@ -9,9 +24,8 @@ struct DashboardView: View {
     @Environment(\.api) private var api
     @Environment(\.scenePhase) private var scenePhase
     @State private var phase: Phase = .loading
-    @State private var lastFetched: Date?
-    @State private var isLoading = false
-    @State private var loads = DashboardLoadCoordinator()
+    @State private var runtime = DashboardRuntime()
+    @State private var explicitInFlight = 0
     @State private var briefIsWriting = false
     @State private var refreshError: LoadFailure?
     @State private var detail: MetricKind?
@@ -47,10 +61,8 @@ struct DashboardView: View {
     @State private var wantedDay: CalendarDay?
     /// Which way the last step went: -1 back, +1 forward.
     @State private var travel = 0
-    @State private var stepTask: Task<Void, Never>?
     /// Past days already fetched, by `yyyy-MM-dd`; kept for the life of the page.
     @State private var entries: [String: DayEntry] = [:]
-    @State private var dayLoading: Set<String> = []
     @State private var dayFailures: [String: LoadFailure] = [:]
     /// Every day with a recovery score: the calendar, and where the first day is.
     @State private var dayCalendar: DayCalendarPayload?
@@ -136,9 +148,9 @@ struct DashboardView: View {
             guard newPhase == .active else { return }
             now = Date()
             Task { await reloadSelectedDay(ifStale: true) }
-            guard !isLoading else { return }
+            guard !runtime.isLoading else { return }
             if briefIsWriting { Task { await load(showSpinner: false) }; return }
-            if let last = lastFetched, Date().timeIntervalSince(last) < Self.staleInterval {
+            if let last = runtime.lastFetched, Date().timeIntervalSince(last) < Self.staleInterval {
                 return
             }
             Task { await load(showSpinner: false) }
@@ -245,7 +257,7 @@ struct DashboardView: View {
 
     private func pastDay(_ day: CalendarDay, today payload: DashboardPayload, todayAverage: Double?) -> PastDay {
         let ago = day.days(until: today)
-        let entry = entries[day.key]
+        let entry = entries[day.key] ?? runtime.prefetched[day.key]
         let inWindow = ago <= TodayLandform.days - 1
         var ground: GroundBasis
         if inWindow {
@@ -317,8 +329,8 @@ struct DashboardView: View {
         let from = wantedDay ?? today
         wantedDay = target
         travel = direction ?? (day < from ? -1 : 1)
-        stepTask?.cancel()
-        stepTask = Task { @MainActor in
+        runtime.stepTask?.cancel()
+        runtime.stepTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(20))
             guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: 0.28)) { selectedDay = target }
@@ -348,6 +360,7 @@ struct DashboardView: View {
     /// day is shown as it is and fetched again when it is next on screen.
     private func invalidateDays() {
         for key in entries.keys { entries[key]?.fetchedAt = .distantPast }
+        for key in runtime.prefetched.keys { runtime.prefetched[key]?.fetchedAt = .distantPast }
     }
 
     /// Fetches a day (and that day's Fuel), then the day before it, so
@@ -356,20 +369,27 @@ struct DashboardView: View {
     @MainActor
     private func loadDay(_ day: CalendarDay, force: Bool = false, prefetch: Bool = false) async {
         let key = day.key
-        if let entry = entries[key], !force, !entry.isStale(now: Date(), after: Self.staleInterval) {
-            if !prefetch { await prefetchBefore(day) }
+        if let cached = entries[key] ?? runtime.prefetched[key], !force, !cached.isStale(now: Date(), after: Self.staleInterval) {
+            if !prefetch {
+                if entries[key] == nil { entries[key] = cached }
+                await prefetchBefore(day)
+            }
             return
         }
-        guard !dayLoading.contains(key) else { return }
-        dayLoading.insert(key)
-        if !prefetch { dayFailures[key] = nil }
-        defer { dayLoading.remove(key) }
+        guard !runtime.dayLoading.contains(key) else { return }
+        runtime.dayLoading.insert(key)
+        if !prefetch, dayFailures[key] != nil { dayFailures[key] = nil }
+        defer { runtime.dayLoading.remove(key) }
         do {
             async let loaded = DayService(api: api).load(date: day)
             async let fuel: FuelDay? = try? await FuelService(api: api).day(date: key, summary: true)
             let payload = try await loaded
             let eaten = await fuel
             let entry = DayEntry(payload: payload, fuel: eaten, fetchedAt: Date())
+            if prefetch && selectedDay?.key != key {
+                runtime.prefetched[key] = entry
+                return
+            }
             if day.days(until: today) > TodayLandform.days - 1 {
                 heldGround = GroundBasis(trend: payload.recoveryTrend, end: moment(day),
                                          average: payload.averages?.recovery30d, mark: TodayLandform.days - 1)
@@ -393,7 +413,10 @@ struct DashboardView: View {
 
     @MainActor
     private func loadCalendar() async {
-        do { dayCalendar = try await DayService(api: api).calendar() } catch {}
+        do {
+            let loaded = try await DayService(api: api).calendar()
+            if dayCalendar != loaded { dayCalendar = loaded }
+        } catch {}
     }
 
     /// "Today's analysis", or "Last analysis, Dec 3". Nil without a written analysis.
@@ -440,7 +463,7 @@ struct DashboardView: View {
     /// switch would refetch and rebuild the whole page each time.
     @MainActor
     private func loadIfNeeded() async {
-        if case .loaded = phase, let last = lastFetched, Date().timeIntervalSince(last) < Self.staleInterval {
+        if case .loaded = phase, let last = runtime.lastFetched, Date().timeIntervalSince(last) < Self.staleInterval {
             return
         }
         await load(showSpinner: true)
@@ -450,15 +473,19 @@ struct DashboardView: View {
     private func load(showSpinner: Bool, polling: Bool = false) async {
         let generation: Int
         if polling {
-            guard let token = loads.beginPoll() else { return }
+            guard let token = runtime.loads.beginPoll() else { return }
             generation = token
         } else {
-            generation = loads.beginExplicit()
+            generation = runtime.loads.beginExplicit()
+            if briefIsWriting { explicitInFlight = runtime.loads.explicitInFlight }
         }
-        isLoading = true
+        runtime.isLoading = true
         defer {
-            if !polling { loads.endExplicit() }
-            if loads.isCurrent(generation) { isLoading = false }
+            if !polling {
+                runtime.loads.endExplicit()
+                if explicitInFlight != 0 { explicitInFlight = runtime.loads.explicitInFlight }
+            }
+            if runtime.loads.isCurrent(generation) { runtime.isLoading = false }
         }
 
         let hadLoadedData: Bool
@@ -471,17 +498,22 @@ struct DashboardView: View {
         let failure: LoadFailure
         do {
             let payload = try await DashboardServiceV2(api: api).load(range: .d30)
-            guard loads.isCurrent(generation) else { return }
-            withAnimation(reduceMotion ? nil : .snappy) { phase = .loaded(payload) }
-            briefIsWriting = TodayBriefContent(
+            guard runtime.loads.isCurrent(generation) else { return }
+            if hadLoadedData {
+                phase = .loaded(payload)
+            } else {
+                withAnimation(reduceMotion ? nil : .snappy) { phase = .loaded(payload) }
+            }
+            let nextWriting = TodayBriefContent(
                 insight: payload.aiInsight, isFallback: payload.isFallback, isRefreshing: payload.insightRefreshing
             ).shouldPoll
-            refreshError = nil
-            lastFetched = Date()
+            if briefIsWriting != nextWriting { briefIsWriting = nextWriting }
+            if refreshError != nil { refreshError = nil }
+            runtime.lastFetched = Date()
             Task { await probeDevices(generation: generation) }
             Task { await loadFuel() }
             Task { await loadRange() }
-            Task { await settleRange(after: Self.rangeWait) }
+            if !rangeSettled { Task { await settleRange(after: Self.rangeWait) } }
             if !polling { Task { await loadCalendar() } }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
@@ -490,7 +522,7 @@ struct DashboardView: View {
         } catch {
             failure = LoadFailure(error, canBeMissing: false)
         }
-        guard loads.shouldSurfaceFailure(token: generation, polling: polling) else { return }
+        guard runtime.loads.shouldSurfaceFailure(token: generation, polling: polling) else { return }
         if hadLoadedData {
             refreshError = failure
         } else {
@@ -507,7 +539,7 @@ struct DashboardView: View {
     /// Polling is suspended while an explicit load is in flight and re-armed
     /// (a fresh schedule) when it settles, because the key changes both times.
     private var pollKey: PollKey {
-        PollKey(active: scenePhase == .active, writing: briefIsWriting, suspended: loads.explicitInFlight > 0)
+        PollKey(active: scenePhase == .active, writing: briefIsWriting, suspended: explicitInFlight > 0)
     }
 
     /// Bounded: at most four re-fetches at 6, 12, 24 and 48 seconds from arming,
@@ -536,7 +568,8 @@ struct DashboardView: View {
     @MainActor
     private func loadFuel() async {
         do {
-            fuel = try await FuelService(api: api).day(summary: true)
+            let loaded = try await FuelService(api: api).day(summary: true)
+            if fuel != loaded { fuel = loaded }
         } catch {}
     }
 
@@ -554,17 +587,18 @@ struct DashboardView: View {
         async let strain: StrainPayload? = try? StrainService(api: api).load(range: .d30)
         let (nights, days) = await (sleep, strain)
         if nights != nil || days != nil {
-            range = TodayRangeData(sleep: nights?.durationTrend ?? range?.sleep ?? [],
-                                   strain: days?.strainTrend ?? range?.strain ?? [])
+            let next = TodayRangeData(sleep: nights?.durationTrend ?? range?.sleep ?? [],
+                                      strain: days?.strainTrend ?? range?.strain ?? [])
+            if range != next { range = next }
         }
-        rangeSettled = true
+        if !rangeSettled { rangeSettled = true }
     }
 
     @MainActor
     private func settleRange(after wait: Duration) async {
         guard !rangeSettled else { return }
         try? await Task.sleep(for: wait)
-        rangeSettled = true
+        if !rangeSettled { rangeSettled = true }
     }
 
     /// A 404 (Multiple devices off) clears the setup prompt and the vitals
@@ -573,8 +607,8 @@ struct DashboardView: View {
     private func probeDevices(generation: Int) async {
         do {
             let loaded = try await DevicesService(api: api).load()
-            guard loads.isCurrent(generation) else { return }
-            devices = loaded
+            guard runtime.loads.isCurrent(generation) else { return }
+            if devices != loaded { devices = loaded }
         } catch {}
     }
 

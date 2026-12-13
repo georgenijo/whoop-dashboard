@@ -14,7 +14,7 @@ struct MarkdownView: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let blocks = MarkdownBlock.parse(content)
+        let blocks = MarkdownBlock.cachedParse(content)
         VStack(alignment: .leading, spacing: style == .chat ? 10 : 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 blockView(block)
@@ -189,7 +189,28 @@ struct MarkdownView: View {
         }
     }
 
+    private struct InlineCacheKey: Hashable {
+        let text: String
+        let hasInkEmphasis: Bool
+        let density: Theme.Density
+    }
+
+    private static let inlineCacheLock = NSLock()
+    private static var inlineCache: [InlineCacheKey: AttributedString] = [:]
+
     static func inline(_ text: String, emphasis: Color? = nil) -> AttributedString {
+        let cacheable = emphasis == nil || emphasis == Theme.Palette.ink
+        let key = cacheable
+            ? InlineCacheKey(text: text, hasInkEmphasis: emphasis != nil, density: Theme.TypeScale.shared.density)
+            : nil
+        if let key {
+            inlineCacheLock.lock()
+            if let hit = inlineCache[key] {
+                inlineCacheLock.unlock()
+                return hit
+            }
+            inlineCacheLock.unlock()
+        }
         guard var attr = try? AttributedString(
             markdown: text,
             options: AttributedString.MarkdownParsingOptions(
@@ -198,22 +219,29 @@ struct MarkdownView: View {
         ) else {
             return AttributedString(text)
         }
-        guard let emphasis else { return attr }
-        for run in attr.runs {
-            guard let intent = run.inlinePresentationIntent else { continue }
-            if intent.contains(.stronglyEmphasized) {
-                attr[run.range].foregroundColor = emphasis
+        if let emphasis {
+            for run in attr.runs {
+                guard let intent = run.inlinePresentationIntent else { continue }
+                if intent.contains(.stronglyEmphasized) {
+                    attr[run.range].foregroundColor = emphasis
+                }
+                if intent.contains(.code) {
+                    // No fill: a run background hugs the glyphs with square
+                    // corners and makes a line of figures look patched.
+                    attr[run.range].font = Theme.FontStyle.code(14.5)
+                    attr[run.range].foregroundColor = Theme.Palette.ink
+                }
             }
-            if intent.contains(.code) {
-                // No fill: a run background hugs the glyphs with square
-                // corners and makes a line of figures look patched.
-                attr[run.range].font = Theme.FontStyle.code(14.5)
+            for run in attr.runs where run.link != nil {
                 attr[run.range].foregroundColor = Theme.Palette.ink
+                attr[run.range].underlineStyle = .single
             }
         }
-        for run in attr.runs where run.link != nil {
-            attr[run.range].foregroundColor = Theme.Palette.ink
-            attr[run.range].underlineStyle = .single
+        if let key {
+            inlineCacheLock.lock()
+            if inlineCache.count > 512 { inlineCache.removeAll(keepingCapacity: true) }
+            inlineCache[key] = attr
+            inlineCacheLock.unlock()
         }
         return attr
     }
@@ -362,6 +390,24 @@ enum MarkdownBlock: Hashable {
     var isHeading: Bool {
         if case .heading = self { return true }
         return false
+    }
+
+    private static let parseCacheLock = NSLock()
+    private static var parseCache: [String: [MarkdownBlock]] = [:]
+
+    static func cachedParse(_ source: String) -> [MarkdownBlock] {
+        parseCacheLock.lock()
+        if let hit = parseCache[source] {
+            parseCacheLock.unlock()
+            return hit
+        }
+        parseCacheLock.unlock()
+        let parsed = parse(source)
+        parseCacheLock.lock()
+        if parseCache.count > 256 { parseCache.removeAll(keepingCapacity: true) }
+        parseCache[source] = parsed
+        parseCacheLock.unlock()
+        return parsed
     }
 
     static func parse(_ source: String) -> [MarkdownBlock] {

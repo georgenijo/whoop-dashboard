@@ -53,12 +53,7 @@ struct CalendarDay: Equatable, Hashable, Comparable {
     var weekStart: CalendarDay { adding(days: -(isoWeekday - 1)) }
 
     func format(_ template: String, locale: Locale) -> String {
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = Self.calendar
-        f.timeZone = Self.calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate(template)
-        return f.string(from: date)
+        LocalizedDateFormatterCache.string(from: date, template: template, calendar: Self.calendar, locale: locale)
     }
 
     func weekdayShort(_ locale: Locale) -> String { format("EEE", locale: locale) }

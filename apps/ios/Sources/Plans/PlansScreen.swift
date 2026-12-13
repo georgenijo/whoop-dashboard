@@ -35,8 +35,9 @@ struct PlansScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Where landscape's right page ends, measured: the capsule follows it in a dense pane.
     @State private var rowsBottom: CGFloat = 0
-    /// How far the folded page is scrolled; the ground sinks away with it.
-    @State private var foldedScroll: CGFloat = 0
+    /// How far the folded page is scrolled; isolated in an `@Observable` model so
+    /// scrolling updates only the ground's offset and cut mask without re-running `PlansScreen.body`.
+    @State private var foldedScrollModel = PlansFoldedScroll()
     /// Height of the folded page's column, measured.
     @State private var foldedColumnHeight: CGFloat = 0
 
@@ -53,8 +54,15 @@ struct PlansScreen: View {
     private var pinsActions: Bool { !dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
+        #if DEBUG
+        let _ = FrameRateProbe.shared.notePlansBody()
+        #endif
         ZStack(alignment: .topLeading) {
-            if pinsActions { landformLayer.offset(y: pane.pose == .folded ? foldedSunk : 0) }
+            if pinsActions {
+                landformLayer
+                    .modifier(PlansFoldedGroundOffset(
+                        scroll: foldedScrollModel, active: pane.pose == .folded, maxHeight: pane.size.height))
+            }
             if !pinsActions {
                 flowing
             } else {
@@ -236,14 +244,18 @@ struct PlansScreen: View {
     private var foldedPage: some View {
         let compact = compactFolded
         let fade = Theme.Spacing.lg
+        let hasGround = landformSamples != nil
         let window = PlansLayout.foldedWindow(pane, hasGround: true)
+        let maxUsefulScroll = pane.size.height / 3 + 1
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 foldedHead
                 rightPage(rows: allBuildOnRows).padding(.top, compact ? Theme.Spacing.md : Theme.Spacing.xl)
                 actions.padding(.top, compact ? Theme.Spacing.xs : Theme.Spacing.lg)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedColumnHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                if abs(foldedColumnHeight - $0) > 0.5 { foldedColumnHeight = $0 }
+            }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
             .padding(.top, pane.titleTop(compact: compact))
@@ -252,29 +264,15 @@ struct PlansScreen: View {
             // still scroll far enough to bring its end above the cut.
             .frame(minHeight: PlansLayout.foldedMinContentHeight(
                 pane, columnBottom: pane.titleTop(compact: compact) + foldedColumnHeight,
-                window: foldedCut.map { _ in window } ?? .infinity, fade: fade), alignment: .top)
+                window: hasGround ? window : .infinity, fade: fade), alignment: .top)
             .frame(width: pane.size.width, alignment: .topLeading)
             .coordinateSpace(name: Self.foldedContentSpace)
-            .mask(alignment: .top) {
-                if let cut = foldedCut {
-                    VStack(spacing: 0) {
-                        Rectangle().frame(height: max(0, cut - fade))
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: fade)
-                    }
-                } else {
-                    Rectangle()
-                }
-            }
-            .background(alignment: .top) {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: FoldedScrollKey.self,
-                                           value: -proxy.frame(in: .named("plansFolded")).minY)
-                }
-            }
+            .modifier(PlansFoldedMask(scroll: foldedScrollModel, window: window, fade: fade,
+                                      maxHeight: pane.size.height, active: hasGround))
+            .modifier(LegacyFoldedScrollReporter(coordinateSpace: "plansFolded"))
         }
         .coordinateSpace(name: "plansFolded")
-        .trackingScrollOffset($foldedScroll)
+        .modifier(PlansFoldedScrollTracker(scroll: foldedScrollModel, maxUsefulScroll: maxUsefulScroll))
         // It answers a drag from anywhere even when it fits, as Today does,
         // so pull to refresh works on a short page too.
         .scrollBounceBehavior(.always)
@@ -286,17 +284,9 @@ struct PlansScreen: View {
     /// the end, the link sits clear of the bar and of the cut above the ground.
     private static let foldedBottomPadding: CGFloat = PaneGeometry.capsuleBottomInset + 36
 
-    /// How far the folded ground has sunk: three times the scroll, at most the pane.
-    private var foldedSunk: CGFloat { min(max(foldedScroll, 0) * 3, pane.size.height) }
-
-    /// Where the folded column is cut, in its own coordinates: the window's
-    /// end on the pinned ground, moved down by how far the ground has sunk
-    /// and by how far the page has scrolled. Nil where nothing is cut (no
-    /// ground, another pose, accessibility sizes).
-    private var foldedCut: CGFloat? {
-        guard pane.pose == .folded, pinsActions, landformSamples != nil else { return nil }
-        let window = PlansLayout.foldedWindow(pane, hasGround: true)
-        return window + foldedSunk + max(foldedScroll, 0)
+    /// Whether the folded page currently cuts content above the pinned ground.
+    private var hasFoldedCut: Bool {
+        pane.pose == .folded && pinsActions && landformSamples != nil
     }
 
     private var compactFolded: Bool { pane.size.height < 700 }
@@ -446,7 +436,9 @@ struct PlansScreen: View {
                 if interactive {
                     NavigationLink { PlanDetailView(plan: plan, recovery: recovery, buildOn: buildOn, miles: miles) } label: { row }
                         .buttonStyle(MarginRowButtonStyle())
-                        .modifier(AboveFoldedCut(cut: foldedCut))
+                        .modifier(AboveFoldedCut(scroll: foldedScrollModel, active: hasFoldedCut,
+                                                 window: PlansLayout.foldedWindow(pane, hasGround: true),
+                                                 maxHeight: pane.size.height))
                 } else {
                     row
                 }
@@ -462,22 +454,120 @@ struct PlansScreen: View {
                 .accessibilityIdentifier("plans-build")
             InkLink(title: "How Coach reads recovery", action: onOpenGuide)
         }
-        .modifier(AboveFoldedCut(cut: foldedCut))
+        .modifier(AboveFoldedCut(scroll: foldedScrollModel, active: hasFoldedCut,
+                                 window: PlansLayout.foldedWindow(pane, hasGround: true),
+                                 maxHeight: pane.size.height))
         .allowsHitTesting(interactive)
+    }
+}
+
+/// Holds the folded scroll offset outside `PlansScreen.body` so scrolling
+/// moves the ground and cut mask without re-evaluating the screen.
+@MainActor
+@Observable
+private final class PlansFoldedScroll {
+    var offset: CGFloat = 0
+
+    func sunk(maxHeight: CGFloat) -> CGFloat {
+        min(max(offset, 0) * 3, maxHeight)
+    }
+
+    func cut(window: CGFloat, maxHeight: CGFloat) -> CGFloat {
+        window + sunk(maxHeight: maxHeight) + max(offset, 0)
+    }
+}
+
+private struct PlansFoldedGroundOffset: ViewModifier {
+    let scroll: PlansFoldedScroll
+    let active: Bool
+    let maxHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(y: active ? scroll.sunk(maxHeight: maxHeight) : 0)
+    }
+}
+
+private struct PlansFoldedMask: ViewModifier {
+    let scroll: PlansFoldedScroll
+    let window: CGFloat
+    let fade: CGFloat
+    let maxHeight: CGFloat
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        let cut = active ? scroll.cut(window: window, maxHeight: maxHeight) : nil
+        content.mask(alignment: .top) {
+            if let cut {
+                VStack(spacing: 0) {
+                    Rectangle().frame(height: max(0, cut - fade))
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: fade)
+                }
+            } else {
+                Rectangle()
+            }
+        }
+    }
+}
+
+private struct LegacyFoldedScrollReporter: ViewModifier {
+    let coordinateSpace: String
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+        } else {
+            content.background(alignment: .top) {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: FoldedScrollKey.self,
+                                           value: -proxy.frame(in: .named(coordinateSpace)).minY)
+                }
+            }
+        }
+    }
+}
+
+private struct PlansFoldedScrollTracker: ViewModifier {
+    let scroll: PlansFoldedScroll
+    let maxUsefulScroll: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) {
+                min(max(0, $0.contentOffset.y + $0.contentInsets.top), maxUsefulScroll)
+            } action: { _, new in
+                if abs(scroll.offset - new) > 0.25 || new == 0 || new >= maxUsefulScroll {
+                    scroll.offset = new
+                }
+            }
+        } else {
+            content.onPreferenceChange(FoldedScrollKey.self) { new in
+                let clamped = min(max(0, new), maxUsefulScroll)
+                if abs(scroll.offset - clamped) > 0.25 || clamped == 0 || clamped >= maxUsefulScroll {
+                    scroll.offset = clamped
+                }
+            }
+        }
     }
 }
 
 /// Takes touches only while the element's middle is above the folded cut:
 /// a plan or the capsule still under the ground can't be pressed through it.
 private struct AboveFoldedCut: ViewModifier {
-    let cut: CGFloat?
+    let scroll: PlansFoldedScroll
+    let active: Bool
+    let window: CGFloat
+    let maxHeight: CGFloat
     @State private var midY: CGFloat = 0
 
     func body(content: Content) -> some View {
+        let cut = active ? scroll.cut(window: window, maxHeight: maxHeight) : nil
         content
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.frame(in: .named(PlansScreen.foldedContentSpace)).midY
-            } action: { midY = $0 }
+            } action: {
+                if abs(midY - $0) > 0.5 { midY = $0 }
+            }
             .allowsHitTesting(cut.map { midY < $0 } ?? true)
     }
 }
@@ -526,11 +616,6 @@ enum PlansLandform {
 extension TodayCopyContext {
     /// "Mon".
     func weekdayShort(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.timeZone = calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate("EEE")
-        return f.string(from: date)
+        LocalizedDateFormatterCache.string(from: date, template: "EEE", calendar: calendar, locale: locale)
     }
 }

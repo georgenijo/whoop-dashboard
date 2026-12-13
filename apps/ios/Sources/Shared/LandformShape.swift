@@ -173,9 +173,43 @@ struct LandformShape: Equatable {
     ///     recovery and wrong for a count: a year of 5 to 9 sessions a week
     ///     filled the whole band and read as a seismograph.
     /// - Returns: nil when there are too few readings to draw.
+    private struct MakeKey: Equatable {
+        var samples: [Sample]
+        var days: Int
+        var average: Double?
+        var layout: Layout
+        var sigma: Double
+        var partialLast: Bool
+        var scaleFloor: Double?
+    }
+
+    private static let makeLock = NSLock()
+    private static var makeCache: [(key: MakeKey, value: LandformShape?)] = []
+
     static func make(samples: [Sample], days: Int, average: Double?, layout: Layout,
                      sigma: Double = Sigma.month, partialLast: Bool = false,
                      scaleFloor: Double? = nil) -> LandformShape? {
+        let key = MakeKey(samples: samples, days: days, average: average, layout: layout,
+                          sigma: sigma, partialLast: partialLast, scaleFloor: scaleFloor)
+        makeLock.lock()
+        if let hit = makeCache.first(where: { $0.key == key }) {
+            makeLock.unlock()
+            return hit.value
+        }
+        makeLock.unlock()
+
+        let built = compute(samples: samples, days: days, average: average, layout: layout,
+                            sigma: sigma, partialLast: partialLast, scaleFloor: scaleFloor)
+        makeLock.lock()
+        if makeCache.count >= 32 { makeCache.removeFirst() }
+        makeCache.append((key, built))
+        makeLock.unlock()
+        return built
+    }
+
+    private static func compute(samples: [Sample], days: Int, average: Double?, layout: Layout,
+                                sigma: Double, partialLast: Bool,
+                                scaleFloor: Double?) -> LandformShape? {
         let clean = Dictionary(grouping: samples.filter { $0.value.isFinite && (0..<max(days, 1)).contains($0.day) },
                                by: \.day)
             .compactMap { $0.value.last }
@@ -352,14 +386,21 @@ struct LandformShape: Equatable {
         guard let first = points.first else { return layout.size.height }
         if x <= first.x { return first.y }
         if x >= nowPoint.x { return nowPoint.y }
-        guard let i = segments.indices.first(where: { x <= segments[$0].end.x }) else { return nowPoint.y }
+        // Binary search for the segment containing `x` (segments are strictly monotonic in x).
+        var segLo = 0, segHi = segments.count - 1
+        while segLo < segHi {
+            let mid = (segLo + segHi) >> 1
+            if segments[mid].end.x < x { segLo = mid + 1 } else { segHi = mid }
+        }
+        let i = segLo
         let start = points[i], s = segments[i]
         var lo: CGFloat = 0, hi: CGFloat = 1
-        for _ in 0..<24 {
-            let mid = (lo + hi) / 2
+        // 14 bisection steps yields < 1/16384 segment precision (~0.001 pt).
+        for _ in 0..<14 {
+            let mid = (lo + hi) * 0.5
             if Self.bezier(start.x, s.control1.x, s.control2.x, s.end.x, mid) < x { lo = mid } else { hi = mid }
         }
-        let t = (lo + hi) / 2
+        let t = (lo + hi) * 0.5
         return Self.bezier(start.y, s.control1.y, s.control2.y, s.end.y, t)
     }
 
@@ -527,9 +568,6 @@ extension LandformShape {
     /// A chart label's size as it is drawn at a text size, for placing it
     /// clear of what it annotates.
     static func chartLabelSize(_ text: String, _ dynamicTypeSize: DynamicTypeSize) -> CGSize {
-        let role = Theme.TypeRole.chartLabel
-        let font = role.uiFont(pointSize: role.scaledSize(dynamicTypeSize))
-        return CGSize(width: ceil((text as NSString).size(withAttributes: [.font: font]).width),
-                      height: ceil(font.lineHeight))
+        FontMetricsCache.chartLabelSize(text, dynamicTypeSize: dynamicTypeSize, density: Theme.TypeScale.shared.density)
     }
 }

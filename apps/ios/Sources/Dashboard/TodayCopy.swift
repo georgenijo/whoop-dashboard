@@ -96,16 +96,13 @@ struct TodayCopyContext {
     func monthYear(_ date: Date) -> String { format(date, "MMM yyyy") }
 
     private func format(_ date: Date, _ pattern: String) -> String {
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.timeZone = calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate(pattern)
-        return f.string(from: date)
+        LocalizedDateFormatterCache.string(from: date, template: pattern, calendar: calendar, locale: locale)
     }
 
     func number(_ value: Double, fractionDigits: ClosedRange<Int> = 0...0) -> String {
-        value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
+        LocalizedNumberFormatterCache.string(
+            from: value, minDigits: fractionDigits.lowerBound, maxDigits: fractionDigits.upperBound,
+            grouping: true, locale: locale)
     }
 }
 
