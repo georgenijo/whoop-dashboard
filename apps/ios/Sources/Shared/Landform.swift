@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The one distinctive shape on a screen: a smoothed, flat-filled area chart
+/// The one distinctive shape on a screen: a smoothed area chart with fine contours
 /// that bleeds off the leading, trailing and bottom edges of its pane and
 /// stops at the fold band. Reuse it for any series (recovery, weekly running
 /// distance, anything else); only the fill changes.
@@ -201,10 +201,13 @@ struct Landform: View {
                 ZStack {
                     ForEach(Array(behind.enumerated().reversed()), id: \.offset) { idx, ridge in
                         derived.behindAreas[idx].fill(ridge.fill.color)
+                            .overlay {
+                                contours(in: derived.behindAreas[idx], ridge: derived.behindLines[idx], fill: ridge.fill)
+                            }
                     }
                     // In front, a state fill is its own hue; a neutral one (sleep leading) takes its line too.
                     // A selected day of another colour turns the ground to it.
-                    layer(area, fill: fill, gaps: labelGap.map { [$0] } ?? [],
+                    layer(area, ridge: derived.ridge, fill: fill, gaps: labelGap.map { [$0] } ?? [],
                           tint: fill.isNeutral ? (seriesKey?.tint ?? range?.frontTint) : nil, lit: scrubbing || seriesKey != nil)
                         .animation(.easeInOut(duration: 0.35), value: fill)
                     ForEach(behind.indices, id: \.self) { index in
@@ -330,7 +333,7 @@ struct Landform: View {
     /// page, define their own edge. While a finger is down (`lit`) a ridge
     /// with a `tint` wears it along its edge, in either appearance, so the
     /// hill can be matched to its reading.
-    private func layer(_ area: Path, fill: Fill, gaps: [CGRect], tint: Color? = nil, lit: Bool = false) -> some View {
+    private func layer(_ area: Path, ridge: Path, fill: Fill, gaps: [CGRect], tint: Color? = nil, lit: Bool = false) -> some View {
         let rimmed = fill.isNeutral && colorScheme == .dark
         let top: CGFloat = rimmed ? 1 : 0
         return ZStack {
@@ -342,12 +345,22 @@ struct Landform: View {
                     .opacity(lit ? 1 : 0)
                     .animation(scrubAnimation(0.15, release: 0.25), value: lit)
             }
-            area.offsetBy(dx: 0, dy: top).fill(fill.color)
+            let face = area.offsetBy(dx: 0, dy: top)
+            face.fill(fill.color)
+                .overlay { contours(in: face, ridge: ridge, fill: fill) }
         }
+    }
+
+    private func contours(in area: Path, ridge: Path, fill: Fill) -> some View {
+        LandformContours(area: area, ridge: ridge, neutral: fill.isNeutral, dark: colorScheme == .dark)
+            .equatable()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private struct DerivedGeometry {
         var area: Path
+        var ridge: Path
         var behindAreas: [Path]
         var behindLines: [Path]
         var averageSpot: (rect: CGRect, overlap: LandformShape.Overlap)?
@@ -431,7 +444,7 @@ struct Landform: View {
                 frontWidthNamed: frontNamed, frontWidthUnnamed: frontUnnamed,
                 behindWidths: behindWidths)
         }
-        let result = DerivedGeometry(area: area, behindAreas: behindAreas,
+        let result = DerivedGeometry(area: area, ridge: shape.ridgePath(), behindAreas: behindAreas,
                                      behindLines: behind.map { $0.shape.ridgePath() }, averageSpot: averageSpot,
                                      rangeLayout: rangeLayout)
         Self.derivedLock.lock()
@@ -824,6 +837,44 @@ private struct RidgeDot: View, Animatable {
         }
         .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
         .groundMark(bottom: point.y + diameter / 2 + 2, barTop: shape.layout.barTop)
+    }
+}
+
+/// A static texture independent of the scrub position. Repeat only the open
+/// ridge so the bottom and side edges of the fill never become contour lines.
+struct LandformContours: View, Equatable {
+    let area: Path
+    let ridge: Path
+    let neutral: Bool
+    let dark: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            context.clip(to: area)
+            let bounds = area.boundingRect
+            let count = neutral ? 9 : 34
+            let ink: Color = neutral && dark ? .white : .black
+            let opacity = neutral ? (dark ? 0.085 : 0.032) : 0.045
+            var inset: CGFloat = 2.7
+            for index in 1..<count {
+                if inset > bounds.height + 1 { break }
+                // Follow the crest closely at first, then spread out and
+                // flatten the lines as they recede towards the foot.
+                let depth = CGFloat(index) / CGFloat(count)
+                let scaleY = 1 - 0.63 * depth
+                let transform = CGAffineTransform(
+                    a: 1 + 0.4 * depth, b: 0, c: 0, d: scaleY,
+                    tx: -size.width * 0.2 * depth, ty: bounds.minY * (1 - scaleY) + inset)
+                let line = ridge.applying(transform)
+                let fade = Double((1 - depth) * (1 - depth))
+                context.stroke(line, with: .color(ink.opacity(opacity * fade)), lineWidth: 1.25)
+                if !neutral {
+                    context.stroke(line.offsetBy(dx: 0, dy: 0.85),
+                                   with: .color(.white.opacity(0.31 * fade)), lineWidth: 0.65)
+                }
+                inset += 2.6 + depth * 8
+            }
+        }
     }
 }
 
