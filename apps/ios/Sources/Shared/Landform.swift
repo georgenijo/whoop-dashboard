@@ -171,18 +171,20 @@ struct Landform: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = FrameRateProbe.shared.noteLandformBody()
+        #endif
         if let shape {
             ZStack(alignment: .topLeading) {
-                let area = shape.areaPath()
                 let behind = Array(ridges.prefix(LandformShape.maximumRidgesBehind))
                 let range = rangeScrub
                 let scrubbing = active != nil
-                let averageSpot = shape.averageY.flatMap { y in
-                    averageLabel.map { averageLabelSpot($0, lineY: y, in: shape) }
-                }
-                let names = ridgeNames(behind, in: shape, taken: averageSpot.map { [$0.rect] } ?? [])
+                let derived = derivedGeometry(shape: shape, behind: behind, range: range)
+                let area = derived.area
+                let averageSpot = derived.averageSpot
+                let names = derived.names
                 let marks = range.flatMap { range in
-                    (active ?? lastShown).map { scrubMarks(range, unit: $0, behind: behind, in: shape) }
+                    (active ?? lastShown).map { scrubMarks(range, unit: $0, behind: behind, in: shape, derived: derived) }
                 }
                 // Under a finger the labels on the ground are away. On a range
                 // every ridge then wears its hue from end to end, so there no
@@ -197,8 +199,8 @@ struct Landform: View {
                 let labelsAbove = (labelled ? (averageSpot.map { [$0.rect] } ?? []) + names.map(\.rect) : [])
                     .map { $0.insetBy(dx: -Theme.Spacing.xxs, dy: 0) }
                 ZStack {
-                    ForEach(Array(behind.enumerated().reversed()), id: \.offset) { _, ridge in
-                        layer(ridge.shape.areaPath(), fill: ridge.fill, gaps: labelsAbove,
+                    ForEach(Array(behind.enumerated().reversed()), id: \.offset) { idx, ridge in
+                        layer(derived.behindAreas[idx], fill: ridge.fill, gaps: labelsAbove,
                               tint: range == nil ? nil : ridge.tint, lit: scrubbing)
                     }
                     // In front, a state fill is its own hue; a neutral one (sleep leading) takes its line too.
@@ -207,9 +209,7 @@ struct Landform: View {
                           tint: fill.isNeutral ? range?.frontTint : nil, lit: scrubbing)
                         .animation(.easeInOut(duration: 0.35), value: fill)
                 }
-                    .mask(alignment: .leading) {
-                        Rectangle().frame(width: drawn ? shape.layout.size.width + 80 : 0)
-                    }
+                    .clipShape(LandformRevealClip(width: drawn ? shape.layout.size.width + 80 : 0))
                 if let y = shape.averageY {
                     let line = Path { p in
                         p.move(to: CGPoint(x: 0, y: y))
@@ -221,7 +221,7 @@ struct Landform: View {
                         // Where the line crosses the fill it is drawn darker.
                         line.stroke(fill.ruleColor, style: dots).clipShape(area)
                         if let averageLabel {
-                            averageLabelView(averageLabel, lineY: y, area: area, in: shape)
+                            averageLabelView(averageLabel, spot: averageSpot, lineY: y, area: area, in: shape)
                                 .opacity(active == nil ? 1 : 0)
                                 .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
                         }
@@ -276,7 +276,7 @@ struct Landform: View {
                         .transaction { if reduceMotion { $0.animation = nil } }
                 }
                 if let scrub, let unit = active ?? lastShown,
-                   let reading = scrub.readings.readings.first(where: { $0.unit == unit }) {
+                   let reading = scrub.readings.reading(forUnit: unit) {
                     Group {
                         if let range, let marks {
                             rangeLine(reading, range: range, marks: marks, behind: behind, in: shape)
@@ -333,10 +333,10 @@ struct Landform: View {
         let top: CGFloat = rimmed ? 1 : 0
         return ZStack {
             if rimmed {
-                area.fill(Theme.Palette.ink3).mask { outside(gaps) }
+                area.fill(Theme.Palette.ink3).clippedOutside(gaps)
             }
             if let tint {
-                area.offsetBy(dx: 0, dy: top - Self.litRim).fill(tint).mask { outside(gaps) }
+                area.offsetBy(dx: 0, dy: top - Self.litRim).fill(tint).clippedOutside(gaps)
                     .opacity(lit ? 1 : 0)
                     .animation(scrubAnimation(0.15, release: 0.25), value: lit)
             }
@@ -344,15 +344,99 @@ struct Landform: View {
         }
     }
 
-    /// Everything but `gaps`: the mask of a line that stops short of a label.
-    private func outside(_ gaps: [CGRect]) -> some View {
-        Rectangle().fill(Color.black)
-            .overlay {
-                ForEach(Array(gaps.enumerated()), id: \.offset) { _, gap in
-                    Path(gap).fill(Color.black).blendMode(.destinationOut)
-                }
-            }
-            .compositingGroup()
+    private struct DerivedGeometry {
+        var area: Path
+        var behindAreas: [Path]
+        var averageSpot: (rect: CGRect, overlap: LandformShape.Overlap)?
+        var names: [RidgeName]
+        var rangeLayout: RangeLayout?
+
+        struct RangeLayout {
+            var rail: CGFloat
+            var line: RangeScrubLayout.Line
+            var frontWidthNamed: CGFloat
+            var frontWidthUnnamed: CGFloat
+            var behindWidths: [CGFloat]
+        }
+    }
+
+    private struct DerivedKey: Equatable {
+        var shape: LandformShape
+        var behindShapes: [LandformShape]
+        var behindNames: [String?]
+        var averageLabel: String?
+        var leadingEdge: CGFloat
+        var trailingEdge: CGFloat
+        var dynamicTypeSize: DynamicTypeSize
+        var density: Theme.Density
+        var readoutTrailing: CGFloat?
+        var readoutCeiling: CGFloat?
+        var scrubReadings: LandformReadings?
+        var rangeFrontName: String?
+        var rangeBehindReadings: [LandformReadings]?
+    }
+
+    private static let derivedLock = NSLock()
+    private static var derivedEntries: [(key: DerivedKey, value: DerivedGeometry)] = []
+
+    private func derivedGeometry(shape: LandformShape, behind: [Ridge], range: Scrub.Range?) -> DerivedGeometry {
+        let key = DerivedKey(
+            shape: shape,
+            behindShapes: behind.map(\.shape),
+            behindNames: behind.map(\.name),
+            averageLabel: averageLabel,
+            leadingEdge: leadingEdge,
+            trailingEdge: trailingEdge,
+            dynamicTypeSize: dynamicTypeSize,
+            density: Theme.TypeScale.shared.density,
+            readoutTrailing: readoutTrailing,
+            readoutCeiling: readoutCeiling,
+            scrubReadings: range == nil ? nil : scrub?.readings,
+            rangeFrontName: range?.frontName,
+            rangeBehindReadings: range?.behind
+        )
+        Self.derivedLock.lock()
+        if let hit = Self.derivedEntries.first(where: { $0.key == key }) {
+            Self.derivedLock.unlock()
+            return hit.value
+        }
+        Self.derivedLock.unlock()
+
+        let area = shape.areaPath()
+        let behindAreas = behind.map { $0.shape.areaPath() }
+        let averageSpot = shape.averageY.flatMap { y in
+            averageLabel.map { averageLabelSpot($0, lineY: y, in: shape) }
+        }
+        let names = ridgeNames(behind, in: shape, taken: averageSpot.map { [$0.rect] } ?? [])
+        let rangeLayout: DerivedGeometry.RangeLayout? = range.map { range in
+            let trailing = readoutTrailing ?? trailingEdge
+            let crest = stride(from: max(leadingEdge, 0), through: max(leadingEdge, trailing), by: 10)
+                .map { crestY(at: $0, in: shape) }.min() ?? shape.layout.size.height / 2
+            let baseRail = crest - Self.railGap
+            let (figure, day) = Self.readingHeights(dynamicTypeSize)
+            let room = readoutCeiling.map { baseRail - $0 - Self.ceilingGap } ?? .infinity
+            let frontUnnamed = itemWidth(scrub?.readings, name: nil)
+            let frontNamed = itemWidth(scrub?.readings, name: range.frontName)
+            let behindWidths = behind.indices.map { itemWidth(range.behind[$0], name: behind[$0].name) }
+            let dayWidth = scrub?.readings.readings.map { LandformShape.chartLabelSize($0.title, dynamicTypeSize).width }.max() ?? 0
+            let line = RangeScrubLayout.line(
+                front: frontUnnamed, frontName: frontNamed - frontUnnamed,
+                behind: behindWidths, day: dayWidth,
+                width: trailing - leadingEdge, tall: room >= figure + day)
+            let height = figure + (line.dayAbove ? day : 0)
+            let rail = room < height ? crest - 2 : baseRail
+            return DerivedGeometry.RangeLayout(
+                rail: rail, line: line,
+                frontWidthNamed: frontNamed, frontWidthUnnamed: frontUnnamed,
+                behindWidths: behindWidths)
+        }
+        let result = DerivedGeometry(area: area, behindAreas: behindAreas, averageSpot: averageSpot,
+                                     names: names, rangeLayout: rangeLayout)
+        Self.derivedLock.lock()
+        if Self.derivedEntries.count >= 16 { Self.derivedEntries.removeFirst() }
+        Self.derivedEntries.append((key, result))
+        Self.derivedLock.unlock()
+        return result
     }
 
     private struct RidgeName: Equatable {
@@ -415,34 +499,29 @@ struct Landform: View {
         var rail: CGFloat
         /// How that reading is set between its edges.
         var line: RangeScrubLayout.Line
+        var frontWidth: CGFloat
+        var behindWidths: [CGFloat]
     }
 
-    private func scrubMarks(_ range: Scrub.Range, unit: Int, behind: [Ridge], in shape: LandformShape) -> ScrubMarks {
+    private func scrubMarks(_ range: Scrub.Range, unit: Int, behind: [Ridge], in shape: LandformShape,
+                            derived: DerivedGeometry) -> ScrubMarks {
         let x = LandformReadings.x(ofUnit: unit, days: scrub?.readings.days ?? 1, layout: shape.layout)
         let front = shape.ridgeY(at: x)
-        let readings = behind.indices.map { index in range.behind[index].readings.first { $0.unit == unit } }
+        let readings = behind.indices.map { index in range.behind[index].reading(forUnit: unit) }
         // A hill in front that stands over a ridge there hides its dot, as it hides the ridge.
         let beads = behind.indices.map { index -> CGPoint? in
             guard readings[index] != nil else { return nil }
             let y = behind[index].shape.ridgeY(at: x)
-            let nearer = [shape] + behind.prefix(index).map(\.shape)
-            return nearer.contains { $0.ridgeY(at: x) < y } ? nil : CGPoint(x: x, y: y)
+            if front < y { return nil }
+            for prev in 0..<index where behind[prev].shape.ridgeY(at: x) < y { return nil }
+            return CGPoint(x: x, y: y)
         }
-        // Just above the highest ridge between its edges, so the reading
-        // covers no hill and keeps one height under a moving finger.
-        let trailing = readoutTrailing ?? trailingEdge
-        let crest = stride(from: max(leadingEdge, 0), through: max(leadingEdge, trailing), by: 10)
-            .map { crestY(at: $0, in: shape) }.min() ?? shape.layout.size.height / 2
-        let rail = crest - Self.railGap
-        let (figure, day) = Self.readingHeights(dynamicTypeSize)
-        // The day takes a line of its own where the page's text leaves the height for it.
-        let room = readoutCeiling.map { rail - $0 - Self.ceilingGap } ?? .infinity
-        let line = linePlan(range, behind: behind, width: trailing - leadingEdge, tall: room >= figure + day)
-        let height = figure + (line.dayAbove ? day : 0)
+        let layout = derived.rangeLayout!
+        let frontWidth = layout.line.namesFront ? layout.frontWidthNamed : layout.frontWidthUnnamed
         return ScrubMarks(x: x, readings: readings, beads: beads,
                           top: min(front, beads.compactMap { $0?.y }.min() ?? front),
-                          // With no room up there at all it keeps to the ridge.
-                          rail: room < height ? crest - 2 : rail, line: line)
+                          rail: layout.rail, line: layout.line,
+                          frontWidth: frontWidth, behindWidths: layout.behindWidths)
     }
 
     /// How the reading is set between its edges, from the widest it can be
@@ -525,12 +604,12 @@ struct Landform: View {
             if line.dayAbove { day }
             HStack(alignment: .firstTextBaseline, spacing: line.spacing) {
                 lineItem(reading, tint: range.frontTint, name: frontName,
-                         width: itemWidth(scrub?.readings, name: frontName), leads: true)
+                         width: marks.frontWidth, leads: true)
                 ForEach(Array(behind.enumerated()), id: \.offset) { index, ridge in
                     // A hill with no reading that day (today's strain is still being earned) is left out.
                     if let reading = marks.readings[index] {
                         lineItem(reading, tint: ridge.tint ?? Theme.Palette.ink, name: ridge.name,
-                                 width: itemWidth(range.behind[index], name: ridge.name), leads: false)
+                                 width: marks.behindWidths[index], leads: false)
                     }
                 }
                 if !line.dayAbove { day }
@@ -574,7 +653,7 @@ struct Landform: View {
     private func noteForUITests(_ unit: Int?) {
         #if DEBUG
         guard UIFixtures.isOn else { return }
-        let reading = unit.flatMap { unit in scrub?.readings.readings.first { $0.unit == unit } }
+        let reading = unit.flatMap { scrub?.readings.reading(forUnit: $0) }
         UIProbe.shared.record("scrub", reading.map { "\($0.valueText) \($0.title)" } ?? "end")
         #endif
     }
@@ -592,8 +671,7 @@ struct Landform: View {
     /// then steps aside while the finger is down.
     private func hairlineCrosses(_ text: String, trailing: Bool, in shape: LandformShape) -> Bool {
         guard let scrub, let unit = active else { return false }
-        let font = UIFont.systemFont(ofSize: Theme.TypeRole.chartLabel.scaledSize(dynamicTypeSize), weight: .medium)
-        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let width = LandformShape.chartLabelSize(text, dynamicTypeSize).width
         let x = LandformReadings.x(ofUnit: unit, days: scrub.readings.days, layout: shape.layout)
         let lower = trailing ? trailingEdge - width : leadingEdge
         return x >= lower - 8 && x <= lower + width + 8
@@ -665,8 +743,9 @@ struct Landform: View {
     /// runs through the label's usual place it moves to the nearest span that
     /// is clear; when there is none it is drawn twice, each half clipped to
     /// its side of the ridge.
-    private func averageLabelView(_ text: String, lineY: CGFloat, area: Path, in shape: LandformShape) -> some View {
-        let spot = averageLabelSpot(text, lineY: lineY, in: shape)
+    private func averageLabelView(_ text: String, spot cachedSpot: (rect: CGRect, overlap: LandformShape.Overlap)?,
+                                  lineY: CGFloat, area: Path, in shape: LandformShape) -> some View {
+        let spot = cachedSpot ?? averageLabelSpot(text, lineY: lineY, in: shape)
         let placement = (x: spot.rect.minX, overlap: spot.overlap), top = spot.rect.minY
         return ZStack(alignment: .topLeading) {
             switch placement.overlap {
@@ -888,5 +967,46 @@ private struct ScrubReadoutLayout: Layout {
         let x = min(max(centerX - size.width / 2, leading), max(leading, trailing - size.width))
         let y = max(8, bottom - size.height)
         child.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), anchor: .topLeading, proposal: .unspecified)
+    }
+}
+
+/// Hardware scissor clip that reveals the ridge left-to-right on first appear,
+/// replacing an offscreen alpha `.mask { Rectangle() }`.
+private struct LandformRevealClip: Shape {
+    var width: CGFloat
+
+    var animatableData: CGFloat {
+        get { width }
+        set { width = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: 0, y: rect.minY, width: max(0, width), height: rect.height))
+    }
+}
+
+/// Even-odd clip shape that excludes label `gaps` in a single GPU pass, avoiding
+/// an offscreen `.compositingGroup()` + `.blendMode(.destinationOut)` alpha mask.
+private struct OutsideRectsShape: Shape {
+    let gaps: [CGRect]
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addRect(rect.insetBy(dx: -80, dy: -20))
+        for gap in gaps {
+            path.addRect(gap)
+        }
+        return path
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func clippedOutside(_ gaps: [CGRect]) -> some View {
+        if gaps.isEmpty {
+            self
+        } else {
+            self.clipShape(OutsideRectsShape(gaps: gaps), style: FillStyle(eoFill: true))
+        }
     }
 }

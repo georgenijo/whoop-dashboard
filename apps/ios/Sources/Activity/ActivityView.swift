@@ -107,6 +107,8 @@ final class ActivityStore {
     private(set) var units = ActivityUnits(serverValue: nil)
     private var loadingMore = false
     private var isReloading = false
+    @ObservationIgnored private var modelCache: [ActivityLens: ActivityLogModel] = [:]
+    @ObservationIgnored private var modelCacheLocaleId: String = ""
 
     var hasMore: Bool { nextBefore != nil }
 
@@ -132,6 +134,7 @@ final class ActivityStore {
             year = page.year
             today = page.today
             nextBefore = page.nextBefore
+            modelCache.removeAll()
             phase = .loaded
         } catch {
             guard !Task.isCancelled, !APIError.isCancellation(error) else { return }
@@ -143,7 +146,11 @@ final class ActivityStore {
 
     func refreshUnits(api: APIClient) async {
         let saved = await ActivityService(api: api).distanceUnitSetting()
-        units = ActivityUnits(serverValue: saved)
+        let next = ActivityUnits(serverValue: saved)
+        if next != units {
+            units = next
+            modelCache.removeAll()
+        }
     }
 
     /// The next page back, when the last loaded week comes into view.
@@ -155,6 +162,7 @@ final class ActivityStore {
         let known = Set(weeks.map(\.start))
         weeks += page.weeks.filter { !known.contains($0.start) }
         nextBefore = page.nextBefore
+        modelCache.removeAll()
     }
 
     /// Pages back through the year for the Year page's weekly ground.
@@ -175,9 +183,17 @@ final class ActivityStore {
     }
 
     func model(lens: ActivityLens) -> ActivityLogModel {
-        ActivityLogBuilder.build(
+        let locale = Locale.current
+        if modelCacheLocaleId != locale.identifier {
+            modelCacheLocaleId = locale.identifier
+            modelCache.removeAll()
+        }
+        if let cached = modelCache[lens] { return cached }
+        let built = ActivityLogBuilder.build(
             weeks: weeks, runDistanceByWeek: runDistanceByWeek, stepsByWeek: stepsByWeek, records: records, year: year, today: today,
-            lens: lens, context: .init(units: units, locale: .current))
+            lens: lens, context: .init(units: units, locale: locale))
+        modelCache[lens] = built
+        return built
     }
 
     /// A made-up week for the redacted loading state: plausible shapes, no data.

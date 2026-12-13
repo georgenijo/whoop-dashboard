@@ -66,9 +66,10 @@ struct TodayScreen: View {
     @State private var groundCeiling: CGFloat = 0
     /// A finger is down on the ground.
     @State private var scrubbing = false
-    /// Top of the folded page's capsule, down the pane, measured.
+    /// Top of the folded page's capsule, down the pane, measured in the scroll content's space.
     @State private var foldedActionsTop: CGFloat = 0
     private static let paneSpace = "todayPane"
+    private static let foldedContentSpace = "todayFoldedContent"
 
     private var hero: TodayCopy.Hero { TodayCopy.hero(facts, context: context) }
 
@@ -77,6 +78,9 @@ struct TodayScreen: View {
     private var pinsActions: Bool { !dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
+        #if DEBUG
+        let _ = FrameRateProbe.shared.noteTodayBody()
+        #endif
         ZStack(alignment: .topLeading) {
             switch pane.pose {
             case .landscape: landscape
@@ -95,11 +99,17 @@ struct TodayScreen: View {
         .simultaneousGesture(daySwipe)
     }
 
-    /// Notes where this text over the ground ends (`groundCeiling`).
-    private func overGround<Content: View>(_ content: Content) -> some View {
-        content.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).maxY } action: {
-            groundCeiling = $0
+    /// Notes where this text over the ground ends (`groundCeiling`), using static
+    /// content height when inside a ScrollView so scrolling never invalidates the page.
+    private func overGround<Content: View>(_ content: Content, topOffset: CGFloat? = nil) -> some View {
+        if let topOffset {
+            return AnyView(content.onGeometryChange(for: CGFloat.self) { topOffset + $0.size.height } action: {
+                if abs(groundCeiling - $0) > 0.5 { groundCeiling = $0 }
+            })
         }
+        return AnyView(content.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).maxY } action: {
+            if abs(groundCeiling - $0) > 0.5 { groundCeiling = $0 }
+        })
     }
 
     // MARK: Days
@@ -121,7 +131,7 @@ struct TodayScreen: View {
     /// Whether a touch down at `point` (the page's own coordinates) is on the
     /// ground or just above its ridge, where a scrub may begin.
     private func startsOnGround(_ point: CGPoint) -> Bool {
-        guard pinsActions, let shape = groundShape(size: pane.size, band: foldedGroundBand) else { return false }
+        guard pinsActions, let shape = groundShape(size: pane.size, band: foldedGroundBand, ground: self.ground) else { return false }
         let width = pane.pose == .landscape ? pane.bleedTrailing : pane.size.width
         return point.x <= width && point.y >= shape.ridgeY(at: point.x) - 16
     }
@@ -157,9 +167,8 @@ struct TodayScreen: View {
     }
 
     /// The ridge in front: the one recovery landform, or the range's front hill.
-    private func groundShape(size: CGSize, band: CGFloat? = nil) -> LandformShape? {
+    private func groundShape(size: CGSize, band: CGFloat? = nil, ground: TodayLandform.Ground? = nil) -> LandformShape? {
         let base = groundLayout(size: size, band: band)
-        let ground = self.ground
         // With no range the series in front is recovery, on the whole band: the one landform as ever.
         let front = ground?.front ?? recoverySeries
         // A range has no average line: one line across three hills, each on its own scale, is true of
@@ -172,11 +181,12 @@ struct TodayScreen: View {
 
     /// The month as ground: bleeds off the leading and bottom edges (and the
     /// trailing edge outside landscape) and stops at the fold band.
-    private func landform(size: CGSize, band: CGFloat? = nil, ceiling: CGFloat? = nil) -> some View {
+    private func landform(size: CGSize, band: CGFloat? = nil, ceiling: CGFloat? = nil,
+                          resolvedGround: TodayLandform.Ground? = nil) -> some View {
         let base = groundLayout(size: size, band: band)
-        let ground = self.ground
+        let ground = resolvedGround
         let front = ground?.front ?? recoverySeries
-        let shape = groundShape(size: size, band: band)
+        let shape = groundShape(size: size, band: band, ground: ground)
         // The day on screen colours the ground: the page's own score.
         let score = days?.fillScore ?? facts.score
         // Each ridge behind with its readings, so a finger reads every hill it is drawn with.
@@ -233,15 +243,15 @@ struct TodayScreen: View {
     }
 
     /// The ground, fixed to the pane bottom: it never scrolls with the rows.
-    private var landformLayer: some View { groundLayer(band: nil) }
+    private var landformLayer: some View { groundLayer(band: nil, resolvedGround: self.ground) }
 
     /// The ground with its ridge-top height overridden, and the lowest the
     /// page's text reaches over it given (the folded page's).
     @ViewBuilder
-    private func groundLayer(band: CGFloat?, ceiling: CGFloat? = nil) -> some View {
+    private func groundLayer(band: CGFloat?, ceiling: CGFloat? = nil, resolvedGround: TodayLandform.Ground?) -> some View {
         if !holdsGround {
             GeometryReader { proxy in
-                landform(size: proxy.size, band: band, ceiling: ceiling)
+                landform(size: proxy.size, band: band, ceiling: ceiling, resolvedGround: resolvedGround)
             }
             .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
             .allowsHitTesting(false)
@@ -267,7 +277,7 @@ struct TodayScreen: View {
                     overGround(VStack(alignment: .leading, spacing: 0) {
                         titleBlock
                         heroBlock.padding(.top, pane.heroTop - (pane.titleTop + pane.titleBlockHeight))
-                    })
+                    }, topOffset: pane.titleTop)
                     .frame(width: pane.leftWidth, alignment: .topLeading)
                     .padding(.top, pane.titleTop)
                     .padding(.leading, pane.leftPage.lowerBound)
@@ -439,23 +449,24 @@ struct TodayScreen: View {
     /// column is measured; the ground gives up height before it scrolls.
     private var foldedOneScreen: some View {
         let compact = pane.size.height < 700
+        let resolvedGround = self.ground
         // A range's farthest ridge is named as high above the ridge as an average label stands.
         let ground = Self.foldedGround(
             contentBottom: foldedContentBottom, pane: pane,
-            averageLabel: self.ground != nil || landformAverageLabel != nil,
+            averageLabel: resolvedGround != nil || landformAverageLabel != nil,
             dynamicTypeSize: dynamicTypeSize)
         let cells = foldedCells
         // Under a finger on a range the capsule and its link step away, as the hills' names do, where
         // the page leaves the reading less height than it needs: it stands in their room until the
         // finger lifts.
-        let cedes = Self.foldedActionsCede(range: self.ground != nil, fit: ground, contentBottom: foldedContentBottom,
+        let cedes = Self.foldedActionsCede(range: resolvedGround != nil, fit: ground, contentBottom: foldedContentBottom,
                                            pane: pane, clearance: Landform.rangeReadingClearance(dynamicTypeSize))
         let away = cedes && (scrubbing || scrubUnit != nil)
         // The lowest the column is drawn over the ground: its end, or the capsule's top when that steps away.
         let text = cedes && foldedActionsTop > 0 ? foldedActionsTop - Theme.Spacing.lg : foldedContentBottom
         let ceiling = min(text, ground.windowBottom)
         return ZStack(alignment: .topLeading) {
-            groundLayer(band: ground.band, ceiling: ceiling > 0 ? ceiling : nil)
+            groundLayer(band: ground.band, ceiling: ceiling > 0 ? ceiling : nil, resolvedGround: resolvedGround)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -465,8 +476,8 @@ struct TodayScreen: View {
                             figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
                             foldedWorkouts.padding(.top, Theme.Spacing.sm)
                             foldedActions
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.paneSpace)).minY } action: {
-                                    foldedActionsTop = $0
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.foldedContentSpace)).minY } action: {
+                                    if abs(foldedActionsTop - $0) > 0.5 { foldedActionsTop = $0 }
                                 }
                                 .opacity(away ? 0 : 1)
                                 .animation(reduceMotion ? nil : .easeOut(duration: away ? 0.15 : 0.25), value: away)
@@ -478,10 +489,13 @@ struct TodayScreen: View {
                     .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                     .padding(.top, pane.titleTop(compact: compact))
                     .frame(width: pane.size.width, alignment: .topLeading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldedContentBottom = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        if abs(foldedContentBottom - $0) > 0.5 { foldedContentBottom = $0 }
+                    }
                     // Room to scroll the last line clear of the window's edge; none while it all fits.
                     if ground.overflows { Color.clear.frame(height: Theme.Spacing.sm) }
                 }
+                .coordinateSpace(name: Self.foldedContentSpace)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: pane.size.width, height: max(0, ground.windowBottom), alignment: .topLeading)
@@ -720,12 +734,7 @@ struct TodayScreen: View {
     /// "Thursday, December 10": the line under the title, also on the page
     /// Today shows when it could not load.
     static func dateText(_ now: Date, locale: Locale = .current, calendar: Calendar = .current) -> String {
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.timeZone = calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
-        return f.string(from: now)
+        LocalizedDateFormatterCache.string(from: now, template: "EEEEMMMMd", calendar: calendar, locale: locale)
     }
 
     /// Figure above, caption below (landscape and folded).

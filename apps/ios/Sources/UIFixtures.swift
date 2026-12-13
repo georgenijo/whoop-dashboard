@@ -46,6 +46,16 @@ enum UIFixtures {
         #endif
     }
 
+    /// The CADisplayLink / RunLoop frame-rate benchmark probe (`-COACH_UI_FPS_PROBE 1`).
+    static var fpsProbeOn: Bool {
+        #if DEBUG
+        isOn && (ProcessInfo.processInfo.environment["COACH_UI_FPS_PROBE"]
+            ?? UserDefaults.standard.string(forKey: "COACH_UI_FPS_PROBE")) == "1"
+        #else
+        false
+        #endif
+    }
+
     /// The session `APIClient` should use: stubbed when fixtures are on.
     static var session: URLSession {
         guard isOn || DemoSession.isActive else { return .shared }

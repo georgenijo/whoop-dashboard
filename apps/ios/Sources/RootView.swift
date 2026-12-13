@@ -58,6 +58,9 @@ struct RootView: View {
         .overlay(alignment: .topTrailing) {
             if UIFixtures.probesOn { UIProbeLabel() }
         }
+        .overlay(alignment: .top) {
+            if UIFixtures.fpsProbeOn { FrameRateProbeOverlay() }
+        }
         #endif
         .environment(\.appNavigation, navigation)
         .fullScreenCover(isPresented: $showsDeviceOnboarding) {

@@ -14,6 +14,7 @@ struct PlansView: View {
     @State private var isLoading = false
     @State private var showsGuide = false
     @State private var hasAppeared = false
+    @State private var now = Date()
 
     private static let staleInterval: TimeInterval = 300
 
@@ -49,8 +50,12 @@ struct PlansView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard hasAppeared, newPhase == .active, !isLoading else { return }
+            now = Date()
             if let last = lastFetched, Date().timeIntervalSince(last) < Self.staleInterval { return }
             Task { await load(showSpinner: false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            now = Date()
         }
     }
 
@@ -75,7 +80,7 @@ struct PlansView: View {
     private func screen(_ result: PlansResult, pane: PaneGeometry, interactive: Bool) -> some View {
         PlansScreen(
             plans: result.plans, recovery: result.recovery, facts: result.facts, buildOn: result.buildOn,
-            miles: DistanceUnitPreference.usesMiles(), now: Date(), pane: pane, interactive: interactive,
+            miles: DistanceUnitPreference.usesMiles(), now: now, pane: pane, interactive: interactive,
             onBuild: { CoachCompose.request(PlansPresentation.newPlanDraft) },
             onOpenGuide: { showsGuide = true })
     }
@@ -92,6 +97,7 @@ struct PlansView: View {
 
         do {
             let result = try await PlansService(api: api).load()
+            now = Date()
             withAnimation(reduceMotion ? nil : .snappy) { phase = .loaded(result) }
             lastFetched = Date()
         } catch {

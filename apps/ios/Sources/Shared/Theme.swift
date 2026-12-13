@@ -329,11 +329,7 @@ enum Theme {
         /// Point size at `dynamicTypeSize`. The hero figure is capped so a
         /// large text size can't push it off the page.
         func scaledSize(_ dynamicTypeSize: DynamicTypeSize, density: Density = TypeScale.shared.density) -> CGFloat {
-            let effective: DynamicTypeSize
-            if case .heroFigure = self { effective = min(dynamicTypeSize, .xLarge) } else { effective = dynamicTypeSize }
-            return UIFontMetrics(forTextStyle: textStyle)
-                .scaledValue(for: designSize(density),
-                             compatibleWith: UITraitCollection(preferredContentSizeCategory: effective.uiCategory))
+            FontMetricsCache.scaledSize(for: self, dynamicTypeSize: dynamicTypeSize, density: density)
         }
 
         /// The role's size before Dynamic Type. A hero figure's size is given
@@ -410,9 +406,7 @@ enum Theme {
         }
 
         private static func scaled(_ size: CGFloat, weight: Weight, design: Font.Design, style: Font.TextStyle) -> Font {
-            let base = UIFont.systemFont(ofSize: size, weight: weight.uiWeight)
-            let descriptor = base.fontDescriptor.withDesign(design.uiDesign) ?? base.fontDescriptor
-            let font = UIFont(descriptor: descriptor, size: size)
+            let font = FontMetricsCache.uiFont(pointSize: size, weight: weight.uiWeight, rounded: design == .rounded)
             return Font(UIFontMetrics(forTextStyle: style.uiTextStyle).scaledFont(for: font))
         }
 
@@ -557,19 +551,13 @@ extension Theme.TypeRole {
         case .medium: uiWeight = .medium
         default: uiWeight = .regular
         }
-        let base = UIFont.systemFont(ofSize: pointSize, weight: uiWeight)
-        guard design == .rounded, let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
-        return UIFont(descriptor: descriptor, size: pointSize)
+        return FontMetricsCache.uiFont(pointSize: pointSize, weight: uiWeight, rounded: design == .rounded)
     }
 
     /// Points to add to one line to reach the role's line height at `dynamicTypeSize`
     /// (zero when the spec gives none, or the font is already taller).
     func extraLeading(_ dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        guard let lineHeight else { return 0 }
-        let pointSize = scaledSize(dynamicTypeSize)
-        // The line keeps its proportion to the type at every text size and density.
-        let target = (lineHeight * pointSize / size).rounded()
-        return max(0, target - uiFont(pointSize: pointSize).lineHeight)
+        FontMetricsCache.extraLeading(for: self, dynamicTypeSize: dynamicTypeSize, density: Theme.TypeScale.shared.density)
     }
 }
 
