@@ -289,7 +289,7 @@ final class TodayRenderTests: XCTestCase {
             })
     }
 
-    /// Coach Lab's Today: recovery in front, sleep and strain behind it.
+    /// Today as a range: recovery in front, sleep and strain behind it.
     func testRenderRange() throws {
         _ = try outputDirectory()
         for pose in [land, port, outer] {

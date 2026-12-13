@@ -27,11 +27,11 @@ struct DashboardView: View {
     /// Today's Fuel row; nil until it loads, and left out if it never does.
     @State private var fuel: FuelDay?
     @State private var showsFuel = false
-    /// Coach Lab: the month of sleep and strain behind recovery on the ground.
-    /// Nil in Coach, and until it loads.
+    /// The month of sleep and strain behind recovery on the ground. Nil until
+    /// it loads, or when both requests fail.
     @State private var range: TodayRangeData?
     /// The first try for the range has ended (or taken too long): until then
-    /// Coach Lab holds the ground back, so it draws in once.
+    /// Today holds the ground back, so it draws in once.
     @State private var rangeSettled = false
 
     /// The day Fuel opens on: the one Today was showing when Calories was tapped.
@@ -206,7 +206,7 @@ struct DashboardView: View {
             now: now, pane: pane, interactive: interactive && !(past?.loading ?? false),
             fuel: past != nil ? past?.fuel : fuel,
             range: range,
-            holdsGround: interactive && TodayLandform.rangeIsOn() && !rangeSettled,
+            holdsGround: interactive && !rangeSettled,
             days: todayDays(past: past),
             onOpen: { detail = $0 },
             onOpenFuel: { fuelStart = selectedDay; showsFuel = true },
@@ -480,10 +480,8 @@ struct DashboardView: View {
             lastFetched = Date()
             Task { await probeDevices(generation: generation) }
             Task { await loadFuel() }
-            if TodayLandform.rangeIsOn() {
-                Task { await loadRange() }
-                Task { await settleRange(after: Self.rangeWait) }
-            }
+            Task { await loadRange() }
+            Task { await settleRange(after: Self.rangeWait) }
             if !polling { Task { await loadCalendar() } }
             return
         } catch where APIError.isCancellation(error) || Task.isCancelled {
@@ -542,11 +540,11 @@ struct DashboardView: View {
         } catch {}
     }
 
-    /// How long Coach Lab holds the ground back for the range before drawing
+    /// How long Today holds the ground back for the range before drawing
     /// what it has.
     private static let rangeWait: Duration = .seconds(2)
 
-    /// Coach Lab only: the same 30 days of sleep and strain the Sleep and
+    /// The same 30 days of sleep and strain the Sleep and
     /// Strain pages read, for the ridges behind recovery. A failure keeps the
     /// range as it was (or the one recovery landform): Today never waits long
     /// on it or says it failed.
