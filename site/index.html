@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whoop Dashboard: your Whoop data, read closely</title>
+<meta name="description" content="A personal, open-source dashboard for Whoop and Apple Health data: recovery, sleep, strain and workouts on web and iOS, with a Coach that reads your numbers before it answers.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#08090a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script>if (!matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) document.documentElement.classList.add('motion')</script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap header-row">
+    <a class="brand" href="#top" aria-label="Whoop Dashboard, back to top">
+      <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/><path d="M10 2 A8 8 0 1 1 2.4 12.5" fill="none" stroke="var(--d-recovery)" stroke-width="2" stroke-linecap="round"/></svg>
+      Whoop Dashboard
+    </a>
+    <nav aria-label="Primary">
+      <ul class="nav-links">
+        <li><a href="#features">Features</a></li>
+        <li><a href="#coach">Coach</a></li>
+        <li><a href="#how">How it works</a></li>
+      </ul>
+      <span class="sep" aria-hidden="true"></span>
+      <a class="pill pill-primary" href="https://github.com/georgenijo/whoop-dashboard">View source</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="wrap">
+      <h1 id="hero-title" class="reveal">Your Whoop data,<br>read closely</h1>
+      <div class="hero-sub reveal">
+        <p>Recovery, sleep, strain and workouts in one quiet dashboard, on the web and on iPhone. A Coach reads your numbers before it answers.</p>
+        <a class="hero-aside" href="#how"><b>Open source</b> Self-host it <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <div class="dots" aria-hidden="true"></div>
+    <figure class="frame hero-frame reveal">
+      <img src="assets/overview.webp" width="2160" height="1350" fetchpriority="high"
+           alt="The Overview page: a 61% recovery ring marked yellow, a Coach summary with key findings, trends and action items, and today's HRV, resting heart rate, sleep, strain and SpO2 readings.">
+    </figure>
+  </section>
+
+  <section class="statement" aria-label="What it is">
+    <div class="wrap">
+      <p class="reveal"><b>One store, three ways in.</b> Whoop recoveries, sleeps and workouts sync into a SQLite database scoped to their owner. The web app, the SwiftUI iPhone app and the Coach all read the same rows.</p>
+    </div>
+  </section>
+
+  <section class="figs" id="features" aria-labelledby="figs-title">
+    <h2 id="figs-title" class="visually-hidden">Features at a glance</h2>
+    <div class="wrap fig-row">
+      <article class="fig reveal">
+        <div class="fig-label">Fig 0.1</div>
+        <svg viewBox="0 0 320 220" role="img" aria-label="Line drawing of a recovery ring over three stacked trend lines">
+          <g fill="none" stroke="#d0d6e0" stroke-opacity=".5" stroke-width=".8">
+            <circle cx="160" cy="92" r="58"/><circle cx="160" cy="92" r="44" stroke-dasharray="2 4"/>
+            <path d="M40 170 C80 150 110 186 150 166 S220 142 280 160"/><path d="M40 186 C90 176 120 196 170 182 S240 170 280 178" stroke-opacity=".3"/>
+          </g>
+          <path d="M160 34 A58 58 0 1 1 106 113" fill="none" stroke="var(--d-recovery)" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <h3>Every metric, its own page</h3>
+        <p>Recovery, sleep, strain, workouts, trends, all-time stats and personal records, each with time ranges that govern every chart on the page.</p>
+      </article>
+      <article class="fig reveal">
+        <div class="fig-label">Fig 0.2</div>
+        <svg viewBox="0 0 320 220" role="img" aria-label="Line drawing of a question bubble linked to a stack of data tables">
+          <g fill="#0b0c0d" stroke="#d0d6e0" stroke-opacity=".5" stroke-width=".8">
+            <path d="M160 178 L256 140 L160 102 L64 140 Z"/><path d="M64 140 v8 L160 186 L256 148 v-8"/>
+            <path d="M160 156 L256 118 L160 80 L64 118 Z"/><path d="M64 118 v8 L160 164 L256 126 v-8"/>
+          </g>
+          <g fill="none" stroke="#d0d6e0" stroke-opacity=".55" stroke-width=".8"><rect x="118" y="20" width="84" height="36" rx="10"/><path d="M150 56 l8 10 l6 -10"/></g>
+          <path d="M160 66 V96" stroke="var(--d-hrv)" stroke-width="1.2" stroke-dasharray="2 3"/>
+          <g fill="var(--d-hrv)"><circle cx="138" cy="38" r="2"/><circle cx="160" cy="38" r="2"/><circle cx="182" cy="38" r="2"/></g>
+        </svg>
+        <h3>A Coach that queries first</h3>
+        <p>Eleven tools read your recovery, sleep, strain, workouts, naps, steps, journal and plans, always scoped to you, before the reply is written.</p>
+      </article>
+      <article class="fig reveal">
+        <div class="fig-label">Fig 0.3</div>
+        <svg viewBox="0 0 320 220" role="img" aria-label="Line drawing of a weekly plan grid with one highlighted day">
+          <g fill="none" stroke="#d0d6e0" stroke-opacity=".5" stroke-width=".8">
+            <rect x="44" y="40" width="232" height="140" rx="10"/>
+            <path d="M44 72 H276 M77 40 V180 M110 40 V180 M143 40 V180 M176 40 V180 M209 40 V180 M242 40 V180"/>
+          </g>
+          <rect x="176.5" y="72.5" width="32" height="107" fill="var(--d-strain)" fill-opacity=".12" stroke="var(--d-strain)" stroke-width="1"/>
+          <g stroke="#d0d6e0" stroke-opacity=".35" stroke-width="3" stroke-linecap="round"><path d="M52 90 h16 M85 98 h16 M118 90 h16 M151 106 h16 M217 94 h16 M250 90 h16"/></g>
+          <path d="M184 96 h16 M184 108 h12" stroke="var(--d-strain)" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+        <h3>Plans that follow recovery</h3>
+        <p>The Coach writes recovery-aware training plans and saves them where both the web and the iPhone app can read them.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="feature" aria-labelledby="f-recovery">
+    <div class="wrap feature-copy reveal">
+      <div class="eyebrow"><i style="background:var(--d-recovery)"></i>Recovery</div>
+      <h2 id="f-recovery">The morning, in context</h2>
+      <p>Recovery against its 30-day average, HRV with a 7-day overlay, resting heart rate, skin temperature and SpO₂. An illness signal checks each reading against your own 14-day baseline, and an overtraining score watches the week's trends.</p>
+    </div>
+    <figure class="frame reveal">
+      <img src="assets/recovery.webp" width="2160" height="1350" loading="lazy" decoding="async"
+           alt="The Recovery page: a 30-day recovery score area chart and an HRV trend line with a 7-day average overlay.">
+    </figure>
+  </section>
+
+  <section class="feature" aria-labelledby="f-sleep">
+    <div class="wrap feature-copy reveal">
+      <div class="eyebrow"><i style="background:var(--d-sleep)"></i>Sleep</div>
+      <h2 id="f-sleep">Thirty nights at a glance</h2>
+      <p>Stages per night, sleep need broken into baseline, strain and debt, consistency and efficiency, respiratory rate, and how sleep lines up with the next day's recovery. Naps are kept, and kept out of nightly totals.</p>
+    </div>
+    <figure class="frame reveal">
+      <img src="assets/sleep.webp" width="2160" height="1350" loading="lazy" decoding="async"
+           alt="The Sleep page: thirty nights of stacked bars showing deep, REM, light and awake time, with total hours per night.">
+    </figure>
+  </section>
+
+  <section class="feature" id="coach" aria-labelledby="f-coach">
+    <div class="wrap feature-copy reveal">
+      <div class="eyebrow"><i style="background:var(--d-hrv)"></i>Coach</div>
+      <h2 id="f-coach">Answers that show their work</h2>
+      <p>Ask in plain words. Each reply comes with a receipt of the tool calls behind it, and can carry metric cards, charts and a plan. Bring your own Anthropic or Cursor key, pick a model, attach images, and keep every thread.</p>
+    </div>
+    <figure class="frame reveal">
+      <img src="assets/coach.webp" width="2160" height="1350" loading="lazy" decoding="async"
+           alt="A Coach thread answering 'Should I do intervals today?' with a short recommendation, recovery, HRV and resting heart rate cards, and an HRV chart.">
+    </figure>
+  </section>
+
+  <section class="feature" aria-labelledby="f-plans">
+    <div class="wrap feature-copy reveal">
+      <div class="eyebrow"><i style="background:var(--d-strain)"></i>Plans</div>
+      <h2 id="f-plans">A week that bends to the morning</h2>
+      <p>Coach-authored workout plans live beside today's readiness and a seven-day recovery strip. The same plans open in the iPhone app.</p>
+    </div>
+    <figure class="frame reveal">
+      <img src="assets/plans.webp" width="2160" height="1350" loading="lazy" decoding="async"
+           alt="The Plans page: today's 61% readiness, a seven-day recovery strip, and an active half-marathon plan with sessions for each day.">
+    </figure>
+  </section>
+
+  <section class="phone" aria-labelledby="f-ios">
+    <div class="wrap phone-row">
+      <div class="phone-copy reveal">
+        <div class="eyebrow"><i style="background:var(--d-spo2)"></i>iPhone</div>
+        <h2 id="f-ios">Native on iOS, fed by HealthKit</h2>
+        <p>A SwiftUI app with Home, Trends, Stats, Coach, Plans and Settings, on the same backend as the web. It sends HealthKit workouts and heart rate, matches them to Whoop workouts by time and sport, and fills in what Whoop missed.</p>
+        <ul class="ticks">
+          <li>Sign in with Apple on web and iOS</li>
+          <li>Push notifications through APNs</li>
+          <li>Background HealthKit delivery</li>
+        </ul>
+      </div>
+      <figure class="phone-shot reveal">
+        <img src="assets/overview-mobile.webp" width="780" height="1688" loading="lazy" decoding="async"
+             alt="The Overview page on a phone-width screen with the recovery ring, Coach summary and bottom tab bar.">
+        <figcaption>The responsive web app at 390 px</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="how" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <p class="how-head reveal"><b id="how-title">How it works.</b> Four steps from a strap on your wrist to a dashboard you control.</p>
+      <ol class="steps">
+        <li class="reveal"><span class="n">01</span><h3>Sign in</h3><p>Sign in with Apple creates your account. The web gets a host-only session cookie; iOS gets a bearer token.</p></li>
+        <li class="reveal"><span class="n">02</span><h3>Connect Whoop</h3><p>Whoop OAuth with a signed state value. Access and refresh tokens are encrypted into your own row.</p></li>
+        <li class="reveal"><span class="n">03</span><h3>Sync</h3><p>Pull the last seven days on demand, and take signed webhooks as they arrive. Failed webhooks wait in a replayable queue.</p></li>
+        <li class="reveal"><span class="n">04</span><h3>Read and ask</h3><p>Pages, the iOS app and Coach tools read through the same per-user helpers. Only scored Whoop records count.</p></li>
+      </ol>
+      <dl class="stack reveal" aria-label="Stack">
+        <div><dt>Web and API</dt><dd>Next.js 16 · React 19 · TypeScript</dd></div>
+        <div><dt>iOS</dt><dd>SwiftUI · HealthKit · iOS 17+</dd></div>
+        <div><dt>Data</dt><dd>SQLite in WAL mode</dd></div>
+        <div><dt>Coach</dt><dd>Anthropic SDK · Cursor agent over MCP</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="cta" aria-labelledby="cta-title">
+    <div class="wrap">
+      <h2 id="cta-title" class="reveal">Run it yourself</h2>
+      <p class="reveal">Whoop Dashboard is an active personal project, not a hosted service. The source, the setup guide and every design decision are on GitHub. You will need a Whoop developer app and Sign in with Apple credentials.</p>
+      <div class="cta-actions reveal">
+        <a class="pill pill-primary pill-lg" href="https://github.com/georgenijo/whoop-dashboard">View on GitHub</a>
+        <a class="pill pill-ghost pill-lg" href="https://github.com/georgenijo/whoop-dashboard#local-web-development">Read the setup guide</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-row">
+    <span>Whoop Dashboard</span>
+    <span>An independent project, not affiliated with or endorsed by WHOOP, Inc. Screenshots show generated demo data.</span>
+  </div>
+</footer>
+</body>
+</html>
