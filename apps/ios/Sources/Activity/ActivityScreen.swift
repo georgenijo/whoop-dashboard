@@ -1288,10 +1288,7 @@ struct GroundedScroll<Ground: View, Content: View>: View {
         let held = min(resting ?? rest, rest)
         let limit = WholeRows.sinkLimit(overflow: overflow, room: full - held)
         WholeRowWindow(height: rest, fullHeight: full, sunk: 0, sinkLimit: limit, rowPitch: pane.rowMinHeight,
-                       endInset: pane.bottomBar, scrolled: Binding(
-                           get: { scrollState.scrolled },
-                           set: { scrollState.scrolled = $0 }
-                       ), overflow: $overflow, resting: $resting,
+                       endInset: pane.bottomBar, scrolled: .constant(0), overflow: $overflow, resting: $resting,
                        scrollState: scrollState, sinkRest: held) { content }
             .padding(.top, top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1315,6 +1312,87 @@ struct GroundedScroll<Ground: View, Content: View>: View {
 /// tall, down to the foot of the pane, so a drag that starts below the window
 /// (on the ground) still scrolls; what it holds below the mask cannot be seen,
 /// and a shield over that part takes its taps so an unseen row never opens.
+/// Isolates `WholeRowWindow`'s tap shield from `WholeRowWindow.body` so reading
+/// `scrollState.scrolled` during scrolling never re-evaluates `ScrollView { content }`.
+private struct WholeRowShieldModifier: ViewModifier {
+    let scrollState: GroundedScrollState?
+    let fallbackScrolled: CGFloat
+    let height: CGFloat
+    let fullHeight: CGFloat
+    let rest: CGFloat
+    let sunk: CGFloat
+    let sinkLimit: CGFloat
+    let sinkRest: CGFloat?
+
+    func body(content: Content) -> some View {
+        let liveScrolled = scrollState?.scrolled ?? fallbackScrolled
+        let effectiveSunk = scrollState.map {
+            WholeRows.sunk(scrolled: $0.scrolled, rest: sinkRest ?? height, full: fullHeight, limit: sinkLimit)
+        } ?? sunk
+        let visible = WholeRows.visibleHeight(rest: rest, sunk: effectiveSunk, full: fullHeight, scrolled: liveScrolled, floor: height)
+        let atFoot = visible >= fullHeight
+        content.overlay(alignment: .top) {
+            // What lies under the ground cannot be seen, so it cannot be tapped.
+            if !atFoot {
+                Color.clear
+                    .frame(height: fullHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .offset(y: max(0, liveScrolled) + visible)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// Isolates `WholeRowWindow`'s edge-fade mask from `WholeRowWindow.body` so
+/// scrolling updates only the mask layer instead of re-diffing the scroll content.
+private struct WholeRowMaskModifier: ViewModifier {
+    let scrollState: GroundedScrollState?
+    let fallbackScrolled: CGFloat
+    let height: CGFloat
+    let fullHeight: CGFloat
+    let rest: CGFloat
+    let sunk: CGFloat
+    let sinkLimit: CGFloat
+    let sinkRest: CGFloat?
+    let longest: CGFloat
+    let cut: Bool
+    let fadesFoot: Bool
+    let drawsPageTitle: Bool
+    let opensUnderTitle: Bool
+
+    func body(content: Content) -> some View {
+        let liveScrolled = scrollState?.scrolled ?? fallbackScrolled
+        let effectiveSunk = scrollState.map {
+            WholeRows.sunk(scrolled: $0.scrolled, rest: sinkRest ?? height, full: fullHeight, limit: sinkLimit)
+        } ?? sunk
+        let fade = min(longest, max(0, liveScrolled))
+        let visible = WholeRows.visibleHeight(rest: rest, sunk: effectiveSunk, full: fullHeight, scrolled: liveScrolled, floor: height)
+        let atFoot = visible >= fullHeight
+        content.mask {
+            VStack(spacing: 0) {
+                if drawsPageTitle || !opensUnderTitle {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
+                } else {
+                    // Under a title the system bar draws, the window is open
+                    // upward: the large title lives in the scroll view, above
+                    // its frame, and rows pass under the bar's own edge effect.
+                    Rectangle().frame(height: fade / 2)
+                        .overlay(alignment: .bottom) { Rectangle().frame(height: fade / 2 + WholeRowWindow<EmptyView>.titleBleed) }
+                }
+                Rectangle()
+                if !atFoot || fadesFoot {
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: cut ? longest : fade)
+                }
+            }
+            .frame(height: visible)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+}
+
 struct WholeRowWindow<Content: View>: View {
     /// The most the window shows at rest: down to the ground's text floor.
     let height: CGFloat
@@ -1344,7 +1422,7 @@ struct WholeRowWindow<Content: View>: View {
     /// The height the window rests at, for whoever moves the ground.
     var resting: Binding<CGFloat?> = .constant(nil)
     /// Optional shared scroll state when hosted inside `GroundedScroll`, avoiding
-    /// re-evaluating `GroundedScroll.body` on every scroll tick.
+    /// re-evaluating `GroundedScroll.body` and `WholeRowWindow.body` on every scroll tick.
     var scrollState: GroundedScrollState? = nil
     /// Resting height used to compute `sunk` from `scrollState`.
     var sinkRest: CGFloat? = nil
@@ -1368,25 +1446,18 @@ struct WholeRowWindow<Content: View>: View {
 
     var body: some View {
         let longest = WholeRows.fade(dynamicTypeSize)
-        let liveScrolled = scrollState?.scrolled ?? scrolled
-        let effectiveSunk = scrollState.map {
-            WholeRows.sunk(scrolled: $0.scrolled, rest: sinkRest ?? height, full: fullHeight, limit: sinkLimit)
-        } ?? sunk
-        let fade = min(longest, max(0, liveScrolled))
         let rest = min(restHeight ?? height, height)
-        let visible = WholeRows.visibleHeight(rest: rest, sunk: effectiveSunk, full: fullHeight, scrolled: liveScrolled, floor: height)
         let cut = WholeRows.cutsContent(rowBottoms: rowBottoms, height: rest, available: height)
-        // The window reaches the foot of the pane only once the ground is gone.
-        let atFoot = visible >= fullHeight
         // Once scrolled past `maxUsefulScroll`, `fade`, `sunk`, `visible`, and `atFoot` are all saturated.
         let maxUsefulScroll = max(longest, max(height - rest, min(max(0, fullHeight - rest), max(0, sinkLimit)) / WholeRows.sinkRate)) + 4
+        let fallbackScrolled = scrollState == nil ? scrolled : 0
         ScrollView {
             content
                 .coordinateSpace(name: WholeRows.contentSpace)
                 .onPreferenceChange(RowBottomsKey.self) { places in
                     // Mid-scroll lazy row additions/removals must not invalidate the scroll container
                     // once resting height has been settled at y == 0.
-                    guard liveScrolled <= 0 || restHeight == nil else { return }
+                    guard (scrollState?.scrolled ?? scrolled) <= 0 || restHeight == nil else { return }
                     let bottoms = places.map(\.bottom)
                     guard bottoms != rowBottoms else { return }
                     rowBottoms = bottoms
@@ -1394,22 +1465,27 @@ struct WholeRowWindow<Content: View>: View {
                     rowSpans = places.map { min($0.top, $0.bottom) ... $0.bottom }
                     settle()
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    guard abs(contentHeight - height) > 0.5 else { return }
-                    contentHeight = height
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
+                    guard abs(contentHeight - measured) > 0.5 else { return }
+                    let currentRest = min(restHeight ?? height, height)
+                    let room = max(0, fullHeight - currentRest)
+                    // Once overflow already saturates sinkLimit, deeper LazyVStack growth mid-scroll
+                    // cannot change sinkLimit, endMargin, or scrollDisabled — skip pointless relayouts.
+                    if restHeight != nil,
+                       unseen.isFinite,
+                       unseen > 0,
+                       measured > contentHeight,
+                       WholeRows.sinkLimit(overflow: unseen, room: room) >= room {
+                        return
+                    }
+                    contentHeight = measured
                     measureOverflow()
                 }
-                .overlay(alignment: .top) {
-                    // What lies under the ground cannot be seen, so it cannot be tapped.
-                    if !atFoot {
-                        Color.clear
-                            .frame(height: fullHeight)
-                            .contentShape(Rectangle())
-                            .onTapGesture {}
-                            .offset(y: max(0, liveScrolled) + visible)
-                            .accessibilityHidden(true)
-                    }
-                }
+                .modifier(WholeRowShieldModifier(
+                    scrollState: scrollState, fallbackScrolled: fallbackScrolled,
+                    height: height, fullHeight: fullHeight, rest: rest,
+                    sunk: sunk, sinkLimit: sinkLimit, sinkRest: sinkRest
+                ))
         }
         // The page's end scrolls up to the foot of the window, wherever the
         // ground leaves it, and no further: nothing is left to scroll into an
@@ -1426,37 +1502,31 @@ struct WholeRowWindow<Content: View>: View {
         .scrollDisabled(unseen <= 0)
         .tracksScroll(maxCeiling: maxUsefulScroll) { next in
             if let scrollState {
+                let wasAtRest = scrollState.scrolled <= 0
+                let nowAtRest = next <= 0
                 if abs(scrollState.scrolled - next) > 0.25 || next == 0 || next >= maxUsefulScroll {
                     scrollState.scrolled = next
                 }
-            } else if abs(scrolled - next) > 0.25 || next == 0 || next >= maxUsefulScroll {
-                scrolled = next
+                if wasAtRest != nowAtRest { settle() }
+            } else {
+                let wasAtRest = scrolled <= 0
+                let nowAtRest = next <= 0
+                if abs(scrolled - next) > 0.25 || next == 0 || next >= maxUsefulScroll {
+                    scrolled = next
+                }
+                if wasAtRest != nowAtRest { settle() }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
-        .mask {
-            VStack(spacing: 0) {
-                if drawsPageTitle || !opensUnderTitle {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade / 2)
-                } else {
-                    // Under a title the system bar draws, the window is open
-                    // upward: the large title lives in the scroll view, above
-                    // its frame, and rows pass under the bar's own edge effect.
-                    Rectangle().frame(height: fade / 2)
-                        .overlay(alignment: .bottom) { Rectangle().frame(height: fade / 2 + Self.titleBleed) }
-                }
-                Rectangle()
-                if !atFoot || fadesFoot {
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: cut ? longest : fade)
-                }
-            }
-            .frame(height: visible)
-            .frame(maxHeight: .infinity, alignment: .top)
-        }
+        .modifier(WholeRowMaskModifier(
+            scrollState: scrollState, fallbackScrolled: fallbackScrolled,
+            height: height, fullHeight: fullHeight, rest: rest,
+            sunk: sunk, sinkLimit: sinkLimit, sinkRest: sinkRest,
+            longest: longest, cut: cut, fadesFoot: fadesFoot,
+            drawsPageTitle: drawsPageTitle, opensUnderTitle: opensUnderTitle
+        ))
         .frame(height: fullHeight, alignment: .top)
-        .onChange(of: liveScrolled <= 0) { _, _ in settle() }
         .onChange(of: height) { _, _ in settle() }
     }
 

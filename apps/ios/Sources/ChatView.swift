@@ -760,8 +760,9 @@ struct ChatView: View {
         ScrollView {
             transcriptColumn(VStack(spacing: 0) {
                 LazyVStack(spacing: 0) {
-                    let handoffs = ChatModelHandoff.changes(Self.turns(held).map(\.rows), live: nil)
-                    ForEach(Array(Self.turns(held).enumerated()), id: \.element.id) { index, turn in
+                    let turns = Self.turns(held)
+                    let handoffs = ChatModelHandoff.changes(turns.map(\.rows), live: nil)
+                    ForEach(Array(turns.enumerated()), id: \.element.id) { index, turn in
                         handoffDivider(handoffs[index])
                         ChatTurnView(
                             rows: turn.rows,
@@ -811,16 +812,18 @@ struct ChatView: View {
                         if rows.isEmpty, let loadError {
                             loadErrorCard(loadError)
                         }
-                        let handoffs = ChatModelHandoff.changes(Self.turns(rows).map(\.rows), live: liveModelPref)
-                        ForEach(Array(Self.turns(rows).enumerated()), id: \.element.id) { index, turn in
+                        let turns = Self.turns(rows)
+                        let handoffs = ChatModelHandoff.changes(turns.map(\.rows), live: liveModelPref)
+                        ForEach(Array(turns.enumerated()), id: \.element.id) { index, turn in
+                            let isLast = index == lastTurnIndex
                             handoffDivider(handoffs[index])
                             ChatTurnView(
                                 rows: turn.rows,
                                 portrait: pane?.pose == .portrait,
-                                thinking: index == lastTurnIndex && showsThinkingCue,
-                                activeTools: activeTools,
-                                liveNotes: streamText.notes,
-                                liveStatus: streamText.status,
+                                thinking: isLast && showsThinkingCue,
+                                activeTools: isLast ? activeTools : [],
+                                liveNotes: isLast ? streamText.notes : [],
+                                liveStatus: isLast ? streamText.status : nil,
                                 api: api,
                                 cache: attachmentCache,
                                 onAttachmentTap: { selectedAttachment = $0 }
@@ -2557,6 +2560,7 @@ private struct MessageBubble: View {
             if readsSomething { CoachWorkLogView(workLog: workLog, stopped: stopped) }
         }
         let text = MarkdownView(content: content, style: .chat)
+            .equatable()
             .foregroundStyle(Theme.Palette.ink)
             .frame(maxWidth: part == .answer ? ChatLayoutRules.readingMeasure : (measure ?? ChatLayoutRules.readingMeasure),
                    alignment: .leading)
@@ -2658,6 +2662,7 @@ private struct AnswerPreview: View {
         let shown = height > 0 ? min(height, Self.maximumHeight) : Self.maximumHeight
         let runsOn = excerpt.isCut || height > Self.maximumHeight
         MarkdownView(content: excerpt.text, style: .chat)
+            .equatable()
             .foregroundStyle(Theme.Palette.ink)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }

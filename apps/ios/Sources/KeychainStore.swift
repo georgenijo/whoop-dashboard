@@ -19,9 +19,7 @@ enum KeychainStore {
 
     @discardableResult
     static func saveSessionExpiresAt(_ date: Date) -> Bool {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let data = formatter.string(from: date).data(using: .utf8) else { return false }
+        guard let data = ISO8601Cache.string(from: date, fractionalSeconds: true).data(using: .utf8) else { return false }
         return save(data: data, account: sessionExpiresAtAccount)
     }
 
@@ -30,14 +28,7 @@ enum KeychainStore {
             let data = load(account: sessionExpiresAtAccount),
             let string = String(data: data, encoding: .utf8)
         else { return nil }
-
-        let withFractional = ISO8601DateFormatter()
-        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFractional.date(from: string) { return date }
-
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: string)
+        return ISO8601Cache.parse(string)
     }
 
     static func deleteSessionToken() {

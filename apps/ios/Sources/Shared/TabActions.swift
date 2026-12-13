@@ -21,12 +21,24 @@ private struct TitleRowActionsKey: EnvironmentKey {
     static let defaultValue: AnyView? = nil
 }
 
+private struct HasTitleRowActionsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// The tab's buttons, when its page draws them in the title's row. Set on
     /// a tab's root page only, so a page pushed from it never draws them.
     var titleRowActions: AnyView? {
         get { self[TitleRowActionsKey.self] }
         set { self[TitleRowActionsKey.self] = newValue }
+    }
+
+    /// Equatable flag indicating whether title-row actions are present. Views
+    /// that only need layout reservation read this instead of `titleRowActions`
+    /// so un-equatable `AnyView` instances never trigger spurious redraws.
+    var hasTitleRowActions: Bool {
+        get { self[HasTitleRowActionsKey.self] }
+        set { self[HasTitleRowActionsKey.self] = newValue }
     }
 }
 
@@ -46,6 +58,7 @@ private struct TabActions<Extra: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.hasTitleRowActions, inTitleRow)
             .environment(\.titleRowActions, inTitleRow ? AnyView(TitleRowActionsView(openSettings: openSettings, extra: extra)) : nil)
             .toolbar(inTitleRow ? .hidden : .automatic, for: .navigationBar)
             .toolbar {

@@ -6,12 +6,49 @@ enum TodayLandform {
     /// Days in the window, ending today.
     static let days = 30
 
+    private struct ReadingsKey: Hashable {
+        let trend: [TrendPoint]
+        let today: Date
+        let localeId: String
+        let calendarId: Calendar.Identifier
+        let tzId: String
+    }
+
+    private struct OthersKey: Hashable {
+        let data: TodayRangeData
+        let today: Date
+        let localeId: String
+        let calendarId: Calendar.Identifier
+        let tzId: String
+    }
+
+    private static let cacheLock = NSLock()
+    private static var samplesCache: [ReadingsKey: [LandformShape.Sample]] = [:]
+    private static var readingsCache: [ReadingsKey: LandformReadings] = [:]
+    private static var othersCache: [OthersKey: [Series]] = [:]
+
     /// One sample per reading, placed by calendar day: 0 is 29 days ago, 29 is
     /// today. Readings outside the window (the backend sends the last 30
     /// *readings*, which can reach further back when there are gaps), readings
     /// without a score and future dates are dropped.
     static func samples(trend: [TrendPoint], now: Date = Date(), calendar: Calendar = .current) -> [LandformShape.Sample] {
-        samples(points: trend.map { ($0.date, $0.raw) }, now: now, calendar: calendar)
+        let today = calendar.startOfDay(for: now)
+        let key = ReadingsKey(
+            trend: trend, today: today, localeId: "",
+            calendarId: calendar.identifier, tzId: calendar.timeZone.identifier
+        )
+        cacheLock.lock()
+        if let hit = samplesCache[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+        let result = samples(points: trend.map { ($0.date, $0.raw) }, now: now, calendar: calendar)
+        cacheLock.lock()
+        if samplesCache.count >= 16 { samplesCache.removeAll(keepingCapacity: true) }
+        samplesCache[key] = result
+        cacheLock.unlock()
+        return result
     }
 
     /// The same placement for any dated series. `throughYesterday` leaves
@@ -20,7 +57,8 @@ enum TodayLandform {
                         now: Date = Date(), calendar: Calendar = .current) -> [LandformShape.Sample] {
         let today = calendar.startOfDay(for: now)
         return points.compactMap { point in
-            guard let raw = point.value, raw.isFinite, let date = ChartDate.parse(point.date),
+            guard let raw = point.value, raw.isFinite,
+                  let date = ChartDate.parse(point.date, timeZone: calendar.timeZone),
                   let ago = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day,
                   ((throughYesterday ? 1 : 0)..<days).contains(ago) else { return nil }
             return LandformShape.Sample(day: days - 1 - ago, value: raw)
@@ -30,8 +68,24 @@ enum TodayLandform {
     /// What a finger on the ground reads: the day's recovery, as scored.
     static func readings(trend: [TrendPoint], now: Date = Date(), calendar: Calendar = .current,
                          locale: Locale = .current) -> LandformReadings {
-        LandformReadings.daily(samples(trend: trend, now: now, calendar: calendar), days: days,
-                               lastDay: calendar.startOfDay(for: now), unit: "%", calendar: calendar, locale: locale)
+        let today = calendar.startOfDay(for: now)
+        let key = ReadingsKey(
+            trend: trend, today: today, localeId: locale.identifier,
+            calendarId: calendar.identifier, tzId: calendar.timeZone.identifier
+        )
+        cacheLock.lock()
+        if let hit = readingsCache[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+        let result = LandformReadings.daily(samples(trend: trend, now: now, calendar: calendar), days: days,
+                                            lastDay: today, unit: "%", calendar: calendar, locale: locale)
+        cacheLock.lock()
+        if readingsCache.count >= 16 { readingsCache.removeAll(keepingCapacity: true) }
+        readingsCache[key] = result
+        cacheLock.unlock()
+        return result
     }
 
     /// The fill for the landform: the state color of the reading on show,
@@ -45,7 +99,7 @@ enum TodayLandform {
 
 /// The month of sleep and strain that stands behind recovery on Today's
 /// ground, as the server sent it. Either may be empty.
-struct TodayRangeData: Equatable {
+struct TodayRangeData: Hashable {
     /// Hours in bed a night, as the Sleep row shows it.
     var sleep: [SleepPayload.DurationPoint] = []
     var strain: [TrendPoint] = []
@@ -115,13 +169,31 @@ extension TodayLandform {
     /// Sleep (hours in bed) and strain as series. Strain stops at the last
     /// finished day, like its row: today's is still being earned.
     static func others(_ data: TodayRangeData, now: Date, context: TodayCopyContext) -> [Series] {
-        [series(id: .sleep, name: "Sleep",
-                samples: samples(points: data.sleep.map { ($0.date, $0.rawHours) }, now: now, calendar: context.calendar),
-                unit: "h", digits: 1, now: now, context: context),
-         series(id: .strain, name: "Strain",
-                samples: samples(points: data.strain.map { ($0.date, $0.raw) }, throughYesterday: true,
-                                 now: now, calendar: context.calendar),
-                unit: nil, digits: 1, now: now, context: context)]
+        let today = context.calendar.startOfDay(for: now)
+        let key = OthersKey(
+            data: data, today: today, localeId: context.locale.identifier,
+            calendarId: context.calendar.identifier, tzId: context.calendar.timeZone.identifier
+        )
+        cacheLock.lock()
+        if let hit = othersCache[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+        let result = [
+            series(id: .sleep, name: "Sleep",
+                   samples: samples(points: data.sleep.map { ($0.date, $0.rawHours) }, now: now, calendar: context.calendar),
+                   unit: "h", digits: 1, now: now, context: context),
+            series(id: .strain, name: "Strain",
+                   samples: samples(points: data.strain.map { ($0.date, $0.raw) }, throughYesterday: true,
+                                    now: now, calendar: context.calendar),
+                   unit: nil, digits: 1, now: now, context: context)
+        ]
+        cacheLock.lock()
+        if othersCache.count >= 8 { othersCache.removeAll(keepingCapacity: true) }
+        othersCache[key] = result
+        cacheLock.unlock()
+        return result
     }
 
     /// The ground as it stands: the series in front and up to two behind it.

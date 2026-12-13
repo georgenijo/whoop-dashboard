@@ -1,5 +1,76 @@
 import SwiftUI
 
+/// Holds per-tab Settings presentation outside `RootView`'s `@State` so switching
+/// tabs or opening Settings on one tab never invalidates the other three tabs.
+@MainActor
+@Observable
+private final class RootTabSettingsModel {
+    private var showsHome = false
+    private var showsCoach = false
+    private var showsActivity = false
+    private var showsPlans = false
+    @ObservationIgnored var onSignOutAction: () -> Void = {}
+
+    func isShowing(on tab: RootView.Tab) -> Bool {
+        switch tab {
+        case .home: showsHome
+        case .coach: showsCoach
+        case .activity: showsActivity
+        case .plans: showsPlans
+        }
+    }
+
+    func setShowing(_ shown: Bool, on tab: RootView.Tab) {
+        if shown {
+            if tab != .home && showsHome { showsHome = false }
+            if tab != .coach && showsCoach { showsCoach = false }
+            if tab != .activity && showsActivity { showsActivity = false }
+            if tab != .plans && showsPlans { showsPlans = false }
+        }
+        switch tab {
+        case .home: if showsHome != shown { showsHome = shown }
+        case .coach: if showsCoach != shown { showsCoach = shown }
+        case .activity: if showsActivity != shown { showsActivity = shown }
+        case .plans: if showsPlans != shown { showsPlans = shown }
+        }
+    }
+
+    func closeAll() {
+        if showsHome { showsHome = false }
+        if showsCoach { showsCoach = false }
+        if showsActivity { showsActivity = false }
+        if showsPlans { showsPlans = false }
+    }
+
+    func binding(for tab: RootView.Tab) -> Binding<Bool> {
+        Binding(
+            get: { self.isShowing(on: tab) },
+            set: { self.setShowing($0, on: tab) }
+        )
+    }
+
+    func signOut() {
+        closeAll()
+        onSignOutAction()
+    }
+}
+
+/// Equatable shell around each tab root so changing `RootView.tab` never
+/// re-evaluates the other tabs' bodies via non-equatable closure/Binding captures.
+private struct IsolatedTabHost<Content: View>: View, Equatable {
+    let tab: RootView.Tab
+    let settings: RootTabSettingsModel
+    let content: (Binding<Bool>, @escaping () -> Void) -> Content
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.tab == rhs.tab && lhs.settings === rhs.settings
+    }
+
+    var body: some View {
+        content(settings.binding(for: tab), settings.signOut)
+    }
+}
+
 struct RootView: View {
     var onSignOut: () -> Void
 
@@ -17,13 +88,7 @@ struct RootView: View {
         }
     }
     @State private var tab: Tab = .home
-    /// Settings is open. Set it from any tab: the page is pushed onto that
-    /// tab's own stack (see `settingsHost`), so it is one tap from everywhere
-    /// and Back returns to where the person was.
-    @State private var showsSettings = false
-    /// The tab Settings was opened on, held while it is open so that switching
-    /// tabs leaves the page where it was pushed.
-    @State private var settingsTab: Tab?
+    @State private var settingsModel = RootTabSettingsModel()
     @State private var navigation = AppNavigation()
     @Environment(\.api) private var api
     /// "What do you wear?" for a new person (no main device yet).
@@ -35,19 +100,35 @@ struct RootView: View {
     @State private var whatsNew: WhatsNew?
 
     var body: some View {
+        let _ = { settingsModel.onSignOutAction = onSignOut }()
         TabView(selection: $tab) {
-            DashboardView(showsSettings: settings(on: .home), onSignOut: signOut)
-                .tabItem { Label("Today", systemImage: "sun.max.fill") }
-                .tag(Tab.home)
-            CoachView(showsSettings: settings(on: .coach), onSignOut: signOut)
-                .tabItem { Label("Coach", systemImage: "message.fill") }
-                .tag(Tab.coach)
-            ActivityView(showsSettings: settings(on: .activity), onSignOut: signOut)
-                .tabItem { Label("Activity", systemImage: "chart.xyaxis.line") }
-                .tag(Tab.activity)
-            PlansView(showsSettings: settings(on: .plans), onSignOut: signOut)
-                .tabItem { Label("Plans", systemImage: "dumbbell.fill") }
-                .tag(Tab.plans)
+            IsolatedTabHost(tab: .home, settings: settingsModel) { shows, signOut in
+                DashboardView(showsSettings: shows, onSignOut: signOut)
+            }
+            .equatable()
+            .tabItem { Label("Today", systemImage: "sun.max.fill") }
+            .tag(Tab.home)
+
+            IsolatedTabHost(tab: .coach, settings: settingsModel) { shows, signOut in
+                CoachView(showsSettings: shows, onSignOut: signOut)
+            }
+            .equatable()
+            .tabItem { Label("Coach", systemImage: "message.fill") }
+            .tag(Tab.coach)
+
+            IsolatedTabHost(tab: .activity, settings: settingsModel) { shows, signOut in
+                ActivityView(showsSettings: shows, onSignOut: signOut)
+            }
+            .equatable()
+            .tabItem { Label("Activity", systemImage: "chart.xyaxis.line") }
+            .tag(Tab.activity)
+
+            IsolatedTabHost(tab: .plans, settings: settingsModel) { shows, signOut in
+                PlansView(showsSettings: shows, onSignOut: signOut)
+            }
+            .equatable()
+            .tabItem { Label("Plans", systemImage: "dumbbell.fill") }
+            .tag(Tab.plans)
         }
         // Hardware-keyboard commands go to the window in front, not to every window.
         .focusedSceneValue(\.keyboardCommandTarget, KeyboardCommandTarget(perform: perform))
@@ -88,9 +169,6 @@ struct RootView: View {
             showsDeviceOnboarding = true
         }
         .onChange(of: tab) { _, new in ScreenTracker.shared.select(tab: new.telemetryName) }
-        .onChange(of: showsSettings) { _, shown in
-            settingsTab = shown ? settingsHost : nil
-        }
         .onReceive(NotificationCenter.default.publisher(for: .pushRouteRequested)) { _ in
             applyPendingPushRoute()
         }
@@ -100,29 +178,6 @@ struct RootView: View {
             ChatOpeningSend.requested = CoachComposeRequest.sendsOnOpen(note) ? request.id : nil
             tab = .coach
         }
-    }
-
-    /// The tab whose stack holds Settings: the one it was opened on, or, before
-    /// that is recorded, the one in front.
-    private var settingsHost: Tab { settingsTab ?? tab }
-
-    /// `showsSettings` as one tab sees it: true only on the tab hosting the page.
-    private func settings(on host: Tab) -> Binding<Bool> {
-        Binding(
-            get: { showsSettings && settingsHost == host },
-            set: { shown in
-                if shown {
-                    settingsTab = host
-                    showsSettings = true
-                } else if settingsHost == host {
-                    showsSettings = false
-                }
-            })
-    }
-
-    private func signOut() {
-        showsSettings = false
-        onSignOut()
     }
 
     private var onboardingMode: DeviceOnboardingMode {
@@ -155,7 +210,7 @@ struct RootView: View {
         case .newChat:
             navigation.composeRequest = CoachComposeRequest(draft: nil)
             tab = .coach
-        case .settings: showsSettings = true
+        case .settings: settingsModel.setShowing(true, on: tab)
         }
     }
 
@@ -173,7 +228,7 @@ struct RootView: View {
         case .whoopReconnect:
             // The Whoop page has the Reconnect button; Settings opens it.
             navigation.settingsRequest = .whoop
-            showsSettings = true
+            settingsModel.setShowing(true, on: tab)
         case nil:
             break
         }

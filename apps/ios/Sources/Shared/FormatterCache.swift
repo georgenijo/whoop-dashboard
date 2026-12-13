@@ -72,6 +72,41 @@ enum LocalizedNumberFormatterCache {
     }
 }
 
+/// Thread-safe shared ISO-8601 formatters (with and without fractional seconds).
+enum ISO8601Cache {
+    private static let lock = NSLock()
+    private static let withFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let plain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static var parseCache: [String: Date] = [:]
+
+    static func parse(_ iso: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = parseCache[iso] { return hit }
+        let primary = iso.contains(".") ? withFractional : plain
+        let fallback = iso.contains(".") ? plain : withFractional
+        guard let date = primary.date(from: iso) ?? fallback.date(from: iso) else { return nil }
+        if parseCache.count >= 256 { parseCache.removeAll(keepingCapacity: true) }
+        parseCache[iso] = date
+        return date
+    }
+
+    static func string(from date: Date, fractionalSeconds: Bool = false) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return (fractionalSeconds ? withFractional : plain).string(from: date)
+    }
+}
+
 /// Thread-safe cache for Dynamic Type font metrics, rounded UIFonts, and string
 /// widths used repeatedly during SwiftUI layout and scroll passes.
 enum FontMetricsCache {

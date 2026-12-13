@@ -30,6 +30,42 @@ enum ChartDate {
         }
     }
 
+    private struct TZKey: Hashable {
+        let string: String
+        let tzId: String
+    }
+
+    private static var tzParseCache: [TZKey: Date] = [:]
+    private static var tzFormatters: [String: DateFormatter] = [:]
+
+    static func parse(_ string: String, timeZone: TimeZone) -> Date? {
+        if timeZone.identifier == TimeZone.current.identifier {
+            return parse(string)
+        }
+        let tzId = timeZone.identifier
+        let key = TZKey(string: string, tzId: tzId)
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = tzParseCache[key] { return hit }
+        let f: DateFormatter
+        if let cached = tzFormatters[tzId] {
+            f = cached
+        } else {
+            let created = DateFormatter()
+            created.locale = Locale(identifier: "en_US_POSIX")
+            created.calendar = Calendar(identifier: .gregorian)
+            created.timeZone = timeZone
+            created.dateFormat = "yyyy-MM-dd"
+            if tzFormatters.count > 32 { tzFormatters.removeAll(keepingCapacity: true) }
+            tzFormatters[tzId] = created
+            f = created
+        }
+        guard let date = f.date(from: string) else { return nil }
+        if tzParseCache.count > 1024 { tzParseCache.removeAll(keepingCapacity: true) }
+        tzParseCache[key] = date
+        return date
+    }
+
     static func parse(_ string: String) -> Date? {
         lock.lock()
         defer { lock.unlock() }

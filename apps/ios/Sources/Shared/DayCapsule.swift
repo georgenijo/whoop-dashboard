@@ -86,13 +86,13 @@ struct DayCapsuleOverlay: View {
     let pane: PaneGeometry
     let navigation: DayNavigation
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.titleRowActions) private var titleRowActions
+    @Environment(\.hasTitleRowActions) private var hasTitleRowActions
 
     var body: some View {
         DayCapsule(navigation: navigation)
             .padding(.top, pane.titleRowActionsTop(dynamicTypeSize))
             .padding(.trailing, pane.size.width - pane.leftPage.upperBound
-                + DayTitleLayout.capsuleInset(settingsInRow: titleRowActions != nil))
+                + DayTitleLayout.capsuleInset(settingsInRow: hasTitleRowActions))
     }
 }
 
