@@ -84,15 +84,12 @@ final class PlansSettingsLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(PlansLayout.foldedRidgeClearance, 16)
     }
 
-    /// Folded Plans is one scroll. When the column fits the display but runs
-    /// past the ridge, the scroll gets room for its foot to rise above the cut.
-    func testFoldedScrollGivesAColumnPastTheRidgeRoomToRise() {
-        let duo = PaneGeometry.resolve(size: CGSize(width: 466, height: 678), isRegular: false)
-        XCTAssertEqual(PlansLayout.foldedMinContentHeight(duo, columnBottom: 400, window: 500, fade: 16), 0,
-                       "a column above the cut needs no extra room")
-        XCTAssertEqual(PlansLayout.foldedMinContentHeight(duo, columnBottom: 520, window: 500, fade: 16), 678 + 36)
-        XCTAssertEqual(PlansLayout.foldedMinContentHeight(duo, columnBottom: 900, window: .infinity, fade: 16), 0,
-                       "no ground: nothing cuts the column")
+    func testFoldedChartFollowsTheLastLinkWithRoomForItsLabel() {
+        let duo = PaneGeometry.resolve(size: CGSize(width: 386, height: 678), isRegular: false)
+        let space = PlansLayout.foldedBottomSpace(duo, hasGround: true, dynamicTypeSize: .large)
+        XCTAssertEqual(space, 155 + PlansLayout.foldedRidgeClearance + LandformShape.Layout.averageLabelRise(.large))
+        XCTAssertEqual(PlansLayout.foldedBottomSpace(duo, hasGround: false, dynamicTypeSize: .large),
+                       PlansLayout.foldedRidgeClearance)
     }
 
     // MARK: Plan detail

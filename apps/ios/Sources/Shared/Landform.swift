@@ -75,12 +75,11 @@ struct Landform: View {
     /// front ridge's average line. Its fill is a neutral (`ground`, then
     /// `far`), so the labels above the front ridge read on it as on the canvas.
     struct Ridge: Equatable {
-        /// Written just above the ridge ("Sleep").
+        /// Shown in the chart key and scrub readout ("Sleep").
         var name: String?
         var shape: LandformShape
         var fill: Fill
-        /// The hue it takes while a finger is on a range: its dot, the line
-        /// of its ridge and the mark beside its reading. Nil keeps ink.
+        /// Shared by the line, chart key and scrub marker. Nil keeps ink.
         var tint: Color?
     }
 
@@ -96,6 +95,13 @@ struct Landform: View {
     /// "Nov 8" and "Today".
     var startLabel: String?
     var endLabel: String?
+    /// Today uses the same key at every width, independent of ridge crossings.
+    struct SeriesKey {
+        let name: String
+        let tint: Color
+        let top: CGFloat
+    }
+    var seriesKey: SeriesKey?
     /// Text edges inside the frame.
     var leadingEdge: CGFloat
     var trailingEdge: CGFloat
@@ -182,32 +188,31 @@ struct Landform: View {
                 let derived = derivedGeometry(shape: shape, behind: behind, range: range)
                 let area = derived.area
                 let averageSpot = derived.averageSpot
-                let names = derived.names
                 let marks = range.flatMap { range in
                     (active ?? lastShown).map { scrubMarks(range, unit: $0, behind: behind, in: shape, derived: derived) }
                 }
-                // Under a finger the labels on the ground are away. On a range
-                // every ridge then wears its hue from end to end, so there no
-                // line is left stopping short of a label that is not there.
+                // The scrub readout replaces the labels while a finger is down.
                 let labelled = !(scrubbing && range != nil)
                 // The rim stops short of a label the ridge runs through,
                 // rather than striking through its letters.
                 let labelGap = averageSpot.flatMap {
                     labelled && $0.overlap == .straddling ? $0.rect.insetBy(dx: -Theme.Spacing.xxs, dy: 0) : nil
                 }
-                // A ridge behind may run through any label set above the ones in front of it.
-                let labelsAbove = (labelled ? (averageSpot.map { [$0.rect] } ?? []) + names.map(\.rect) : [])
-                    .map { $0.insetBy(dx: -Theme.Spacing.xxs, dy: 0) }
                 ZStack {
                     ForEach(Array(behind.enumerated().reversed()), id: \.offset) { idx, ridge in
-                        layer(derived.behindAreas[idx], fill: ridge.fill, gaps: labelsAbove,
-                              tint: range == nil ? nil : ridge.tint, lit: scrubbing)
+                        derived.behindAreas[idx].fill(ridge.fill.color)
                     }
                     // In front, a state fill is its own hue; a neutral one (sleep leading) takes its line too.
                     // A selected day of another colour turns the ground to it.
                     layer(area, fill: fill, gaps: labelGap.map { [$0] } ?? [],
-                          tint: fill.isNeutral ? range?.frontTint : nil, lit: scrubbing)
+                          tint: fill.isNeutral ? (seriesKey?.tint ?? range?.frontTint) : nil, lit: scrubbing || seriesKey != nil)
                         .animation(.easeInOut(duration: 0.35), value: fill)
+                    ForEach(behind.indices, id: \.self) { index in
+                        let path = derived.behindLines[index]
+                        // The thin outline keeps the line distinct on a bright recovery fill.
+                        path.stroke(Theme.Palette.canvas.opacity(0.8), lineWidth: 3)
+                        path.stroke(behind[index].tint ?? Theme.Palette.ink, lineWidth: 1.6)
+                    }
                 }
                     .clipShape(LandformRevealClip(width: drawn ? shape.layout.size.width + 80 : 0))
                 if let y = shape.averageY {
@@ -228,12 +233,9 @@ struct Landform: View {
                     }
                     .groundMark(bottom: y, barTop: shape.layout.barTop)
                 }
-                ForEach(names, id: \.text) { name in
-                    placedLabel(name.text, color: Theme.Palette.ink2, at: name.rect.minX, top: name.rect.minY,
-                                frame: shape.layout.size)
-                        .opacity(active == nil ? 1 : 0)
-                        .animation(scrubAnimation(0.15, release: 0.25), value: active == nil)
-                        .groundMark(bottom: name.rect.maxY, barTop: shape.layout.barTop)
+                if let key = seriesKey, averageLabel == nil {
+                    legend(key, behind: behind)
+                        .opacity(scrubbing ? 0 : 1)
                 }
                 let dot = dotPoint(in: shape)
                 if scrub != nil {
@@ -269,7 +271,7 @@ struct Landform: View {
                     // Its x is what animates, so a change of day carries the dot
                     // along the ridge; with Reduce Motion it jumps. Under a finger on
                     // a range it takes its hill's hue, as the dots behind do.
-                    RidgeDot(x: dot.x, shape: shape, tint: range?.frontTint, tinted: scrubbing)
+                    RidgeDot(x: dot.x, shape: shape, tint: seriesKey?.tint ?? range?.frontTint, tinted: scrubbing || seriesKey != nil, compact: seriesKey != nil)
                         .opacity(drawn ? 1 : 0)
                         .animation(scrubAnimation(0.1, release: 0.25), value: active)
                         .animation(scrubAnimation(0.15, release: 0.25), value: scrubbing)
@@ -347,8 +349,8 @@ struct Landform: View {
     private struct DerivedGeometry {
         var area: Path
         var behindAreas: [Path]
+        var behindLines: [Path]
         var averageSpot: (rect: CGRect, overlap: LandformShape.Overlap)?
-        var names: [RidgeName]
         var rangeLayout: RangeLayout?
 
         struct RangeLayout {
@@ -407,7 +409,6 @@ struct Landform: View {
         let averageSpot = shape.averageY.flatMap { y in
             averageLabel.map { averageLabelSpot($0, lineY: y, in: shape) }
         }
-        let names = ridgeNames(behind, in: shape, taken: averageSpot.map { [$0.rect] } ?? [])
         let rangeLayout: DerivedGeometry.RangeLayout? = range.map { range in
             let trailing = readoutTrailing ?? trailingEdge
             let crest = stride(from: max(leadingEdge, 0), through: max(leadingEdge, trailing), by: 10)
@@ -430,8 +431,9 @@ struct Landform: View {
                 frontWidthNamed: frontNamed, frontWidthUnnamed: frontUnnamed,
                 behindWidths: behindWidths)
         }
-        let result = DerivedGeometry(area: area, behindAreas: behindAreas, averageSpot: averageSpot,
-                                     names: names, rangeLayout: rangeLayout)
+        let result = DerivedGeometry(area: area, behindAreas: behindAreas,
+                                     behindLines: behind.map { $0.shape.ridgePath() }, averageSpot: averageSpot,
+                                     rangeLayout: rangeLayout)
         Self.derivedLock.lock()
         if Self.derivedEntries.count >= 16 { Self.derivedEntries.removeFirst() }
         Self.derivedEntries.append((key, result))
@@ -439,27 +441,26 @@ struct Landform: View {
         return result
     }
 
-    private struct RidgeName: Equatable {
-        var text: String
-        var rect: CGRect
+    private func legend(_ key: SeriesKey, behind: [Ridge]) -> some View {
+        HStack(spacing: 16) {
+            legendItem(key.name, tint: key.tint)
+            ForEach(behind.indices, id: \.self) { index in
+                if let name = behind[index].name {
+                    legendItem(name, tint: behind[index].tint ?? Theme.Palette.ink)
+                }
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(width: max(0, trailingEdge - leadingEdge), alignment: .leading)
+        .offset(x: leadingEdge, y: key.top - LandformShape.Layout.averageLabelRise(dynamicTypeSize))
     }
 
-    /// Each ridge behind is named where it stands clearest of the ones in
-    /// front of it. The nearest is placed first, and none runs into a label
-    /// already placed (`taken`: the average's).
-    private func ridgeNames(_ behind: [Ridge], in shape: LandformShape, taken: [CGRect]) -> [RidgeName] {
-        var placed = taken
-        var names: [RidgeName] = []
-        for (index, ridge) in behind.enumerated() {
-            guard let name = ridge.name else { continue }
-            let nearer = [shape] + behind.prefix(index).map(\.shape)
-            guard let rect = ridge.shape.namePlacement(
-                size: LandformShape.chartLabelSize(name, dynamicTypeSize), nearer: nearer,
-                leading: leadingEdge, trailing: trailingEdge, taken: placed) else { continue }
-            placed.append(rect)
-            names.append(RidgeName(text: name, rect: rect))
+    private func legendItem(_ name: String, tint: Color) -> some View {
+        HStack(spacing: 5) {
+            Capsule().fill(tint).frame(width: 14, height: 3)
+            Text(name).typeRole(.chartLabel).foregroundStyle(Theme.Palette.ink)
         }
-        return names
     }
 
     /// Y of the highest ridge at `x`: the front one's, or one behind it.
@@ -490,8 +491,7 @@ struct Landform: View {
         var x: CGFloat
         /// The day's reading on each ridge behind; nil on a day it has none.
         var readings: [LandformReadings.Reading?]
-        /// The dot on each ridge behind, where it has a reading and no hill
-        /// in front stands over it.
+        /// A dot on each line with a reading.
         var beads: [CGPoint?]
         /// Top of the hairline: the highest dot.
         var top: CGFloat
@@ -508,13 +508,9 @@ struct Landform: View {
         let x = LandformReadings.x(ofUnit: unit, days: scrub?.readings.days ?? 1, layout: shape.layout)
         let front = shape.ridgeY(at: x)
         let readings = behind.indices.map { index in range.behind[index].reading(forUnit: unit) }
-        // A hill in front that stands over a ridge there hides its dot, as it hides the ridge.
         let beads = behind.indices.map { index -> CGPoint? in
             guard readings[index] != nil else { return nil }
-            let y = behind[index].shape.ridgeY(at: x)
-            if front < y { return nil }
-            for prev in 0..<index where behind[prev].shape.ridgeY(at: x) < y { return nil }
-            return CGPoint(x: x, y: y)
+            return CGPoint(x: x, y: behind[index].shape.ridgeY(at: x))
         }
         let layout = derived.rangeLayout!
         let frontWidth = layout.line.namesFront ? layout.frontWidthNamed : layout.frontWidthUnnamed
@@ -793,7 +789,7 @@ struct Landform: View {
 
     private var accessibilitySummary: String {
         let behind = ridges.prefix(LandformShape.maximumRidgesBehind).compactMap { $0.name?.lowercased() }
-        return [averageLabel, startLabel.map { "from \($0)" }, endLabel.map { "to \($0)" },
+        return [averageLabel == nil ? seriesKey?.name : nil, averageLabel, startLabel.map { "from \($0)" }, endLabel.map { "to \($0)" },
                 behind.isEmpty ? nil : "with \(behind.formatted(.list(type: .and))) behind"]
             .compactMap { $0 }.joined(separator: ", ")
     }
@@ -808,6 +804,7 @@ private struct RidgeDot: View, Animatable {
     /// The hue a range's front hill gives it while a finger is down.
     var tint: Color?
     var tinted = false
+    var compact = false
 
     var animatableData: CGFloat {
         get { x }
@@ -816,16 +813,17 @@ private struct RidgeDot: View, Animatable {
 
     var body: some View {
         let point = CGPoint(x: x, y: shape.ridgeY(at: x))
+        let diameter: CGFloat = compact ? 10 : 14
         ZStack(alignment: .topLeading) {
-            Circle().fill(Theme.Palette.canvas).frame(width: 18, height: 18).position(point)
-            Circle().fill(Theme.Palette.ink).frame(width: 14, height: 14).position(point)
+            Circle().fill(Theme.Palette.canvas).frame(width: diameter + 4, height: diameter + 4).position(point)
+            Circle().fill(Theme.Palette.ink).frame(width: diameter, height: diameter).position(point)
             if let tint {
-                Circle().fill(tint).frame(width: 14, height: 14).position(point)
+                Circle().fill(tint).frame(width: diameter, height: diameter).position(point)
                     .opacity(tinted ? 1 : 0)
             }
         }
         .frame(width: shape.layout.size.width, height: shape.layout.size.height, alignment: .topLeading)
-        .groundMark(bottom: point.y + 9, barTop: shape.layout.barTop)
+        .groundMark(bottom: point.y + diameter / 2 + 2, barTop: shape.layout.barTop)
     }
 }
 

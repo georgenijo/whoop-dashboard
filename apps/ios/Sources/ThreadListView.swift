@@ -71,9 +71,6 @@ struct ThreadListView: View {
 
     /// How long a loaded list is trusted before coming back into view reloads it.
     private static let freshFor: TimeInterval = 60
-    /// Rows fade out over this much above the foot: more than a line of
-    /// preview, so no line is cut through its letters.
-    private static let footFade: CGFloat = 32
     /// The Settings row's height at the foot of the list.
     private static let footRowHeight: CGFloat = 48
     /// How long the rows in view stay put before they are fetched ahead, so
@@ -99,7 +96,7 @@ struct ThreadListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Search and New chat stay at the head and Settings at the foot; the
         // rows scroll on under both rather than stopping at a solid band.
-        .modifier(ThreadListChrome(fade: Self.footFade) {
+        .modifier(ThreadListChrome {
             if isMounted { head }
         } foot: {
             // Through a search too, where it rides above the keyboard: on a
@@ -249,7 +246,7 @@ struct ThreadListView: View {
                 if showsSearch { searchField }
                 if let onNewChat, showsNewChat {
                     newChatRow(onNewChat)
-                        .padding(.leading, edges.leading)
+                        .padding(.leading, edges.leading - ThreadListEdges.rowBleed)
                         .padding(.trailing, edges.trailing)
                         .padding(.top, showsSearch ? 0 : edges.top)
                 }
@@ -370,7 +367,7 @@ struct ThreadListView: View {
             // left resting partway when the drag ended (George, 2026-12-10).
             .scrollDismissesKeyboard(.immediately)
             .environment(\.defaultMinListRowHeight, 0)
-            .contentMargins(.bottom, Self.footFade - 8, for: .scrollContent)
+            .contentMargins(.bottom, 12, for: .scrollContent)
             // The list itself stops short of the fold, so a row's swipe
             // actions, which the system pins to the list's edge, end where
             // the row does and never reach the crease.
@@ -396,8 +393,10 @@ struct ThreadListView: View {
                     .lineLimit(1)
             }
             .foregroundStyle(Theme.Palette.ink)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .contentShape(Rectangle())
+            .frame(minHeight: 48)
+            .padding(.horizontal, ThreadListEdges.rowBleed)
+            .contentShape(Capsule())
+            .coachGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(MarginRowButtonStyle())
         .accessibilityIdentifier("thread-list-new-chat")
@@ -416,12 +415,14 @@ struct ThreadListView: View {
                     .lineLimit(1)
             }
             .foregroundStyle(Theme.Palette.ink)
-            .frame(maxWidth: .infinity, minHeight: Self.footRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
+            .frame(minHeight: Self.footRowHeight)
+            .padding(.horizontal, ThreadListEdges.rowBleed)
+            .contentShape(Capsule())
+            .coachGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(MarginRowButtonStyle())
         .accessibilityIdentifier("coach-sidebar-settings")
-        .padding(.leading, edges.leading)
+        .padding(.leading, edges.leading - ThreadListEdges.rowBleed)
         .padding(.trailing, edges.trailing)
         .padding(.top, 4)
         .padding(.bottom, ThreadListEdges.footBottom(
@@ -673,61 +674,21 @@ final class RowsInView {
     var ids: Set<Int> = []
 }
 
-/// A thread row's press: dims like any margin row, and says when the finger
-/// first lands, a moment before the tap completes.
-/// The list's head and foot as bars the rows scroll under. On iOS 26 they
-/// are scroll-edge bars: no ground of their own, the rows blur out beneath
-/// them as they pass. Earlier, each sits on the canvas and the rows fade out
-/// into it over `fade`, so no row is cut through its letters.
+/// Reserve enough scroll room to reveal the first and last conversations.
+/// Only the controls draw glass. No material spans the width of the drawer.
 private struct ThreadListChrome<Head: View, Foot: View>: ViewModifier {
-    let fade: CGFloat
     @ViewBuilder let head: () -> Head
     @ViewBuilder let foot: () -> Foot
 
     func body(content: Content) -> some View {
+        let list = content
+            .safeAreaInset(edge: .top, alignment: .leading, spacing: 0, content: head)
+            .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0, content: foot)
         if #available(iOS 26.0, *) {
-            content
-                .safeAreaBar(edge: .top, spacing: 0) {
-                    head().background { wash(fromTop: true).padding(.bottom, -fade).ignoresSafeArea(edges: .top) }
-                }
-                .safeAreaBar(edge: .bottom, spacing: 0) {
-                    foot().background { wash(fromTop: false).padding(.top, -fade).ignoresSafeArea(edges: .bottom) }
-                }
-                .scrollEdgeEffectStyle(.soft, for: .vertical)
+            list.scrollEdgeEffectHidden(true, for: .vertical)
         } else {
-            content
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    head()
-                        .background(Theme.Palette.canvas.ignoresSafeArea(edges: .top))
-                        .overlay(alignment: .bottom) { scrim(top: false) }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    foot()
-                        .background(Theme.Palette.canvas.ignoresSafeArea(edges: .bottom))
-                        .overlay(alignment: .top) { scrim(top: true) }
-                }
+            list
         }
-    }
-
-    /// A see-through canvas wash behind a glass bar: the soft edge blur
-    /// alone left a row legible straight under "New chat" and "Settings".
-    /// Dense under the labels, fading out over `fade` past the bar's edge.
-    private func wash(fromTop: Bool) -> some View {
-        LinearGradient(stops: [
-            .init(color: Theme.Palette.canvas.opacity(0.92), location: 0),
-            .init(color: Theme.Palette.canvas.opacity(0.85), location: 0.7),
-            .init(color: Theme.Palette.canvas.opacity(0), location: 1),
-        ], startPoint: fromTop ? .top : .bottom, endPoint: fromTop ? .bottom : .top)
-        .allowsHitTesting(false)
-    }
-
-    /// Canvas fading to clear away from the bar, laid over the rows.
-    private func scrim(top: Bool) -> some View {
-        LinearGradient(colors: [Theme.Palette.canvas.opacity(0), Theme.Palette.canvas],
-                       startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top)
-            .frame(height: fade)
-            .offset(y: top ? -fade : fade)
-            .allowsHitTesting(false)
     }
 }
 

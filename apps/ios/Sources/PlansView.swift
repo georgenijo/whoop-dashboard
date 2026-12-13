@@ -156,9 +156,6 @@ struct RecoveryGuideSheet: View {
                 .padding(.top, Theme.Spacing.xs)
                 .padding(.bottom, Theme.Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // Opaque, so a band that scrolls at a short detent passes
-                // behind the action, not through it.
-                .background(SheetSurface.color)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
         }
         .sheetSurface()

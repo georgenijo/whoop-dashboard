@@ -66,12 +66,12 @@ final class PerformanceBenchmarksTests: XCTestCase {
             _ = TodayLandform.ground(recovery: rec, others: others)
         }
 
-        // 2. Three-ridge LandformShape.make + areaPath + namePlacement (per-frame landform geometry)
+        // 2. Three-ridge LandformShape.make + areaPath + ridgePath (per-frame landform geometry)
         let recSeries = TodayLandform.recovery(trend: trend, facts: facts, now: now, context: context)
         let otherSeries = TodayLandform.others(range, now: now, context: context)
         let ground = try XCTUnwrap(TodayLandform.ground(recovery: recSeries, others: otherSeries))
 
-        bench("landform_3ridge_shapes_and_names", iterations: 40) {
+        bench("landform_3ridge_shapes_and_lines", iterations: 40) {
             let front = LandformShape.make(samples: ground.front.samples, days: TodayLandform.days, average: nil,
                                            layout: baseLayout.ridge(depth: 0), sigma: LandformShape.Sigma.month)!
             let behind = ground.behind.enumerated().compactMap { idx, s in
@@ -79,15 +79,9 @@ final class PerformanceBenchmarksTests: XCTestCase {
                                    layout: baseLayout.ridge(depth: idx + 1), sigma: LandformShape.Sigma.month)
             }
             _ = front.areaPath()
-            var taken: [CGRect] = []
-            for (idx, shape) in behind.enumerated() {
+            for shape in behind {
                 _ = shape.areaPath()
-                let nearer = [front] + Array(behind.prefix(idx))
-                if let r = shape.namePlacement(size: LandformShape.chartLabelSize(ground.behind[idx].name, .large),
-                                               nearer: nearer, leading: pane.leftPage.lowerBound,
-                                               trailing: pane.leftPage.upperBound, taken: taken) {
-                    taken.append(r)
-                }
+                _ = shape.ridgePath()
             }
         }
 

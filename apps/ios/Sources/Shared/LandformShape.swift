@@ -529,38 +529,23 @@ extension LandformShape.Layout {
 extension LandformShape {
     /// The most ridges a range draws behind the one in front.
     static let maximumRidgesBehind = 2
-    /// How far a ridge must stand above the ridges in front of it for its name to be set there.
-    static let nameClearance: CGFloat = 12
-    /// The gap between a name's foot and the ridge it names: the same rise
-    /// above the ridge as an average label's above its rule.
-    static let nameGap: CGFloat = Theme.Spacing.xxs
 
-    /// Where a back ridge's name goes: just above the ridge, between the text
-    /// edges, on the span where the ridge stands clearest of the ridges in
-    /// front of it (so the name sits on the ridge it names). Nil when the
-    /// ridge never stands clear, or every clear span runs into a label
-    /// already placed (`taken`).
-    func namePlacement(size: CGSize, nearer: [LandformShape], leading: CGFloat, trailing: CGFloat,
-                       taken: [CGRect] = []) -> CGRect? {
-        var best: (rect: CGRect, clear: CGFloat)?
-        let steps = max(2, Int((size.width / 6).rounded(.up)))
-        var x = leading
-        while x <= trailing - size.width {
-            var crest = CGFloat.infinity, clear = CGFloat.infinity
-            for i in 0...steps {
-                let px = x + size.width * CGFloat(i) / CGFloat(steps)
-                let y = ridgeY(at: px)
-                crest = min(crest, y)
-                for other in nearer { clear = min(clear, other.ridgeY(at: px) - y) }
-            }
-            let rect = CGRect(x: x, y: crest - Self.nameGap - size.height, width: size.width, height: size.height)
-            let free = !taken.contains { $0.insetBy(dx: -Theme.Spacing.xs, dy: -Theme.Spacing.xs).intersects(rect) }
-            if clear >= Self.nameClearance, free, clear > (best?.clear ?? -.infinity) {
-                best = (rect, clear)
-            }
-            x += 6
+    /// Just the trend, without the area's vertical and bottom closing edges.
+    /// Continue through crossings, even when another fill rises above this one.
+    func ridgePath() -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: min(points[0].x, 0), y: points[0].y))
+        path.addLine(to: points[0])
+        for segment in segments {
+            path.addCurve(to: segment.end, control1: segment.control1, control2: segment.control2)
         }
-        return best?.rect
+        let tail = max(layout.size.width, nowPoint.x)
+        let radius = layout.trailingEase > 0 ? min(Self.shoulderRadius, tail - nowPoint.x) : 0
+        path.addLine(to: CGPoint(x: tail - radius, y: nowPoint.y))
+        if radius > 0 {
+            path.addQuadCurve(to: CGPoint(x: tail, y: nowPoint.y + radius), control: CGPoint(x: tail, y: nowPoint.y))
+        }
+        return path
     }
 }
 

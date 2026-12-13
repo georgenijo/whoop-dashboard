@@ -13,10 +13,10 @@ struct FuelLoggedNote: Equatable {
 ///
 /// Layout follows `PaneGeometry`, the way Today does:
 /// - landscape: title and figure on the left page, the macros and meals on the
-///   right in a window over the pinned capsule, the ground under the left page;
+///   right scrolling under the pinned capsule, the ground under the left page;
 /// - portrait: title and figure across the upper page; the macros and the
 ///   meals in two columns on the lower page, the capsule under the meals;
-/// - folded (iPhone, iPhone Duo closed): one column in a window over the
+/// - folded (iPhone, iPhone Duo closed): one column scrolling under the
 ///   capsule, pinned 32 pt above the bottom as on a plan; no ground.
 struct FuelScreen: View {
     let day: FuelDay
@@ -50,7 +50,7 @@ struct FuelScreen: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if pinsActions, pane.pose != .folded { landformLayer }
+            if pinsActions, pane.pose == .landscape { landformLayer }
             if !pinsActions {
                 flowing
             } else {
@@ -121,14 +121,12 @@ struct FuelScreen: View {
                     macroRows.padding(.top, pane.rowsTop)
                     meals.padding(.top, Theme.Spacing.xl)
                 }
-                .padding(.bottom, 24)
                 .frame(width: pane.rightWidth, alignment: .topLeading)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pane.rightWidth, height: pane.capsuleTop - 12, alignment: .topLeading)
-            .fadesBottomEdge()
+            .scrollingBehindActions(width: pane.rightWidth, height: pane.size.height, actionTop: pane.capsuleTop)
             .padding(.leading, right.lowerBound)
             actions
+                .environment(\.floatsOverRows, true)
                 .frame(width: pane.rightWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
                 .padding(.leading, right.lowerBound)
                 .padding(.top, pane.capsuleTop)
@@ -136,7 +134,6 @@ struct FuelScreen: View {
     }
 
     private var portrait: some View {
-        let columns = pane.columns
         let widthOne = columnWidth
         let heroSize = pane.activityHeroSize(for: hero.figure)
         let top = pane.contentTop(drawsTitle: drawsPageTitle)
@@ -159,22 +156,16 @@ struct FuelScreen: View {
             }
             .padding(.leading, pane.leftPage.lowerBound)
             .padding(.top, top)
-            macroRows
-                .frame(width: widthOne, alignment: .topLeading)
-                .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
-                .padding(.top, lowerTop)
-            ScrollView {
-                meals.frame(width: widthOne, alignment: .topLeading).padding(.bottom, 12)
+            LowerPage(pane: pane, top: lowerTop, actionTop: capsuleTop, hasGround: ground != nil) {
+                HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                    macroRows.frame(width: widthOne, alignment: .topLeading)
+                    meals.frame(width: widthOne, alignment: .topLeading)
+                }
+            } ground: {
+                landformLayer
+            } actions: {
+                actions
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: widthOne, height: max(0, capsuleTop - 22 - lowerTop), alignment: .topLeading)
-            .fadesBottomEdge()
-            .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
-            .padding(.top, lowerTop)
-            actions
-                .frame(width: widthOne, height: PaneGeometry.actionsHeight, alignment: .topLeading)
-                .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
-                .padding(.top, capsuleTop)
         }
     }
 
@@ -191,21 +182,11 @@ struct FuelScreen: View {
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
                 .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
-                .padding(.bottom, 24)
                 .frame(width: pane.size.width, alignment: .topLeading)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            // A row that does not fit fades out above the capsule instead of
-            // being cut through its figure.
-            .mask {
-                VStack(spacing: 0) {
-                    Rectangle().padding(.top, -WholeRowWindow<EmptyView>.titleBleed)
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Theme.Spacing.lg)
-                }
-            }
-            .frame(width: pane.size.width, height: pane.capsuleTop - 12, alignment: .topLeading)
+            .scrollingBehindActions(width: pane.size.width, height: pane.size.height, actionTop: pane.capsuleTop)
             actions
+                .environment(\.floatsOverRows, true)
                 .frame(width: pane.leftWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.capsuleTop)

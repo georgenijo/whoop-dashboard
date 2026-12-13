@@ -3015,12 +3015,7 @@ private struct JumpToLatestButton: View {
 }
 
 /// The composer and its notices as a bar over the transcript's end. The
-/// transcript scrolls under it untouched, as it does under a floating
-/// composer in a desktop chat app: on iOS 26 only the composer's own glass
-/// frosts what passes beneath, with no blurred or tinted band across the
-/// screen's foot. A band stopped short at the side rail, leaving content
-/// beside it sharp, and read as a slab. Before iOS 26 the lines fade into
-/// the canvas instead.
+/// transcript scrolls under the composer's own glass across the full pane.
 private struct ComposerBar<Bar: View>: ViewModifier {
     /// The conversation's width. A bar is offered no width of its own, and
     /// would shrink to the composer's narrowest.
@@ -3036,21 +3031,7 @@ private struct ComposerBar<Bar: View>: ViewModifier {
                 }
                 .scrollEdgeEffectHidden(true, for: .bottom)
         } else {
-            content.safeAreaInset(edge: .bottom, spacing: 0) {
-                bar().background {
-                    LinearGradient(
-                        stops: [
-                            .init(color: Theme.Palette.canvas.opacity(0), location: 0),
-                            .init(color: Theme.Palette.canvas.opacity(0.9), location: 0.5),
-                            .init(color: Theme.Palette.canvas, location: 1)
-                        ],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .padding(.top, -24)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                }
-            }
+            content.safeAreaInset(edge: .bottom, spacing: 0, content: bar)
         }
     }
 }

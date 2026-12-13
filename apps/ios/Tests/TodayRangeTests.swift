@@ -200,36 +200,31 @@ final class TodayRangeTests: XCTestCase {
                                                 layout: base.ridge(depth: depth)))
     }
 
-    func testARidgeBehindIsNamedJustAboveWhereItStandsClearest() throws {
-        // The front ridge falls away to the right; the one behind is level.
-        let front = try shape((0..<30).map { 90 - Double($0) * 2 }, depth: 0)
-        let behind = try shape((0..<30).map { 50 + Double($0 % 2) }, depth: 1)
-        let size = CGSize(width: 40, height: 16)
-        let rect = try XCTUnwrap(behind.namePlacement(size: size, nearer: [front], leading: 24, trailing: 434))
-        // Toward the right, where the ridge in front is lowest.
-        XCTAssertGreaterThan(rect.midX, 229)
-        XCTAssertGreaterThanOrEqual(rect.minX, 24)
-        XCTAssertLessThanOrEqual(rect.maxX, 434)
-        // Its foot is the gap above the ridge it names, and it is clear of the ridge in front.
-        let crest = stride(from: rect.minX, through: rect.maxX, by: 2).map { behind.ridgeY(at: $0) }.min()!
-        XCTAssertEqual(rect.maxY, crest - LandformShape.nameGap, accuracy: 1)
-        XCTAssertLessThan(rect.maxY, front.ridgeY(at: rect.midX))
+    @MainActor
+    func testEverySelectableDayKeepsTheWholeMarkerOnThePage() {
+        for size in [CGSize(width: 386, height: 678), CGSize(width: 867, height: 669), CGSize(width: 662, height: 941)] {
+            let pane = PaneGeometry.resolve(size: size, isRegular: size.width > 400)
+            let layout = TodayScreen.groundLayout(pane: pane, size: size)
+            for day in 0..<30 {
+                let x = LandformReadings.x(ofUnit: day, days: 30, layout: layout)
+                XCTAssertGreaterThanOrEqual(x - 7, pane.leftPage.lowerBound - 0.001)
+                XCTAssertLessThanOrEqual(x + 7, pane.leftPage.upperBound + 0.001)
+                XCTAssertEqual(LandformReadings.unit(atX: x, days: 30, layout: layout), day)
+            }
+        }
     }
 
-    func testANameKeepsClearOfALabelAlreadyPlaced() throws {
-        let front = try shape((0..<30).map { 90 - Double($0) * 2 }, depth: 0)
-        let behind = try shape((0..<30).map { 50 + Double($0 % 2) }, depth: 1)
-        let size = CGSize(width: 40, height: 16)
-        let free = try XCTUnwrap(behind.namePlacement(size: size, nearer: [front], leading: 24, trailing: 434))
-        let moved = try XCTUnwrap(behind.namePlacement(size: size, nearer: [front], leading: 24, trailing: 434, taken: [free]))
-        XCTAssertFalse(moved.insetBy(dx: -Theme.Spacing.xs, dy: -Theme.Spacing.xs).intersects(free))
-    }
-
-    func testARidgeThatNeverStandsClearHasNoName() throws {
-        // The same shape on the same band as the ridge "in front": nowhere 12 pt above it.
-        let front = try shape((0..<30).map { 50 + Double($0) }, depth: 1)
-        let behind = try shape((0..<30).map { 50 + Double($0) }, depth: 1)
-        XCTAssertNil(behind.namePlacement(size: CGSize(width: 40, height: 16), nearer: [front], leading: 24, trailing: 434))
+    func testEveryTrendLineContinuesAcrossTheFullChartWithoutTracingTheFill() throws {
+        for depth in [1, 2] {
+            let ridge = try shape((0..<30).map { Double(($0 * 7) % 19) }, depth: depth)
+            let path = ridge.ridgePath()
+            let end = try XCTUnwrap(path.currentPoint)
+            XCTAssertEqual(end.x, base.size.width, accuracy: 0.001)
+            XCTAssertEqual(end.y, ridge.nowPoint.y, accuracy: 0.001)
+            XCTAssertLessThanOrEqual(path.boundingRect.minX, 0)
+            XCTAssertLessThan(path.boundingRect.maxY, base.size.height - base.floor)
+            XCTAssertEqual(path.boundingRect.maxX, base.size.width)
+        }
     }
 }
 

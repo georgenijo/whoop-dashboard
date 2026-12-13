@@ -1,7 +1,7 @@
 import XCTest
 
 /// Stepping Today and Fuel through past days, against the offline fixtures
-/// (`DayFixtures`): the day capsule in the title row, the calendar sheet, Back
+/// (`DayFixtures`): the day's controls in the rail or title row, the calendar sheet, Back
 /// to today, and Fuel opening on the day Today is showing.
 ///
 ///     xcodebuild test -scheme CoachUI -destination 'id=<simulator>' -only-testing:CoachUITests/PastDaysUITests
@@ -38,6 +38,12 @@ final class PastDaysUITests: CoachUITestCase {
 
     func testPreviousGoesToYesterdayAndNextGoesBackToToday() {
         let app = openToday()
+        let picker = element("today-day-pick", in: app)
+        let account = element("open-settings", in: app)
+        if tabButton("Today", in: app).frame.midX > app.windows.firstMatch.frame.maxX * 0.8 {
+            XCTAssertEqual(picker.frame.midX, account.frame.midX, accuracy: 3)
+            XCTAssertGreaterThan(picker.frame.minY, account.frame.maxY)
+        }
         XCTAssertFalse(element("today-day-next", in: app).isEnabled, "there is no day after today")
         tap("today-day-prev", in: app)
         expectTitle("Yesterday", in: app)
