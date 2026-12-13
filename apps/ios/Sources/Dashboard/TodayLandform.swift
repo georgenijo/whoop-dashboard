@@ -52,11 +52,6 @@ struct TodayRangeData: Equatable {
 }
 
 extension TodayLandform {
-    /// Today's ground is a range (recovery in front, sleep and strain behind
-    /// it) in Coach Lab only, until it has been tried there. Coach draws the
-    /// one recovery landform.
-    static func rangeIsOn(isLab: Bool = BuildVariant.isLab) -> Bool { isLab }
-
     /// One series over the 30-day window, with everything the ground says
     /// about it when it stands in front.
     struct Series: Equatable {

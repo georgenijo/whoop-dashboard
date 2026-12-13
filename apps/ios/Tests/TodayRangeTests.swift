@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import Coach
 
-/// Today's ground as a range (Coach Lab): which series stands where, what the
+/// Today's ground as a range: which series stands where, what the
 /// front one says, and how the ridges are laid out inside one ground.
 final class TodayRangeTests: XCTestCase {
     private var calendar: Calendar {
@@ -39,15 +39,6 @@ final class TodayRangeTests: XCTestCase {
 
     private func others(sleep: [SleepPayload.DurationPoint] = [], strain: [TrendPoint] = []) -> [TodayLandform.Series] {
         TodayLandform.others(TodayRangeData(sleep: sleep, strain: strain), now: now, context: context)
-    }
-
-    // MARK: The switch
-
-    func testTheRangeIsOnInCoachLabOnly() {
-        XCTAssertTrue(TodayLandform.rangeIsOn(isLab: true))
-        XCTAssertFalse(TodayLandform.rangeIsOn(isLab: false))
-        // The unit tests run in the Coach target, which is not a lab build.
-        XCTAssertFalse(TodayLandform.rangeIsOn())
     }
 
     // MARK: Series
@@ -242,7 +233,7 @@ final class TodayRangeTests: XCTestCase {
     }
 }
 
-/// A finger on Coach Lab's range reads every hill: the pure parts of how the
+/// A finger on the range reads every hill: the pure parts of how the
 /// line of readings is set, and the hues that tie each reading to its hill.
 final class RangeScrubTests: XCTestCase {
     private func line(_ width: CGFloat, tall: Bool) -> RangeScrubLayout.Line {

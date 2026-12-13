@@ -39,7 +39,7 @@ struct TodayScreen: View {
     /// Today's Fuel: calories eaten and what's left; nil shows no row.
     var fuel: FuelDay?
     /// The month of sleep and strain that stands behind recovery on the
-    /// ground (Coach Lab). Nil draws the one recovery landform.
+    /// ground. Nil draws the one recovery landform.
     var range: TodayRangeData?
     /// Leaves the ground out while the range is on its way, so it draws in
     /// once, whole, instead of as one ridge that then re-forms.
