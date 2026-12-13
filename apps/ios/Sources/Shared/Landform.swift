@@ -849,22 +849,24 @@ struct LandformContours: View, Equatable {
     let dark: Bool
 
     var body: some View {
-        Canvas { context, size in
+        Canvas { context, _ in
             context.clip(to: area)
             let bounds = area.boundingRect
+            guard bounds.height > 0 else { return }
             let count = neutral ? 9 : 34
             let ink: Color = neutral && dark ? .white : .black
             let opacity = neutral ? (dark ? 0.085 : 0.032) : 0.045
             var inset: CGFloat = 2.7
             for index in 1..<count {
                 if inset > bounds.height + 1 { break }
-                // Follow the crest closely at first, then spread out and
-                // flatten the lines as they recede towards the foot.
+                // Keep each x fixed and flatten toward the floor. Every copy
+                // stays below the previous one even in a deep valley.
                 let depth = CGFloat(index) / CGFloat(count)
-                let scaleY = 1 - 0.63 * depth
+                let fraction = inset / bounds.height
+                let flatten = 0.45 * fraction * fraction
                 let transform = CGAffineTransform(
-                    a: 1 + 0.4 * depth, b: 0, c: 0, d: scaleY,
-                    tx: -size.width * 0.2 * depth, ty: bounds.minY * (1 - scaleY) + inset)
+                    a: 1, b: 0, c: 0, d: 1 - flatten,
+                    tx: 0, ty: bounds.maxY * flatten + inset)
                 let line = ridge.applying(transform)
                 let fade = Double((1 - depth) * (1 - depth))
                 context.stroke(line, with: .color(ink.opacity(opacity * fade)), lineWidth: 1.25)
