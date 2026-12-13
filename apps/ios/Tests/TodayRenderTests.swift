@@ -289,6 +289,14 @@ final class TodayRenderTests: XCTestCase {
             })
     }
 
+    /// A day with enough rows to push the chart below the lower display.
+    func testRenderPortraitScrolling() throws {
+        _ = try outputDirectory()
+        let busy = today(port, facts: facts(), workouts: todaysWorkouts, fuel: try fuelDay(), range: rangeData)
+        try render(busy, pose: port, dark: true, name: "portrait-busy")
+        try render(busy, pose: port, dark: true, scrollTo: 1000, name: "portrait-busy-end")
+    }
+
     /// Today as a range: recovery in front, sleep and strain behind it.
     func testRenderRange() throws {
         _ = try outputDirectory()

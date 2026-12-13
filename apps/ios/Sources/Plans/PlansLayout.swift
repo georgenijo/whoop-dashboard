@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import UIKit
 
 /// The vertical rhythm and column splits of Plans and a plan's detail, as pure
@@ -97,16 +98,10 @@ enum PlansLayout {
         return max(0, floor - foldedRidgeClearance)
     }
 
-    /// The least height of the folded page's scroll content. A column that
-    /// ends below the window (`columnBottom` past `window`, less the cut's
-    /// fade) is given scroll room to lift its end above the window even with
-    /// the ground still in place; one that ends above it needs none, and
-    /// without a ground (`window` infinite) nothing is cut.
-    static func foldedMinContentHeight(_ pane: PaneGeometry, columnBottom: CGFloat, window: CGFloat,
-                                       fade: CGFloat) -> CGFloat {
-        guard window.isFinite else { return 0 }
-        let overflow = columnBottom + fade - window
-        return overflow > 0 ? pane.size.height + overflow : 0
+    /// Leave the chart and its highest possible label below the last link.
+    static func foldedBottomSpace(_ pane: PaneGeometry, hasGround: Bool, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let rise = hasGround ? LandformShape.Layout.averageLabelRise(dynamicTypeSize) : 0
+        return pane.size.height - foldedWindow(pane, hasGround: hasGround) + rise
     }
 
     /// How many rows of evidence the folded first screen may carry, most

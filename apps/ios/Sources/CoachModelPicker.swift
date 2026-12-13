@@ -403,7 +403,7 @@ struct CoachModelSheet: View {
                     .padding(.top, SheetFold.top)
                     .padding(.bottom, 12)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fit.catalog = $0 }
-                if !pinsFoot, !store.showsPlaceholder { foot }
+                if !pinsFoot, !store.showsPlaceholder { foot(floating: false) }
             }
             .frame(maxWidth: SheetFold.readableWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -411,16 +411,27 @@ struct CoachModelSheet: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if pinsFoot, !store.showsPlaceholder {
-                foot.background(SheetSurface.color)
+                foot(floating: true)
             }
         }
     }
 
     /// Reasoning and the recheck, under the models.
-    private var foot: some View {
+    private func foot(floating: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             reasoning(for: selection.selectedOption)
-            recheck
+                .background {
+                    if floating {
+                        GeometryReader { proxy in
+                            if proxy.size.height > 0 {
+                                Color.clear.coachGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                    .padding(.horizontal, -12)
+                                    .padding(.vertical, -4)
+                            }
+                        }
+                    }
+                }
+            recheck(floating: floating)
         }
         .padding(.horizontal, Self.inset)
         .padding(.top, 8)
@@ -461,7 +472,7 @@ struct CoachModelSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if !store.showsPlaceholder {
                         reasoning(for: selection.selectedOption)
-                        recheck
+                        recheck(floating: false)
                     }
                 }
                 .frame(width: trailingWidth, alignment: .leading)
@@ -773,10 +784,15 @@ struct CoachModelSheet: View {
     /// Asking the providers again: the sheet's one action of its own, apart
     /// from the models and never set like one.
     @ViewBuilder
-    private var recheck: some View {
+    private func recheck(floating: Bool) -> some View {
         if needsRecheck {
             InkTextButton("Check providers again") { Task { await store.load(api: api, force: true) } }
                 .disabled(store.isLoading || store.isSaving)
+                .background {
+                    if floating {
+                        Color.clear.coachGlass(in: Capsule(), interactive: true).padding(.horizontal, -12)
+                    }
+                }
                 .padding(.top, 8)
                 .accessibilityIdentifier("coach-model-recheck")
         }

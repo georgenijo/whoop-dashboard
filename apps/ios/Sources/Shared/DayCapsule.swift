@@ -24,25 +24,32 @@ struct DayCapsule: View {
     static let width: CGFloat = 3 * buttonSize + 2
 
     var body: some View {
-        HStack(spacing: 0) {
-            button("chevron.left", label: "Previous day", id: "prev", enabled: navigation.canGoBack,
-                   action: navigation.onPrevious)
-            button("calendar", label: "Choose a day", id: "pick", enabled: true, action: navigation.onPick)
-            button("chevron.right", label: "Next day", id: "next", enabled: navigation.canGoForward,
-                   action: navigation.onNext)
-        }
+        HStack(spacing: 0) { DayButtons(navigation: navigation) }
         .buttonStyle(TitleRowButtonStyle())
         .font(.system(size: 19, weight: .medium))
         .foregroundStyle(Theme.Palette.ink)
         .padding(.horizontal, 1)
         .coachGlass(in: Capsule(), interactive: true)
     }
+}
+
+/// The system arranges these vertically below the account button on Duo.
+struct DayButtons: View {
+    let navigation: DayNavigation
+
+    var body: some View {
+        button("chevron.left", label: "Previous day", id: "prev", enabled: navigation.canGoBack,
+               action: navigation.onPrevious)
+        button("calendar", label: "Choose a day", id: "pick", enabled: true, action: navigation.onPick)
+        button("chevron.right", label: "Next day", id: "next", enabled: navigation.canGoForward,
+               action: navigation.onNext)
+    }
 
     private func button(_ symbol: String, label: String, id: String, enabled: Bool,
                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .frame(width: Self.buttonSize, height: Self.buttonSize)
+                .frame(width: DayCapsule.buttonSize, height: DayCapsule.buttonSize)
         }
         .disabled(!enabled)
         .accessibilityLabel(label)

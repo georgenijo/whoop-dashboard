@@ -13,8 +13,8 @@ import SwiftUI
 ///   caption, a three-across grid of figures (sleep, HRV, resting heart rate;
 ///   strain, steps, calories), today's workouts on one wrapping line and the
 ///   capsule. The landform fills what is left under them and gives up height
-///   (to 40 pt of relief) before the page scrolls; only then does the column
-///   scroll in a window above the ground. At accessibility text sizes the page
+///   (to 40 pt of relief) before the page scrolls; only then do the column
+///   and chart scroll together. At accessibility text sizes the page
 ///   is one scroll of `MarginRow`s with no ground.
 struct TodayScreen: View {
     let facts: TodayFacts
@@ -95,8 +95,8 @@ struct TodayScreen: View {
         .environment(\.paneGeometry, pane)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .coordinateSpace(name: Self.paneSpace)
-        .dayCapsule(days?.navigation, pane: pane)
-        .simultaneousGesture(daySwipe)
+        .dayCapsule(PageBars.shared.onSideRail ? nil : days?.navigation, pane: pane)
+        .simultaneousGesture(daySwipe, including: pane.pose == .folded && pinsActions ? .subviews : .all)
     }
 
     /// Notes where this text over the ground ends (`groundCeiling`), using static
@@ -128,19 +128,13 @@ struct TodayScreen: View {
             }
     }
 
-    /// Whether a touch down at `point` (the page's own coordinates) is on the
-    /// ground or just above its ridge, where a scrub may begin.
+    /// The folded gesture lives on the text column itself. On the open
+    /// display reserve the whole chart band, including both rear lines and
+    /// the scrub recognizer's 16 pt reach. A scrolling chart only moves down.
     private func startsOnGround(_ point: CGPoint) -> Bool {
-        guard pinsActions, let shape = groundShape(size: pane.size, band: foldedGroundBand, ground: self.ground) else { return false }
+        guard pinsActions, pane.pose != .folded else { return false }
         let width = pane.pose == .landscape ? pane.bleedTrailing : pane.size.width
-        return point.x <= width && point.y >= shape.ridgeY(at: point.x) - 16
-    }
-
-    /// The folded one-screen page's ridge height, which depends on how tall its content is.
-    private var foldedGroundBand: CGFloat? {
-        guard pane.pose == .folded, pinsActions else { return nil }
-        return Self.foldedGround(contentBottom: foldedContentBottom, pane: pane,
-                                 averageLabel: landformAverageLabel != nil, dynamicTypeSize: dynamicTypeSize).band
+        return point.x <= width && point.y >= LandformShape.Layout.ridgeTop(pane) - 16
     }
 
     /// The ground's average: the day's own when Today is showing another one.
@@ -152,23 +146,19 @@ struct TodayScreen: View {
 
     // MARK: Landform
 
-    /// "Today", or the weekday of the latest reading, or the date an older window ends on.
-    private var landformEndLabel: String {
-        if let end = days?.groundEnd { return context.monthDay(end) }
-        return TodayCopy.landformEnd(facts, context: context)
-    }
-
     /// The layout of the ground in a frame of `size`, its ridge-top at `band` when given.
-    private func groundLayout(size: CGSize, band: CGFloat? = nil) -> LandformShape.Layout {
+    static func groundLayout(pane: PaneGeometry, size: CGSize, band: CGFloat? = nil) -> LandformShape.Layout {
         let frame = CGSize(width: pane.pose == .landscape ? pane.bleedTrailing : size.width, height: size.height)
         var whole = LandformShape.Layout.pane(pane, frame: frame)
+        // Keep all 30 selectable days on-screen. The path itself bleeds to the edge.
+        whole.startX = pane.leftPage.lowerBound + 7
         if let band { whole.band = band }
         return whole
     }
 
     /// The ridge in front: the one recovery landform, or the range's front hill.
     private func groundShape(size: CGSize, band: CGFloat? = nil, ground: TodayLandform.Ground? = nil) -> LandformShape? {
-        let base = groundLayout(size: size, band: band)
+        let base = Self.groundLayout(pane: pane, size: size, band: band)
         // With no range the series in front is recovery, on the whole band: the one landform as ever.
         let front = ground?.front ?? recoverySeries
         // A range has no average line: one line across three hills, each on its own scale, is true of
@@ -183,7 +173,7 @@ struct TodayScreen: View {
     /// trailing edge outside landscape) and stops at the fold band.
     private func landform(size: CGSize, band: CGFloat? = nil, ceiling: CGFloat? = nil,
                           resolvedGround: TodayLandform.Ground? = nil) -> some View {
-        let base = groundLayout(size: size, band: band)
+        let base = Self.groundLayout(pane: pane, size: size, band: band)
         let ground = resolvedGround
         let front = ground?.front ?? recoverySeries
         let shape = groundShape(size: size, band: band, ground: ground)
@@ -204,9 +194,10 @@ struct TodayScreen: View {
         return Landform(
             shape: shape, fill: ground?.frontFill(score: score) ?? TodayLandform.fill(score: score),
             ridges: behind.map(\.ridge),
-            averageLabel: ground == nil ? front.averageLabel : nil,
-            startLabel: TodayCopy.landformStart(now: groundEnd, context: context),
-            endLabel: front.endLabel,
+            averageLabel: ground == nil ? front.averageLabel.map { "\(front.name) · \($0)" } : nil,
+            startLabel: nil, endLabel: nil,
+            seriesKey: .init(name: front.name, tint: front.id.tint ?? score.map { Landform.Fill(recoveryScore: $0).color } ?? Theme.Palette.ink,
+                             top: size.height - base.band),
             leadingEdge: pane.leftPage.lowerBound, trailingEdge: pane.leftPage.upperBound,
             // The selected day's dot stands on its day of the window; the scrub readout is not shown for it.
             mark: days?.markUnit.map { Landform.Mark(unit: $0, days: TodayLandform.days) },
@@ -223,7 +214,6 @@ struct TodayScreen: View {
         var series = TodayLandform.recovery(trend: trend, facts: facts, now: groundEnd, context: context)
         series.average = landformAverage
         series.averageLabel = landformAverageLabel
-        series.endLabel = landformEndLabel
         return series
     }
 
@@ -260,17 +250,12 @@ struct TodayScreen: View {
 
     // MARK: Landscape
 
-    /// Left page: title and hero. Right page: the rows scroll in a window that
-    /// ends above the capsule, which is pinned (capsule at y 556…606 of 670,
-    /// 32 pt of bottom inset under its link). The ground is fixed behind both.
+    /// The right page scrolls under its floating actions. The left chart stays put.
     @ViewBuilder
     private var landscape: some View {
         let right = pane.rightPage ?? pane.leftPage
         if pinsActions {
             let capsuleTop = pane.capsuleTop(underRowsEndingAt: rowsBottom)
-            // Rows that reach the slot scroll in a window ending 12 pt above
-            // it; shorter rows are all there, with the capsule 32 pt under them.
-            let rowsWindow = capsuleTop < pane.capsuleTop ? capsuleTop - Theme.Spacing.xs : capsuleTop - 12
             ZStack(alignment: .topLeading) {
                 landformLayer
                 ScrollView {
@@ -291,14 +276,12 @@ struct TodayScreen: View {
                         dayRows.padding(.top, Theme.Spacing.xl)
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsBottom = $0 }
-                    .padding(.bottom, 24)
                     .frame(width: pane.rightWidth, alignment: .topLeading)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(width: pane.rightWidth, height: rowsWindow, alignment: .topLeading)
-                .fadesBottomEdge()
+                .scrollingBehindActions(width: pane.rightWidth, height: pane.size.height, actionTop: capsuleTop)
                 .padding(.leading, right.lowerBound)
                 actions
+                    .environment(\.floatsOverRows, true)
                     .frame(width: pane.rightWidth, height: PaneGeometry.actionsHeight, alignment: .topLeading)
                     .padding(.leading, right.lowerBound)
                     .padding(.top, capsuleTop)
@@ -311,8 +294,8 @@ struct TodayScreen: View {
     // MARK: Portrait
 
     /// Upper page: title and hero. Lower page: two columns, the overnight rows
-    /// on the left and the day rows on the right, scrolling in a window above
-    /// the pinned capsule. The ground is fixed to the pane bottom.
+    /// on the left and the day rows on the right, scrolling behind
+    /// the pinned capsule. The chart follows both columns.
     @ViewBuilder
     private var portrait: some View {
         let columns = pane.columns
@@ -322,7 +305,6 @@ struct TodayScreen: View {
         let capsuleTop = lowerTop + 2.5 * pane.rowMinHeight + 22
         if pinsActions {
             ZStack(alignment: .topLeading) {
-                landformLayer
                 VStack(alignment: .leading, spacing: 0) {
                     titleBlock
                     HStack(alignment: .lastTextBaseline, spacing: PaneGeometry.columnGap) {
@@ -334,22 +316,16 @@ struct TodayScreen: View {
                 }
                 .padding(.leading, pane.leftPage.lowerBound)
                 .padding(.top, pane.titleTop)
-                overGround(overnightRows)
-                    .frame(width: widthOne, alignment: .topLeading)
-                    .padding(.leading, columns?.leading.lowerBound ?? pane.leftPage.lowerBound)
-                    .padding(.top, lowerTop)
-                ScrollView {
-                    dayRows.frame(width: widthOne, alignment: .topLeading)
+                LowerPage(pane: pane, top: lowerTop, actionTop: capsuleTop, hasGround: !holdsGround) {
+                    HStack(alignment: .top, spacing: PaneGeometry.columnGap) {
+                        overnightRows.frame(width: widthOne, alignment: .topLeading)
+                        dayRows.frame(width: widthOne, alignment: .topLeading)
+                    }
+                } ground: {
+                    landformLayer
+                } actions: {
+                    actions
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(width: widthOne, height: max(0, capsuleTop - 22 - lowerTop), alignment: .topLeading)
-                .fadesBottomEdge()
-                .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
-                .padding(.top, lowerTop)
-                actions
-                    .frame(width: widthOne, height: PaneGeometry.actionsHeight, alignment: .topLeading)
-                    .padding(.leading, columns?.trailing.lowerBound ?? pane.leftPage.lowerBound)
-                    .padding(.top, capsuleTop)
             }
         } else {
             flowing
@@ -392,7 +368,7 @@ struct TodayScreen: View {
 
     /// The ground keeps its full height while the content ends above it, gives
     /// up height down to `foldedMinimumRelief` over its foot as the content
-    /// grows, and only then does the content scroll in a window above it.
+    /// grows, and only then does the whole page scroll.
     static func foldedGround(contentBottom: CGFloat, pane: PaneGeometry, averageLabel: Bool,
                              dynamicTypeSize: DynamicTypeSize) -> FoldedGround {
         let base = LandformShape.Layout.pane(pane, frame: pane.size)
@@ -445,15 +421,15 @@ struct TodayScreen: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    /// One screen: the column on the text edges over the fixed ground. The
+    /// One screen when the column fits, with the chart following it. The
     /// column is measured; the ground gives up height before it scrolls.
     private var foldedOneScreen: some View {
         let compact = pane.size.height < 700
         let resolvedGround = self.ground
-        // A range's farthest ridge is named as high above the ridge as an average label stands.
+        // The key and the average label need the same space over the ridge.
         let ground = Self.foldedGround(
             contentBottom: foldedContentBottom, pane: pane,
-            averageLabel: resolvedGround != nil || landformAverageLabel != nil,
+            averageLabel: true,
             dynamicTypeSize: dynamicTypeSize)
         let cells = foldedCells
         // Under a finger on a range the capsule and its link step away, as the hills' names do, where
@@ -464,43 +440,45 @@ struct TodayScreen: View {
         let away = cedes && (scrubbing || scrubUnit != nil)
         // The lowest the column is drawn over the ground: its end, or the capsule's top when that steps away.
         let text = cedes && foldedActionsTop > 0 ? foldedActionsTop - Theme.Spacing.lg : foldedContentBottom
-        let ceiling = min(text, ground.windowBottom)
-        return ZStack(alignment: .topLeading) {
-            groundLayer(band: ground.band, ceiling: ceiling > 0 ? ceiling : nil, resolvedGround: resolvedGround)
-            ScrollView {
+        let ceiling = text - max(0, foldedContentBottom - ground.windowBottom)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
+                    titleBlock
                     VStack(alignment: .leading, spacing: 0) {
-                        titleBlock
-                        VStack(alignment: .leading, spacing: 0) {
-                            foldedHero.padding(.top, compact ? Theme.Spacing.sm : Theme.Spacing.xxl)
-                            figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
-                            foldedWorkouts.padding(.top, Theme.Spacing.sm)
-                            foldedActions
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.foldedContentSpace)).minY } action: {
-                                    if abs(foldedActionsTop - $0) > 0.5 { foldedActionsTop = $0 }
-                                }
-                                .opacity(away ? 0 : 1)
-                                .animation(reduceMotion ? nil : .easeOut(duration: away ? 0.15 : 0.25), value: away)
-                                .padding(.top, Theme.Spacing.lg)
-                        }
-                        .daySlide(days)
+                        foldedHero.padding(.top, compact ? Theme.Spacing.sm : Theme.Spacing.xxl)
+                        figureGrid(cells).padding(.top, compact ? Theme.Spacing.lg : Theme.Spacing.xl)
+                        foldedWorkouts.padding(.top, Theme.Spacing.sm)
+                        foldedActions
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.foldedContentSpace)).minY } action: {
+                                if abs(foldedActionsTop - $0) > 0.5 { foldedActionsTop = $0 }
+                            }
+                            .opacity(away ? 0 : 1)
+                            .animation(reduceMotion ? nil : .easeOut(duration: away ? 0.15 : 0.25), value: away)
+                            .padding(.top, Theme.Spacing.lg)
                     }
-                    .padding(.leading, pane.leftPage.lowerBound)
-                    .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
-                    .padding(.top, pane.titleTop(compact: compact))
-                    .frame(width: pane.size.width, alignment: .topLeading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                        if abs(foldedContentBottom - $0) > 0.5 { foldedContentBottom = $0 }
-                    }
-                    // Room to scroll the last line clear of the window's edge; none while it all fits.
-                    if ground.overflows { Color.clear.frame(height: Theme.Spacing.sm) }
+                    .daySlide(days)
                 }
-                .coordinateSpace(name: Self.foldedContentSpace)
+                .padding(.leading, pane.leftPage.lowerBound)
+                .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
+                .padding(.top, pane.titleTop(compact: compact))
+                .frame(width: pane.size.width, alignment: .topLeading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    if abs(foldedContentBottom - $0) > 0.5 { foldedContentBottom = $0 }
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: pane.size.width, height: max(0, ground.windowBottom), alignment: .topLeading)
-            .fadesBottomEdge(when: ground.overflows)
+            .coordinateSpace(name: Self.foldedContentSpace)
+            .contentShape(Rectangle())
+            .simultaneousGesture(daySwipe)
+            .padding(.bottom, max(0, pane.size.height - ground.windowBottom))
+            .frame(minHeight: pane.size.height, alignment: .top)
+            .background(alignment: .bottom) {
+                groundLayer(band: ground.band, ceiling: ceiling > 0 ? ceiling : nil, resolvedGround: resolvedGround)
+                    .frame(height: pane.size.height)
+            }
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: pane.size.width, height: pane.size.height, alignment: .topLeading)
     }
 
     /// The figure and its one-paragraph caption.
@@ -704,7 +682,7 @@ struct TodayScreen: View {
                 // Shares its row with the day capsule (and a phone's Settings
                 // capsule), so it scales down to fit and never wraps.
                 DayTitleText(lines: days.lines,
-                             available: pane.leftWidth - DayTitleLayout.reserve(settingsInRow: titleRowActions != nil))
+                             available: pane.leftWidth - (PageBars.shared.onSideRail ? 0 : DayTitleLayout.reserve(settingsInRow: titleRowActions != nil)))
                     .dayFade(days.lines.title)
                 Text(days.lines.dateLine)
                     .typeRole(.date)
@@ -927,47 +905,5 @@ struct TodayScreen: View {
     private func backToToday(_ days: TodayDays) -> some View {
         InkLink(title: "Back to today", chevron: false, action: days.onToday)
             .accessibilityIdentifier("today-back-to-today")
-    }
-}
-
-extension View {
-    /// Keeps `offset` at how far this scroll view is scrolled: the scroll
-    /// geometry on iOS 18, a geometry reader in the content before that
-    /// (which reports `FoldedScrollKey`, Today's and Plans' folded pages).
-    @ViewBuilder
-    func trackingScrollOffset(_ offset: Binding<CGFloat>) -> some View {
-        if #available(iOS 18, *) {
-            onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in
-                offset.wrappedValue = new
-            }
-        } else {
-            onPreferenceChange(FoldedScrollKey.self) { offset.wrappedValue = $0 }
-        }
-    }
-}
-
-struct FoldedScrollKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-extension View {
-    /// A row cut by the bottom of its scroll window fades out over the last
-    /// 20 pt instead of being sliced mid-letter: an alpha mask, not a painted
-    /// gradient, so the ground behind shows through.
-    func fadesBottomEdge(_ height: CGFloat = 20) -> some View {
-        fadesBottomEdge(height, when: true)
-    }
-
-    /// The same, only while `active`: a window whose content fits shows it whole
-    /// (the mask stays, so the scroll view is not rebuilt when it starts to overflow).
-    func fadesBottomEdge(_ height: CGFloat = 20, when active: Bool) -> some View {
-        mask {
-            VStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, active ? .clear : .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: height)
-            }
-        }
     }
 }

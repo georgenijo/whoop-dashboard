@@ -97,7 +97,11 @@ struct DashboardView: View {
             // So the first page pushed from this tab already knows where the bars are.
             .measuresPageBars()
             .background(Theme.Palette.canvas)
-            .tabActions { showsSettings.wrappedValue = true }
+            .tabActions(openSettings: { showsSettings.wrappedValue = true }) {
+                if PageBars.shared.onSideRail, case .loaded = phase, !DevicesPresentation.needsSetupPrompt(devices) {
+                    DayButtons(navigation: todayDays(past: nil).navigation)
+                }
+            }
             .trackScreen("today", tab: "today")
             .refreshable { await refresh() }
             .sheet(item: $analysis) { insight in
@@ -627,8 +631,8 @@ private struct DayFailurePage: View {
     var body: some View {
         LoadFailurePage(title: lines.title, subtitle: lines.dateLine, failure: failure,
                         subject: "that day’s readings", pane: pane,
-                        titleReserve: DayTitleLayout.reserve(settingsInRow: titleRowActions != nil), retry: retry)
-            .dayCapsule(navigation, pane: pane)
+                        titleReserve: PageBars.shared.onSideRail ? 0 : DayTitleLayout.reserve(settingsInRow: titleRowActions != nil), retry: retry)
+            .dayCapsule(PageBars.shared.onSideRail ? nil : navigation, pane: pane)
     }
 }
 
