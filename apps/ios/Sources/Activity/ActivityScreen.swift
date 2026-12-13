@@ -4,7 +4,7 @@ import UIKit
 /// Where a tap in the Activity stack goes.
 enum ActivityRoute: Hashable {
     case run(String)
-    case metric(MetricKind)
+    case metric(MetricKind, day: CalendarDay? = nil)
     case year
 }
 
@@ -45,6 +45,10 @@ struct ActivityRowView: View {
         if interactive, let id = row.openId {
             NavigationLink(value: ActivityRoute.run(id)) { content }
                 .buttonStyle(MarginRowButtonStyle())
+        } else if interactive, let kind = row.dailyMetric, let date = row.day, let day = CalendarDay(key: date) {
+            NavigationLink(value: ActivityRoute.metric(kind, day: day)) { content }
+                .buttonStyle(MarginRowButtonStyle())
+                .accessibilityIdentifier("activity-steps-\(date)")
         } else {
             content
         }

@@ -27,10 +27,11 @@ export function getPreviousRecovery(userId: number): RecoveryRow | null {
   return row ?? null;
 }
 
-export function getRecoveryTrend(userId: number, days: number): RecoveryRow[] {
+export function getRecoveryTrend(userId: number, days: number, through?: string): RecoveryRow[] {
   const limit = safeDays(days);
   const rows = forDaily(userId).all<RecoveryRow>(
-    `SELECT ${RECOVERY_COLUMNS} FROM recovery WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
+    `SELECT ${RECOVERY_COLUMNS} FROM recovery WHERE ${through ? "date <= ? AND " : ""}user_id = ? ORDER BY date DESC LIMIT ${limit}`,
+    ...(through ? [through] : []),
   );
   return rows.reverse();
 }

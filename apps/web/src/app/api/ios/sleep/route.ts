@@ -1,8 +1,7 @@
 import { requireAuth } from "@/lib/auth";
-import { getSleepRange, getLatestSleep, getOverview } from "@/lib/db";
+import { getSleepRange, getOverviewSnapshot, type SleepRow } from "@/lib/db";
 import { buildKPITiles, type KPITile } from "@/lib/ios/kpi";
-import { parseRange, rangeLabel, localToday } from "@/lib/ios/range";
-import { resolveRangeWindow } from "@/lib/range";
+import { parseHistoryWindow } from "@/lib/ios/range";
 import { rollingMean } from "@/lib/analytics/trends";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +32,8 @@ type DurationPoint = { date: string; raw_hours: number | null; ma7: number | nul
 type PerfPoint = { date: string; raw: number | null; ma7: number | null };
 
 type SleepResponse = {
+  account_today: string;
+  account_timezone: string;
   range_label: string;
   kpi: KPITile[];
   latest_sleep: LatestSleep;
@@ -40,7 +41,7 @@ type SleepResponse = {
   performance_trend: PerfPoint[];
 };
 
-function buildLatest(row: ReturnType<typeof getLatestSleep>): LatestSleep {
+function buildLatest(row: SleepRow | null): LatestSleep {
   if (!row) return null;
   const stages =
     row.light_ms != null && row.deep_ms != null && row.rem_ms != null && row.awake_ms != null
@@ -69,13 +70,12 @@ function buildLatest(row: ReturnType<typeof getLatestSleep>): LatestSleep {
 export async function GET(req: Request) {
   try {
     const { user } = await requireAuth(req);
-    const parsed = parseRange(req);
+    const parsed = parseHistoryWindow(req, user.id);
     if (parsed instanceof Response) return parsed;
 
-    const window = resolveRangeWindow(parsed.range, localToday());
+    const { end, accountToday, window } = parsed;
     const trend = getSleepRange(user.id, window.start, window.end);
-    const overview = getOverview(user.id, parsed.days, "apple_health");
-    const latest = getLatestSleep(user.id);
+    const overview = getOverviewSnapshot(user.id, "apple_health", end ? window : undefined);
 
     const durationRaw = trend.map((r) =>
       r.in_bed_ms != null && Number.isFinite(r.in_bed_ms) ? r.in_bed_ms / MS_PER_HOUR : null,
@@ -96,9 +96,11 @@ export async function GET(req: Request) {
     }));
 
     const body: SleepResponse = {
-      range_label: rangeLabel(parsed.range),
+      account_today: accountToday,
+      account_timezone: parsed.zone,
+      range_label: window.label,
       kpi: buildKPITiles(overview),
-      latest_sleep: buildLatest(latest),
+      latest_sleep: buildLatest(overview.latestSleep),
       duration_trend,
       performance_trend,
     };

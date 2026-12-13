@@ -28,7 +28,7 @@ struct DashboardView: View {
     @State private var explicitInFlight = 0
     @State private var briefIsWriting = false
     @State private var refreshError: LoadFailure?
-    @State private var detail: MetricKind?
+    @State private var detail: MetricDestination?
     /// The last analysis, shown from the quiet link under the capsule.
     @State private var analysis: DashboardPayload.AIInsight?
     /// The device's current instant, refreshed when the day changes or the app
@@ -114,7 +114,7 @@ struct DashboardView: View {
             }
             .settingsDestination(isPresented: showsSettings, tab: "today", onSignOut: onSignOut)
             .navigationDestination(item: $detail) { href in
-                MetricHistoryView(kind: href)
+                MetricHistoryView(kind: href.kind, initialDay: href.day)
             }
             .navigationDestination(isPresented: $showsFuel) {
                 FuelView(day: fuelStart)
@@ -225,7 +225,12 @@ struct DashboardView: View {
             range: range,
             holdsGround: interactive && !rangeSettled,
             days: todayDays(past: past),
-            onOpen: { detail = $0 },
+            onOpen: { kind in
+                let reading = facts.readingDay(for: kind, sleepDate: payload.sleepDate)
+                // Current readings follow the account day across midnight.
+                let historical = reading?.key == payload.today?.date ? nil : reading
+                detail = MetricDestination(kind: kind, day: selectedDay ?? historical)
+            },
             onOpenFuel: { fuelStart = selectedDay; showsFuel = true },
             // The button says Review, so the question is asked on the tap.
             onReview: {

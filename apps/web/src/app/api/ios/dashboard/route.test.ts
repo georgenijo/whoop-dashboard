@@ -80,13 +80,14 @@ describe("GET /api/ios/dashboard", () => {
     testDb.seedRecovery("2026-05-10", { score: 75, hrv: 60, rhr: 50, spo2: 97 });
     testDb.seedRecovery("2026-05-09", { score: 70, hrv: 55, rhr: 52, spo2: 96 });
     testDb.seedCycle("2026-05-10", { strain: 12.5 });
-    testDb.seedSleep("2026-05-10", { in_bed_ms: 8 * 3_600_000, performance: 90 });
+    testDb.seedSleep("2026-05-09", { in_bed_ms: 8 * 3_600_000, performance: 90 });
 
     const res = await route.GET(makeIosRequest("/api/ios/dashboard?range=30d"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
 
-    expect(body).toHaveProperty("data_date");
+    expect(body.data_date).toBe("2026-05-10");
+    expect(body.sleep_date).toBe("2026-05-09");
     expect(body).toHaveProperty("is_fallback");
     expect(body).toHaveProperty("recovery_hero");
     expect(body).toHaveProperty("kpi");
@@ -267,12 +268,43 @@ describe("GET /api/ios/dashboard", () => {
       }
     });
 
+    it("opens only readings through the account day when a travelling phone has synced tomorrow", async () => {
+      const { upsertUserSettings } = await import("@/lib/db/user_settings");
+      upsertUserSettings({ user_id: 1, tz: "America/New_York" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-13T02:00:00Z"));
+      try {
+        for (const [day, n] of [["2026-12-12", 7], ["2026-12-13", 9]] as const) {
+          testDb.seedRecovery(day, { score: n * 10, hrv: n * 5, rhr: 60, spo2: 96 });
+          testDb.seedSleep(day, { in_bed_ms: n * 3_600_000, performance: n * 10 });
+          testDb.seedCycle(day, { strain: n });
+          testDb.seedSteps(day, n * 1000);
+        }
+        const body = await get();
+        expect(body).toMatchObject({
+          data_date: "2026-12-12", sleep_date: "2026-12-12", is_fallback: false,
+          recovery_hero: { score: 70 }, recovery_trend: [{ date: "2026-12-12", raw: 70 }],
+          kpi: expect.arrayContaining([
+            expect.objectContaining({ key: "sleep", value: 7 }),
+            expect.objectContaining({ key: "steps", value: 7000 }),
+            expect.objectContaining({ key: "strain", value: 7 }),
+          ]),
+        });
+        vi.setSystemTime(new Date("2026-12-13T05:01:00Z"));
+        expect(await get()).toMatchObject({ data_date: "2026-12-13", sleep_date: "2026-12-13" });
+      } finally {
+        vi.useRealTimers();
+        const db = testDb.db();
+        try { db.prepare("DELETE FROM user_settings WHERE user_id = 1").run(); } finally { db.close(); }
+      }
+    });
+
     it("leaves the existing fields unchanged", async () => {
       testDb.seedRecovery("2026-05-10", { score: 75, hrv: 60, rhr: 50, spo2: 97 });
       const body = await get();
       expect(Object.keys(body).sort()).toEqual([
         "ai_insight", "brief", "data_date", "insight_error", "insight_refreshing", "is_fallback",
-        "kpi", "prs", "recovery_hero", "recovery_trend", "today",
+        "kpi", "prs", "recovery_hero", "recovery_trend", "sleep_date", "today",
       ]);
       expect(body.data_date).toBe("2026-05-10");
       expect((body.recovery_hero as Record<string, unknown>).score).toBe(75);

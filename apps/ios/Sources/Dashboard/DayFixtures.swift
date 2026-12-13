@@ -26,6 +26,36 @@ enum DayFixtures {
         }
     }
 
+    /// Match the selected day's detail, including gaps, across both range sizes.
+    static func history(path: String, end: String, count: Int, now: Date = Date()) -> String? {
+        let today = CalendarDay.today(now)
+        guard let last = end == "today" ? today : CalendarDay(key: end), last <= today else { return nil }
+        let dates = (0..<count).reversed().map { last.adding(days: -$0) }
+        func points(_ field: String = "raw", _ reading: (CalendarDay) -> Double?) -> [[String: Any]] {
+            dates.map { day in ["date": day.key, field: reading(day) as Any? ?? NSNull(), "ma7": NSNull()] }
+        }
+        var body: [String: Any] = ["account_today": today.key, "range_label": "\(count) days", "kpi": []]
+        switch path {
+        case "/api/ios/recovery":
+            body["recovery_trend"] = points("raw", score)
+            body["hrv_trend"] = ["points": points { score($0) == nil ? nil : hrv($0) }, "anomalies": []]
+            body["rhr_trend"] = points { score($0) == nil ? nil : rhr($0) }
+            body["spo2_trend"] = ["points": points("value") { _ in 97 }, "y_min": 92, "y_max": 100] as [String: Any]
+        case "/api/ios/sleep":
+            body["duration_trend"] = points("raw_hours", sleep)
+            body["performance_trend"] = points { min(100, (sleep($0) * 11).rounded()) }
+        case "/api/ios/strain":
+            body["strain_trend"] = points("raw", strain)
+            body["avg_hr_trend"] = points { rhr($0) + 12 }
+            body["today"] = ["date": last.key, "workout_count": 0, "workouts": []] as [String: Any]
+        case "/api/ios/steps":
+            body["steps_trend"] = points("raw", steps)
+            body["today"] = ["date": last.key, "steps": steps(last)] as [String: Any]
+        default: return nil
+        }
+        return (try? JSONSerialization.data(withJSONObject: body)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     // MARK: Numbers
 
     /// A day counted from a fixed origin, so each date has one set of numbers.

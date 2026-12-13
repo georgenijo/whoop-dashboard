@@ -23,6 +23,7 @@ import {
 import { MAX_SYSTEM_PROMPT_LENGTH } from "@/lib/coach/prompts";
 import { isDistanceUnit, type DistanceUnit } from "@/lib/coach/distance-unit";
 import { isPrimaryDevice, type PrimaryDevice } from "@/lib/devices";
+import { forUser } from "./scoped";
 import { hasTable, openRead, openWrite, type DB } from "./connection";
 
 export type UserSettings = {
@@ -164,6 +165,15 @@ type UserSettingsRowRaw = {
   primary_device: string | null;
   updated_at: string;
 };
+
+/** Read the onboarding timezone without loading or decrypting provider credentials. */
+export function getSavedTimeZone(userId: number): string | null {
+  return forUser(userId).read((db, uid) => {
+    if (!hasTable(db, "user_settings")) return null;
+    const row = db.prepare("SELECT tz FROM user_settings WHERE user_id = ?").get(uid) as { tz: string | null } | undefined;
+    return row?.tz ?? null;
+  });
+}
 
 /**
  * Returns the user's settings row with provider keys decrypted, or null if no

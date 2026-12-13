@@ -1,6 +1,6 @@
 import "server-only";
 import { formatDelta, msToHoursNumber } from "@/lib/format";
-import type { Overview } from "@/lib/db/summary";
+import type { OverviewSnapshot } from "@/lib/db/summary";
 
 export type KPIKey = "recovery" | "hrv" | "rhr" | "sleep" | "strain" | "spo2" | "steps";
 
@@ -39,6 +39,8 @@ function shapeDelta(
   return d;
 }
 
+type DailySteps = { date: string; steps: number } | null;
+
 /**
  * Build the 6 KPI tiles the overview/recovery/sleep/strain pages render via
  * `KPIStrip.tsx`. Order, labels, units, colors, and deltas mirror the web
@@ -49,7 +51,10 @@ function shapeDelta(
  * human string ("↑ 3 vs yesterday") so the iOS app doesn't reimplement the
  * arrow + reverse-better logic.
  */
-export function buildKPITiles(overview: Overview): KPITile[] {
+export function buildKPITiles(
+  overview: OverviewSnapshot,
+  steps: { latestSteps: DailySteps; previousSteps: DailySteps } = overview,
+): KPITile[] {
   const lr = overview.latestRecovery;
   const pr = overview.previousRecovery;
   const lc = overview.latestCycle;
@@ -64,8 +69,8 @@ export function buildKPITiles(overview: Overview): KPITile[] {
   const cycleDates = { latestDate: lc?.date, previousDate: pc?.date };
   const sleepDates = { latestDate: ls?.date, previousDate: ps?.date };
   const stepsDates = {
-    latestDate: overview.latestSteps?.date,
-    previousDate: overview.previousSteps?.date,
+    latestDate: steps.latestSteps?.date,
+    previousDate: steps.previousSteps?.date,
   };
 
   return [
@@ -157,12 +162,12 @@ export function buildKPITiles(overview: Overview): KPITile[] {
     {
       key: "steps",
       label: "Steps",
-      value: overview.latestSteps?.steps ?? null,
+      value: steps.latestSteps?.steps ?? null,
       unit: "",
       precision: 0,
       delta: shapeDelta(
-        overview.latestSteps?.steps,
-        overview.previousSteps?.steps,
+        steps.latestSteps?.steps,
+        steps.previousSteps?.steps,
         {
           unit: "",
           precision: 0,

@@ -1,6 +1,8 @@
 import Foundation
 
 struct StepsPayload: Decodable {
+    var accountToday: String? = nil
+    var accountTimezone: String? = nil
     let rangeLabel: String
     let kpi: [KPITile]
     let stepsTrend: [TrendPoint]
@@ -18,6 +20,8 @@ struct StepsPayload: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case accountToday = "account_today"
+        case accountTimezone = "account_timezone"
         case rangeLabel = "range_label"
         case kpi
         case stepsTrend = "steps_trend"

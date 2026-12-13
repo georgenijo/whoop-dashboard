@@ -50,10 +50,11 @@ export function getHardestDaySince(userId: number, date: string, strain: number)
   return { since: since?.date ?? null, priorDays: prior?.n ?? 0 };
 }
 
-export function getStrainTrend(userId: number, days: number): CycleRow[] {
+export function getStrainTrend(userId: number, days: number, through?: string): CycleRow[] {
   const limit = safeDays(days);
   const rows = forDaily(userId).all<CycleRow>(
-    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE user_id = ? ORDER BY date DESC LIMIT ${limit}`,
+    `SELECT ${CYCLE_COLUMNS} FROM cycles WHERE ${through ? "date <= ? AND " : ""}user_id = ? ORDER BY date DESC LIMIT ${limit}`,
+    ...(through ? [through] : []),
   );
   return rows.reverse();
 }

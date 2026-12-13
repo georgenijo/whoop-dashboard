@@ -35,7 +35,7 @@ struct ActivityView: View {
                 .navigationDestination(for: ActivityRoute.self) { route in
                     switch route {
                     case .run(let id): RunDetailView(id: id, store: store)
-                    case .metric(let kind): MetricHistoryView(kind: kind)
+                    case .metric(let kind, let day): MetricHistoryView(kind: kind, initialDay: day, activitySteps: kind == .steps)
                     case .year: YearView(store: store)
                     }
                 }
