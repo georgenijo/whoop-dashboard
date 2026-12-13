@@ -56,7 +56,7 @@ struct TodayScreen: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Set when a phone draws the Settings capsule in the title's row, which the day capsule sits beside.
-    @Environment(\.titleRowActions) private var titleRowActions
+    @Environment(\.hasTitleRowActions) private var hasTitleRowActions
     /// Where the folded page's content ends, in pane coordinates: the ground gives up height to it.
     @State private var foldedContentBottom: CGFloat = 0
     /// Where landscape's rows end, measured: the capsule follows them in a dense pane.
@@ -90,7 +90,9 @@ struct TodayScreen: View {
         }
         // A day of 10,000 steps or more is wider than the pane's column:
         // the rows share one that holds the widest figure on the page.
-        .marginFigures(rowFigures, rowWidth: pane.pose == .portrait ? pane.leftWidth / 2 : pane.rightWidth ?? pane.leftWidth,
+        // Folded one-screen uses a 3-column grid (no MarginRows), so skip measuring.
+        .marginFigures(pane.pose == .folded && pinsActions ? [] : rowFigures,
+                       rowWidth: pane.pose == .portrait ? pane.leftWidth / 2 : pane.rightWidth ?? pane.leftWidth,
                        base: pane.figureColumn)
         .environment(\.paneGeometry, pane)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -682,7 +684,7 @@ struct TodayScreen: View {
                 // Shares its row with the day capsule (and a phone's Settings
                 // capsule), so it scales down to fit and never wraps.
                 DayTitleText(lines: days.lines,
-                             available: pane.leftWidth - (PageBars.shared.onSideRail ? 0 : DayTitleLayout.reserve(settingsInRow: titleRowActions != nil)))
+                             available: pane.leftWidth - (PageBars.shared.onSideRail ? 0 : DayTitleLayout.reserve(settingsInRow: hasTitleRowActions)))
                     .dayFade(days.lines.title)
                 Text(days.lines.dateLine)
                     .typeRole(.date)

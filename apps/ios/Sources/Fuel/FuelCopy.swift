@@ -181,18 +181,11 @@ enum FuelCopy {
 
     static func time(_ iso: String?, context: TodayCopyContext = .current) -> String? {
         guard let iso, let date = parseInstant(iso) else { return nil }
-        let f = DateFormatter()
-        f.locale = context.locale
-        f.calendar = context.calendar
-        f.timeZone = context.calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate("jmm")
-        return f.string(from: date)
+        return LocalizedDateFormatterCache.string(from: date, template: "jmm", calendar: context.calendar, locale: context.locale)
     }
 
     static func parseInstant(_ iso: String) -> Date? {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return withFraction.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        ISO8601Cache.parse(iso)
     }
 
     // MARK: Today

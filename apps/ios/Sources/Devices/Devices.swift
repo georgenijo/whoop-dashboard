@@ -107,12 +107,7 @@ enum DevicesPresentation {
         var calendar = calendar
         calendar.locale = locale
         guard let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return nil }
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.timeZone = calendar.timeZone
-        f.setLocalizedDateFormatFromTemplate("MMMd")
-        return f.string(from: date)
+        return LocalizedDateFormatterCache.string(from: date, template: "MMMd", calendar: calendar, locale: locale)
     }
 
     static func message(for error: Error) -> String {

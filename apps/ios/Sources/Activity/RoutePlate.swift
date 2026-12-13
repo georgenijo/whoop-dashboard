@@ -197,7 +197,7 @@ struct RoutePlate: View {
                         .blendMode(.destinationOut)
                 }
             }
-            .compositingGroup()
+            .drawingGroup()
     }
 }
 

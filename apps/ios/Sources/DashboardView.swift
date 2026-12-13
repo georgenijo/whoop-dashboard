@@ -179,7 +179,8 @@ struct DashboardView: View {
                 case .loaded(let payload):
                     if DevicesPresentation.needsSetupPrompt(devices) {
                         setupPrompt(pane: pane)
-                    } else if let day = selectedDay, entries[day.key] == nil, let failure = dayFailures[day.key] {
+                    } else if let day = selectedDay, entries[day.key] == nil, runtime.prefetched[day.key] == nil,
+                              let failure = dayFailures[day.key] {
                         dayFailurePage(day, failure: failure, pane: pane)
                     } else {
                         // One screen for today and every other day, so the ground stays mounted.
@@ -356,7 +357,8 @@ struct DashboardView: View {
     private func reloadSelectedDay(ifStale: Bool = false) async {
         if !ifStale { invalidateDays() }
         guard let day = selectedDay else { return }
-        if ifStale, let entry = entries[day.key], !entry.isStale(now: Date(), after: Self.staleInterval) { return }
+        if ifStale, let entry = entries[day.key] ?? runtime.prefetched[day.key],
+           !entry.isStale(now: Date(), after: Self.staleInterval) { return }
         await loadDay(day, force: true)
     }
 
@@ -375,7 +377,8 @@ struct DashboardView: View {
         let key = day.key
         if let cached = entries[key] ?? runtime.prefetched[key], !force, !cached.isStale(now: Date(), after: Self.staleInterval) {
             if !prefetch {
-                if entries[key] == nil { entries[key] = cached }
+                // `pastDay` already reads `runtime.prefetched[key]`, so avoid mutating
+                // `@State entries` when the prefetched day is already on screen.
                 await prefetchBefore(day)
             }
             return
@@ -626,12 +629,12 @@ private struct DayFailurePage: View {
     let pane: PaneGeometry
     let navigation: DayNavigation
     let retry: () async -> Void
-    @Environment(\.titleRowActions) private var titleRowActions
+    @Environment(\.hasTitleRowActions) private var hasTitleRowActions
 
     var body: some View {
         LoadFailurePage(title: lines.title, subtitle: lines.dateLine, failure: failure,
                         subject: "that day’s readings", pane: pane,
-                        titleReserve: PageBars.shared.onSideRail ? 0 : DayTitleLayout.reserve(settingsInRow: titleRowActions != nil), retry: retry)
+                        titleReserve: PageBars.shared.onSideRail ? 0 : DayTitleLayout.reserve(settingsInRow: hasTitleRowActions), retry: retry)
             .dayCapsule(PageBars.shared.onSideRail ? nil : navigation, pane: pane)
     }
 }

@@ -59,6 +59,7 @@ struct ThreadListView: View {
     @State private var previews: [Int: String] = [:]
     @State private var phase: Phase = .loading
     @State private var lastLoaded: Date?
+    @State private var openedAt = Date()
     @State private var query = ""
     @State private var width: CGFloat = 0
     @FocusState private var searchFocused: Bool
@@ -342,7 +343,8 @@ struct ThreadListView: View {
             .padding(.trailing, edges.trailing)
             .padding(.top, 12)
         } else {
-            let sections = ThreadSections.sections(visible, now: now ?? .now)
+            let refNow = now ?? lastLoaded ?? openedAt
+            let sections = ThreadSections.sections(visible, now: refNow)
             List {
                 ForEach(sections) { section in
                     Text(section.bucket.title)
@@ -356,7 +358,7 @@ struct ThreadListView: View {
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                     ForEach(section.threads) { thread in
-                        row(thread)
+                        row(thread, referenceNow: refNow)
                     }
                 }
             }
@@ -434,7 +436,7 @@ struct ThreadListView: View {
         .geometryGroup()
     }
 
-    private func row(_ thread: ChatThread) -> some View {
+    private func row(_ thread: ChatThread, referenceNow: Date) -> some View {
         let isSelected = thread.id == highlightedThreadId
         let state = ThreadListLogic.rowState(for: thread.id, inFlight: inFlight.inFlight)
         let locked = isDeleting || state != .idle
@@ -451,7 +453,8 @@ struct ThreadListView: View {
             }
             onPick()
         } label: {
-            ThreadRow(thread: thread, preview: previews[thread.id], state: state, now: now ?? .now)
+            ThreadRow(thread: thread, preview: previews[thread.id], state: state, now: referenceNow)
+                .equatable()
         }
         .buttonStyle(ThreadRowButtonStyle {
             // The finger is down: note whether a row is swiped before the
@@ -505,7 +508,8 @@ struct ThreadListView: View {
             // What a long press lifts: the row on its own highlight, as wide
             // as the highlight is. The whole cell is as wide as the list and
             // ran past the drawer's edge once lifted.
-            ThreadRow(thread: thread, preview: previews[thread.id], state: state, now: now ?? .now)
+            ThreadRow(thread: thread, preview: previews[thread.id], state: state, now: referenceNow)
+                .equatable()
                 .padding(.horizontal, ThreadListEdges.rowBleed)
                 .frame(width: edges.liftWidth(listWidth: width))
                 .background(Theme.Palette.ground)
@@ -778,9 +782,14 @@ enum ThreadListLogic {
     /// "Good to day to run?, December 9, 4:27 PM. How much faster am I…":
     /// the title, when, and the start of the preview, never a whole report.
     static func accessibilityLabel(title: String, updatedAt: Date, preview: String?, now: Date = .now) -> String {
-        let when = updatedAt.formatted(Calendar.current.isDate(updatedAt, equalTo: now, toGranularity: .year)
-            ? .dateTime.month(.wide).day().hour().minute()
-            : .dateTime.month(.wide).day().year().hour().minute())
+        let calendar = Calendar.current
+        let sameYear = calendar.isDate(updatedAt, equalTo: now, toGranularity: .year)
+        let when = LocalizedDateFormatterCache.string(
+            from: updatedAt,
+            template: sameYear ? "MMMMdjm" : "MMMMdyjm",
+            calendar: calendar,
+            locale: .current
+        )
         var label = "\(title), \(when)."
         if let short = shortPreview(preview) { label += " \(short)" }
         return label
@@ -911,17 +920,76 @@ enum ThreadSections {
         }
     }
 
+    private struct CacheKey: Hashable {
+        let threads: [ChatThread]
+        let todayStart: Date
+        let calendarId: Calendar.Identifier
+        let tzId: String
+    }
+
+    private static let cacheLock = NSLock()
+    private static var sectionsCache: [CacheKey: [Section]] = [:]
+
     /// The non-empty sections in order, each newest first.
     static func sections(_ threads: [ChatThread], now: Date = .now, calendar: Calendar = .current) -> [Section] {
-        let sorted = threads.sorted { $0.updatedAt > $1.updatedAt }
-        let grouped = Dictionary(grouping: sorted) { bucket(for: $0.updatedAt, now: now, calendar: calendar) }
-        return Bucket.allCases.compactMap { bucket in
-            grouped[bucket].map { Section(bucket: bucket, threads: $0) }
+        guard !threads.isEmpty else { return [] }
+        let todayStart = calendar.startOfDay(for: now)
+        let key = CacheKey(
+            threads: threads,
+            todayStart: todayStart,
+            calendarId: calendar.identifier,
+            tzId: calendar.timeZone.identifier
+        )
+        cacheLock.lock()
+        if let cached = sectionsCache[key] {
+            cacheLock.unlock()
+            return cached
         }
+        cacheLock.unlock()
+
+        let sorted = threads.sorted { $0.updatedAt > $1.updatedAt }
+        let yesterdayStart = calendar.date(byAdding: .day, value: -1, to: todayStart)
+        let weekStart = calendar.date(byAdding: .day, value: -7, to: todayStart)
+        let monthStart = calendar.date(byAdding: .day, value: -30, to: todayStart)
+
+        var todayBucket: [ChatThread] = []
+        var yesterdayBucket: [ChatThread] = []
+        var weekBucket: [ChatThread] = []
+        var monthBucket: [ChatThread] = []
+        var olderBucket: [ChatThread] = []
+
+        for thread in sorted {
+            let d = thread.updatedAt
+            if d >= todayStart {
+                todayBucket.append(thread)
+            } else if let yesterdayStart, d >= yesterdayStart {
+                yesterdayBucket.append(thread)
+            } else if let weekStart, d >= weekStart {
+                weekBucket.append(thread)
+            } else if let monthStart, d >= monthStart {
+                monthBucket.append(thread)
+            } else {
+                olderBucket.append(thread)
+            }
+        }
+
+        var result: [Section] = []
+        result.reserveCapacity(5)
+        if !todayBucket.isEmpty { result.append(Section(bucket: .today, threads: todayBucket)) }
+        if !yesterdayBucket.isEmpty { result.append(Section(bucket: .yesterday, threads: yesterdayBucket)) }
+        if !weekBucket.isEmpty { result.append(Section(bucket: .previousWeek, threads: weekBucket)) }
+        if !monthBucket.isEmpty { result.append(Section(bucket: .previousMonth, threads: monthBucket)) }
+        if !olderBucket.isEmpty { result.append(Section(bucket: .older, threads: olderBucket)) }
+
+        cacheLock.lock()
+        if sectionsCache.count >= 8 { sectionsCache.removeAll(keepingCapacity: true) }
+        sectionsCache[key] = result
+        cacheLock.unlock()
+        return result
     }
 }
 
-private struct ThreadRow: View {
+private struct ThreadRow: View, Equatable {
     let thread: ChatThread
     /// The last message as one plain line, when there is one.
     let preview: String?
@@ -929,6 +997,13 @@ private struct ThreadRow: View {
     var now: Date = .now
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    static func == (lhs: ThreadRow, rhs: ThreadRow) -> Bool {
+        lhs.thread == rhs.thread
+            && lhs.preview == rhs.preview
+            && lhs.state == rhs.state
+            && Calendar.current.isDate(lhs.now, equalTo: rhs.now, toGranularity: .year)
+    }
 
     /// The second line: the question while a reply is in flight, else the
     /// last thing said.

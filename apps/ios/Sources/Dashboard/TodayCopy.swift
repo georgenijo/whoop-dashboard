@@ -495,12 +495,7 @@ extension TodayFacts {
     /// A `yyyy-MM-dd` day key as midnight in the calendar's own zone, so the
     /// day reads the same in every formatter that shares that calendar.
     private static func day(_ key: String, calendar: Calendar) -> Date? {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.calendar = Calendar(identifier: .gregorian)
-        f.timeZone = calendar.timeZone
-        f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: key)
+        ChartDate.parse(key, timeZone: calendar.timeZone)
     }
 
     init(payload: DashboardPayload, now: Date = Date(), calendar: Calendar = .current) {

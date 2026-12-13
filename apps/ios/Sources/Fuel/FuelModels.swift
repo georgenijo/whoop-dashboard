@@ -417,7 +417,7 @@ struct FuelService {
     func estimate(_ request: EstimateRequest, onEvent: @MainActor (EstimateEvent) -> Void) async throws {
         var fields: [String: String] = [
             "meal": request.meal.rawValue,
-            "eaten_at": ISO8601DateFormatter().string(from: request.eatenAt),
+            "eaten_at": ISO8601Cache.string(from: request.eatenAt),
         ]
         let note = request.note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !note.isEmpty { fields["note"] = note }

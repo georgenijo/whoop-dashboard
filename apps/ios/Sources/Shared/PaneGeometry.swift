@@ -451,8 +451,9 @@ extension PaneGeometry {
 struct PaneReader<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// The tab's buttons, when the page draws them in its title's row (`TabActionsPlacement`).
-    @Environment(\.titleRowActions) private var titleRowActions
+    /// Whether the page draws tab buttons in its title's row (`TabActionsPlacement`).
+    /// Reading the `Bool` instead of the `AnyView` prevents spurious invalidations.
+    @Environment(\.hasTitleRowActions) private var hasTitleRowActions
     @ViewBuilder var content: (PaneGeometry) -> Content
 
     var body: some View {
@@ -470,15 +471,13 @@ struct PaneReader<Content: View>: View {
                 // status bar, where its buttons would have been: its title
                 // takes the bar's place, at the same top as under a bar.
                 let measured = pane(fold: fold, bottomBar: PaneGeometry.bottomBar(insets.bottom),
-                                    underToolbar: titleRowActions != nil || (!reclaimsTop && !besideRail
+                                    underToolbar: hasTitleRowActions || (!reclaimsTop && !besideRail
                                         && insets.top >= PaneGeometry.toolbarMinimumInset))
                 content(measured)
                     .environment(\.foldGeometry, fold)
                     .overlay(alignment: .topTrailing) {
-                        if let titleRowActions {
-                            titleRowActions
-                                .padding(.top, measured.titleRowActionsTop(dynamicTypeSize))
-                                .padding(.trailing, measured.size.width - measured.leftPage.upperBound)
+                        if hasTitleRowActions {
+                            TitleRowActionsOverlay(measured: measured, dynamicTypeSize: dynamicTypeSize)
                         }
                     }
             }
@@ -487,6 +486,20 @@ struct PaneReader<Content: View>: View {
                 ChromeScrim(bottomBar: PaneGeometry.bottomBar(insets.bottom),
                             rail: besideRail && sizeClass != .regular ? insets.trailing : 0)
             }
+        }
+    }
+}
+
+private struct TitleRowActionsOverlay: View {
+    let measured: PaneGeometry
+    let dynamicTypeSize: DynamicTypeSize
+    @Environment(\.titleRowActions) private var titleRowActions
+
+    var body: some View {
+        if let titleRowActions {
+            titleRowActions
+                .padding(.top, measured.titleRowActionsTop(dynamicTypeSize))
+                .padding(.trailing, measured.size.width - measured.leftPage.upperBound)
         }
     }
 }

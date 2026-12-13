@@ -59,12 +59,13 @@ final class PerformanceBenchmarksTests: XCTestCase {
         let pane = PaneGeometry.resolve(size: CGSize(width: 402, height: 874), isRegular: false)
         let baseLayout = LandformShape.Layout.pane(pane, frame: pane.size)
 
-        // 1. Today 3-way range series build (the work currently repeated 4x per TodayScreen.body!)
-        bench("today_range_series_build_1x", iterations: 40) {
+        // 1. Today 3-way range series build (runs during TodayScreen.body)
+        let rangeSeriesMs = bench("today_range_series_build_1x", iterations: 40) {
             let rec = TodayLandform.recovery(trend: trend, facts: facts, now: now, context: context)
             let others = TodayLandform.others(range, now: now, context: context)
             _ = TodayLandform.ground(recovery: rec, others: others)
         }
+        XCTAssertLessThan(rangeSeriesMs, 5.0, "today_range_series_build_1x regressed past 5 ms")
 
         // 2. Three-ridge LandformShape.make + areaPath + ridgePath (per-frame landform geometry)
         let recSeries = TodayLandform.recovery(trend: trend, facts: facts, now: now, context: context)
@@ -88,13 +89,14 @@ final class PerformanceBenchmarksTests: XCTestCase {
         // 3. CalendarDay.format (called per workout/week in ActivityLogBuilder)
         let sampleDay = try XCTUnwrap(CalendarDay(key: "2026-12-07"))
         let en = Locale(identifier: "en_US")
-        bench("calendar_day_format_100x", iterations: 20) {
+        let calFmtMs = bench("calendar_day_format_100x", iterations: 20) {
             for _ in 0..<100 {
                 _ = sampleDay.weekdayShort(en)
                 _ = sampleDay.monthDayLong(en)
                 _ = sampleDay.dayNumber(en)
             }
         }
+        XCTAssertLessThan(calFmtMs, 5.0, "calendar_day_format_100x regressed past 5 ms")
 
         // 4. ActivityLogBuilder.build on ScaleFixtures (first 24 weeks = ~140 workouts) across all 4 lenses
         let decoder = JSONDecoder()
@@ -156,5 +158,41 @@ final class PerformanceBenchmarksTests: XCTestCase {
                 _ = Theme.TypeRole.rowFigure.extraLeading(.large)
             }
         }
+
+        // 7. ThreadSections + ThreadListLogic.filter (35 threads, runs on Coach drawer/sidebar redraw)
+        let threadsData = Data(ScaleFixtures.threads.utf8)
+        let apiDecoder = JSONDecoder()
+        apiDecoder.dateDecodingStrategy = APIDateDecoding.strategy()
+        let threads = try apiDecoder.decode([ChatThread].self, from: threadsData)
+        let threadSecMs = bench("thread_sections_35_threads_20x", iterations: 20) {
+            for _ in 0..<20 {
+                let visible = ThreadListLogic.filter(threads, query: "", previews: nil)
+                _ = ThreadSections.sections(visible, now: now, calendar: calendar)
+            }
+        }
+        XCTAssertLessThan(threadSecMs, 5.0, "thread_sections_35_threads_20x regressed past 5 ms")
+
+        // 8. FuelCopy.time + parseInstant (meal timestamps on Fuel screen)
+        let isoSamples = [
+            "2026-12-07T08:15:00.123Z", "2026-12-07T12:45:00Z",
+            "2026-12-07T15:30:12.500Z", "2026-12-07T19:20:00Z",
+        ]
+        let fuelTimeMs = bench("fuel_copy_time_and_parse_50x", iterations: 20) {
+            for _ in 0..<50 {
+                for iso in isoSamples {
+                    _ = FuelCopy.time(iso, context: context)
+                }
+            }
+        }
+        XCTAssertLessThan(fuelTimeMs, 10.0, "fuel_copy_time_and_parse_50x regressed past 10 ms")
+
+        // 9. TodayFacts(payload:now:) (rebuilt on Today tab switch & day stepping)
+        let dashPayload = try apiDecoder.decode(DashboardPayload.self, from: Data(ScaleFixtures.dashboard.utf8))
+        let todayFactsMs = bench("today_facts_from_payload_20x", iterations: 20) {
+            for _ in 0..<20 {
+                _ = TodayFacts(payload: dashPayload, now: now, calendar: calendar)
+            }
+        }
+        XCTAssertLessThan(todayFactsMs, 5.0, "today_facts_from_payload_20x regressed past 5 ms")
     }
 }

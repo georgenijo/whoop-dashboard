@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct MarkdownView: View {
+struct MarkdownView: View, Equatable {
     enum Style {
         /// Inherits font and color from the environment (Dashboard insight card).
         case inherit
@@ -12,6 +12,10 @@ struct MarkdownView: View {
     var style: Style = .inherit
 
     @Environment(\.displayScale) private var displayScale
+
+    static func == (lhs: MarkdownView, rhs: MarkdownView) -> Bool {
+        lhs.content == rhs.content && lhs.style == rhs.style
+    }
 
     var body: some View {
         let blocks = MarkdownBlock.cachedParse(content)
