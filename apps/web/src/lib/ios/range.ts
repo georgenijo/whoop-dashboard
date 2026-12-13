@@ -1,4 +1,7 @@
 import "server-only";
+import { todayInTz } from "@/lib/analytics/calendarDate";
+import { getSavedTimeZone } from "@/lib/db/user_settings";
+import { resolveRangeWindow } from "@/lib/range";
 
 // Strict range validation for the iOS API surface. `lib/range.ts:parseDays`
 // is permissive (defaults to 30d on any unknown value) — fine for web URL
@@ -32,10 +35,37 @@ export function rangeLabel(range: IosRange): string {
 }
 
 /** Local server date `YYYY-MM-DD` — same convention as the strain page. */
-export function localToday(): string {
-  const d = new Date();
+export function localToday(d = new Date()): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
+}
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-")) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** Resolve an optional account-local end. Omitted ends retain the original server-local window. */
+export function parseHistoryWindow(req: Request, userId: number, fallbackZone = "UTC") {
+  const parsed = parseRange(req);
+  if (parsed instanceof Response) return parsed;
+
+  const now = new Date();
+  // Match the originating page: Today uses UTC without onboarding settings,
+  // Activity uses the timezone from the signed-in account in that case.
+  const zone = getSavedTimeZone(userId) ?? fallbackZone;
+  const accountToday = todayInTz(now, zone);
+  const rawEnd = new URL(req.url).searchParams.get("end");
+  const end = rawEnd === "today" ? accountToday : rawEnd;
+
+  if (end !== null && !isCalendarDate(end)) {
+    return Response.json({ error: "Invalid end. Expected today or a real day as YYYY-MM-DD" }, { status: 400 });
+  }
+  if (end !== null && end > accountToday) {
+    return Response.json({ error: "Invalid end. It is after today" }, { status: 400 });
+  }
+  return { end, accountToday, zone, window: resolveRangeWindow(parsed.range, end ?? localToday(now)) };
 }

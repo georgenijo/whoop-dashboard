@@ -1,13 +1,12 @@
 import { requireAuth } from "@/lib/auth";
 import {
-  getOverview,
+  getOverviewSnapshot,
   getStrainRange,
   getTodayStrainAggregate,
   getTodayWorkouts,
 } from "@/lib/db";
 import { buildKPITiles, type KPITile } from "@/lib/ios/kpi";
-import { parseRange, rangeLabel, localToday } from "@/lib/ios/range";
-import { resolveRangeWindow } from "@/lib/range";
+import { parseHistoryWindow } from "@/lib/ios/range";
 import { rollingMean } from "@/lib/analytics/trends";
 import { kJToKcal } from "@/lib/format";
 import { toTodayWorkout, type TodayWorkout } from "@/lib/ios/today-workouts";
@@ -17,6 +16,8 @@ export const dynamic = "force-dynamic";
 type TrendPoint = { date: string; raw: number | null; ma7: number | null };
 
 type StrainResponse = {
+  account_today: string;
+  account_timezone: string;
   range_label: string;
   kpi: KPITile[];
   today: {
@@ -35,13 +36,13 @@ type StrainResponse = {
 export async function GET(req: Request) {
   try {
     const { user } = await requireAuth(req);
-    const parsed = parseRange(req);
+    const parsed = parseHistoryWindow(req, user.id);
     if (parsed instanceof Response) return parsed;
 
-    const today = localToday();
-    const window = resolveRangeWindow(parsed.range, today);
+    const { end, accountToday, window } = parsed;
+    const today = window.end;
     const trend = getStrainRange(user.id, window.start, window.end);
-    const overview = getOverview(user.id, parsed.days, "apple_health");
+    const overview = getOverviewSnapshot(user.id, "apple_health", end ? window : undefined);
     const todayAgg = getTodayStrainAggregate(user.id, today);
     const todayWorkouts = getTodayWorkouts(user.id, today);
 
@@ -64,7 +65,9 @@ export async function GET(req: Request) {
     const workouts: TodayWorkout[] = todayWorkouts.map(toTodayWorkout);
 
     const body: StrainResponse = {
-      range_label: rangeLabel(parsed.range),
+      account_today: accountToday,
+      account_timezone: parsed.zone,
+      range_label: window.label,
       kpi: buildKPITiles(overview),
       today: {
         date: today,

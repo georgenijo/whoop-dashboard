@@ -11,22 +11,25 @@ import { forDaily, getDailySource } from "./daily-source";
 import { forUser } from "./scoped";
 import {
   type RecoveryRow,
+  getRecoveryRange,
   getRecoveryTrend,
   getRecoveryTrendSampled,
 } from "./recovery";
 import {
   type CycleRow,
+  getStrainRange,
   getStrainTrend,
   getStrainTrendSampled,
 } from "./strain";
 import {
   type SleepRow,
+  getSleepRange,
   getSleepTrend,
   getSleepTrendSampled,
   SLEEP_DEDUP_WHERE,
 } from "./sleep";
 import { type WorkoutRow } from "./workouts";
-import { type StepsRow, type StepsSource, getStepsPair } from "./steps";
+import { type StepsRow, type StepsSource, getStepsPair, getStepsRange } from "./steps";
 
 export type DailySummaryRow = {
   date: string;
@@ -245,12 +248,26 @@ function buildSnapshot(
 }
 
 /**
- * KPI strip data: the latest and previous reading per metric, from one
- * two-row query per table, plus steps from one source-resolved query. No
- * trend arrays — pages that render their own range chart should use this
- * instead of `getOverview` so they do not fetch the history twice.
+ * KPI strip data: the latest and previous reading per metric, plus steps.
+ * An explicit window limits both readings to that inclusive calendar range.
+ * Otherwise the snapshot uses a two-row query per metric.
  */
-export function getOverviewSnapshot(userId: number, stepsSource: StepsSource = "auto"): OverviewSnapshot {
+export function getOverviewSnapshot(
+  userId: number,
+  stepsSource: StepsSource = "auto",
+  window?: { start: string; end: string },
+): OverviewSnapshot {
+  if (window) {
+    const { start, end } = window;
+    const steps = getStepsRange(userId, start, end, stepsSource);
+    return buildSnapshot(
+      getRecoveryRange(userId, start, end),
+      getStrainRange(userId, start, end),
+      getSleepRange(userId, start, end),
+      steps.at(-1) ?? null,
+      steps.at(-2) ?? null,
+    );
+  }
   const [latestSteps, previousSteps] = getStepsPair(userId, stepsSource);
   return buildSnapshot(
     getRecoveryTrend(userId, 2),
@@ -261,19 +278,20 @@ export function getOverviewSnapshot(userId: number, stepsSource: StepsSource = "
   );
 }
 
-export function getOverview(userId: number, days = 30, stepsSource: StepsSource = "auto"): Overview {
+export function getOverview(userId: number, days = 30, stepsSource: StepsSource = "auto", through?: string): Overview {
   // The KPI's latest/previous values are the two newest rows of each trend, so
   // one fetch per table serves both. Windows wider than TREND_MAX_POINTS (the
   // all-time range, up to 3650 rows per table) are downsampled in SQL; the two
   // newest rows are always kept, and anything at or under the cap is returned
   // exactly. A one-day view still gets two rows for its previous-value delta.
   const n = safeDays(days);
-  const exact = n <= TREND_MAX_POINTS;
+  // Date-bounded dashboards need exact rows, including the last two on or before that date.
+  const exact = through !== undefined || n <= TREND_MAX_POINTS;
   const trendDays = Math.max(n, 2);
-  const recoveryTail = exact ? getRecoveryTrend(userId, trendDays) : getRecoveryTrendSampled(userId, days);
-  const strainTail = exact ? getStrainTrend(userId, trendDays) : getStrainTrendSampled(userId, days);
-  const sleepTail = exact ? getSleepTrend(userId, trendDays) : getSleepTrendSampled(userId, days);
-  const [latestSteps, previousSteps] = getStepsPair(userId, stepsSource);
+  const recoveryTail = exact ? getRecoveryTrend(userId, trendDays, through) : getRecoveryTrendSampled(userId, days);
+  const strainTail = exact ? getStrainTrend(userId, trendDays, through) : getStrainTrendSampled(userId, days);
+  const sleepTail = exact ? getSleepTrend(userId, trendDays, through) : getSleepTrendSampled(userId, days);
+  const [latestSteps, previousSteps] = getStepsPair(userId, stepsSource, through);
   return {
     ...buildSnapshot(recoveryTail, strainTail, sleepTail, latestSteps, previousSteps),
     recoveryTrend: exact ? recoveryTail.slice(-n) : recoveryTail,

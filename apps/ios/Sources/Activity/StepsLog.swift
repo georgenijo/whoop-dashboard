@@ -106,7 +106,7 @@ enum StepsLogBuilder {
             return .init(id: "steps-\(d.date)", day: d.date, dayNumber: day?.dayNumber(context.locale),
                          weekday: day?.weekdayShort(context.locale),
                          label: "\(count(d.steps, locale: context.locale)) steps", note: note, strain: nil,
-                         kind: .other, hard: d.steps >= goodDay, openId: nil)
+                         kind: .other, hard: d.steps >= goodDay, openId: nil, dailyMetric: .steps)
         }
     }
 

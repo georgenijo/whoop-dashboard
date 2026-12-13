@@ -2,6 +2,7 @@ import Foundation
 
 struct DashboardPayload: Decodable {
     let dataDate: String?
+    let sleepDate: String?
     let isFallback: Bool
     let recoveryHero: RecoveryHero
     let aiInsight: AIInsight?
@@ -171,6 +172,7 @@ struct DashboardPayload: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case dataDate = "data_date"
+        case sleepDate = "sleep_date"
         case isFallback = "is_fallback"
         case recoveryHero = "recovery_hero"
         case aiInsight = "ai_insight"
@@ -188,6 +190,7 @@ extension DashboardPayload {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         dataDate = try c.decodeIfPresent(String.self, forKey: .dataDate)
+        sleepDate = try c.decodeIfPresent(String.self, forKey: .sleepDate)
         isFallback = try c.decode(Bool.self, forKey: .isFallback)
         recoveryHero = try c.decode(RecoveryHero.self, forKey: .recoveryHero)
         aiInsight = try c.decodeIfPresent(AIInsight.self, forKey: .aiInsight)

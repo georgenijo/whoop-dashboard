@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// One template for recovery, sleep, strain, steps, HRV and resting heart
-/// rate: the average as the figure, the days as the landform, the best and
-/// lowest days and related vitals as rows.
+/// The selected reading above a rolling average, daily trend and related vitals.
 struct MetricHistoryScreen: View {
     let kind: MetricKind
     let model: MetricHistoryModel
@@ -11,6 +9,8 @@ struct MetricHistoryScreen: View {
     var interactive = true
     /// Holds the ground's scrub on this day of the window with no finger (renders).
     var scrubUnit: Int?
+    var selectDay: (CalendarDay) -> Void = { _ in }
+    var openMetric: (MetricKind) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.drawsPageTitle) private var drawsPageTitle
@@ -119,13 +119,8 @@ struct MetricHistoryScreen: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    /// One column: the title, the lens, the average and every row, in a
-    /// window over the ground, which is fixed to the foot of the pane. At rest
-    /// the window ends on a whole row above the ridge; scrolling sinks the
-    /// ground away, so the rows below are read on the whole page. The ground
-    /// used to scroll with the first three rows and left a band of chart
-    /// between them and the rest. At accessibility text sizes nothing is
-    /// pinned and the ground is left out.
+    /// Keep the full height available for dated rows. The plot follows the
+    /// last reading and leaves enough room for its average label.
     @ViewBuilder
     private var folded: some View {
         let compact = pane.size.height < 700
@@ -133,10 +128,9 @@ struct MetricHistoryScreen: View {
             titleBlock
             heroBlock
                 .padding(.top, compact ? 8 : 20)
-                .reportsRestingBottom(true)
-            rows(model.rows, resting: true).padding(.top, compact ? 16 : 24)
+            rows(model.rows).padding(.top, compact ? 16 : 24)
             if !model.vitals.isEmpty {
-                rows(model.vitals, resting: true).padding(.top, Theme.Spacing.xl)
+                rows(model.vitals).padding(.top, Theme.Spacing.xl)
             }
         }
         .padding(.leading, pane.leftPage.lowerBound)
@@ -144,21 +138,18 @@ struct MetricHistoryScreen: View {
         .padding(.top, pane.foldedContentTop(drawsTitle: drawsPageTitle))
         .frame(width: pane.size.width, alignment: .topLeading)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        if dynamicTypeSize.isAccessibilitySize {
-            ScrollView {
-                column.padding(.bottom, pane.scrollEndInset)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        } else {
-            GroundedScroll(pane: pane, floor: LandformShape.Layout.textFloor(
-                pane, averageLabel: model.averageLabel != nil, gap: 8, dynamicTypeSize: dynamicTypeSize)) { size in
-                landform(size: size)
-            } content: {
-                column.padding(.bottom, PaneGeometry.capsuleBottomInset)
-            }
-            // The ground runs under the rail to the display's edge.
-            .ignoresSafeArea(.container, edges: .horizontal)
+        let plot = !dynamicTypeSize.isAccessibilitySize && model.samples.count >= LandformShape.minimumSamples
+        let room = pane.size.height - LandformShape.Layout.textFloor(
+            pane, averageLabel: model.averageLabel != nil, gap: 12, dynamicTypeSize: dynamicTypeSize)
+        ScrollView {
+            column
+                .padding(.bottom, plot ? room : pane.scrollEndInset)
+                .frame(minHeight: pane.size.height, alignment: .topLeading)
+                .background(alignment: .bottom) {
+                    if plot { landformLayer.frame(height: pane.size.height) }
+                }
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: Pieces
@@ -183,18 +174,33 @@ struct MetricHistoryScreen: View {
 
     private var heroFigure: some View {
         HeroFigureView(figure: model.hero.figure, unit: model.hero.unit, size: pane.activityHeroSize(for: model.hero.figure))
+            .accessibilityIdentifier("metric-value")
     }
 
     private var heroCaption: some View {
-        HeroCaptionView(lead: model.hero.lead, rest: model.hero.rest)
+        HeroCaptionView(lead: model.hero.lead + ".", rest: model.hero.rest, quiet: model.hero.comparison)
+            .accessibilityIdentifier("metric-reading")
     }
 
-    /// `resting` marks each row's foot as a place the folded window may rest.
-    private func rows(_ rows: [MetricHistoryModel.Row], resting: Bool = false) -> some View {
+    private func rows(_ rows: [MetricHistoryModel.Row]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
-                MarginRow(figure: .value(row.figure, unit: row.unit), label: row.label, note: row.note)
-                    .reportsRestingBottom(resting)
+                let content = MarginRow(figure: .value(row.figure, unit: row.unit), label: row.label, note: row.note)
+                Group {
+                    if interactive, let day = row.day {
+                        Button { selectDay(day) } label: { content }
+                            .buttonStyle(MarginRowButtonStyle())
+                            .accessibilityHint("Shows history through this day")
+                            .accessibilityIdentifier("metric-\(row.id)")
+                    } else if interactive, let metric = row.metric {
+                        Button { openMetric(metric) } label: { content }
+                            .buttonStyle(MarginRowButtonStyle())
+                            .accessibilityHint("Opens \(metric.title.lowercased()) history")
+                            .accessibilityIdentifier("metric-related-\(metric.rawValue)")
+                    } else {
+                        content
+                    }
+                }
             }
         }
     }
@@ -210,6 +216,42 @@ struct MetricHistoryScreen: View {
 /// Loads a metric's history for 30 or 90 days and draws it.
 struct MetricHistoryView: View {
     let kind: MetricKind
+    @State private var selected: CalendarDay?
+    let activitySteps: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var clock: MetricClock?
+    private var today: CalendarDay { clock?.today ?? CalendarDay.today(Date()) }
+    @State private var showsPicker = false
+    @State private var related: MetricDestination?
+    @State private var refresh = 0
+
+    init(kind: MetricKind, initialDay: CalendarDay? = nil, window: MetricWindow = .d30, activitySteps: Bool = false) {
+        self.kind = kind
+        self.activitySteps = activitySteps
+        _selected = State(initialValue: initialDay)
+        _window = State(initialValue: window)
+    }
+
+    private var shown: CalendarDay { selected ?? today }
+    private var dateLabel: String { DayTitle.fullDate(shown, today: today) }
+
+    private func select(_ day: CalendarDay) {
+        selected = DayStepping.selection(day, today: today)
+    }
+
+    private var navigation: DayNavigation {
+        DayNavigation(canGoBack: shown.year > 1, canGoForward: shown < today, identifierPrefix: "metric",
+                      onPrevious: { select(shown.adding(days: -1)) },
+                      onPick: { showsPicker = true },
+                      onNext: { select(shown.adding(days: 1)) })
+    }
+
+    private struct Request: Equatable {
+        let window: MetricWindow
+        let day: CalendarDay?
+        let refresh: Int
+    }
+    private var request: Request { Request(window: window, day: selected, refresh: refresh) }
 
     @Environment(\.api) private var api
     @State private var window: MetricWindow = .d30
@@ -230,11 +272,14 @@ struct MetricHistoryView: View {
                 case .loading:
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .loaded(let model):
-                    TitledPane(pane: pane) { MetricHistoryScreen(kind: kind, model: model, window: $window, pane: $0) }
+                    TitledPane(pane: pane) { pane in
+                        MetricHistoryScreen(kind: kind, model: model, window: $window, pane: pane,
+                                            selectDay: select, openMetric: { related = MetricDestination(kind: $0, day: selected) })
+                    }
                 case .empty:
-                    message("No \(kind.title.lowercased()) readings in this window yet.", pane: pane)
+                    message("No \(kind.title.lowercased()) readings in the \(window.days) days ending \(dateLabel).", pane: pane)
                 case .failed(let failure):
-                    LoadFailurePage(title: kind.title, failure: failure, subject: kind.historySubject, pane: pane) {
+                    LoadFailurePage(title: kind.title, subtitle: dateLabel, failure: failure, subject: kind.historySubject, pane: pane) {
                         await load(retrying: true)
                     } accessory: {
                         Lens(options: MetricWindow.allCases, selection: $window, title: \.title).padding(.top, -10)
@@ -244,7 +289,29 @@ struct MetricHistoryView: View {
         }
         .background(Theme.Palette.canvas)
         .pageTitle(kind.title)
-        .task(id: window) { await load() }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                DayButtons(navigation: navigation).disabled(clock == nil)
+            }
+        }
+        .sheet(isPresented: $showsPicker) {
+            MetricDayPicker(day: shown, today: today, onPick: select)
+        }
+        .navigationDestination(item: $related) { destination in
+            MetricHistoryView(kind: destination.kind, initialDay: destination.day, window: window)
+        }
+        .task(id: request) { await load() }
+        .task(id: clock) {
+            guard let clock, let next = clock.nextMidnight(after: Date()) else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow + 1)))
+                refresh += 1
+            } catch { /* Leaving the page cancels the midnight refresh. */ }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, let clock, clock.hasRolledOver(at: Date()) { refresh += 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .coachDataDidSync)) { _ in refresh += 1 }
     }
 
     private func message(_ text: String, pane: PaneGeometry) -> some View {
@@ -254,6 +321,7 @@ struct MetricHistoryView: View {
             Text(text).typeRole(.rowNote).foregroundStyle(Theme.Palette.ink2).padding(.top, 16)
         }
         .padding(.leading, pane.leadingEdge)
+        .padding(.trailing, pane.size.width - pane.leftPage.upperBound)
         .padding(.top, pane.titleTop)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -262,22 +330,75 @@ struct MetricHistoryView: View {
     private func load(retrying: Bool = false) async {
         generation += 1
         let mine = generation
+        let query = request
         // A retry keeps the failure up, its button busy, until the answer is in.
         if !retrying { phase = .loading }
         do {
-            let loaded = try await MetricHistoryLoader.load(kind: kind, window: window, api: api)
-            guard mine == generation else { return }
-            let today = CalendarDay(key: ChartDate.key(Date())) ?? CalendarDay(year: 1970, month: 1, day: 1)
+            let loaded = try await MetricHistoryLoader.load(kind: kind, window: query.window, end: query.day, api: api, activitySteps: activitySteps)
+            guard !Task.isCancelled, mine == generation, request == query else { return }
+            let newClock = MetricClock(today: loaded.accountToday.flatMap(CalendarDay.init(key:)) ?? CalendarDay.today(Date()),
+                                       zone: loaded.zone.flatMap(TimeZone.init(identifier:)) ?? .current)
+            clock = newClock
+            if selected == newClock.today { selected = nil; return }
             if let model = MetricHistoryBuilder.build(kind: kind, window: window, series: loaded.series,
-                                                      related: loaded.related, today: today, locale: .current) {
+                                                      related: loaded.related, today: shown, accountToday: today, locale: .current) {
                 phase = .loaded(model)
             } else {
                 phase = .empty
             }
         } catch {
-            guard mine == generation, !Task.isCancelled, !APIError.isCancellation(error) else { return }
+            guard mine == generation, request == query, !Task.isCancelled, !APIError.isCancellation(error) else { return }
+            // On a failed initial request the calendar still offers a route
+            // out. A retry will replace the provisional clock.
+            if clock == nil { clock = MetricClock(today: CalendarDay.today(Date()), zone: .current) }
             phase = .failed(LoadFailure(error))
         }
+    }
+}
+
+/// A calendar for daily metrics. Its range is independent of recovery scores:
+/// a person can have steps, strain or sleep before the first scored recovery.
+private struct MetricDayPicker: View {
+    @State private var draft: Date
+    let today: CalendarDay
+    let onPick: (CalendarDay) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(day: CalendarDay, today: CalendarDay, onPick: @escaping (CalendarDay) -> Void) {
+        _draft = State(initialValue: min(day, today).date)
+        self.today = today
+        self.onPick = onPick
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                DatePicker("Day", selection: $draft, in: ...today.date, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .environment(\.timeZone, .gmt)
+                    .environment(\.calendar, Calendar(identifier: .gregorian))
+                    .accessibilityIdentifier("metric-calendar")
+                    .frame(maxWidth: 420)
+                    .padding(.horizontal)
+            }
+            .navigationTitle("Go to a day")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Today") { onPick(today); dismiss() }
+                        .accessibilityIdentifier("metric-calendar-today")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        onPick(CalendarDay.today(draft, timeZone: .gmt))
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("metric-calendar-done")
+                }
+            }
+        }
+        .sheetSurface()
+        .presentationDetents([.height(490), .large])
     }
 }
 
@@ -286,28 +407,35 @@ enum MetricHistoryLoader {
     struct Loaded {
         var series: MetricSeries
         var related: [MetricHistoryBuilder.Related]
+        var accountToday: String?
+        var zone: String?
     }
 
-    static func load(kind: MetricKind, window: MetricWindow, api: APIClient) async throws -> Loaded {
+    static func load(kind: MetricKind, window: MetricWindow, end: CalendarDay?, api: APIClient, activitySteps: Bool = false) async throws -> Loaded {
+        let through = end?.key ?? "today"
         switch kind {
-        case .recovery, .hrv, .rhr:
-            let p = try await RecoveryService(api: api).load(range: window.range)
+        case .recovery, .hrv, .rhr, .spo2:
+            let p = try await RecoveryService(api: api).load(range: window.range, end: through)
             return recovery(kind: kind, payload: p)
-        case .sleep:
-            let p = try await SleepService(api: api).load(range: window.range)
+        case .sleep, .sleepPerformance:
+            let p = try await SleepService(api: api).load(range: window.range, end: through)
             let hours = MetricSeries(points: p.durationTrend.compactMap { point in
                 guard let h = point.rawHours, h > 0, let day = CalendarDay(key: point.date) else { return nil }
                 return MetricPoint(day: day, value: h)
             }, unit: "h", decimals: 1, isDuration: true)
             let performance = MetricSeries(trend: p.performanceTrend, unit: "%")
-            return Loaded(series: hours, related: [.init(label: "Sleep performance", series: performance)])
-        case .strain:
-            let p = try await StrainService(api: api).load(range: window.range)
+            if kind == .sleepPerformance { return Loaded(series: performance, related: [], accountToday: p.accountToday, zone: p.accountTimezone) }
+            return Loaded(series: hours, related: [.init(label: "Sleep performance", series: performance, kind: .sleepPerformance)],
+                          accountToday: p.accountToday, zone: p.accountTimezone)
+        case .strain, .averageHR:
+            let p = try await StrainService(api: api).load(range: window.range, end: through)
+            let hr = MetricSeries(trend: p.avgHrTrend, unit: "bpm")
+            if kind == .averageHR { return Loaded(series: hr, related: [], accountToday: p.accountToday, zone: p.accountTimezone) }
             return Loaded(series: MetricSeries(trend: p.strainTrend, unit: nil, decimals: 1),
-                          related: [.init(label: "Average heart rate", series: MetricSeries(trend: p.avgHrTrend, unit: "bpm"))])
+                          related: [.init(label: "Average heart rate", series: hr, kind: .averageHR)], accountToday: p.accountToday, zone: p.accountTimezone)
         case .steps:
-            let p = try await StepsService(api: api).load(range: window.range)
-            return Loaded(series: MetricSeries(trend: p.stepsTrend, unit: nil), related: [])
+            let p = try await StepsService(api: api).load(range: window.range, end: through, fromActivity: activitySteps)
+            return Loaded(series: MetricSeries(trend: p.stepsTrend, unit: nil), related: [], accountToday: p.accountToday, zone: p.accountTimezone)
         }
     }
 
@@ -319,15 +447,11 @@ enum MetricHistoryLoader {
             guard let v = point.value, let day = CalendarDay(key: point.date) else { return nil }
             return MetricPoint(day: day, value: v)
         }, unit: "%", decimals: 1)
-        switch kind {
-        case .recovery:
-            return Loaded(series: score, related: [
-                .init(label: "Heart rate variability", series: hrv), .init(label: "Resting heart rate", series: rhr),
-                .init(label: "Blood oxygen", series: spo2)])
-        case .hrv:
-            return Loaded(series: hrv, related: [.init(label: "Recovery", series: score), .init(label: "Resting heart rate", series: rhr)])
-        default:
-            return Loaded(series: rhr, related: [.init(label: "Recovery", series: score), .init(label: "Heart rate variability", series: hrv)])
+        let all: [(MetricKind, MetricSeries)] = [(.recovery, score), (.hrv, hrv), (.rhr, rhr), (.spo2, spo2)]
+        let related: [MetricHistoryBuilder.Related] = all.compactMap { other, series in
+            guard other != kind, other != .spo2 || kind == .recovery else { return nil }
+            return .init(label: other.title, series: series, kind: other)
         }
+        return Loaded(series: all.first { $0.0 == kind }?.1 ?? score, related: related, accountToday: p.accountToday, zone: p.accountTimezone)
     }
 }

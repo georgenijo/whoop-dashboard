@@ -5,11 +5,11 @@ import {
   getRecoveryTrend,
   getLatestWhoopDataTimestamp,
   getTodayWorkouts,
-  getUserSettings,
 } from "@/lib/db";
 import { scheduleInsightRegeneration } from "@/lib/insights";
 import { buildKPITiles, type KPITile } from "@/lib/ios/kpi";
-import { parseRange, localToday } from "@/lib/ios/range";
+import { getSavedTimeZone } from "@/lib/db/user_settings";
+import { parseRange } from "@/lib/ios/range";
 import { rollingMean } from "@/lib/analytics/trends";
 import { todayInTz } from "@/lib/analytics/calendarDate";
 import { toTodayWorkout, type TodayWorkout } from "@/lib/ios/today-workouts";
@@ -57,6 +57,7 @@ type RecoveryTrendPoint = {
 
 type DashboardResponse = {
   data_date: string | null;
+  sleep_date: string | null;
   is_fallback: boolean;
   recovery_hero: RecoveryHero;
   ai_insight: AiInsight;
@@ -80,12 +81,15 @@ export async function GET(req: Request) {
     const parsed = parseRange(req);
     if (parsed instanceof Response) return parsed;
 
-    const overview = getOverview(user.id, parsed.days, "apple_health");
+    // A travelling phone can already have synced tomorrow's readings. Only
+    // show dates the account's day picker and metric history can both open.
+    const todayDate = todayInTz(new Date(), getSavedTimeZone(user.id) ?? "UTC");
+    const overview = getOverview(user.id, parsed.days, "apple_health", todayDate);
 
     // Recovery trend always uses 30d — the overview page does the same and
     // the iOS hero chart expects a consistent baseline width regardless of
     // the page-level range selector.
-    const trend30 = getRecoveryTrend(user.id, 30);
+    const trend30 = getRecoveryTrend(user.id, 30, todayDate);
     const trendValues = trend30.map((r) => r.recovery_score);
     const ma7 = rollingMean(trendValues, 7);
     const recovery_trend: RecoveryTrendPoint[] = trend30.map((r, i) => ({
@@ -126,18 +130,12 @@ export async function GET(req: Request) {
       score_note: latestRecovery?.recovery_score != null ? scoreNoteFor(getDailySource(user.id)) : null,
     };
 
-    // data_date is the latest row's date; is_fallback fires when the most
-    // recent row is older than server-local today.
-    const today = localToday();
     const data_date = latestRecovery?.date
       ?? overview.latestCycle?.date
       ?? overview.latestSleep?.date
       ?? null;
-    const is_fallback = data_date !== null && data_date !== today;
+    const is_fallback = data_date !== null && data_date !== todayDate;
 
-    // The user's own calendar day (their saved tz), not the server's clock
-    // zone, so a workout never lands on the wrong side of midnight.
-    const todayDate = todayInTz(new Date(), getUserSettings(user.id)?.tz ?? "UTC");
     const todayWorkouts = getTodayWorkouts(user.id, todayDate).map(toTodayWorkout);
 
     const brief = buildTodayBrief({
@@ -150,6 +148,7 @@ export async function GET(req: Request) {
 
     const body: DashboardResponse = {
       data_date,
+      sleep_date: overview.latestSleep?.date ?? null,
       is_fallback,
       recovery_hero,
       ai_insight,

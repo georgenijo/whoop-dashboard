@@ -83,10 +83,11 @@ export function getPreviousSleep(userId: number): SleepRow | null {
   return row ?? null;
 }
 
-export function getSleepTrend(userId: number, days: number): SleepRow[] {
+export function getSleepTrend(userId: number, days: number, through?: string): SleepRow[] {
   const limit = safeDays(days);
   const rows = forDaily(userId).all<SleepRow>(
-    `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND s.user_id = ? ORDER BY s.date DESC LIMIT ${limit}`,
+    `SELECT ${SLEEP_COLUMNS} FROM sleep s WHERE COALESCE(s.nap, 0) = 0 AND ${SLEEP_DEDUP_WHERE} AND ${through ? "s.date <= ? AND " : ""}s.user_id = ? ORDER BY s.date DESC LIMIT ${limit}`,
+    ...(through ? [through] : []),
   );
   return rows.reverse();
 }

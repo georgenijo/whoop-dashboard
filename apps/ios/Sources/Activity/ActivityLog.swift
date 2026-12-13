@@ -165,6 +165,7 @@ struct ActivityLogModel: Equatable {
         /// A run row's label takes running's colour. The Runs lens turns it
         /// off: there every row is a run.
         var accentsLabel = true
+        var dailyMetric: MetricKind?
     }
 
     struct Heading: Equatable {

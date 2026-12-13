@@ -1,8 +1,7 @@
 import { requireAuth } from "@/lib/auth";
-import { getOverview, getRecoveryRange } from "@/lib/db";
+import { getOverviewSnapshot, getRecoveryRange } from "@/lib/db";
 import { buildKPITiles, type KPITile } from "@/lib/ios/kpi";
-import { parseRange, rangeLabel, localToday } from "@/lib/ios/range";
-import { resolveRangeWindow } from "@/lib/range";
+import { parseHistoryWindow } from "@/lib/ios/range";
 import { rollingMean, detectHRVAnomalies, type HRVAnomaly } from "@/lib/analytics/trends";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +27,8 @@ type Spo2Block = {
 } | null;
 
 type RecoveryResponse = {
+  account_today: string;
+  account_timezone: string;
   range_label: string;
   kpi: KPITile[];
   recovery_trend: TrendPoint[];
@@ -78,12 +79,12 @@ function buildSpo2(trend30: { date: string; spo2: number | null }[]): Spo2Block 
 export async function GET(req: Request) {
   try {
     const { user } = await requireAuth(req);
-    const parsed = parseRange(req);
+    const parsed = parseHistoryWindow(req, user.id);
     if (parsed instanceof Response) return parsed;
 
-    const window = resolveRangeWindow(parsed.range, localToday());
+    const { end, accountToday, window } = parsed;
     const trend = getRecoveryRange(user.id, window.start, window.end);
-    const overview = getOverview(user.id, parsed.days, "apple_health");
+    const overview = getOverviewSnapshot(user.id, "apple_health", end ? window : undefined);
 
     const recovery_trend = buildTrend(trend, trend.map((r) => r.recovery_score));
     const hrvPoints = buildTrend(trend, trend.map((r) => r.hrv));
@@ -95,7 +96,9 @@ export async function GET(req: Request) {
     const spo2_trend = buildSpo2(trend.map((r) => ({ date: r.date, spo2: r.spo2 })));
 
     const body: RecoveryResponse = {
-      range_label: rangeLabel(parsed.range),
+      account_today: accountToday,
+      account_timezone: parsed.zone,
+      range_label: window.label,
       kpi: buildKPITiles(overview),
       recovery_trend,
       hrv_trend: { points: hrvPoints, anomalies },

@@ -16,4 +16,12 @@ enum DateRange: String, CaseIterable, Identifiable {
         case .d90: return 90
         }
     }
+
+    /// Only the date browser opts into an account-local end. Other callers
+    /// retain the original dashboard query and cache key.
+    func query(end: String?) -> [URLQueryItem] {
+        var items = [URLQueryItem(name: "range", value: rawValue)]
+        if let end { items.append(URLQueryItem(name: "end", value: end)) }
+        return items
+    }
 }

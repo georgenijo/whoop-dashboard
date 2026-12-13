@@ -91,6 +91,36 @@ final class PastDaysUITests: CoachUITestCase {
         expectTitle("Today", in: app)
     }
 
+    func testDailyMetricFollowsTodayAndKeepsItsDayWhenChangingRange() throws {
+        let app = openToday()
+        try XCTSkipIf(app.windows.firstMatch.frame.width >= 600, "Uses the folded Today grid")
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.setLocalizedDateFormatFromTemplate("EEEMMMdy")
+        func check(_ offset: Int, days: Int = 30) {
+            let date = Calendar.current.date(byAdding: .day, value: offset, to: Date())!
+            let prefix = offset == 0 ? "Today" : formatter.string(from: date)
+            let reading = element("metric-reading", in: app)
+            let predicate = NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", prefix, "\(days)-day average")
+            let match = XCTNSPredicateExpectation(predicate: predicate, object: reading)
+            XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: 8), .completed, "Expected \(prefix) and \(days) days")
+        }
+        tap("today-day-prev", in: app)
+        expectTitle("Yesterday", in: app)
+        tap("today-cell-hrv", in: app)
+        check(-1)
+        tap("metric-day-prev", in: app)
+        check(-2)
+        app.buttons["90 days"].tap()
+        check(-2, days: 90)
+        tap("metric-day-next", in: app)
+        check(-1, days: 90)
+        tap("metric-day-pick", in: app)
+        tap("metric-calendar-today", in: app)
+        check(0, days: 90)
+        XCTAssertFalse(element("metric-day-next", in: app).isEnabled)
+    }
+
     func testFuelOpensOnTheDayTodayIsShowing() {
         let app = openToday()
         tap("today-day-prev", in: app)

@@ -81,6 +81,8 @@ enum UIFixtures {
 
     /// The JSON body for a request path, or nil for "no such route" (404).
     static func body(for path: String, query: [String: String] = [:], scale: Bool = isScale) -> String? {
+        if let end = query["end"], path.hasPrefix("/api/ios/"),
+           let data = DayFixtures.history(path: path, end: end, count: query["range"] == "90d" ? 90 : 30) { return data }
         if DemoSession.isActive, let demo = DemoFixtures.body(for: path, query: query) { return demo }
         if path == "/api/threads/\(FixtureChatReply.threadId)", let answered = chatReply.thread { return answered }
         #if DEBUG

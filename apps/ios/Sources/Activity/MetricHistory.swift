@@ -1,10 +1,42 @@
 import Foundation
 
-/// The six things Metric history can show. One template: the average is the
-/// figure, the days are the landform, best and lowest days and related vitals
-/// are rows.
+/// Date bounds use the account's calendar even when the phone is travelling.
+struct MetricClock: Equatable {
+    let today: CalendarDay
+    let zone: TimeZone
+
+    func nextMidnight(after now: Date) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar.dateInterval(of: .day, for: now)?.end
+    }
+
+    func hasRolledOver(at now: Date) -> Bool {
+        CalendarDay.today(now, timeZone: zone) != today
+    }
+}
+
+struct MetricDestination: Hashable {
+    let kind: MetricKind
+    let day: CalendarDay?
+}
+
+extension TodayFacts {
+    /// Follow the reading shown on the tile. Strain is normally yesterday's,
+    /// whereas steps are counted today even on a fallback morning.
+    func readingDay(for kind: MetricKind, sleepDate: String? = nil) -> CalendarDay? {
+        switch kind {
+        case .strain: return strainDay.map { CalendarDay.today($0) }
+        case .sleep: return sleepDate.flatMap(CalendarDay.init(key:))
+        case .recovery, .hrv, .rhr: return scoreDate.map { CalendarDay.today($0) }
+        default: return nil
+        }
+    }
+}
+
+/// Daily metrics on Today and the related daily readings in their histories.
 enum MetricKind: String, Hashable, CaseIterable {
-    case recovery, sleep, strain, steps, hrv, rhr
+    case recovery, sleep, strain, steps, hrv, rhr, spo2, sleepPerformance, averageHR
 
     /// What a failed load could not show, as it reads after "load".
     var historySubject: String { "your \(title.lowercased()) history" }
@@ -17,6 +49,9 @@ enum MetricKind: String, Hashable, CaseIterable {
         case .steps: return "Steps"
         case .hrv: return "Heart rate variability"
         case .rhr: return "Resting heart rate"
+        case .spo2: return "Blood oxygen"
+        case .sleepPerformance: return "Sleep performance"
+        case .averageHR: return "Average heart rate"
         }
     }
 
@@ -27,13 +62,13 @@ enum MetricKind: String, Hashable, CaseIterable {
         case .sleep: return "Longest night"
         case .strain: return "Hardest day"
         case .steps: return "Most steps"
-        case .hrv, .rhr: return "Highest day"
+        case .hrv, .rhr, .spo2, .sleepPerformance, .averageHR: return "Highest day"
         }
     }
 
     var bottomLabel: String {
         switch self {
-        case .recovery, .hrv, .rhr: return "Lowest day"
+        case .recovery, .hrv, .rhr, .spo2, .sleepPerformance, .averageHR: return "Lowest day"
         case .sleep: return "Shortest night"
         case .strain: return "Easiest day"
         case .steps: return "Fewest steps"
@@ -49,6 +84,7 @@ enum MetricKind: String, Hashable, CaseIterable {
         case .steps: return "How have my steps been trending lately?"
         case .hrv: return "What is my heart rate variability trend telling me?"
         case .rhr: return "What is my resting heart rate trend telling me?"
+        case .spo2, .sleepPerformance, .averageHR: return "How has my \(title.lowercased()) been trending?"
         }
     }
 }
@@ -102,6 +138,7 @@ struct MetricHistoryModel: Equatable {
         var unit: String?
         var lead: String
         var rest: String?
+        var comparison: String?
     }
 
     struct Row: Equatable, Identifiable {
@@ -110,6 +147,8 @@ struct MetricHistoryModel: Equatable {
         var unit: String?
         var label: String
         var note: String?
+        var day: CalendarDay?
+        var metric: MetricKind?
     }
 
     var hero: Hero
@@ -133,12 +172,15 @@ enum MetricHistoryBuilder {
     struct Related {
         var label: String
         var series: MetricSeries
+        var kind: MetricKind?
     }
 
     /// - Parameters:
-    ///   - today: the device's calendar day; the window ends on it.
+    ///   - today: inclusive end of the window. `accountToday` is the real current day.
     static func build(kind: MetricKind, window: MetricWindow, series: MetricSeries, related: [Related],
-                      today: CalendarDay, locale: Locale = Locale(identifier: "en_US")) -> MetricHistoryModel? {
+                      today: CalendarDay, accountToday: CalendarDay? = nil, locale: Locale = Locale(identifier: "en_US")) -> MetricHistoryModel? {
+        let current = accountToday ?? today
+        let historical = today != current
         let days = window.days
         let inWindow = series.points.filter { daysAgo($0.day, from: today).map { (0..<days).contains($0) } ?? false }
         guard let average = (MetricSeries(points: inWindow, unit: nil)).average,
@@ -155,40 +197,42 @@ enum MetricHistoryBuilder {
                 from: value, minDigits: series.decimals, maxDigits: series.decimals, grouping: true, locale: locale)
             return (text, series.unit)
         }
-        func words(_ value: Double) -> String {
-            if series.isDuration { return ActivityWords.duration(seconds: value * 3600) }
-            let (text, unit) = figure(value)
-            // A percentage reads as a bare number in a sentence: "Today\u{2019}s 52 is 3 points below it".
-            return unit == "%" ? text : (unit.map { "\(text) \($0)" } ?? text)
-        }
-
-        // The hero: the average, and how the latest days compare with it.
+        // The headline is always the chosen day's own value. Never borrow the
+        // latest sample from a different date, even when the plot still has data.
+        let selected = latest.day == today ? latest.value : nil
+        let (value, unit) = selected.map(figure) ?? ("—", nil)
         let (avgFigure, avgUnit) = figure(average)
-        var rest: String?
-        if window == .d30 {
-            let diff = latest.value - average
-            let isToday = latest.day == today
-            let subject = isToday ? "Today\u{2019}s \(words(latest.value))" : "The latest, \(words(latest.value)),"
-            rest = comparison(subject: subject, diff: diff, series: series, locale: locale, verb: isToday ? "is" : "is")
-        } else {
+        let averageText = avgFigure + (avgUnit.map { $0 == "%" ? "%" : " " + $0 } ?? "")
+        let date = historical ? today.format("EEEMMMdy", locale: locale) : "Today"
+        let lead = selected == nil ? "\(date) · No reading" : date
+        let baseline = "\(days)-day average of \(averageText)."
+        var comparison: String?
+        if window == .d90 {
             let recent = inWindow.filter { (daysAgo($0.day, from: today) ?? 99) < 30 }
             if recent.count >= 5, let recentAvg = MetricSeries(points: recent, unit: nil).average {
                 let diff = recentAvg - average
-                rest = abs(diff) < 0.5 * pow(10, -Double(series.decimals))
+                comparison = abs(diff) < 0.5 * pow(10, -Double(series.decimals))
                     ? "The last 30 days matched it."
                     : "The last 30 days ran \(spell(abs(diff), series: series, locale: locale)) \(diff < 0 ? "lower" : "higher")."
             }
+        } else if let selected {
+            let diff = selected - average
+            comparison = abs(diff) < 0.5 * pow(10, -Double(series.decimals))
+                ? "On average."
+                : "\(spell(abs(diff), series: series, locale: locale)) \(diff < 0 ? "below" : "above") average."
         }
-        if kind == .recovery { rest = ([RecoveryZone(score: average).bandName + "."] + [rest].compactMap { $0 }).joined(separator: " ") }
+        if kind == .recovery, let selected {
+            comparison = ([RecoveryZone(score: selected).bandName + "."] + [comparison].compactMap { $0 }).joined(separator: " ")
+        }
 
         // Best and lowest days.
         var rows: [MetricHistoryModel.Row] = []
         let (topFigure, topUnit) = figure(top.value)
         rows.append(.init(id: "top", figure: topFigure, unit: topUnit, label: kind.topLabel,
-                          note: top.day.weekdayMonthDay(locale)))
+                          note: DayTitle.fullDate(top.day, today: current, locale: locale), day: top.day))
         let (lowFigure, lowUnit) = figure(bottom.value)
         rows.append(.init(id: "bottom", figure: lowFigure, unit: lowUnit, label: kind.bottomLabel,
-                          note: bottom.day.weekdayMonthDay(locale)))
+                          note: DayTitle.fullDate(bottom.day, today: current, locale: locale), day: bottom.day))
         if kind == .recovery {
             let high = inWindow.filter { $0.value >= 67 }.count
             let low = inWindow.filter { $0.value <= 33 }.count
@@ -220,8 +264,10 @@ enum MetricHistoryBuilder {
             let text = { (v: Double) -> String in
                 v.formatted(.number.precision(.fractionLength(item.series.decimals)).locale(locale))
             }
-            let note = last.day == today ? "Average. Today is \(text(last.value))." : "Average. Latest \(text(last.value))."
-            return .init(id: item.label, figure: text(avg), unit: item.series.unit, label: item.label, note: note)
+            let note = historical
+                ? (last.day == today ? "Average. \(today.monthDay(locale)) · \(text(last.value))" : "Average. No reading that day.")
+                : (last.day == today ? "Average. Today is \(text(last.value))." : "Average. Latest \(text(last.value)).")
+            return .init(id: item.label, figure: text(avg), unit: item.series.unit, label: item.label, note: note, metric: item.kind)
         }
 
         // Fill the vitals column to the rows' length with what the series
@@ -251,11 +297,11 @@ enum MetricHistoryBuilder {
                          title: start.adding(days: sample.day).format("EEEMMMd", locale: locale))
         })
         return MetricHistoryModel(
-            hero: .init(figure: avgFigure, unit: avgUnit, lead: "Your \(days)-day average.", rest: rest),
+            hero: .init(figure: value, unit: unit, lead: lead, rest: baseline, comparison: comparison),
             rows: rows, vitals: vitals, samples: samples, readings: readings, days: days, average: average,
             averageLabel: "Average \(figure(average).0)", startLabel: start.monthDay(locale),
-            endLabel: latest.day == today ? "Today" : latest.day.weekdayLong(locale),
-            fill: kind == .recovery ? .init(recoveryScore: latest.value) : .ground)
+            endLabel: historical ? today.monthDay(locale) : "Today",
+            fill: kind == .recovery ? selected.map(Landform.Fill.init(recoveryScore:)) ?? .ground : .ground)
     }
 
     /// The longest run of consecutive calendar days whose value `meets`, oldest
@@ -290,12 +336,5 @@ enum MetricHistoryBuilder {
         case nil: return text
         case let unit?: return "\(text) \(unit)"
         }
-    }
-
-    private static func comparison(subject: String, diff: Double, series: MetricSeries, locale: Locale,
-                                   verb: String) -> String? {
-        let step = 0.5 * pow(10, -Double(series.decimals))
-        if abs(diff) < step { return "\(subject) is on it." }
-        return "\(subject) \(verb) \(spell(abs(diff), series: series, locale: locale)) \(diff < 0 ? "below" : "above") it."
     }
 }
